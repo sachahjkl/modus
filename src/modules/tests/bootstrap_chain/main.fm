@@ -33,7 +33,7 @@ SEED_TEXT_BYTES :: 1668153
 BOOTSTRAP_BYTES :: 6074368
 DRIVER_BYTES :: 4022272
 // The pinned compiler source archive and the bootstrap read each fit in 16 MiB.
-MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = 4096}
+MODULE_BUDGET :: system.Stated_Budget {working_memory_pages = 4096}
 
 // Page tables for mapping the boot image plus the recipes call connection.
 BOOT_IMAGE_AND_CONNECTION_PAGES :: 32
@@ -82,8 +82,8 @@ chain_actual_buffer: [BOOTSTRAP_BYTES]u8
 chain_expected_buffer: [65536]u8
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, text)
+wrong :: proc "contextless" (text: string, value: u64) -> !{
+	system.log_fact(.Error, Wrong {value = value}, text)
 	system.log(.Error, "stage refused: ", text, " ", value)
 	system.stop(.Failed)
 }
@@ -102,7 +102,7 @@ Input :: struct {
 
 m2_link :: proc "contextless" (m0, hex2, header, end, definitions, text: blake3.Hash, module_label: string = "M2-Planet module bytes ") -> blake3.Hash {
 	expand := register(.Blob, {{"00_definitions", .Blob, definitions}, {"01_text", .Blob, text}, {pr.STAGE_INPUT_NAME, .Blob, m0}})
-	body := built("M0 expands M2-Planet", expand, .Build_Only, .Built_Locally)
+	body   := built("M0 expands M2-Planet", expand, .Build_Only, .Built_Locally)
 	system.log(.Info, "M0 output bytes ", output_size(body))
 	link := register(.Blob, {{"00_header", .Blob, header}, {"01_body", .Blob, body}, {"02_end", .Blob, end}, {pr.STAGE_INPUT_NAME, .Blob, hex2}})
 	file := built("hex2 links M2-Planet", link, .Build_Only, .Built_Locally)
@@ -121,10 +121,12 @@ register :: proc "contextless" (output_kind: object_cache.Cache_Object_Kind, inp
 	if len(inputs) > len(rows) {
 		wrong("a recipe of the test has too many inputs", u64(len(inputs)))
 	}
+
 	for input, index in inputs {
 		rows[index] = {kind = pr.Recipe_Object_Kind_Word(input.kind), hash = value_kinds.Hash_Field(input.hash)}
 		copy(rows[index].name[:], input.name)
 	}
+
 	arguments := [3]isolated.Argument {
 		{record = ([^]u8)(&head)[:size_of(head)]},
 		{table = {records = ([^]u8)(&rows[0])[:len(inputs) * size_of(pr.Recipe_Input_Row)], count = u64(len(inputs))}},
@@ -143,8 +145,8 @@ register :: proc "contextless" (output_kind: object_cache.Cache_Object_Kind, inp
 // value found of the error record of the service.
 @(private = "file")
 build :: proc "contextless" (recipe: blake3.Hash, mode: pr.Build_Mode) -> (row: pr.Recipe_Build_Row, refusal: pr.Recipe_Refusal) {
-	reference := pr.Recipe_Reference{recipe_hash = value_kinds.Hash_Field(recipe)}
-	arguments := [2]isolated.Argument{{record = ([^]u8)(&reference)[:size_of(reference)]}, {integer = u64(mode)}}
+	reference := pr.Recipe_Reference {recipe_hash = value_kinds.Hash_Field(recipe)}
+	arguments := [2]isolated.Argument {{record = ([^]u8)(&reference)[:size_of(reference)]}, {integer = u64(mode)}}
 	rows: [1]pr.Recipe_Build_Row
 	error: errors.Error_Record
 	count, outcome := system.call_isolated(&connection, recipes_file, build_export, arguments[:], &error, false, ([^]u8)(&rows[0])[:size_of(rows)])
@@ -167,8 +169,8 @@ build :: proc "contextless" (recipe: blake3.Hash, mode: pr.Build_Mode) -> (row: 
 // Query the refused recipe itself, even when the store has many entries.
 @(private = "file")
 require_absent :: proc "contextless" (recipe: blake3.Hash) {
-	reference := pr.Recipe_Reference{recipe_hash = value_kinds.Hash_Field(recipe)}
-	arguments := [1]isolated.Argument{{record = ([^]u8)(&reference)[:size_of(reference)]}}
+	reference := pr.Recipe_Reference {recipe_hash = value_kinds.Hash_Field(recipe)}
+	arguments := [1]isolated.Argument {{record = ([^]u8)(&reference)[:size_of(reference)]}}
 	error: errors.Error_Record
 	count, outcome := system.call_isolated(&connection, recipes_file, cache_lookup_export, arguments[:], &error)
 	if outcome != .Succeeded do wrong("cache lookup did not answer", u64(outcome))
@@ -184,7 +186,7 @@ refused_as_asked :: proc "contextless" (what: string, recipe: blake3.Hash, expec
 		wrong("a recipe of the stage builder was not refused as the test asks; the refusal", u64(refusal))
 	}
 	require_absent(recipe)
-	system.log_fact(.Info, Refused_As_Asked{refusal = u64(refusal)}, what)
+	system.log_fact(.Info, Refused_As_Asked {refusal = u64(refusal)}, what)
 }
 
 @(private = "file")
@@ -192,7 +194,7 @@ put :: proc "contextless" (name: string) -> (hash: blake3.Hash, size: u64) {
 	error: errors.Error_Record
 	entry := system.image_resource_find(source_image, name)
 	if entry == nil || entry.size == 0 do wrong("missing stage source", 0)
-	size = entry.size
+	size   = entry.size
 	pages := (size + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	memory, create_status := system.memory_create(pages)
 	if create_status != .Succeeded {
@@ -206,8 +208,8 @@ put :: proc "contextless" (name: string) -> (hash: blake3.Hash, size: u64) {
 	bytes := ([^]u8)(address)[:pages * system.PAGE_SIZE]
 	defer system.memory_unmap(address)
 	copy(bytes[:size], source_image[entry.offset:][:size])
-	hash = blake3.hash(bytes[:size])
-	arguments := [3]isolated.Argument{{integer = u64(object_cache.Cache_Object_Kind.Blob)}, {integer = u64(memory)}, {integer = size}}
+	hash       = blake3.hash(bytes[:size])
+	arguments := [3]isolated.Argument {{integer = u64(object_cache.Cache_Object_Kind.Blob)}, {integer = u64(memory)}, {integer = size}}
 	references: [1]Object_Reference
 	count, outcome := system.call_isolated(&connection, recipes_file, put_memory_export, arguments[:], &error, false, ([^]u8)(&references[0])[:size_of(references)])
 	if outcome != .Succeeded || count != 1 {
@@ -234,20 +236,20 @@ built :: proc "contextless" (what: string, recipe: blake3.Hash, mode: pr.Build_M
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	opened, ring_status := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true)
 	if ring_status != .Succeeded {
 		wrong("no root ring; the status", u64(ring_status))
 	}
-	requests = opened
+	requests      = opened
 	image_handle := ctx.handles[system.GRANT_IMAGE]
 	address, map_status := system.memory_map(image_handle, {})
 	if image_handle == 0 || map_status != .Succeeded {
 		wrong("the boot image does not map; the status", u64(map_status))
 	}
-	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	image       := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	source_image = image
-	seed_file := system.image_find(image, "hex0")
+	seed_file   := system.image_find(image, "hex0")
 	if seed_file == nil {
 		wrong("the boot image holds no seed hex0", 0)
 	}
@@ -263,34 +265,34 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if entry == nil {
 		wrong("recipes is no module of the boot image", 0)
 	}
-	recipes_file = image[entry.offset:][:entry.size]
-	register_export = module.export_find(recipes_file, "register")
-	build_export = module.export_find(recipes_file, "build")
-	put_memory_export = module.export_find(recipes_file, "put_memory")
+	recipes_file        = image[entry.offset:][:entry.size]
+	register_export     = module.export_find(recipes_file, "register")
+	build_export        = module.export_find(recipes_file, "build")
+	put_memory_export   = module.export_find(recipes_file, "put_memory")
 	cache_lookup_export = module.export_find(recipes_file, "cache_lookup")
-	read_output_export = module.export_find(recipes_file, "read_output")
+	read_output_export  = module.export_find(recipes_file, "read_output")
 	if register_export == 0 || build_export == 0 || put_memory_export == 0 || cache_lookup_export == 0 || read_output_export == 0 {
 		wrong("recipes has no export register, build, put_memory, realisations, cache_lookup or read_output", 0)
 	}
 	system.ready()
 
-	seed_source, _ := put(SEED_SOURCE_OBJECT)
-	hex1_source, _ := put(HEX1_SOURCE_OBJECT)
-	hex2_source, _ := put(HEX2_SOURCE_OBJECT)
+	seed_source, _   := put(SEED_SOURCE_OBJECT)
+	hex1_source, _   := put(HEX1_SOURCE_OBJECT)
+	hex2_source, _   := put(HEX2_SOURCE_OBJECT)
 	module_header, _ := put(MODULE_HEADER_OBJECT)
-	m0_source, _ := put(M0_SOURCE_OBJECT)
-	elf_header, _ := put(ELF_HEADER_OBJECT)
-	m0_text, _ := put(M0_TEXT_OBJECT)
+	m0_source, _     := put(M0_SOURCE_OBJECT)
+	elf_header, _    := put(ELF_HEADER_OBJECT)
+	m0_text, _       := put(M0_TEXT_OBJECT)
 	hex1_upstream_text, _ := put(HEX1_UPSTREAM_TEXT_OBJECT)
-	cc_amd64_m1, _ := put(CC_AMD64_M1_OBJECT)
-	bad_label_text, _ := put(BAD_LABEL_OBJECT)
+	cc_amd64_m1, _        := put(CC_AMD64_M1_OBJECT)
+	bad_label_text, _     := put(BAD_LABEL_OBJECT)
 
 	// 1. The refusals, each before any build of its inputs.
 	refused_as_asked("a text with no stage", register(.Blob, {{"source", .Blob, seed_source}}), .Not_A_Stage)
 	refused_as_asked("a stage that is no module", register(.Blob, {{"source", .Blob, seed_source}, {pr.STAGE_INPUT_NAME, .Blob, hex1_upstream_text}}), .Not_A_Stage)
 	refused_as_asked("a stage that gives a tree", register(.Tree, {{"source", .Blob, seed_source}, {pr.STAGE_INPUT_NAME, .Blob, seed_hash}}), .Bad_Output_Kind)
 	never := "a text that no build gave"
-	refused_as_asked("a text that no build gave", register(.Blob, {{"source", .Blob, blake3.hash(transmute([]u8)never)}, {pr.STAGE_INPUT_NAME, .Blob, seed_hash}}), .Input_Absent)
+	refused_as_asked("a text that no build gave", register(.Blob, {{"source", .Blob, blake3.hash(transmute([]u8) never)}, {pr.STAGE_INPUT_NAME, .Blob, seed_hash}}), .Input_Absent)
 
 	// 2. The seed gives itself: the output is the module of the boot image.
 	itself := register(.Blob, {{"source", .Blob, seed_source}, {pr.STAGE_INPUT_NAME, .Blob, seed_hash}})
@@ -298,164 +300,170 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if output != seed_hash {
 		wrong("the seed did not give its own bytes on modus", 0)
 	}
-	system.log_fact(.Info, Stage_Output{size = output_size(output), hash = value_kinds.Hash_Field(output)}, "hex0 gives hex0")
+	system.log_fact(.Info, Stage_Output {size = output_size(output), hash = value_kinds.Hash_Field(output)}, "hex0 gives hex0")
 	if again := built("hex0 again", itself, .Prefer_Cache, .From_Cache); again != output {
 		wrong("the second build of the seed did not take its realisation", 0)
 	}
 
 	// 3. The seed reads the text of hex1 of stage0-posix as upstream does.
 	hex1_upstream_recipe := register(.Blob, {{"source", .Blob, hex1_upstream_text}, {pr.STAGE_INPUT_NAME, .Blob, seed_hash}})
-	hex1_upstream := built("hex1 of stage0-posix", hex1_upstream_recipe, .Build_Only, .Built_Locally)
-	system.log_fact(.Info, Stage_Output{size = output_size(hex1_upstream), hash = value_kinds.Hash_Field(hex1_upstream)}, "hex0 gives the hex1 of stage0-posix")
+	hex1_upstream        := built("hex1 of stage0-posix", hex1_upstream_recipe, .Build_Only, .Built_Locally)
+	system.log_fact(.Info, Stage_Output {size = output_size(hex1_upstream), hash = value_kinds.Hash_Field(hex1_upstream)}, "hex0 gives the hex1 of stage0-posix")
 
 	// 4. Native chain on modus: hex0 -> hex1 -> hex1 (fixed point) -> hex2 -> hex2 (fixed point).
-	hex1_recipe := register(.Blob, {{"source", .Blob, hex1_source}, {pr.STAGE_INPUT_NAME, .Blob, seed_hash}})
-	hex1_mod := built("hex0 builds hex1", hex1_recipe, .Build_Only, .Built_Locally)
+	hex1_recipe    := register(.Blob, {{"source", .Blob, hex1_source}, {pr.STAGE_INPUT_NAME, .Blob, seed_hash}})
+	hex1_mod       := built("hex0 builds hex1", hex1_recipe, .Build_Only, .Built_Locally)
 	hex1_fp_recipe := register(.Blob, {{"source", .Blob, hex1_source}, {pr.STAGE_INPUT_NAME, .Blob, hex1_mod}})
-	hex1_fp := built("hex1 fixed point", hex1_fp_recipe, .Build_Only, .Built_Locally)
+	hex1_fp        := built("hex1 fixed point", hex1_fp_recipe, .Build_Only, .Built_Locally)
 	if hex1_fp != hex1_mod {
 		wrong("hex1 did not reproduce itself on modus", 0)
 	}
-	system.log_fact(.Info, Stage_Output{size = output_size(hex1_mod), hash = value_kinds.Hash_Field(hex1_mod)}, "hex0 gives hex1")
+	system.log_fact(.Info, Stage_Output {size = output_size(hex1_mod), hash = value_kinds.Hash_Field(hex1_mod)}, "hex0 gives hex1")
 
-	hex2_recipe := register(.Blob, {{"source", .Blob, hex2_source}, {pr.STAGE_INPUT_NAME, .Blob, hex1_mod}})
-	hex2_mod := built("hex1 builds hex2", hex2_recipe, .Build_Only, .Built_Locally)
+	hex2_recipe    := register(.Blob, {{"source", .Blob, hex2_source}, {pr.STAGE_INPUT_NAME, .Blob, hex1_mod}})
+	hex2_mod       := built("hex1 builds hex2", hex2_recipe, .Build_Only, .Built_Locally)
 	hex2_fp_recipe := register(.Blob, {{"source", .Blob, hex2_source}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
-	hex2_fp := built("hex2 fixed point", hex2_fp_recipe, .Build_Only, .Built_Locally)
+	hex2_fp        := built("hex2 fixed point", hex2_fp_recipe, .Build_Only, .Built_Locally)
 	if hex2_fp != hex2_mod {
 		wrong("hex2 did not reproduce itself on modus", 0)
 	}
-	system.log_fact(.Info, Stage_Output{size = output_size(hex2_mod), hash = value_kinds.Hash_Field(hex2_mod)}, "hex1 gives hex2")
+	system.log_fact(.Info, Stage_Output {size = output_size(hex2_mod), hash = value_kinds.Hash_Field(hex2_mod)}, "hex1 gives hex2")
 
 	// 5. Native hex2 joins two inputs in name order (00_elf + 01_m0) and gives upstream M0.
 	m0_upstream_recipe := register(.Blob, {{"00_elf", .Blob, elf_header}, {"01_m0", .Blob, m0_text}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
-	m0_upstream := built("hex2 gives M0 of stage0-posix", m0_upstream_recipe, .Build_Only, .Built_Locally)
-	system.log_fact(.Info, Stage_Output{size = output_size(m0_upstream), hash = value_kinds.Hash_Field(m0_upstream)}, "hex2 gives the M0 of stage0-posix")
+	m0_upstream        := built("hex2 gives M0 of stage0-posix", m0_upstream_recipe, .Build_Only, .Built_Locally)
+	system.log_fact(.Info, Stage_Output {size = output_size(m0_upstream), hash = value_kinds.Hash_Field(m0_upstream)}, "hex2 gives the M0 of stage0-posix")
 
 	// 5b. Native M0 built by native hex2 from module-amd64.hex2 + M0.hex2, then
 	// native M0 builds cc_amd64.hex2 from cc_amd64.M1, and native hex2 links
 	// ELF-amd64.hex2 + cc_amd64.hex2 into upstream cc_amd64 byte-for-byte.
 	m0_recipe := register(.Blob, {{"00_hdr", .Blob, module_header}, {"01_m0", .Blob, m0_source}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
-	m0_mod := built("hex2 builds M0", m0_recipe, .Build_Only, .Built_Locally)
-	system.log_fact(.Info, Stage_Output{size = output_size(m0_mod), hash = value_kinds.Hash_Field(m0_mod)}, "hex2 gives M0")
+	m0_mod    := built("hex2 builds M0", m0_recipe, .Build_Only, .Built_Locally)
+	system.log_fact(.Info, Stage_Output {size = output_size(m0_mod), hash = value_kinds.Hash_Field(m0_mod)}, "hex2 gives M0")
 
 	cc_hex2_recipe := register(.Blob, {{"source", .Blob, cc_amd64_m1}, {pr.STAGE_INPUT_NAME, .Blob, m0_mod}})
-	cc_hex2 := built("M0 builds cc_amd64.hex2", cc_hex2_recipe, .Build_Only, .Built_Locally)
-	system.log_fact(.Info, Stage_Output{size = output_size(cc_hex2), hash = value_kinds.Hash_Field(cc_hex2)}, "M0 gives cc_amd64.hex2 of stage0-posix")
+	cc_hex2        := built("M0 builds cc_amd64.hex2", cc_hex2_recipe, .Build_Only, .Built_Locally)
+	system.log_fact(.Info, Stage_Output {size = output_size(cc_hex2), hash = value_kinds.Hash_Field(cc_hex2)}, "M0 gives cc_amd64.hex2 of stage0-posix")
 
 	cc_elf_recipe := register(.Blob, {{"00_elf", .Blob, elf_header}, {"01_cc", .Blob, cc_hex2}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
-	cc_elf := built("hex2 builds cc_amd64", cc_elf_recipe, .Build_Only, .Built_Locally)
-	system.log_fact(.Info, Stage_Output{size = output_size(cc_elf), hash = value_kinds.Hash_Field(cc_elf)}, "hex2 gives cc_amd64 of stage0-posix")
+	cc_elf        := built("hex2 builds cc_amd64", cc_elf_recipe, .Build_Only, .Built_Locally)
+	system.log_fact(.Info, Stage_Output {size = output_size(cc_elf), hash = value_kinds.Hash_Field(cc_elf)}, "hex2 gives cc_amd64 of stage0-posix")
 
 	// The ELF comparison above never supplies executable bytes to the native branch.
-	cc_source, _ := put("cc_stage.M1")
+	cc_source, _   := put("cc_stage.M1")
 	cc_text_recipe := register(.Blob, {{"source", .Blob, cc_source}, {pr.STAGE_INPUT_NAME, .Blob, m0_mod}})
-	cc_text := built("M0 expands native cc_amd64", cc_text_recipe, .Build_Only, .Built_Locally)
+	cc_text        := built("M0 expands native cc_amd64", cc_text_recipe, .Build_Only, .Built_Locally)
 	cc_native_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_body", .Blob, cc_text}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
-	cc_native := built("hex2 links native cc_amd64", cc_native_recipe, .Build_Only, .Built_Locally)
-	m2_source, _ := put("M2-0.c")
-	m2_recipe := register(.Blob, {{"source", .Blob, m2_source}, {pr.STAGE_INPUT_NAME, .Blob, cc_native}})
+	cc_native        := built("hex2 links native cc_amd64", cc_native_recipe, .Build_Only, .Built_Locally)
+	m2_source, _     := put("M2-0.c")
+	m2_recipe        := register(.Blob, {{"source", .Blob, m2_source}, {pr.STAGE_INPUT_NAME, .Blob, cc_native}})
 	m2_text := built("native cc_amd64 compiles M2-Planet", m2_recipe, .Build_Only, .Built_Locally)
 	system.log(.Info, "native M2-Planet assembly bytes ", output_size(m2_text))
 
-	cc_defs, _ := put("cc_defs.M1")
-	m2_defs, _ := put("m2_defs.M1")
+	cc_defs, _   := put("cc_defs.M1")
+	m2_defs, _   := put("m2_defs.M1")
 	stage_end, _ := put("stage_end.hex2")
-	first := m2_link(m0_mod, hex2_mod, module_header, stage_end, cc_defs, m2_text)
+	first        := m2_link(m0_mod, hex2_mod, module_header, stage_end, cc_defs, m2_text)
 	first_recipe := register(.Blob, {{"source", .Blob, m2_source}, {pr.STAGE_INPUT_NAME, .Blob, first}})
 	generation_one := built("M2-Planet builds generation one", first_recipe, .Build_Only, .Built_Locally)
 	system.log(.Info, "M2-Planet generation one bytes ", output_size(generation_one))
-	second := m2_link(m0_mod, hex2_mod, module_header, stage_end, m2_defs, generation_one)
+	second   := m2_link(m0_mod, hex2_mod, module_header, stage_end, m2_defs, generation_one)
 	bad_c, _ := put("bad.c")
 	refused_as_asked("undeclared C identifier", register(.Blob, {{"source", .Blob, bad_c}, {pr.STAGE_INPUT_NAME, .Blob, second}}), .Builder_Failed)
 	original, loaded := chain_read_output(nil, second, chain_actual_buffer[:])
 	if !loaded || blake3.hash(original) != second do wrong("cannot read the first M2-Planet module", 0)
-	second_recipe := register(.Blob, {{"source", .Blob, m2_source}, {pr.STAGE_INPUT_NAME, .Blob, second}})
+	second_recipe  := register(.Blob, {{"source", .Blob, m2_source}, {pr.STAGE_INPUT_NAME, .Blob, second}})
 	generation_two := built("M2-Planet builds generation two", second_recipe, .Build_Only, .Built_Locally)
 	if generation_one != generation_two || first == second do wrong("M2-Planet did not reproduce its own source output", 0)
 	system.log(.Info, "M2-Planet fixed point bytes ", output_size(generation_two))
 	relinked := m2_link(m0_mod, hex2_mod, module_header, stage_end, m2_defs, generation_two)
 	reproduction, copied := chain_read_output(nil, relinked, chain_actual_buffer[len(original):])
 	if !copied || len(original) != len(reproduction) do wrong("M2-Planet module size changed", u64(len(reproduction)))
+
 	for value, index in original {
 		if value != reproduction[index] do wrong("M2-Planet module differs at byte", u64(index))
 	}
+
 	if second != relinked do wrong("M2-Planet module hash changed", 0)
 	system.log(.Info, "identical M2-Planet modules, bytes ", u64(len(original)))
 	digits: [2 * blake3.HASH_SIZE]u8
+
 	for value, index in relinked {
-		digits[2*index] = "0123456789abcdef"[value >> 4]
-		digits[2*index+1] = "0123456789abcdef"[value & 15]
+		digits[2 * index]     = "0123456789abcdef" [value >> 4]
+		digits[2 * index + 1] = "0123456789abcdef" [value & 15]
 	}
+
 	system.log_text(string(digits[:]))
 
-	mes_defs, _ := put("mes_defs.M1")
+	mes_defs, _   := put("mes_defs.M1")
 	mes_source, _ := put("mes.c")
-	mes_compiler := m2_link(m0_mod, hex2_mod, module_header, stage_end, mes_defs, generation_two)
-	mes_recipe := register(.Blob, {{"source", .Blob, mes_source}, {pr.STAGE_INPUT_NAME, .Blob, mes_compiler}})
-	mes_text := built("M2-Planet compiles GNU Mes", mes_recipe, .Build_Only, .Built_Locally)
-	mes_reference := blake3.Hash{0x7d, 0xbd, 0xa9, 0x01, 0x00, 0x44, 0x0a, 0x10, 0x70, 0xc2, 0x17, 0xa5, 0x64, 0xde, 0x68, 0xdf, 0xc3, 0xc4, 0x40, 0x0b, 0x77, 0x44, 0xd9, 0x66, 0x83, 0x07, 0x3d, 0x3b, 0x63, 0xb3, 0x02, 0xf5}
+	mes_compiler  := m2_link(m0_mod, hex2_mod, module_header, stage_end, mes_defs, generation_two)
+	mes_recipe    := register(.Blob, {{"source", .Blob, mes_source}, {pr.STAGE_INPUT_NAME, .Blob, mes_compiler}})
+	mes_text      := built("M2-Planet compiles GNU Mes", mes_recipe, .Build_Only, .Built_Locally)
+	mes_reference := blake3.Hash {0x7d, 0xbd, 0xa9, 0x01, 0x00, 0x44, 0x0a, 0x10, 0x70, 0xc2, 0x17, 0xa5, 0x64, 0xde, 0x68, 0xdf, 0xc3, 0xc4, 0x40, 0x0b, 0x77, 0x44, 0xd9, 0x66, 0x83, 0x07, 0x3d, 0x3b, 0x63, 0xb3, 0x02, 0xf5}
 	if mes_text != mes_reference do wrong("GNU Mes assembly differs from the pinned reference", 0)
 	system.log(.Info, "GNU Mes assembly bytes ", output_size(mes_text))
 	scheme_defs, _ := put("scheme_defs.M1")
-	scheme := m2_link(m0_mod, hex2_mod, module_header, stage_end, scheme_defs, mes_text, "GNU Mes module bytes ")
+	scheme         := m2_link(m0_mod, hex2_mod, module_header, stage_end, scheme_defs, mes_text, "GNU Mes module bytes ")
 	boot_program, _ := put("boot.scm")
-	expression, _ := put("expression.scm")
+	expression, _   := put("expression.scm")
 	refused_as_asked("missing Mes boot record", register(.Blob, {{"source", .Blob, expression}, {pr.STAGE_INPUT_NAME, .Blob, scheme}}), .Builder_Failed)
 	refused_as_asked("duplicate Mes boot record", register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_boot", .Blob, boot_program}, {pr.STAGE_INPUT_NAME, .Blob, scheme}}), .Builder_Failed)
 	scheme_recipe := register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_stdin", .Blob, expression}, {pr.STAGE_INPUT_NAME, .Blob, scheme}})
-	answer := built("GNU Mes evaluates Scheme", scheme_recipe, .Build_Only, .Built_Locally)
-	if answer != blake3.hash(transmute([]u8)string("42")) do wrong("GNU Mes returned another result", 0)
+	answer        := built("GNU Mes evaluates Scheme", scheme_recipe, .Build_Only, .Built_Locally)
+	if answer != blake3.hash(transmute([]u8) string("42")) do wrong("GNU Mes returned another result", 0)
 	system.log(.Info, "GNU Mes evaluated 20 + 22 = ", 42)
 	refused_as_asked("truncated Mes archive header", register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_tail", .Blob, answer}, {pr.STAGE_INPUT_NAME, .Blob, scheme}}), .Builder_Failed)
 
 	mescc_files, _ := put("mescc.sources")
 	mescc_input, _ := put("mescc.input")
 	refused_as_asked("missing mescc arguments", register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_modules", .Blob, mescc_files}, {pr.STAGE_INPUT_NAME, .Blob, scheme}}), .Builder_Failed)
-	mescc_recipe := register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_modules", .Blob, mescc_files}, {"02_input", .Blob, mescc_input}, {pr.STAGE_INPUT_NAME, .Blob, scheme}})
-	assembly := built("mescc compiles C for AMD64", mescc_recipe, .Build_Only, .Built_Locally)
-	mescc_reference := blake3.Hash{0x02, 0xdb, 0x54, 0xa7, 0xba, 0xab, 0xfe, 0x57, 0x5b, 0x0b, 0x5d, 0x97, 0x93, 0x7d, 0xbc, 0xff, 0xed, 0x41, 0x25, 0x1f, 0x9d, 0x09, 0x85, 0x01, 0x26, 0xe1, 0x60, 0xe8, 0xc9, 0x62, 0xed, 0x42}
+	mescc_recipe    := register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_modules", .Blob, mescc_files}, {"02_input", .Blob, mescc_input}, {pr.STAGE_INPUT_NAME, .Blob, scheme}})
+	assembly        := built("mescc compiles C for AMD64", mescc_recipe, .Build_Only, .Built_Locally)
+	mescc_reference := blake3.Hash {0x02, 0xdb, 0x54, 0xa7, 0xba, 0xab, 0xfe, 0x57, 0x5b, 0x0b, 0x5d, 0x97, 0x93, 0x7d, 0xbc, 0xff, 0xed, 0x41, 0x25, 0x1f, 0x9d, 0x09, 0x85, 0x01, 0x26, 0xe1, 0x60, 0xe8, 0xc9, 0x62, 0xed, 0x42}
 	if assembly != mescc_reference do wrong("mescc assembly differs from the AMD64 reference", output_size(assembly))
 	system.log(.Info, "mescc AMD64 assembly bytes ", output_size(assembly))
 
 	assembler_defs, _ := put("assembler_defs.M1")
-	macro_source, _ := put("macro.c")
-	linker_source, _ := put("linker.c")
-	macro_recipe := register(.Blob, {{"source", .Blob, macro_source}, {pr.STAGE_INPUT_NAME, .Blob, second}})
-	macro_text := built("M2 compiles M1-macro", macro_recipe, .Build_Only, .Built_Locally)
-	macro_reference := blake3.Hash{0xe2, 0x15, 0x7f, 0x31, 0x8d, 0x11, 0xe3, 0xe2, 0x43, 0x23, 0x62, 0x66, 0xfa, 0x66, 0xab, 0x5b, 0x84, 0xcc, 0x69, 0xd4, 0x23, 0x76, 0x94, 0x7a, 0xfa, 0x2b, 0xe3, 0x82, 0x90, 0x7e, 0xe5, 0x03}
+	macro_source, _   := put("macro.c")
+	linker_source, _  := put("linker.c")
+	macro_recipe      := register(.Blob, {{"source", .Blob, macro_source}, {pr.STAGE_INPUT_NAME, .Blob, second}})
+	macro_text        := built("M2 compiles M1-macro", macro_recipe, .Build_Only, .Built_Locally)
+	macro_reference   := blake3.Hash {0xe2, 0x15, 0x7f, 0x31, 0x8d, 0x11, 0xe3, 0xe2, 0x43, 0x23, 0x62, 0x66, 0xfa, 0x66, 0xab, 0x5b, 0x84, 0xcc, 0x69, 0xd4, 0x23, 0x76, 0x94, 0x7a, 0xfa, 0x2b, 0xe3, 0x82, 0x90, 0x7e, 0xe5, 0x03}
 	if macro_text != macro_reference do wrong("M1-macro assembly differs from the reference", output_size(macro_text))
-	macro := m2_link(m0_mod, hex2_mod, module_header, stage_end, assembler_defs, macro_text, "M1-macro module bytes ")
+	macro         := m2_link(m0_mod, hex2_mod, module_header, stage_end, assembler_defs, macro_text, "M1-macro module bytes ")
 	linker_recipe := register(.Blob, {{"source", .Blob, linker_source}, {pr.STAGE_INPUT_NAME, .Blob, mes_compiler}})
-	linker_text := built("M2 compiles hex2", linker_recipe, .Build_Only, .Built_Locally)
-	linker_reference := blake3.Hash{0xa2, 0x45, 0xf6, 0x5a, 0xe8, 0x02, 0xe9, 0xa1, 0x99, 0x23, 0xc4, 0xb8, 0x49, 0x9f, 0x28, 0x2c, 0xed, 0xc1, 0x91, 0xbd, 0x4e, 0x54, 0x63, 0xd2, 0x53, 0xf7, 0x12, 0xe3, 0xe8, 0xbd, 0xa6, 0xf4}
+	linker_text   := built("M2 compiles hex2", linker_recipe, .Build_Only, .Built_Locally)
+	linker_reference := blake3.Hash {0xa2, 0x45, 0xf6, 0x5a, 0xe8, 0x02, 0xe9, 0xa1, 0x99, 0x23, 0xc4, 0xb8, 0x49, 0x9f, 0x28, 0x2c, 0xed, 0xc1, 0x91, 0xbd, 0x4e, 0x54, 0x63, 0xd2, 0x53, 0xf7, 0x12, 0xe3, 0xe8, 0xbd, 0xa6, 0xf4}
 	if linker_text != linker_reference do wrong("hex2 assembly differs from the reference", output_size(linker_text))
 	linker := m2_link(m0_mod, hex2_mod, module_header, stage_end, assembler_defs, linker_text, "C hex2 module bytes ")
 	instructions, _ := put("mescc_defs.M1")
-	entry_code, _ := put("answer.hex2")
+	entry_code, _   := put("answer.hex2")
 	refused_as_asked("missing AMD64 definitions", register(.Blob, {{"text", .Blob, assembly}, {pr.STAGE_INPUT_NAME, .Blob, macro}}), .Builder_Failed)
 	refused_as_asked("unresolved answer symbol", register(.Blob, {{"entry", .Blob, entry_code}, {pr.STAGE_INPUT_NAME, .Blob, linker}}), .Builder_Failed)
 	expand_answer := register(.Blob, {{"00_definitions", .Blob, instructions}, {"01_text", .Blob, assembly}, {pr.STAGE_INPUT_NAME, .Blob, macro}})
-	expanded := built("M1 expands mescc assembly", expand_answer, .Build_Only, .Built_Locally)
-	expanded_reference := blake3.Hash{0x97, 0x00, 0x05, 0xae, 0x3c, 0x70, 0x1f, 0xf9, 0x4d, 0xe7, 0x75, 0x5b, 0xb9, 0xaf, 0x40, 0x58, 0xd6, 0xbc, 0x92, 0x30, 0xca, 0xd2, 0xae, 0xf3, 0xa6, 0x23, 0x62, 0xc0, 0xf7, 0x71, 0xae, 0x6a}
+	expanded      := built("M1 expands mescc assembly", expand_answer, .Build_Only, .Built_Locally)
+	expanded_reference := blake3.Hash {0x97, 0x00, 0x05, 0xae, 0x3c, 0x70, 0x1f, 0xf9, 0x4d, 0xe7, 0x75, 0x5b, 0xb9, 0xaf, 0x40, 0x58, 0xd6, 0xbc, 0x92, 0x30, 0xca, 0xd2, 0xae, 0xf3, 0xa6, 0x23, 0x62, 0xc0, 0xf7, 0x71, 0xae, 0x6a}
 	if expanded != expanded_reference do wrong("M1 expansion differs from the reference", output_size(expanded))
 	system.log(.Info, "mescc hex2 bytes ", output_size(expanded))
-	link_answer := register(.Blob, {{"00_header", .Blob, module_header}, {"01_entry", .Blob, entry_code}, {"02_body", .Blob, expanded}, {"03_end", .Blob, stage_end}, {pr.STAGE_INPUT_NAME, .Blob, linker}})
-	executable := built("hex2 links the mescc function", link_answer, .Build_Only, .Built_Locally)
-	module_reference := blake3.Hash{0xcf, 0x51, 0x20, 0xc0, 0x61, 0xd4, 0xfb, 0xa7, 0xd4, 0x9f, 0x0e, 0x9c, 0xb7, 0xa5, 0x41, 0x37, 0x9d, 0xc4, 0x36, 0x04, 0x03, 0x8c, 0x2c, 0x44, 0x64, 0xf7, 0x02, 0x11, 0x63, 0x6a, 0xdc, 0x81}
+	link_answer      := register(.Blob, {{"00_header", .Blob, module_header}, {"01_entry", .Blob, entry_code}, {"02_body", .Blob, expanded}, {"03_end", .Blob, stage_end}, {pr.STAGE_INPUT_NAME, .Blob, linker}})
+	executable       := built("hex2 links the mescc function", link_answer, .Build_Only, .Built_Locally)
+	module_reference := blake3.Hash {0xcf, 0x51, 0x20, 0xc0, 0x61, 0xd4, 0xfb, 0xa7, 0xd4, 0x9f, 0x0e, 0x9c, 0xb7, 0xa5, 0x41, 0x37, 0x9d, 0xc4, 0x36, 0x04, 0x03, 0x8c, 0x2c, 0x44, 0x64, 0xf7, 0x02, 0x11, 0x63, 0x6a, 0xdc, 0x81}
 	if executable != module_reference do wrong("mescc module differs from the reference", output_size(executable))
 	system.log(.Info, "mescc module bytes ", output_size(executable))
-	run_answer := register(.Blob, {{"source", .Blob, assembly}, {pr.STAGE_INPUT_NAME, .Blob, executable}})
-	returned := built("execute the mescc function", run_answer, .Build_Only, .Built_Locally)
+	run_answer    := register(.Blob, {{"source", .Blob, assembly}, {pr.STAGE_INPUT_NAME, .Blob, executable}})
+	returned      := built("execute the mescc function", run_answer, .Build_Only, .Built_Locally)
 	word, present := chain_read_output(nil, returned, chain_actual_buffer[:])
 	if !present || len(word) != 8 do wrong("mescc result length", u64(len(word)))
 	value: u64
+
 	for byte, index in word do value |= u64(byte) << u32(8 * index)
+
 	if value != 42 do wrong("mescc function returned", value)
 	system.log(.Info, "mescc answer() = ", value)
 
 	tcc_input, _ := put(stage_contract.STAGE_WORKLOAD)
-	units := (struct {name: string, reference: blake3.Hash} ).[
+	units := (struct { name: string, reference: blake3.Hash }).[
 		{"tccelf.c", {0x8e, 0xde, 0x9d, 0x21, 0x1e, 0xaa, 0x1d, 0x22, 0x9a, 0x5f, 0x24, 0x05, 0x61, 0xda, 0xc8, 0xbc, 0xd6, 0x12, 0x84, 0x10, 0x03, 0xba, 0x68, 0xbf, 0xaa, 0x06, 0x29, 0xe1, 0x97, 0xc4, 0x70, 0xea}},
 		{"tccrun.c", {0x0a, 0x2f, 0xae, 0x2e, 0x0a, 0xdb, 0xc1, 0x0b, 0x79, 0x25, 0x70, 0x1c, 0xc6, 0xe4, 0xd5, 0x81, 0xb7, 0xfa, 0x8c, 0x29, 0x1b, 0x4f, 0xba, 0x21, 0xf5, 0xf5, 0xfe, 0x73, 0x92, 0xba, 0x8d, 0xf5}},
 		{"x86_64-link.c", {0x62, 0x11, 0x1d, 0x32, 0x95, 0x4c, 0x4d, 0xab, 0xfe, 0x27, 0xd1, 0xe1, 0xa7, 0x0f, 0xef, 0x8d, 0xcd, 0x45, 0x3d, 0x58, 0x3e, 0x29, 0x65, 0xcf, 0x4a, 0x74, 0x07, 0x3c, 0x4e, 0x5c, 0x74, 0x49}},
@@ -469,47 +477,49 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	]
 	unit_recipes: [len(units)]blake3.Hash
 	prepare_source, _ := put("tinycc_link.c")
-	prepare_recipe := register(.Blob, {{"source", .Blob, prepare_source}, {pr.STAGE_INPUT_NAME, .Blob, second}})
-	prepare_text := built("M2 compiles the TinyCC link adapter", prepare_recipe, .Build_Only, .Built_Locally)
-	prepare_reference := blake3.Hash{0x72, 0x7a, 0xdd, 0x09, 0x6d, 0x5b, 0x22, 0x5f, 0xa1, 0x17, 0x72, 0x95, 0xa1, 0x90, 0x4d, 0xde, 0x17, 0x10, 0x96, 0x0f, 0xf4, 0x28, 0xb7, 0x13, 0x7e, 0x58, 0xaa, 0xa9, 0x68, 0xce, 0x0c, 0x67}
+	prepare_recipe    := register(.Blob, {{"source", .Blob, prepare_source}, {pr.STAGE_INPUT_NAME, .Blob, second}})
+	prepare_text      := built("M2 compiles the TinyCC link adapter", prepare_recipe, .Build_Only, .Built_Locally)
+	prepare_reference := blake3.Hash {0x72, 0x7a, 0xdd, 0x09, 0x6d, 0x5b, 0x22, 0x5f, 0xa1, 0x17, 0x72, 0x95, 0xa1, 0x90, 0x4d, 0xde, 0x17, 0x10, 0x96, 0x0f, 0xf4, 0x28, 0xb7, 0x13, 0x7e, 0x58, 0xaa, 0xa9, 0x68, 0xce, 0x0c, 0x67}
 	if prepare_text != prepare_reference do wrong("TinyCC adapter assembly differs", output_size(prepare_text))
 	prepare := m2_link(m0_mod, hex2_mod, module_header, stage_end, m2_defs, prepare_text, "TinyCC link adapter bytes ")
-	runtime_input, _ := put("runtime.c")
-	runtime_recipe := register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_modules", .Blob, mescc_files}, {"02_input", .Blob, tcc_input}, {"03_arguments", .Blob, runtime_input}, {pr.STAGE_INPUT_NAME, .Blob, scheme}})
-	runtime_text := built("mescc compiles the TinyCC runtime", runtime_recipe, .Build_Only, .Built_Locally)
-	runtime_reference := blake3.Hash{0x01, 0x81, 0x98, 0x74, 0x36, 0x2e, 0x64, 0xda, 0x84, 0xf5, 0x99, 0x99, 0x36, 0x77, 0x0b, 0xb0, 0xc6, 0xaa, 0x18, 0xe2, 0x62, 0x82, 0xac, 0x6b, 0x36, 0x6d, 0xbd, 0x68, 0xf0, 0x15, 0x13, 0xfc}
+	runtime_input, _  := put("runtime.c")
+	runtime_recipe    := register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_modules", .Blob, mescc_files}, {"02_input", .Blob, tcc_input}, {"03_arguments", .Blob, runtime_input}, {pr.STAGE_INPUT_NAME, .Blob, scheme}})
+	runtime_text      := built("mescc compiles the TinyCC runtime", runtime_recipe, .Build_Only, .Built_Locally)
+	runtime_reference := blake3.Hash {0x01, 0x81, 0x98, 0x74, 0x36, 0x2e, 0x64, 0xda, 0x84, 0xf5, 0x99, 0x99, 0x36, 0x77, 0x0b, 0xb0, 0xc6, 0xaa, 0x18, 0xe2, 0x62, 0x82, 0xac, 0x6b, 0x36, 0x6d, 0xbd, 0x68, 0xf0, 0x15, 0x13, 0xfc}
 	if runtime_text != runtime_reference do wrong("TinyCC runtime differs", output_size(runtime_text))
 	system.log(.Info, "TinyCC runtime bytes ", output_size(runtime_text))
 	runtime_expansion := register(.Blob, {{"00_definitions", .Blob, instructions}, {"01_text", .Blob, runtime_text}, {pr.STAGE_INPUT_NAME, .Blob, macro}})
-	runtime_body := built("M1 expands the Mes library", runtime_expansion, .Build_Only, .Built_Locally)
-	separator, _ := put("unit.separator")
+	runtime_body      := built("M1 expands the Mes library", runtime_expansion, .Build_Only, .Built_Locally)
+	separator, _      := put("unit.separator")
 	// Each unit has a separator. The library is the final unit.
 	parts: [2 * len(units) + 2]Input
 	part_names := string.["00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"]
-	parts[2 * len(units)] = {part_names[2 * len(units)], .Blob, runtime_body}
-	parts[2 * len(units)+1] = {pr.STAGE_INPUT_NAME, .Blob, prepare}
+	parts[2 * len(units)]     = {part_names[2 * len(units)], .Blob, runtime_body}
+	parts[2 * len(units) + 1] = {pr.STAGE_INPUT_NAME, .Blob, prepare}
+
 	for unit, index in units {
 		arguments, _ := put(unit.name)
-		recipe := register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_modules", .Blob, mescc_files}, {"02_input", .Blob, tcc_input}, {"03_arguments", .Blob, arguments}, {pr.STAGE_INPUT_NAME, .Blob, scheme}})
+		recipe       := register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_modules", .Blob, mescc_files}, {"02_input", .Blob, tcc_input}, {"03_arguments", .Blob, arguments}, {pr.STAGE_INPUT_NAME, .Blob, scheme}})
 		unit_recipes[index] = recipe
 		system.log_text(unit.name)
 		result := built("mescc compiles a TinyCC unit", recipe, .Build_Only, .Built_Locally)
 		if result != unit.reference do wrong("TinyCC assembly differs from the reference at unit", u64(index))
 		unit_expansion := register(.Blob, {{"00_definitions", .Blob, instructions}, {"01_text", .Blob, result}, {pr.STAGE_INPUT_NAME, .Blob, macro}})
 		body := built("M1 expands a TinyCC unit", unit_expansion, .Build_Only, .Built_Locally)
-		parts[2 * index] = {part_names[2 * index], .Blob, body}
+		parts[2 * index]     = {part_names[2 * index], .Blob, body}
 		parts[2 * index + 1] = {part_names[2 * index + 1], .Blob, separator}
 		system.log(.Info, "TinyCC unit bytes ", output_size(result))
 	}
+
 	combined_recipe := register(.Blob, parts[:])
-	combined := built("scope TinyCC symbols and relocate data", combined_recipe, .Build_Only, .Built_Locally)
-	combined_reference := blake3.Hash{0xa1, 0xf5, 0xad, 0x0e, 0x50, 0x3b, 0xf4, 0xb5, 0x9e, 0x76, 0xa0, 0xdc, 0xc7, 0x65, 0x8e, 0x84, 0x6a, 0x02, 0x74, 0x81, 0xc5, 0x30, 0x09, 0x3f, 0x05, 0x77, 0x10, 0x0b, 0xb6, 0x03, 0x57, 0x80}
+	combined        := built("scope TinyCC symbols and relocate data", combined_recipe, .Build_Only, .Built_Locally)
+	combined_reference := blake3.Hash {0xa1, 0xf5, 0xad, 0x0e, 0x50, 0x3b, 0xf4, 0xb5, 0x9e, 0x76, 0xa0, 0xdc, 0xc7, 0x65, 0x8e, 0x84, 0x6a, 0x02, 0x74, 0x81, 0xc5, 0x30, 0x09, 0x3f, 0x05, 0x77, 0x10, 0x0b, 0xb6, 0x03, 0x57, 0x80}
 	if combined != combined_reference do wrong("TinyCC hex2 differs", output_size(combined))
 	system.log(.Info, "TinyCC hex2 bytes ", output_size(combined))
 	tinycc_entry, _ := put("tinycc.hex2")
-	tinycc_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_entry", .Blob, tinycc_entry}, {"02_body", .Blob, combined}, {"03_end", .Blob, stage_end}, {pr.STAGE_INPUT_NAME, .Blob, linker}})
+	tinycc_recipe   := register(.Blob, {{"00_header", .Blob, module_header}, {"01_entry", .Blob, tinycc_entry}, {"02_body", .Blob, combined}, {"03_end", .Blob, stage_end}, {pr.STAGE_INPUT_NAME, .Blob, linker}})
 	tinycc := built("link the TinyCC module", tinycc_recipe, .Build_Only, .Built_Locally)
-	tinycc_reference := blake3.Hash{0x8f, 0xd3, 0x4b, 0x8a, 0xae, 0x8c, 0x54, 0xbb, 0xfe, 0xca, 0x35, 0xd5, 0x04, 0xba, 0xe8, 0x0f, 0x90, 0xa4, 0xb8, 0xeb, 0x2d, 0x05, 0x19, 0xf6, 0x6b, 0xca, 0xa8, 0x3e, 0xc1, 0x2c, 0xaa, 0x5f}
+	tinycc_reference := blake3.Hash {0x8f, 0xd3, 0x4b, 0x8a, 0xae, 0x8c, 0x54, 0xbb, 0xfe, 0xca, 0x35, 0xd5, 0x04, 0xba, 0xe8, 0x0f, 0x90, 0xa4, 0xb8, 0xeb, 0x2d, 0x05, 0x19, 0xf6, 0x6b, 0xca, 0xa8, 0x3e, 0xc1, 0x2c, 0xaa, 0x5f}
 	if tinycc != tinycc_reference do wrong("TinyCC module differs", output_size(tinycc))
 	system.log(.Info, "TinyCC module bytes ", output_size(tinycc))
 	missing_source, _ := put("missing.c")
@@ -517,82 +527,84 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	terminated, _ := put("embedded.c")
 	refused_as_asked("TinyCC source contains a NUL", register(.Blob, {{"source", .Blob, terminated}, {pr.STAGE_INPUT_NAME, .Blob, tinycc}}), .Builder_Failed)
 	answer_source, _ := put("answer.c")
-	compile_recipe := register(.Blob, {{"source", .Blob, answer_source}, {pr.STAGE_INPUT_NAME, .Blob, tinycc}})
-	compiled := built("TinyCC compiles answer", compile_recipe, .Build_Only, .Built_Locally)
-	compiled_reference := blake3.Hash{0x46, 0xa7, 0xad, 0x0e, 0x6e, 0x01, 0x66, 0xe3, 0xb1, 0xce, 0x7c, 0x30, 0x2d, 0x6c, 0x11, 0x43, 0x32, 0x9e, 0xed, 0xd9, 0x92, 0x83, 0xa7, 0xab, 0x2f, 0xb8, 0x66, 0x58, 0x71, 0x65, 0x7e, 0xcb}
+	compile_recipe   := register(.Blob, {{"source", .Blob, answer_source}, {pr.STAGE_INPUT_NAME, .Blob, tinycc}})
+	compiled         := built("TinyCC compiles answer", compile_recipe, .Build_Only, .Built_Locally)
+	compiled_reference := blake3.Hash {0x46, 0xa7, 0xad, 0x0e, 0x6e, 0x01, 0x66, 0xe3, 0xb1, 0xce, 0x7c, 0x30, 0x2d, 0x6c, 0x11, 0x43, 0x32, 0x9e, 0xed, 0xd9, 0x92, 0x83, 0xa7, 0xab, 0x2f, 0xb8, 0x66, 0x58, 0x71, 0x65, 0x7e, 0xcb}
 	if compiled != compiled_reference do wrong("TinyCC text differs", output_size(compiled))
 	answer_symbol, _ := put("answer.symbol")
-	wrap_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_entry", .Blob, entry_code}, {"02_symbol", .Blob, answer_symbol}, {"03_text", .Blob, compiled}, {"04_end", .Blob, stage_end}, {pr.STAGE_INPUT_NAME, .Blob, linker}})
+	wrap_recipe      := register(.Blob, {{"00_header", .Blob, module_header}, {"01_entry", .Blob, entry_code}, {"02_symbol", .Blob, answer_symbol}, {"03_text", .Blob, compiled}, {"04_end", .Blob, stage_end}, {pr.STAGE_INPUT_NAME, .Blob, linker}})
 	wrapped := built("link TinyCC output", wrap_recipe, .Build_Only, .Built_Locally)
-	wrapped_reference := blake3.Hash{0x88, 0xcc, 0x22, 0xd6, 0x1b, 0x64, 0x39, 0xb0, 0xe6, 0x82, 0x5e, 0x27, 0x52, 0x31, 0x84, 0x9e, 0x3c, 0x3c, 0xe3, 0x4f, 0xa0, 0x5a, 0xa7, 0xa6, 0x46, 0x15, 0xbd, 0x14, 0xd3, 0x8b, 0xec, 0xf3}
+	wrapped_reference := blake3.Hash {0x88, 0xcc, 0x22, 0xd6, 0x1b, 0x64, 0x39, 0xb0, 0xe6, 0x82, 0x5e, 0x27, 0x52, 0x31, 0x84, 0x9e, 0x3c, 0x3c, 0xe3, 0x4f, 0xa0, 0x5a, 0xa7, 0xa6, 0x46, 0x15, 0xbd, 0x14, 0xd3, 0x8b, 0xec, 0xf3}
 	if wrapped != wrapped_reference do wrong("TinyCC answer module differs", output_size(wrapped))
 	execute_recipe := register(.Blob, {{"source", .Blob, answer_source}, {pr.STAGE_INPUT_NAME, .Blob, wrapped}})
-	answer_word := built("execute TinyCC output", execute_recipe, .Build_Only, .Built_Locally)
+	answer_word    := built("execute TinyCC output", execute_recipe, .Build_Only, .Built_Locally)
 	if answer_word != returned do wrong("TinyCC and mescc return different words", output_size(answer_word))
 	system.log(.Info, "TinyCC answer() = ", value)
 
 	// The bridge source is data. No executable from the host enters this chain.
-	proto_source, _ := put("proto.M1")
-	bridge_os, _ := put("bridge_linux.fm")
-	bridge_core, _ := put("core.fm")
-	bad_source, _ := put("bad.fm")
+	proto_source, _   := put("proto.M1")
+	bridge_os, _      := put("bridge_linux.fm")
+	bridge_core, _    := put("core.fm")
+	bad_source, _     := put("bad.fm")
 	proto_text_recipe := register(.Blob, {{"source", .Blob, proto_source}, {pr.STAGE_INPUT_NAME, .Blob, m0_mod}})
-	proto_text := built("M0 expands proto", proto_text_recipe, .Build_Only, .Built_Locally)
-	proto_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_body", .Blob, proto_text}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
-	proto_module := built("hex2 links proto", proto_recipe, .Build_Only, .Built_Locally)
+	proto_text        := built("M0 expands proto", proto_text_recipe, .Build_Only, .Built_Locally)
+	proto_recipe      := register(.Blob, {{"00_header", .Blob, module_header}, {"01_body", .Blob, proto_text}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
+	proto_module      := built("hex2 links proto", proto_recipe, .Build_Only, .Built_Locally)
 	system.log(.Info, "proto module bytes ", output_size(proto_module))
 	refused_as_asked("incomplete procedure", register(.Blob, {{"source", .Blob, bad_source}, {pr.STAGE_INPUT_NAME, .Blob, proto_module}}), .Builder_Failed)
 	bridge_recipe := register(.Blob, {{"00_os", .Blob, bridge_os}, {"01_core", .Blob, bridge_core}, {pr.STAGE_INPUT_NAME, .Blob, proto_module}})
-	bridge_text := built("proto compiles bridge", bridge_recipe, .Build_Only, .Built_Locally)
+	bridge_text   := built("proto compiles bridge", bridge_recipe, .Build_Only, .Built_Locally)
 	system.log(.Info, "bridge text bytes ", output_size(bridge_text))
 
 	// Compile the same core for the stage entry instead of the host entry.
 	directive, _ := put("stage_target")
-	adapter, _ := put("bridge.hex2")
-	driver, _ := put("stage.fm0")
-	body_recipe := register(.Blob, {{"00_target", .Blob, directive}, {"01_core", .Blob, bridge_core}, {"02_driver", .Blob, driver}, {pr.STAGE_INPUT_NAME, .Blob, proto_module}})
-	body := built("proto compiles the native bridge body", body_recipe, .Build_Only, .Built_Locally)
+	adapter, _   := put("bridge.hex2")
+	driver, _    := put("stage.fm0")
+	body_recipe  := register(.Blob, {{"00_target", .Blob, directive}, {"01_core", .Blob, bridge_core}, {"02_driver", .Blob, driver}, {pr.STAGE_INPUT_NAME, .Blob, proto_module}})
+	body         := built("proto compiles the native bridge body", body_recipe, .Build_Only, .Built_Locally)
 	native_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_adapter", .Blob, adapter}, {"02_body", .Blob, body}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
 	native_bridge := built("hex2 links the native bridge", native_recipe, .Build_Only, .Built_Locally)
 	system.log(.Info, "bridge module bytes ", output_size(native_bridge))
 	refused_as_asked("incomplete seed procedure", register(.Blob, {{"source", .Blob, bad_source}, {pr.STAGE_INPUT_NAME, .Blob, native_bridge}}), .Builder_Failed)
 
 	seed_inputs: [len(SEED_FILES) + 1]Input
+
 	for part, index in SEED_FILES {
 		hash, _ := put(part[1])
 		seed_inputs[index] = {part[0], .Blob, hash}
 	}
+
 	seed_inputs[len(SEED_FILES)] = {pr.STAGE_INPUT_NAME, .Blob, native_bridge}
 	seed_recipe := register(.Blob, seed_inputs[:])
-	seed_text := built("bridge compiles seed", seed_recipe, .Build_Only, .Built_Locally)
+	seed_text   := built("bridge compiles seed", seed_recipe, .Build_Only, .Built_Locally)
 	if output_size(seed_text) != SEED_TEXT_BYTES do wrong("seed text size differs from the reference", 0)
 
 	// Replace the Linux OS and CLI with the native seed entry.
-	seed_driver, _ := put("stage.fm1")
+	seed_driver, _  := put("stage.fm1")
 	seed_adapter, _ := put("seed.hex2")
-	seed_inputs[0] = {"00", .Blob, seed_driver}
-	writer, _ := put("module.fm1")
-	seed_inputs[len(SEED_FILES)-1] = {"11", .Blob, writer}
+	seed_inputs[0]   = {"00", .Blob, seed_driver}
+	writer, _       := put("module.fm1")
+	seed_inputs[len(SEED_FILES) - 1] = {"11", .Blob, writer}
 	seed_body_recipe := register(.Blob, seed_inputs[:])
-	seed_body := built("bridge compiles native seed", seed_body_recipe, .Build_Only, .Built_Locally)
+	seed_body        := built("bridge compiles native seed", seed_body_recipe, .Build_Only, .Built_Locally)
 	system.log(.Info, "seed body bytes ", output_size(seed_body))
 	seed_module_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_adapter", .Blob, seed_adapter}, {"02_body", .Blob, seed_body}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
-	seed_module := built("hex2 links seed", seed_module_recipe, .Build_Only, .Built_Locally)
+	seed_module        := built("hex2 links seed", seed_module_recipe, .Build_Only, .Built_Locally)
 	system.log(.Info, "seed module bytes ", output_size(seed_module))
 	refused_as_asked("truncated source archive", register(.Blob, {{"files", .Blob, bad_source}, {pr.STAGE_INPUT_NAME, .Blob, seed_module}}), .Builder_Failed)
 	archive, archive_size := put("bootstrap_sources")
 	system.log(.Info, "bootstrap source bytes ", archive_size)
 	bootstrap_recipe := register(.Blob, {{"files", .Blob, archive}, {pr.STAGE_INPUT_NAME, .Blob, seed_module}})
-	bootstrap := built("seed compiles bootstrap", bootstrap_recipe, .Build_Only, .Built_Locally)
+	bootstrap        := built("seed compiles bootstrap", bootstrap_recipe, .Build_Only, .Built_Locally)
 	if size := output_size(bootstrap); size != BOOTSTRAP_BYTES do wrong("bootstrap size differs from the reference", size)
 	system.log_text("verified host bootstrap size")
 
 	entry_source, _ := put("bootstrap.hex2")
 	template_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_entry", .Blob, entry_source}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
-	template := built("hex2 links the bootstrap entry", template_recipe, .Build_Only, .Built_Locally)
-	stage_files, _ := put("bootstrap_stage")
+	template        := built("hex2 links the bootstrap entry", template_recipe, .Build_Only, .Built_Locally)
+	stage_files, _  := put("bootstrap_stage")
 	native_bootstrap_recipe := register(.Blob, {{"00_entry", .Blob, template}, {"01_files", .Blob, archive}, {"02_stage", .Blob, stage_files}, {pr.STAGE_INPUT_NAME, .Blob, seed_module}})
-	native_bootstrap := built("seed builds the bootstrap module", native_bootstrap_recipe, .Build_Only, .Built_Locally)
+	native_bootstrap        := built("seed builds the bootstrap module", native_bootstrap_recipe, .Build_Only, .Built_Locally)
 	system.log_text("seed built the bootstrap module")
 	refused_as_asked("truncated driver archive", register(.Blob, {{"files", .Blob, bad_source}, {pr.STAGE_INPUT_NAME, .Blob, native_bootstrap}}), .Builder_Failed)
 	driver_files, driver_size := put("driver_sources")
@@ -602,9 +614,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if size := output_size(driver_module); size != DRIVER_BYTES do wrong("driver size differs from the reference", size)
 
 	cached_checks := (struct {
-		recipe:   blake3.Hash,
-		expected: blake3.Hash,
-	}).[
+			recipe:   blake3.Hash,
+			expected: blake3.Hash,
+		}).[
 		{itself, seed_hash},
 		{hex1_recipe, hex1_mod},
 		{hex2_recipe, hex2_mod},
@@ -654,13 +666,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{native_bootstrap_recipe, native_bootstrap},
 		{driver_recipe, driver_module},
 	]
+
 	for item, idx in cached_checks {
 		substituted := built("cache_only stage substitution", item.recipe, .Cache_Only, .From_Cache)
 		if substituted != item.expected {
 			wrong("cache_only stage substitution gave another hash than the build; stage", u64(idx))
 		}
 	}
-	system.log_fact(.Info, Cache_Hits_Verified{stages = u64(len(cached_checks))})
+
+	system.log_fact(.Info, Cache_Hits_Verified {stages = u64(len(cached_checks))})
 
 	// 6. Native hex2 refuses an undefined label with an error record, leaving no realisation.
 	refused_as_asked("a hex2 text with an undefined label", register(.Blob, {{"source", .Blob, bad_label_text}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}}), .Builder_Failed)
@@ -669,7 +683,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// verify that a missing realisation and a one-byte mismatch both fail naming the stage.
 	// The driver reference comes from the installed Formula compiler.
 	// Keep the vendor paths and debug mode identical to machine formula.
-	chain_stages := pr.Bootstrap_Chain_Stage .[
+	chain_stages := pr.Bootstrap_Chain_Stage.[
 		{name = "hex0", recipe_hash = itself, kind = .Equals_Hash, expected_hash = seed_hash, expected_bytes = seed_file},
 		{name = "hex1_upstream", recipe_hash = hex1_upstream_recipe, kind = .Equals_Hash, expected_hash = {0x58, 0x0b, 0x8b, 0x77, 0x1a, 0x6d, 0xc2, 0xb9, 0x1f, 0xeb, 0x34, 0x77, 0x5e, 0xa7, 0x15, 0x26, 0x23, 0xcc, 0x09, 0x6b, 0x37, 0x01, 0x33, 0x82, 0xf1, 0x66, 0xf2, 0xfa, 0x9c, 0x6d, 0x1e, 0x40}},
 		{name = "hex1", recipe_hash = hex1_recipe, kind = .Present},
@@ -685,7 +699,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{name = "m2_first", recipe_hash = first_recipe, kind = .Equals_Hash, expected_hash = {0x30, 0x3c, 0xa5, 0xa0, 0xe6, 0xce, 0xae, 0x39, 0xe6, 0x49, 0x58, 0x46, 0xae, 0x1b, 0x87, 0xdb, 0x0e, 0x49, 0xda, 0xff, 0xd4, 0x03, 0x96, 0x9e, 0x26, 0x53, 0x26, 0x75, 0x0d, 0x1c, 0xc1, 0x7c}},
 		{name = "m2_second", recipe_hash = second_recipe, kind = .Equals_Hash, expected_hash = generation_one},
 		{name = "mes_assembly", recipe_hash = mes_recipe, kind = .Equals_Hash, expected_hash = mes_reference},
-		{name = "mes_scheme", recipe_hash = scheme_recipe, kind = .Equals_Hash, expected_hash = blake3.hash(transmute([]u8)string("42"))},
+		{name = "mes_scheme", recipe_hash = scheme_recipe, kind = .Equals_Hash, expected_hash = blake3.hash(transmute([]u8) string("42"))},
 		{name = "mescc", recipe_hash = mescc_recipe, kind = .Equals_Hash, expected_hash = mescc_reference},
 		{name = "M1-macro", recipe_hash = macro_recipe, kind = .Equals_Hash, expected_hash = macro_reference},
 		{name = "C hex2", recipe_hash = linker_recipe, kind = .Equals_Hash, expected_hash = linker_reference},
@@ -722,19 +736,19 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{name = "native_bootstrap", recipe_hash = native_bootstrap_recipe, kind = .Present},
 		{name = "driver", recipe_hash = driver_recipe, kind = .Equals_Hash, expected_hash = {0xa2, 0x4e, 0x80, 0x94, 0x87, 0xbb, 0xef, 0xf6, 0xba, 0xf0, 0xd5, 0x29, 0x95, 0xb9, 0x1f, 0xf7, 0xf2, 0x0c, 0xdd, 0xbd, 0x33, 0x03, 0xdb, 0xa6, 0x1f, 0xf5, 0x35, 0xcb, 0x01, 0x80, 0x61, 0x66}},
 	]
-	chain_reader := pr.Bootstrap_Chain_Reader{lookup_realisation = chain_lookup_realisation, read_output = chain_read_output}
+	chain_reader := pr.Bootstrap_Chain_Reader {lookup_realisation = chain_lookup_realisation, read_output = chain_read_output}
 	resolved_hashes: [len(chain_stages)]blake3.Hash
 	chain_report := pr.bootstrap_chain_check(chain_stages[:], chain_reader, chain_actual_buffer[:], chain_expected_buffer[:], resolved_hashes[:])
 	if chain_report.status != .Ok || chain_report.stages_checked != len(chain_stages) {
 		wrong("bootstrap chain check from realisations failed; status", u64(chain_report.status))
 	}
-	system.log_fact(.Info, Chain_Checked{stages = u64(chain_report.stages_checked)})
+	system.log_fact(.Info, Chain_Checked {stages = u64(chain_report.stages_checked)})
 	system.log(.Info, "verified seed text bytes ", u64(SEED_TEXT_BYTES))
 	system.log(.Info, "verified bootstrap bytes ", u64(BOOTSTRAP_BYTES))
 	system.log(.Info, "verified Formula driver bytes ", u64(DRIVER_BYTES))
 
-	missing_recipe := blake3.hash(transmute([]u8)string("unbuilt bootstrap stage"))
-	missing_stages := [1]pr.Bootstrap_Chain_Stage{{name = "unbuilt_stage", recipe_hash = missing_recipe, kind = .Present}}
+	missing_recipe := blake3.hash(transmute([]u8) string("unbuilt bootstrap stage"))
+	missing_stages := [1]pr.Bootstrap_Chain_Stage {{name = "unbuilt_stage", recipe_hash = missing_recipe, kind = .Present}}
 	missing_resolved: [1]blake3.Hash
 	missing_report := pr.bootstrap_chain_check(missing_stages[:], chain_reader, chain_actual_buffer[:], chain_expected_buffer[:], missing_resolved[:])
 	if missing_report.status != .Missing_Realisation || missing_report.failed_stage_name != "unbuilt_stage" {
@@ -747,7 +761,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	copy(chain_expected_buffer[:len(seed_file)], seed_file)
 	chain_expected_buffer[10] ~= 0x01
 	mutated_seed := chain_expected_buffer[:len(seed_file)]
-	mutated_stages := [1]pr.Bootstrap_Chain_Stage{
+	mutated_stages := [1]pr.Bootstrap_Chain_Stage {
 		{name = "hex0", recipe_hash = itself, kind = .Equals_Hash, expected_hash = blake3.hash(mutated_seed), expected_bytes = mutated_seed},
 	}
 	mutated_resolved: [1]blake3.Hash
@@ -755,7 +769,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if mutated_report.status != .Hash_Mismatch || mutated_report.failed_stage_name != "hex0" || mutated_report.first_different_byte != 10 {
 		wrong("bootstrap chain check did not catch one-byte mismatch; status", u64(mutated_report.status))
 	}
-	system.log_fact(.Info, Chain_Faults_Caught{missing_status = u64(missing_report.status), mismatch_offset = u64(mutated_report.first_different_byte)})
+	system.log_fact(.Info, Chain_Faults_Caught {missing_status = u64(missing_report.status), mismatch_offset = u64(mutated_report.first_different_byte)})
 
 	system.log(.Info, "checked stages ", u64(chain_report.stages_checked), " cache hits ", u64(len(cached_checks)))
 	driver_bytes, read := chain_read_output(nil, driver_module, chain_actual_buffer[:])
@@ -764,7 +778,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if reason := volume_transfer.write(ctx.handles[block.GRANT_RING], driver_bytes); len(reason) != 0 do wrong(reason, 0)
 	system.log(.Info, "wrote verified driver bytes ", u64(len(driver_bytes)))
 	system.log_text("verified native stages")
-	system.log_fact(.Info, Done{})
+	system.log_fact(.Info, Done {})
 	system.stop(.Done)
 }
 
@@ -775,19 +789,22 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 output_size :: proc "contextless" (output: blake3.Hash) -> u64 {
 	hex_digits := "0123456789abcdef"
 	digits: [2 * blake3.HASH_SIZE]u8
+
 	for value, index in output {
-		digits[2 * index] = hex_digits[value >> 4]
+		digits[2 * index]     = hex_digits[value >> 4]
 		digits[2 * index + 1] = hex_digits[value & 0x0f]
 	}
+
 	pages := u64(1)
-	for attempt in 0 ..< 2 {
+
+	for attempt in 0..<2 {
 		memory, create_status := system.memory_create(pages)
 		if create_status != .Succeeded {
 			wrong("no memory for an output; the outcome", u64(create_status))
 		}
 		defer system.close(memory)
 		// The empty entry name: the output is a blob.
-		arguments := [3]isolated.Argument{{table = {records = digits[:], count = len(digits)}}, {text = nil}, {integer = u64(memory)}}
+		arguments := [3]isolated.Argument {{table = {records = digits[:], count = len(digits)}}, {text = nil}, {integer = u64(memory)}}
 		error: errors.Error_Record
 		size, outcome := system.call_isolated(&connection, recipes_file, read_output_export, arguments[:], &error)
 		if outcome == .Succeeded {
@@ -806,13 +823,14 @@ output_size :: proc "contextless" (output: blake3.Hash) -> u64 {
 		}
 		pages = (u64(error.limit) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	}
+
 	wrong("recipes.read_output refused an output twice", 0)
 }
 
 @(private = "file")
 chain_lookup_realisation :: proc "contextless" (_: rawptr, recipe_hash: blake3.Hash) -> (output_hash: blake3.Hash, found: bool) {
-	reference := pr.Recipe_Reference{recipe_hash = value_kinds.Hash_Field(recipe_hash)}
-	arguments := [1]isolated.Argument{{record = ([^]u8)(&reference)[:size_of(reference)]}}
+	reference := pr.Recipe_Reference {recipe_hash = value_kinds.Hash_Field(recipe_hash)}
+	arguments := [1]isolated.Argument {{record = ([^]u8)(&reference)[:size_of(reference)]}}
 	rows: [1]pr.Realisation_Row
 	error: errors.Error_Record
 	count, outcome := system.call_isolated(&connection, recipes_file, cache_lookup_export, arguments[:], &error, false, ([^]u8)(&rows[0])[:size_of(rows)])
@@ -826,18 +844,21 @@ chain_lookup_realisation :: proc "contextless" (_: rawptr, recipe_hash: blake3.H
 chain_read_output :: proc "contextless" (_: rawptr, output_hash: blake3.Hash, buffer: []u8) -> (bytes: []u8, ok: bool) {
 	hex_digits := "0123456789abcdef"
 	digits: [2 * blake3.HASH_SIZE]u8
+
 	for value, index in output_hash {
-		digits[2 * index] = hex_digits[value >> 4]
+		digits[2 * index]     = hex_digits[value >> 4]
 		digits[2 * index + 1] = hex_digits[value & 0x0f]
 	}
+
 	pages := u64(1)
-	for attempt in 0 ..< 2 {
+
+	for attempt in 0..<2 {
 		memory, create_status := system.memory_create(pages)
 		if create_status != .Succeeded {
 			return nil, false
 		}
 		defer system.close(memory)
-		arguments := [3]isolated.Argument{{table = {records = digits[:], count = len(digits)}}, {text = nil}, {integer = u64(memory)}}
+		arguments := [3]isolated.Argument {{table = {records = digits[:], count = len(digits)}}, {text = nil}, {integer = u64(memory)}}
 		error: errors.Error_Record
 		size, outcome := system.call_isolated(&connection, recipes_file, read_output_export, arguments[:], &error)
 		if outcome == .Succeeded {
@@ -857,5 +878,6 @@ chain_read_output :: proc "contextless" (_: rawptr, output_hash: blake3.Hash, bu
 		}
 		pages = (u64(error.limit) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	}
+
 	return nil, false
 }

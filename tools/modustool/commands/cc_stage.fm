@@ -32,7 +32,7 @@ compiler_line :: proc(text: ^strings.Builder, line: string) -> bool {
 		label := strings.trim_space(item[space:])
 		if end := strings.index(label, " "); end >= 0 do label = label[:end]
 		return strings.has_prefix(label, "%") && sb_append_str(text, "'") && sb_append_str(text, code) &&
-		       sb_append_str(text, "' ") && sb_append_str(text, label) && sb_append_str(text, ">prim_types\n")
+		sb_append_str(text, "' ") && sb_append_str(text, label) && sb_append_str(text, ">prim_types\n")
 	}
 	return sb_append_str(text, line) && sb_append_str(text, "\n")
 }
@@ -41,14 +41,15 @@ compiler_line :: proc(text: ^strings.Builder, line: string) -> bool {
 // check of the register allocation and every use of a writable cell.
 native_cc_sources :: proc(arena: ^memory.Arena, tc: Toolchain, upstream: []u8, resources: ^collections.Array(Boot_Image_File)) -> bool {
 	folder, mes := tc.stage0_posix_source, tc.mes_source
-	hash := blake3_hex(arena, blake3.hash(upstream)) or { return false }
+	hash        := blake3_hex(arena, blake3.hash(upstream)) or { return false }
 	if hash != "3299410e3398104bd87ebbf1051a85122cd87745c306965ef50b4f5b0fe83271" do return false
-	adapter := read_file_bytes(arena, "src/bootstrap/cc_amd64/stage.M1") or { return false }
-	alloc := memory.arena_allocator(arena)
-	text := strings.builder_make(0, alloc)
-	lines, err := strings.split(transmute(string)upstream, "\n", alloc)
+	adapter    := read_file_bytes(arena, "src/bootstrap/cc_amd64/stage.M1") or { return false }
+	alloc      := memory.arena_allocator(arena)
+	text       := strings.builder_make(0, alloc)
+	lines, err := strings.split(transmute(string) upstream, "\n", alloc)
 	if err != .None do return false
 	resume := ""
+
 	for line in lines {
 		if resume != "" {
 			if !strings.has_prefix(line, resume) do continue
@@ -56,7 +57,7 @@ native_cc_sources :: proc(arena: ^memory.Arena, tc: Toolchain, upstream: []u8, r
 		}
 		switch line {
 		case ":_start":
-			if !sb_append_str(&text, transmute(string)adapter) || !sb_append_str(&text, "\n") do return false
+			if !sb_append_str(&text, transmute(string) adapter) || !sb_append_str(&text, "\n") do return false
 			resume = "    call %fix_types "
 		case ":Done":
 			if !sb_append_str(&text, "jmp %Done\n") do return false
@@ -69,32 +70,35 @@ native_cc_sources :: proc(arena: ^memory.Arena, tc: Toolchain, upstream: []u8, r
 			if !compiler_line(&text, line) do return false
 		}
 	}
+
 	if resume != "" || !sb_append_str(&text, ":MODULE_end\n") do return false
-	if collections.append(resources, Boot_Image_File{name = "cc_stage.M1", data = transmute([]u8)strings.to_string(&text)}) != .None do return false
+	if collections.append(resources, Boot_Image_File { name = "cc_stage.M1", data = transmute([]u8) strings.to_string(&text) }) != .None do return false
 
 	// File order and absence of separators follow mescc-tools-mini-kaem.kaem.
 	source := strings.builder_make(0, alloc)
+
 	for name in (string.[
-		"M2libc/amd64/linux/bootstrap.c", "M2-Planet/cc.h", "M2libc/bootstrappable.c",
-		"M2-Planet/cc_globals.c", "M2-Planet/cc_reader.c", "M2-Planet/cc_strings.c",
-		"M2-Planet/cc_types.c", "M2-Planet/cc_emit.c", "M2-Planet/cc_core.c",
-		"M2-Planet/cc_macro.c", "M2-Planet/cc.c",
-	]) {
+			"M2libc/amd64/linux/bootstrap.c", "M2-Planet/cc.h", "M2libc/bootstrappable.c",
+			"M2-Planet/cc_globals.c", "M2-Planet/cc_reader.c", "M2-Planet/cc_strings.c",
+			"M2-Planet/cc_types.c", "M2-Planet/cc_emit.c", "M2-Planet/cc_core.c",
+			"M2-Planet/cc_macro.c", "M2-Planet/cc.c",
+		]) {
 		path := join_path(arena, folder, name) or { return false }
 		file := read_file_bytes(arena, path) or { return false }
-		if !sb_append_str(&source, transmute(string)file) do return false
+		if !sb_append_str(&source, transmute(string) file) do return false
 	}
-	input := transmute([]u8)strings.to_string(&source)
+
+	input  := transmute([]u8) strings.to_string(&source)
 	digest := blake3_hex(arena, blake3.hash(input)) or { return false }
 	if digest != "237933522f75d241e37ddbe28b7eb75443b26d9e030807469c0956eb142afa70" do return false
 	if !m2_preamble(arena, folder, "AMD64/amd64_defs.M1", "src/bootstrap/M2/bootstrap.M1", "cc_defs.M1", resources) ||
-	   !m2_preamble(arena, folder, "M2libc/amd64/amd64_defs.M1", "src/bootstrap/M2/bootstrap.M1", "m2_defs.M1", resources) ||
-	   !m2_preamble(arena, folder, "M2libc/amd64/amd64_defs.M1", "src/bootstrap/M2/mes.M1", "mes_defs.M1", resources) ||
-	   !m2_preamble(arena, mes, "lib/m2/x86_64/x86_64_defs.M1", "src/bootstrap/M2/scheme.M1", "scheme_defs.M1", resources) ||
-	   !assembler_sources(arena, folder, mes, resources) ||
-	   !mes_translation_unit(arena, mes, resources) || !mes_sources(arena, mes, tc.nyacc_source, tc.tcc_source, resources) do return false
-	if collections.append(resources, Boot_Image_File{name = "stage_end.hex2", data = transmute([]u8)string("\n:MODULE_end\n")}) != .None do return false
-	return collections.append(resources, Boot_Image_File{name = "M2-0.c", data = input}) == .None
+	!m2_preamble(arena, folder, "M2libc/amd64/amd64_defs.M1", "src/bootstrap/M2/bootstrap.M1", "m2_defs.M1", resources) ||
+	!m2_preamble(arena, folder, "M2libc/amd64/amd64_defs.M1", "src/bootstrap/M2/mes.M1", "mes_defs.M1", resources) ||
+	!m2_preamble(arena, mes, "lib/m2/x86_64/x86_64_defs.M1", "src/bootstrap/M2/scheme.M1", "scheme_defs.M1", resources) ||
+	!assembler_sources(arena, folder, mes, resources) ||
+	!mes_translation_unit(arena, mes, resources) || !mes_sources(arena, mes, tc.nyacc_source, tc.tcc_source, resources) do return false
+	if collections.append(resources, Boot_Image_File { name = "stage_end.hex2", data = transmute([]u8) string("\n:MODULE_end\n") }) != .None do return false
+	return collections.append(resources, Boot_Image_File {name = "M2-0.c", data = input}) == .None
 }
 
 // The file order comes from kaem.run. The first file is the configuration
@@ -104,161 +108,169 @@ mes_translation_unit :: proc(arena: ^memory.Arena, folder: string, resources: ^c
 	if folder == "" do return false
 	source := strings.builder_make(0, memory.arena_allocator(arena))
 	if !sb_append_str(&source, "#undef SYSTEM_LIBC\n#define MES_VERSION \"0.28\"\n") do return false
+
 	for name, index in (string.[
-		"include/mes/lib-mini.h",
-		"include/mes/lib.h",
-		"lib/linux/x86_64-mes-m2/crt1.c",
-		"lib/mes/__init_io.c",
-		"lib/linux/x86_64-mes-m2/_exit.c",
-		"lib/linux/x86_64-mes-m2/_write.c",
-		"lib/mes/globals.c",
-		"lib/m2/cast.c",
-		"lib/stdlib/exit.c",
-		"lib/mes/write.c",
-		"include/linux/x86_64/syscall.h",
-		"lib/linux/x86_64-mes-m2/syscall.c",
-		"lib/stub/__raise.c",
-		"lib/linux/brk.c",
-		"lib/linux/malloc.c",
-		"lib/string/memset.c",
-		"lib/linux/read.c",
-		"lib/mes/fdgetc.c",
-		"lib/stdio/getchar.c",
-		"lib/stdio/putchar.c",
-		"lib/stub/__buffered_read.c",
-		"include/errno.h",
-		"include/fcntl.h",
-		"lib/linux/_open3.c",
-		"lib/linux/open.c",
-		"lib/mes/mes_open.c",
-		"lib/string/strlen.c",
-		"lib/mes/eputs.c",
-		"lib/mes/fdputc.c",
-		"lib/mes/eputc.c",
-		"include/time.h",
-		"include/sys/time.h",
-		"include/m2/types.h",
-		"include/sys/types.h",
-		"include/sys/utsname.h",
-		"include/mes/constants.h",
-		"include/mes/mes.h",
-		"include/mes/builtins.h",
-		"include/mes/symbols.h",
-		"lib/mes/__assert_fail.c",
-		"lib/mes/assert_msg.c",
-		"lib/mes/fdputc.c",
-		"lib/string/strncmp.c",
-		"lib/posix/getenv.c",
-		"lib/mes/fdputs.c",
-		"lib/mes/ntoab.c",
-		"lib/ctype/isdigit.c",
-		"lib/ctype/isxdigit.c",
-		"lib/ctype/isspace.c",
-		"lib/ctype/isnumber.c",
-		"lib/mes/abtol.c",
-		"lib/stdlib/atoi.c",
-		"lib/string/memcpy.c",
-		"lib/stdlib/free.c",
-		"lib/stdlib/realloc.c",
-		"lib/string/strcpy.c",
-		"lib/mes/itoa.c",
-		"lib/mes/ltoa.c",
-		"lib/mes/fdungetc.c",
-		"lib/posix/setenv.c",
-		"lib/linux/access.c",
-		"include/linux/m2/kernel-stat.h",
-		"include/sys/stat.h",
-		"lib/linux/chmod.c",
-		"lib/linux/ioctl3.c",
-		"include/sys/ioctl.h",
-		"lib/m2/isatty.c",
-		"include/signal.h",
-		"lib/linux/fork.c",
-		"lib/m2/execve.c",
-		"lib/m2/execv.c",
-		"include/sys/resource.h",
-		"lib/linux/wait4.c",
-		"lib/linux/waitpid.c",
-		"lib/linux/gettimeofday.c",
-		"lib/linux/clock_gettime.c",
-		"lib/m2/time.c",
-		"lib/linux/_getcwd.c",
-		"include/limits.h",
-		"lib/m2/getcwd.c",
-		"lib/linux/dup.c",
-		"lib/linux/dup2.c",
-		"lib/string/strcmp.c",
-		"lib/string/memcmp.c",
-		"lib/linux/uname.c",
-		"lib/linux/unlink.c",
-		"src/builtins.c",
-		"src/core.c",
-		"src/display.c",
-		"src/eval-apply.c",
-		"src/gc.c",
-		"src/hash.c",
-		"src/lib.c",
-		"src/math.c",
-		"src/mes.c",
-		"src/module.c",
-		"src/posix.c",
-		"src/reader.c",
-		"src/string.c",
-		"src/struct.c",
-		"src/symbol.c",
-		"src/variable.c",
-		"src/compiler.c",
-		"src/vector.c",
-	]) {
+			"include/mes/lib-mini.h",
+			"include/mes/lib.h",
+			"lib/linux/x86_64-mes-m2/crt1.c",
+			"lib/mes/__init_io.c",
+			"lib/linux/x86_64-mes-m2/_exit.c",
+			"lib/linux/x86_64-mes-m2/_write.c",
+			"lib/mes/globals.c",
+			"lib/m2/cast.c",
+			"lib/stdlib/exit.c",
+			"lib/mes/write.c",
+			"include/linux/x86_64/syscall.h",
+			"lib/linux/x86_64-mes-m2/syscall.c",
+			"lib/stub/__raise.c",
+			"lib/linux/brk.c",
+			"lib/linux/malloc.c",
+			"lib/string/memset.c",
+			"lib/linux/read.c",
+			"lib/mes/fdgetc.c",
+			"lib/stdio/getchar.c",
+			"lib/stdio/putchar.c",
+			"lib/stub/__buffered_read.c",
+			"include/errno.h",
+			"include/fcntl.h",
+			"lib/linux/_open3.c",
+			"lib/linux/open.c",
+			"lib/mes/mes_open.c",
+			"lib/string/strlen.c",
+			"lib/mes/eputs.c",
+			"lib/mes/fdputc.c",
+			"lib/mes/eputc.c",
+			"include/time.h",
+			"include/sys/time.h",
+			"include/m2/types.h",
+			"include/sys/types.h",
+			"include/sys/utsname.h",
+			"include/mes/constants.h",
+			"include/mes/mes.h",
+			"include/mes/builtins.h",
+			"include/mes/symbols.h",
+			"lib/mes/__assert_fail.c",
+			"lib/mes/assert_msg.c",
+			"lib/mes/fdputc.c",
+			"lib/string/strncmp.c",
+			"lib/posix/getenv.c",
+			"lib/mes/fdputs.c",
+			"lib/mes/ntoab.c",
+			"lib/ctype/isdigit.c",
+			"lib/ctype/isxdigit.c",
+			"lib/ctype/isspace.c",
+			"lib/ctype/isnumber.c",
+			"lib/mes/abtol.c",
+			"lib/stdlib/atoi.c",
+			"lib/string/memcpy.c",
+			"lib/stdlib/free.c",
+			"lib/stdlib/realloc.c",
+			"lib/string/strcpy.c",
+			"lib/mes/itoa.c",
+			"lib/mes/ltoa.c",
+			"lib/mes/fdungetc.c",
+			"lib/posix/setenv.c",
+			"lib/linux/access.c",
+			"include/linux/m2/kernel-stat.h",
+			"include/sys/stat.h",
+			"lib/linux/chmod.c",
+			"lib/linux/ioctl3.c",
+			"include/sys/ioctl.h",
+			"lib/m2/isatty.c",
+			"include/signal.h",
+			"lib/linux/fork.c",
+			"lib/m2/execve.c",
+			"lib/m2/execv.c",
+			"include/sys/resource.h",
+			"lib/linux/wait4.c",
+			"lib/linux/waitpid.c",
+			"lib/linux/gettimeofday.c",
+			"lib/linux/clock_gettime.c",
+			"lib/m2/time.c",
+			"lib/linux/_getcwd.c",
+			"include/limits.h",
+			"lib/m2/getcwd.c",
+			"lib/linux/dup.c",
+			"lib/linux/dup2.c",
+			"lib/string/strcmp.c",
+			"lib/string/memcmp.c",
+			"lib/linux/uname.c",
+			"lib/linux/unlink.c",
+			"src/builtins.c",
+			"src/core.c",
+			"src/display.c",
+			"src/eval-apply.c",
+			"src/gc.c",
+			"src/hash.c",
+			"src/lib.c",
+			"src/math.c",
+			"src/mes.c",
+			"src/module.c",
+			"src/posix.c",
+			"src/reader.c",
+			"src/string.c",
+			"src/struct.c",
+			"src/symbol.c",
+			"src/variable.c",
+			"src/compiler.c",
+			"src/vector.c",
+		]) {
 		path := join_path(arena, folder, name) or { return false }
 		file := read_file_bytes(arena, path) or { return false }
 		if index > 0 && !sb_append_str(&source, "\n") do return false
-		if !sb_append_str(&source, transmute(string)file) do return false
+		if !sb_append_str(&source, transmute(string) file) do return false
 	}
-	input := transmute([]u8)strings.to_string(&source)
+
+	input  := transmute([]u8) strings.to_string(&source)
 	digest := blake3_hex(arena, blake3.hash(input)) or { return false }
 	if digest != "ed1c23eaa28b236f46637cc5fe40e3d066d191235ca2d7dab50a94398aef3bcc" do return false
 	ports := read_file_bytes(arena, "src/bootstrap/M2/files.c") or { return false }
 	if !sb_append_str(&source, "\n") || !sb_append_str(&source, string(ports)) do return false
-	return collections.append(resources, Boot_Image_File{name = "mes.c", data = transmute([]u8)strings.to_string(&source)}) == .None
+	return collections.append(resources, Boot_Image_File {name = "mes.c", data = transmute([]u8) strings.to_string(&source)}) == .None
 }
 
 // Both tools use the bootstrap libc. Only hex2 needs the preprocessor.
 @(private = "file")
 assembler_sources :: proc(arena: ^memory.Arena, folder, mes: string, resources: ^collections.Array(Boot_Image_File)) -> bool {
 	if !m2_preamble(arena, folder, "M2libc/amd64/amd64_defs.M1", "src/bootstrap/M2/assembler.M1", "assembler_defs.M1", resources) do return false
-	for tool in ((struct {name: string, parts: []string}).[
-		{"tinycc_link.c", {"M2libc/amd64/linux/bootstrap.c", "M2libc/bootstrappable.c"}},
-		{"macro.c", {"M2libc/amd64/linux/bootstrap.c", "M2libc/bootstrappable.c", "mescc-tools/stringify.c", "mescc-tools/M1-macro.c"}},
-		{"linker.c", {"M2libc/amd64/linux/bootstrap.c", "M2libc/bootstrappable.c", "mescc-tools/hex2.h", "mescc-tools/hex2_linker.c", "mescc-tools/hex2_word.c", "mescc-tools/hex2.c"}},
-	]) {
-		name := tool.name
+
+	for tool in ((struct { name: string, parts: []string }).[
+			{"tinycc_link.c", {"M2libc/amd64/linux/bootstrap.c", "M2libc/bootstrappable.c"}},
+			{"macro.c", {"M2libc/amd64/linux/bootstrap.c", "M2libc/bootstrappable.c", "mescc-tools/stringify.c", "mescc-tools/M1-macro.c"}},
+			{"linker.c", {"M2libc/amd64/linux/bootstrap.c", "M2libc/bootstrappable.c", "mescc-tools/hex2.h", "mescc-tools/hex2_linker.c", "mescc-tools/hex2_word.c", "mescc-tools/hex2.c"}},
+		]) {
+		name   := tool.name
 		source := strings.builder_make(0, memory.arena_allocator(arena))
 		if name == "linker.c" {
 			ports := read_file_bytes(arena, "src/bootstrap/M2/ports.c") or { return false }
-			if !sb_append_str(&source, transmute(string)ports) do return false
+			if !sb_append_str(&source, transmute(string) ports) do return false
 		}
+
 		for part in tool.parts {
 			path := join_path(arena, folder, part) or { return false }
 			file := read_file_bytes(arena, path) or { return false }
-			if !sb_append_str(&source, transmute(string)file) do return false
+			if !sb_append_str(&source, transmute(string) file) do return false
 		}
+
 		if name == "tinycc_link.c" {
 			prepare := read_file_bytes(arena, "src/bootstrap/M2/tinycc_link.c") or { return false }
-			if !sb_append_str(&source, transmute(string)prepare) do return false
+			if !sb_append_str(&source, transmute(string) prepare) do return false
 		}
-		if collections.append(resources, Boot_Image_File{name = name, data = transmute([]u8)strings.to_string(&source)}) != .None do return false
+		if collections.append(resources, Boot_Image_File { name = name, data = transmute([]u8) strings.to_string(&source) }) != .None do return false
 	}
-	path := join_path(arena, mes, "lib/x86_64-mes/x86_64.M1") or { return false }
+
+	path         := join_path(arena, mes, "lib/x86_64-mes/x86_64.M1") or { return false }
 	instructions := read_file_bytes(arena, path) or { return false }
-	entry := read_file_bytes(arena, "src/bootstrap/M2/answer.hex2") or { return false }
-	tinycc := read_file_bytes(arena, "src/bootstrap/M2/tinycc.hex2") or { return false }
-	if collections.append(resources, Boot_Image_File{name = "tinycc.hex2", data = tinycc}) != .None do return false
-	for item in (([2]string).[{"unit.separator", "\n|\n"}, {"answer.symbol", ":answer\n"}, {"answer.c", "int answer(void) { return 20 + 22; }\n"}, {"embedded.c", "int answer(void){return 42;}\x00bad"}, {"missing.c", "extern int missing(void); int answer(void) { return missing(); }\n"}]) {
-		if collections.append(resources, Boot_Image_File{name = item[0], data = transmute([]u8)item[1]}) != .None do return false
+	entry        := read_file_bytes(arena, "src/bootstrap/M2/answer.hex2") or { return false }
+	tinycc       := read_file_bytes(arena, "src/bootstrap/M2/tinycc.hex2") or { return false }
+	if collections.append(resources, Boot_Image_File { name = "tinycc.hex2", data = tinycc }) != .None do return false
+
+	for item in (([2]string).[{ "unit.separator", "\n|\n" }, { "answer.symbol", ":answer\n" }, { "answer.c", "int answer(void) { return 20 + 22; }\n" }, { "embedded.c", "int answer(void){return 42;}\x00bad" }, { "missing.c", "extern int missing(void); int answer(void) { return missing(); }\n" }]) {
+		if collections.append(resources, Boot_Image_File { name = item[0], data = transmute([]u8) item[1] }) != .None do return false
 	}
-	return collections.append(resources, Boot_Image_File{name = "mescc_defs.M1", data = instructions}) == .None &&
-	       collections.append(resources, Boot_Image_File{name = "answer.hex2", data = entry}) == .None
+
+	return collections.append(resources, Boot_Image_File {name = "mescc_defs.M1", data = instructions}) == .None &&
+	collections.append(resources, Boot_Image_File {name = "answer.hex2", data = entry}) == .None
 }
 
 // Keep the two upstream calling conventions separate. Both use the same
@@ -266,41 +278,44 @@ assembler_sources :: proc(arena: ^memory.Arena, folder, mes: string, resources: 
 @(private = "file")
 m2_preamble :: proc(arena: ^memory.Arena, folder, path, arguments, name: string, resources: ^collections.Array(Boot_Image_File)) -> bool {
 	definitions := join_path(arena, folder, path) or { return false }
-	file := read_file_bytes(arena, definitions) or { return false }
-	adapter := read_file_bytes(arena, "src/bootstrap/M2/stage.M1") or { return false }
-	entry := read_file_bytes(arena, arguments) or { return false }
-	alloc := memory.arena_allocator(arena)
-	text := strings.builder_make(0, alloc)
-	lines, err := strings.split(transmute(string)file, "\n", alloc)
+	file        := read_file_bytes(arena, definitions) or { return false }
+	adapter     := read_file_bytes(arena, "src/bootstrap/M2/stage.M1") or { return false }
+	entry       := read_file_bytes(arena, arguments) or { return false }
+	alloc       := memory.arena_allocator(arena)
+	text        := strings.builder_make(0, alloc)
+	lines, err  := strings.split(transmute(string) file, "\n", alloc)
 	if err != .None do return false
 	address, io := false, false
+
 	for line in lines {
 		value := line
 		switch line {
 		case "DEFINE lea_rax,[rip+DWORD] 488D05":
 			if address do return false
 			address = true
-			value = "DEFINE lea_rax,[rip+DWORD] 41FFD4"
+			value   = "DEFINE lea_rax,[rip+DWORD] 41FFD4"
 		case "DEFINE syscall 0F05":
 			if io do return false
-			io = true
+			io    = true
 			value = "DEFINE syscall 41FFD0"
 		}
 		if !sb_append_str(&text, value) || !sb_append_str(&text, "\n") do return false
 	}
-	if !address || !io || !sb_append_str(&text, transmute(string)adapter) || !sb_append_str(&text, "\n") do return false
+
+	if !address || !io || !sb_append_str(&text, transmute(string) adapter) || !sb_append_str(&text, "\n") do return false
 	// Mes adds inline assembly names to the M2 vocabulary. Keep the
 	// stage bindings for instructions shared by the two vocabularies.
 	if name == "scheme_defs.M1" {
 		extra_path := join_path(arena, folder, "lib/x86_64-mes/x86_64.M1") or { return false }
-		extra := read_file_bytes(arena, extra_path) or { return false }
-		instructions, split_error := strings.split(transmute(string)extra, "\n", alloc)
+		extra      := read_file_bytes(arena, extra_path) or { return false }
+		instructions, split_error := strings.split(transmute(string) extra, "\n", alloc)
 		if split_error != .None do return false
+
 		for instruction in instructions {
 			if instruction == "DEFINE syscall 0f05" || instruction == "DEFINE ret c3" do continue
 			if !sb_append_str(&text, instruction) || !sb_append_str(&text, "\n") do return false
 		}
 	}
-	if !sb_append_str(&text, transmute(string)entry) || !sb_append_str(&text, "\n") do return false
-	return collections.append(resources, Boot_Image_File{name = name, data = transmute([]u8)strings.to_string(&text)}) == .None
+	if !sb_append_str(&text, transmute(string) entry) || !sb_append_str(&text, "\n") do return false
+	return collections.append(resources, Boot_Image_File {name = name, data = transmute([]u8) strings.to_string(&text)}) == .None
 }

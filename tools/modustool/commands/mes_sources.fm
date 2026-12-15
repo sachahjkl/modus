@@ -19,20 +19,24 @@ mes_record :: proc(record: ^strings.Builder, name, data: string) -> bool {
 // Leave the prefix relative so a store path never enters the guest.
 @(private = "file")
 mes_driver :: proc(arena: ^memory.Arena, folder: string) -> (string, bool) {
-	path := join_path(arena, folder, "scripts/mescc.scm.in") or { return "", false }
+	path  := join_path(arena, folder, "scripts/mescc.scm.in") or { return "", false }
 	input := read_file_bytes(arena, path) or { return "", false }
 	alloc := memory.arena_allocator(arena)
-	text := transmute(string)input
-	for pair in (([2]string).[{"@mes_cpu@", "x86_64"}, {"@mes_kernel@", "linux"}, {"@VERSION@", "0.28"}]) {
+	text  := transmute(string) input
+
+	for pair in (([2]string).[{ "@mes_cpu@", "x86_64" }, { "@mes_kernel@", "linux" }, { "@VERSION@", "0.28" }]) {
 		parts, issue := strings.split(text, pair[0], alloc)
 		if issue != .None || len(parts) < 2 do return "", false
 		result := strings.builder_make(0, alloc)
+
 		for part, index in parts {
 			if index > 0 && !sb_append_str(&result, pair[1]) do return "", false
 			if !sb_append_str(&result, part) do return "", false
 		}
+
 		text = strings.to_string(&result)
 	}
+
 	return text, true
 }
 
@@ -42,159 +46,164 @@ mes_sources :: proc(arena: ^memory.Arena, folder, nyacc, tcc: string, resources:
 	alloc := memory.arena_allocator(arena)
 	boot_name :: "mes/module/mes/boot.scm"
 	boot_path := join_path(arena, folder, boot_name) or { return false }
-	boot := read_file_bytes(arena, boot_path) or { return false }
-	record := strings.builder_make(0, alloc)
+	boot      := read_file_bytes(arena, boot_path) or { return false }
+	record    := strings.builder_make(0, alloc)
 	if !mes_record(&record, boot_name, string(boot)) do return false
-	if collections.append(resources, Boot_Image_File{name = "boot.scm", data = transmute([]u8)strings.to_string(&record)}) != .None do return false
+	if collections.append(resources, Boot_Image_File { name = "boot.scm", data = transmute([]u8) strings.to_string(&record) }) != .None do return false
 	expression := strings.builder_make(0, alloc)
 	if !mes_record(&expression, "stdin", "(core:display (+ 20 22))\n") do return false
-	if collections.append(resources, Boot_Image_File{name = "expression.scm", data = transmute([]u8)strings.to_string(&expression)}) != .None do return false
+	if collections.append(resources, Boot_Image_File { name = "expression.scm", data = transmute([]u8) strings.to_string(&expression) }) != .None do return false
 
 	// Mes overrides some nyacc modules. Preserve both roots and the loader order.
 	files := strings.builder_make(0, alloc)
+
 	for name in (string.[
-		"mes/module/ice-9/getopt-long.scm",
-		"mes/module/ice-9/optargs.scm",
-		"mes/module/ice-9/popen.scm",
-		"mes/module/ice-9/pretty-print.scm",
-		"mes/module/ice-9/rdelim.scm",
-		"mes/module/mes/base.mes",
-		"mes/module/mes/boot-5.scm",
-		"mes/module/mes/catch.mes",
-		"mes/module/mes/display.mes",
-		"mes/module/mes/fluids.mes",
-		"mes/module/mes/guile-module.mes",
-		"mes/module/mes/guile.mes",
-		"mes/module/mes/guile.scm",
-		"mes/module/mes/let.mes",
-		"mes/module/mes/main.scm",
-		"mes/module/mes/mes-0.scm",
-		"mes/module/mes/module.mes",
-		"mes/module/mes/posix.mes",
-		"mes/module/mes/quasiquote.mes",
-		"mes/module/mes/repl.scm",
-		"mes/module/mes/scm.mes",
-		"mes/module/mes/simple-format.mes",
-		"mes/module/mes/syntax.mes",
-		"mes/module/mes/syntax.scm",
-		"mes/module/mes/type-0.mes",
-		"mes/module/nyacc/compat18.scm",
-		"mes/module/nyacc/lang/c99/pprint.scm",
-		"mes/module/srfi/srfi-1-guile.scm",
-		"mes/module/srfi/srfi-1.mes",
-		"mes/module/srfi/srfi-1.scm",
-		"mes/module/srfi/srfi-11.scm",
-		"mes/module/srfi/srfi-13.mes",
-		"mes/module/srfi/srfi-132.scm",
-		"mes/module/srfi/srfi-14.mes",
-		"mes/module/srfi/srfi-14.scm",
-		"mes/module/srfi/srfi-16.mes",
-		"mes/module/srfi/srfi-16.scm",
-		"mes/module/srfi/srfi-2.scm",
-		"mes/module/srfi/srfi-26.scm",
-		"mes/module/srfi/srfi-39.scm",
-		"mes/module/srfi/srfi-43.scm",
-		"mes/module/srfi/srfi-9.mes",
-		"mes/module/srfi/srfi-9.scm",
-		"mes/module/srfi/srfi-9/gnu.mes",
-		"mes/module/srfi/srfi-9/gnu.scm",
-		"mes/module/sxml/fold.scm",
-		"mes/module/system/base/pmatch.scm",
-		"module/mes/getopt-long.scm",
-		"module/mes/misc.scm",
-		"module/mescc.scm",
-		"module/mescc/M1.scm",
-		"module/mescc/armv4/as.scm",
-		"module/mescc/armv4/info.scm",
-		"module/mescc/as.scm",
-		"module/mescc/compile.scm",
-		"module/mescc/i386/as.scm",
-		"module/mescc/i386/info.scm",
-		"module/mescc/info.scm",
-		"module/mescc/mescc.scm",
-		"module/mescc/preprocess.scm",
-		"module/mescc/riscv64/as.scm",
-		"module/mescc/riscv64/info.scm",
-		"module/mescc/x86_64/as.scm",
-		"module/mescc/x86_64/info.scm",
-		"nyacc/module/nyacc/lang/c99/body.scm",
-		"nyacc/module/nyacc/lang/c99/cpp.scm",
-		"nyacc/module/nyacc/lang/c99/mach.d/c99-act.scm",
-		"nyacc/module/nyacc/lang/c99/mach.d/c99-tab.scm",
-		"nyacc/module/nyacc/lang/c99/mach.d/c99x-act.scm",
-		"nyacc/module/nyacc/lang/c99/mach.d/c99x-tab.scm",
-		"nyacc/module/nyacc/lang/c99/mach.d/cpp-act.scm",
-		"nyacc/module/nyacc/lang/c99/mach.d/cpp-tab.scm",
-		"nyacc/module/nyacc/lang/c99/parser.scm",
-		"nyacc/module/nyacc/lang/c99/util.scm",
-		"nyacc/module/nyacc/lang/sx-util.scm",
-		"nyacc/module/nyacc/lang/util.scm",
-		"nyacc/module/nyacc/lex.scm",
-		"nyacc/module/nyacc/parse.scm",
-		"nyacc/module/nyacc/version.scm",
-	]) {
+			"mes/module/ice-9/getopt-long.scm",
+			"mes/module/ice-9/optargs.scm",
+			"mes/module/ice-9/popen.scm",
+			"mes/module/ice-9/pretty-print.scm",
+			"mes/module/ice-9/rdelim.scm",
+			"mes/module/mes/base.mes",
+			"mes/module/mes/boot-5.scm",
+			"mes/module/mes/catch.mes",
+			"mes/module/mes/display.mes",
+			"mes/module/mes/fluids.mes",
+			"mes/module/mes/guile-module.mes",
+			"mes/module/mes/guile.mes",
+			"mes/module/mes/guile.scm",
+			"mes/module/mes/let.mes",
+			"mes/module/mes/main.scm",
+			"mes/module/mes/mes-0.scm",
+			"mes/module/mes/module.mes",
+			"mes/module/mes/posix.mes",
+			"mes/module/mes/quasiquote.mes",
+			"mes/module/mes/repl.scm",
+			"mes/module/mes/scm.mes",
+			"mes/module/mes/simple-format.mes",
+			"mes/module/mes/syntax.mes",
+			"mes/module/mes/syntax.scm",
+			"mes/module/mes/type-0.mes",
+			"mes/module/nyacc/compat18.scm",
+			"mes/module/nyacc/lang/c99/pprint.scm",
+			"mes/module/srfi/srfi-1-guile.scm",
+			"mes/module/srfi/srfi-1.mes",
+			"mes/module/srfi/srfi-1.scm",
+			"mes/module/srfi/srfi-11.scm",
+			"mes/module/srfi/srfi-13.mes",
+			"mes/module/srfi/srfi-132.scm",
+			"mes/module/srfi/srfi-14.mes",
+			"mes/module/srfi/srfi-14.scm",
+			"mes/module/srfi/srfi-16.mes",
+			"mes/module/srfi/srfi-16.scm",
+			"mes/module/srfi/srfi-2.scm",
+			"mes/module/srfi/srfi-26.scm",
+			"mes/module/srfi/srfi-39.scm",
+			"mes/module/srfi/srfi-43.scm",
+			"mes/module/srfi/srfi-9.mes",
+			"mes/module/srfi/srfi-9.scm",
+			"mes/module/srfi/srfi-9/gnu.mes",
+			"mes/module/srfi/srfi-9/gnu.scm",
+			"mes/module/sxml/fold.scm",
+			"mes/module/system/base/pmatch.scm",
+			"module/mes/getopt-long.scm",
+			"module/mes/misc.scm",
+			"module/mescc.scm",
+			"module/mescc/M1.scm",
+			"module/mescc/armv4/as.scm",
+			"module/mescc/armv4/info.scm",
+			"module/mescc/as.scm",
+			"module/mescc/compile.scm",
+			"module/mescc/i386/as.scm",
+			"module/mescc/i386/info.scm",
+			"module/mescc/info.scm",
+			"module/mescc/mescc.scm",
+			"module/mescc/preprocess.scm",
+			"module/mescc/riscv64/as.scm",
+			"module/mescc/riscv64/info.scm",
+			"module/mescc/x86_64/as.scm",
+			"module/mescc/x86_64/info.scm",
+			"nyacc/module/nyacc/lang/c99/body.scm",
+			"nyacc/module/nyacc/lang/c99/cpp.scm",
+			"nyacc/module/nyacc/lang/c99/mach.d/c99-act.scm",
+			"nyacc/module/nyacc/lang/c99/mach.d/c99-tab.scm",
+			"nyacc/module/nyacc/lang/c99/mach.d/c99x-act.scm",
+			"nyacc/module/nyacc/lang/c99/mach.d/c99x-tab.scm",
+			"nyacc/module/nyacc/lang/c99/mach.d/cpp-act.scm",
+			"nyacc/module/nyacc/lang/c99/mach.d/cpp-tab.scm",
+			"nyacc/module/nyacc/lang/c99/parser.scm",
+			"nyacc/module/nyacc/lang/c99/util.scm",
+			"nyacc/module/nyacc/lang/sx-util.scm",
+			"nyacc/module/nyacc/lang/util.scm",
+			"nyacc/module/nyacc/lex.scm",
+			"nyacc/module/nyacc/parse.scm",
+			"nyacc/module/nyacc/version.scm",
+		]) {
 		root, relative := folder, name
 		if strings.has_prefix(name, "nyacc/") {
-			root = nyacc
+			root     = nyacc
 			relative = name[len("nyacc/"):]
 		}
 		path := join_path(arena, root, relative) or { return false }
 		data := read_file_bytes(arena, path) or { return false }
 		if !mes_record(&files, name, string(data)) do return false
 	}
+
 	driver := mes_driver(arena, folder) or { return false }
 	if !mes_record(&files, "mescc.scm", driver) do return false
-	if collections.append(resources, Boot_Image_File{name = "mescc.sources", data = transmute([]u8)strings.to_string(&files)}) != .None do return false
+	if collections.append(resources, Boot_Image_File { name = "mescc.sources", data = transmute([]u8) strings.to_string(&files) }) != .None do return false
 	probe := strings.builder_make(0, alloc)
 	if !mes_record(&probe, "arguments", "mes\x00-e\x00main\x00-s\x00mescc.scm\x00--arch=x86_64\x00-m64\x00-S\x00-o\x00result.M1\x00probe.c\x00") do return false
 	if !mes_record(&probe, "probe.c", "int answer(void) { return 20 + 22; }\n") do return false
-	if collections.append(resources, Boot_Image_File{name = "mescc.input", data = transmute([]u8)strings.to_string(&probe)}) != .None do return false
+	if collections.append(resources, Boot_Image_File { name = "mescc.input", data = transmute([]u8) strings.to_string(&probe) }) != .None do return false
 	unit := strings.builder_make(0, alloc)
+
 	for name in (string.[
-		"include/alloca.h",
-		"include/assert.h",
-		"include/endian.h",
-		"include/errno.h",
-		"include/fcntl.h",
-		"include/inttypes.h",
-		"include/math.h",
-		"include/mes/lib-cc.h",
-		"include/mes/lib-mini.h",
-		"include/mes/lib.h",
-		"include/setjmp.h",
-		"include/stdarg.h",
-		"include/stdint.h",
-		"include/stdio.h",
-		"include/stdlib.h",
-		"include/string.h",
-		"include/sys/time.h",
-		"include/sys/mman.h",
-		"include/sys/types.h",
-		"include/time.h",
-		"include/unistd.h",
-		"tinycc/elf.h",
-		"tinycc/i386-tok.h",
-		"tinycc/libtcc.h",
-		"tinycc/stab.def",
-		"tinycc/stab.h",
-		"tinycc/tcc.h",
-		"tinycc/tcctok.h",
-		"tinycc/x86_64-asm.h",
-		"tinycc/tcctools.c",
-	]) {
+			"include/alloca.h",
+			"include/assert.h",
+			"include/endian.h",
+			"include/errno.h",
+			"include/fcntl.h",
+			"include/inttypes.h",
+			"include/math.h",
+			"include/mes/lib-cc.h",
+			"include/mes/lib-mini.h",
+			"include/mes/lib.h",
+			"include/setjmp.h",
+			"include/stdarg.h",
+			"include/stdint.h",
+			"include/stdio.h",
+			"include/stdlib.h",
+			"include/string.h",
+			"include/sys/time.h",
+			"include/sys/mman.h",
+			"include/sys/types.h",
+			"include/time.h",
+			"include/unistd.h",
+			"tinycc/elf.h",
+			"tinycc/i386-tok.h",
+			"tinycc/libtcc.h",
+			"tinycc/stab.def",
+			"tinycc/stab.h",
+			"tinycc/tcc.h",
+			"tinycc/tcctok.h",
+			"tinycc/x86_64-asm.h",
+			"tinycc/tcctools.c",
+		]) {
 		root, relative := folder, name
 		if strings.has_prefix(name, "tinycc/") {
-			root = tcc
+			root     = tcc
 			relative = name[len("tinycc/"):]
 		}
 		path := join_path(arena, root, relative) or { return false }
 		data := read_file_bytes(arena, path) or { return false }
 		if !mes_record(&unit, name, string(data)) do return false
 	}
+
 	if !mes_record(&unit, "tcc/config.h", "#define TCC_VERSION \"0.9.27\"\n") || !tinycc_generator(arena, tcc, &unit) do return false
+
 	for name in TINYCC_UNITS {
-		path := join_path(arena, tcc, name) or { return false }
-		bytes := read_file_bytes(arena, path) or { return false }
+		path         := join_path(arena, tcc, name) or { return false }
+		bytes        := read_file_bytes(arena, path) or { return false }
 		include_name := join_path(arena, "tinycc", name) or { return false }
 		if !mes_record(&unit, include_name, string(bytes)) do return false
 		// tcc.h includes the generator for its declarations. Compile its
@@ -202,56 +211,59 @@ mes_sources :: proc(arena: ^memory.Arena, folder, nyacc, tcc: string, resources:
 		if name == "x86_64-gen.c" do include_name = "tcc/x86_64-gen.c"
 		if !tinycc_arguments(arena, name, include_name, resources) do return false
 	}
-	return collections.append(resources, Boot_Image_File{name = stage_contract.STAGE_WORKLOAD, data = transmute([]u8)strings.to_string(&unit)}) == .None
+
+	return collections.append(resources, Boot_Image_File {name = stage_contract.STAGE_WORKLOAD, data = transmute([]u8) strings.to_string(&unit)}) == .None
 }
 
 // M2 and mescc both preserve the source path in diagnostics. Keep the
 // include spelling used by the pinned bootstrap and the reference run.
 @(private = "file")
 tinycc_generator :: proc(arena: ^memory.Arena, folder: string, files: ^strings.Builder) -> bool {
-	path := join_path(arena, folder, "x86_64-gen.c") or { return false }
-	input := read_file_bytes(arena, path) or { return false }
-	alloc := memory.arena_allocator(arena)
-	parts, issue := strings.split(transmute(string)input, "SValue tmp = vtop[0];", alloc)
+	path         := join_path(arena, folder, "x86_64-gen.c") or { return false }
+	input        := read_file_bytes(arena, path) or { return false }
+	alloc        := memory.arena_allocator(arena)
+	parts, issue := strings.split(transmute(string) input, "SValue tmp = vtop[0];", alloc)
 	if issue != .None || len(parts) != 2 do return false
 	// A declaration initializer stores only a pointer. The assignment
 	// path in mescc copies all 42 bytes of SValue.
 	text := strings.builder_make(0, alloc)
 	if !sb_append_str(&text, parts[0]) || !sb_append_str(&text, "SValue tmp;\n            tmp = vtop[0];") ||
-	   !sb_append_str(&text, parts[1]) do return false
+	!sb_append_str(&text, parts[1]) do return false
 	return mes_record(files, "tcc/x86_64-gen.c", strings.to_string(&text))
 }
 
 @(private = "file")
 tinycc_arguments :: proc(arena: ^memory.Arena, name, path: string, resources: ^collections.Array(Boot_Image_File)) -> bool {
 	alloc := memory.arena_allocator(arena)
-	args := strings.builder_make(0, alloc)
+	args  := strings.builder_make(0, alloc)
+
 	for argument in (string.[
-		"mes", "-e", "main", "-s", "mescc.scm", "--arch=x86_64", "-m64", "-S",
-		"-I", "tcc",
-		"-I", "lib",
-		"-I", "include",
-		"-I", "tinycc",
-		"-D", "BOOTSTRAP=1",
-		"-D", "TCC_TARGET_X86_64=1",
-		"-D", "inline=",
-		"-D", "CONFIG_TCCBOOT=1",
-		"-D", "CONFIG_TCC_STATIC=1",
-		"-D", "CONFIG_USE_LIBGCC=1",
-		"-D", "TCC_MES_LIBC=1",
-		"-D", "HAVE_LONG_LONG=1",
-		"-D", "CONFIG_TCCDIR=\"lib/tcc\"",
-		"-D", "CONFIG_TCC_CRTPREFIX=\"lib:{B}/lib:.\"",
-		"-D", "CONFIG_TCC_ELFINTERP=\"\"",
-		"-D", "CONFIG_TCC_LIBPATHS=\"lib:{B}/lib:.\"",
-		"-D", "CONFIG_TCC_SYSINCLUDEPATHS=\"include:{B}/include\"",
-		"-D", "TCC_LIBGCC=\"lib/libc.a\"",
-		"-D", "TCC_LIBTCC1_MES=\"libtcc1-mes.a\"",
-		"-o", "result.M1", path,
-	]) {
+			"mes", "-e", "main", "-s", "mescc.scm", "--arch=x86_64", "-m64", "-S",
+			"-I", "tcc",
+			"-I", "lib",
+			"-I", "include",
+			"-I", "tinycc",
+			"-D", "BOOTSTRAP=1",
+			"-D", "TCC_TARGET_X86_64=1",
+			"-D", "inline=",
+			"-D", "CONFIG_TCCBOOT=1",
+			"-D", "CONFIG_TCC_STATIC=1",
+			"-D", "CONFIG_USE_LIBGCC=1",
+			"-D", "TCC_MES_LIBC=1",
+			"-D", "HAVE_LONG_LONG=1",
+			"-D", "CONFIG_TCCDIR=\"lib/tcc\"",
+			"-D", "CONFIG_TCC_CRTPREFIX=\"lib:{B}/lib:.\"",
+			"-D", "CONFIG_TCC_ELFINTERP=\"\"",
+			"-D", "CONFIG_TCC_LIBPATHS=\"lib:{B}/lib:.\"",
+			"-D", "CONFIG_TCC_SYSINCLUDEPATHS=\"include:{B}/include\"",
+			"-D", "TCC_LIBGCC=\"lib/libc.a\"",
+			"-D", "TCC_LIBTCC1_MES=\"libtcc1-mes.a\"",
+			"-o", "result.M1", path,
+		]) {
 		if !sb_append_str(&args, argument) || !sb_append_str(&args, "\x00") do return false
 	}
+
 	record := strings.builder_make(0, alloc)
 	if !mes_record(&record, "arguments", strings.to_string(&args)) do return false
-	return collections.append(resources, Boot_Image_File{name = name, data = transmute([]u8)strings.to_string(&record)}) == .None
+	return collections.append(resources, Boot_Image_File {name = name, data = transmute([]u8) strings.to_string(&record)}) == .None
 }
