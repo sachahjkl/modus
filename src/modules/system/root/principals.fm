@@ -94,6 +94,8 @@ seat_change :: proc "contextless" (event: principals.Seat_Event, principal: u64 
 	}
 	if settings_layout_page != nil && principals.principal_in_front(next) != desktop_principal() {
 		intrinsics.atomic_add(&settings_layout_page.seat_generation, 1)
+		// The compositor must discard the previous theme even if no setting changes.
+		system.word_wake(&settings_layout_page.seat_generation, system.WAKE_ALL)
 		settings_keyboard_layout_due = false
 	}
 	seat = next

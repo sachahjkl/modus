@@ -1,0 +1,197 @@
+#module settings
+
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/start_list"
+
+// Format property: the mapping holds one 4 KiB page. The directory uses
+// the bytes that remain after the settings and the directory length.
+SETTINGS_PAGE_BYTES :: 4096
+THEME_DIRECTORY_BYTES :: SETTINGS_PAGE_BYTES - size_of(Page_Fields) - size_of(u32)
+THEME_MODULE_NAME_BYTES :: start_list.MODULE_NAME_SIZE
+
+Theme_Directory :: struct {
+	length: u32,
+	bytes:  [THEME_DIRECTORY_BYTES]u8,
+}
+
+Theme_Override_Problem :: enum {
+	None,
+	Bad_Name,
+	Bad_Theme,
+	Damaged_Directory,
+	Directory_Full,
+}
+
+// A row holds the name length, three selection bits, palette, font and
+// icon style, then the name. A custom palette adds six RGB24 words.
+@(private = "file")
+THEME_ROW_HEADER_BYTES :: 5
+
+theme_module_name_valid :: proc "contextless" (name: string) -> bool {
+	if len(name) == 0 || len(name) >= THEME_MODULE_NAME_BYTES do return false
+	field: [THEME_MODULE_NAME_BYTES]u8
+	copy(field[:], name)
+	length, valid := start_list.name_valid(&field)
+	return valid && length == len(name)
+}
+
+// The page carries validated colors. Check its encoding without computing
+// contrast again on each frame.
+theme_encoding_valid :: proc "contextless" (theme: Theme) -> bool {
+	_, palette_ok := enum_word.member_of_argument(theme.palette)
+	_, icons_ok   := enum_word.member_of_argument(theme.icons)
+	if !palette_ok || !icons_ok do return false
+	if theme.palette != .Custom do return theme.colors == {}
+
+	for color in theme.colors {
+		if color > 0xFFFFFF do return false
+	}
+
+	return true
+}
+
+@(private = "file")
+theme_row_read :: proc "contextless" (bytes: []u8) -> (name: string, custom: Theme_Override, used: int) {
+	if len(bytes) < THEME_ROW_HEADER_BYTES do return "", {}, 0
+	length    := int(bytes[0])
+	flags     := bytes[1]
+	past_name := THEME_ROW_HEADER_BYTES + length
+	if flags == 0 || flags & ~u8(7) != 0 || past_name > len(bytes) do return "", {}, 0
+	name = string(bytes[THEME_ROW_HEADER_BYTES:past_name])
+	if !theme_module_name_valid(name) do return "", {}, 0
+	custom.palette = flags & 1 != 0
+	custom.font    = flags & 2 != 0
+	custom.icons   = flags & 4 != 0
+	custom.theme.palette = enum_word.member_of_word(Theme_Palette, u64(bytes[2])) or { return "", {}, 0 }
+	custom.theme.font    = enum_word.member_of_word(Font, u64(bytes[3])) or { return "", {}, 0 }
+	custom.theme.icons   = enum_word.member_of_word(Icon_Style, u64(bytes[4])) or { return "", {}, 0 }
+	if !custom.palette && custom.theme.palette != .Modus ||
+	!custom.font && custom.theme.font != .Vector ||
+	!custom.icons && custom.theme.icons != .Outline do return "", {}, 0
+
+	used = past_name
+	if custom.theme.palette == .Custom {
+		for role in Theme_Color {
+			if len(bytes) - used < 3 do return "", {}, 0
+			custom.theme.colors[role] = u32(bytes[used]) << 16 | u32(bytes[used + 1]) << 8 | u32(bytes[used + 2])
+			used += 3
+		}
+	}
+	return name, custom, used
+}
+
+// Find a row, or its insertion point. Check the whole directory so a
+// damaged row cannot hide a valid row or make an update erase it.
+@(private = "file")
+theme_directory_find :: proc "contextless" (bytes: []u8, target: string, check_colors: bool = false) -> (value: Theme_Override, start, end: int, ok: bool) {
+	start, end = len(bytes), len(bytes)
+	previous: string
+	offset := 0
+
+	for offset < len(bytes) {
+		name, custom, count := theme_row_read(bytes[offset:])
+		if count == 0 || name <= previous || (check_colors && !theme_override_valid(custom)) do return {}, 0, 0, false
+		if start == len(bytes) && name >= target {
+			start, end = offset, offset
+			if name == target {
+				value = custom
+				end  += count
+			}
+		}
+		previous = name
+		offset  += count
+	}
+
+	return value, start, end, true
+}
+
+theme_directory_valid :: proc "contextless" (bytes: []u8) -> bool {
+	if len(bytes) > THEME_DIRECTORY_BYTES do return false
+	_, _, _, ok := theme_directory_find(bytes, "", check_colors = true)
+	return ok
+}
+
+// On refusal the directory is unchanged. Clearing all selections removes
+// the row. The name order makes duplicate rows a format fault.
+theme_directory_replace :: proc "contextless" (directory: ^Theme_Directory, name: string, selection: Theme_Override, font_locked: bool = false) -> Theme_Override_Problem {
+	if !theme_module_name_valid(name) do return .Bad_Name
+	if !theme_override_valid(selection) do return .Bad_Theme
+	if directory.length > u32(len(directory.bytes)) do return .Damaged_Directory
+	previous, first, past, ok := theme_directory_find(directory.bytes[:directory.length], name)
+	if !ok do return .Damaged_Directory
+	custom := selection
+	// Clearing a visible component leaves a choice hidden by a plan lock.
+	if font_locked {
+		custom.font       = previous.font
+		custom.theme.font = previous.theme.font
+	}
+	custom.theme = theme_resolve({}, custom)
+	record: [THEME_ROW_HEADER_BYTES + THEME_MODULE_NAME_BYTES - 1 + 3 * len(Theme_Color)]u8
+	count := 0
+	if custom.palette || custom.font || custom.icons {
+		record[0] = u8(len(name))
+		record[1] = u8(custom.palette) | u8(custom.font) << 1 | u8(custom.icons) << 2
+		record[2], record[3], record[4] = u8(custom.theme.palette), u8(custom.theme.font), u8(custom.theme.icons)
+		count = THEME_ROW_HEADER_BYTES + copy(record[THEME_ROW_HEADER_BYTES:], name)
+		if custom.theme.palette == .Custom {
+			for role in Theme_Color {
+				color := custom.theme.colors[role]
+				record[count], record[count + 1], record[count + 2] = u8(color >> 16), u8(color >> 8), u8(color)
+				count += 3
+			}
+		}
+	}
+
+	old_length := int(directory.length)
+	length     := old_length + count - (past - first)
+	if length > len(directory.bytes) do return .Directory_Full
+	if past < old_length {
+		intrinsics.mem_copy(&directory.bytes[first + count], &directory.bytes[past], old_length - past)
+	}
+	copy(directory.bytes[first:], record[:count])
+
+	for index in length..<old_length {
+		directory.bytes[index] = 0
+	}
+
+	directory.length = u32(length)
+	return .None
+}
+
+// A missing row inherits all components. A refusal distinguishes a
+// damaged or moving page from that valid empty selection.
+theme_override_read :: proc "contextless" (page: ^Page, name: string) -> (custom: Theme_Override, ok: bool) {
+	if page == nil || !theme_module_name_valid(name) do return {}, false
+	directory, locked, stable := theme_directory_read(page)
+	if !stable do return {}, false
+	custom, _, _, ok = theme_directory_find(directory.bytes[:directory.length], name)
+	if locked {
+		custom.font       = false
+		custom.theme.font = {}
+	}
+	return
+}
+
+// The settings owner also uses this copy to reload a diskless session.
+theme_directory_read :: proc "contextless" (page: ^Page) -> (directory: Theme_Directory, font_locked: bool, ok: bool) {
+	for _ in 0..<READ_TRIES {
+		seat   := seat_generation_of(page)
+		before := intrinsics.atomic_load_explicit(&page.change_count, .Acquire)
+		if before & 1 != 0 do continue
+		theme_seat  := intrinsics.atomic_load_explicit(&page.theme_seat_generation, .Relaxed)
+		locked_word := intrinsics.atomic_load_explicit(&page.theme_font_locked, .Relaxed)
+		length      := intrinsics.atomic_load_explicit(&page.theme_directory.length, .Relaxed)
+		if theme_seat == seat && length <= u32(len(directory.bytes)) {
+			intrinsics.mem_copy_non_overlapping(&directory.bytes, &page.theme_directory.bytes, int(length))
+		}
+		intrinsics.atomic_thread_fence(.Acquire)
+		if intrinsics.atomic_load_explicit(&page.change_count, .Relaxed) != before || seat_generation_of(page) != seat do continue
+		if theme_seat != seat do return {}, false, true
+		if length > u32(len(directory.bytes)) || locked_word > 1 do return {}, false, false
+		directory.length = length
+		return directory, locked_word == 1, true
+	}
+
+	return {}, false, false
+}

@@ -180,12 +180,12 @@ CLIENT_CAPACITY :: bar.WINDOW_CAPACITY // The windows of the desktop at one time
 // wait added in the main loop): the control ring and the input ring (2 each),
 // the service ring and its connections (isolated.SERVICE_CONNECTION_CAPACITY,
 // 2 each), the powerbox picker (2), the plan difference reading stage (1),
-// the settings page (1), the palette (6: published, completions ring, commands
+// the settings revision and seat generation (2), the palette (6: published, completions ring, commands
 // room, table change count), the GPU scanout completions (2), the display
 // choices event (2), the 4-plane ipc_planes rings (4: wm + session_bus), and
 // for each client 2 for its ring and 2 more while its window waits for room in
 // its completions. So each word fits, and no wait is refused.
-COMPOSITOR_WAIT_FIXED_WORDS :: 2 + 2 + 2 * (1 + isolated.SERVICE_CONNECTION_CAPACITY) + 2 + 1 + 1 + 6 + 2 + 2 + 4 + 2 // Room for a pending keyboard choice.
+COMPOSITOR_WAIT_FIXED_WORDS :: 2 + 2 + 2 * (1 + isolated.SERVICE_CONNECTION_CAPACITY) + 2 + 1 + 2 + 6 + 2 + 2 + 4 + 2 // Room for a pending keyboard choice.
 COMPOSITOR_WAIT_WORDS :: COMPOSITOR_WAIT_FIXED_WORDS + 4 * CLIENT_CAPACITY
 #assert(COMPOSITOR_WAIT_WORDS <= op.WORD_WAIT_MOST)
 // The pages of its wait room (op.wait_room_pages): the page that names the
@@ -235,7 +235,8 @@ Client :: struct {
 	declined_scale: scale_factor.Scale,
 	// The fit at a new scale (window_resize.md, "The fit at a new scale"): scale_due holds the scale in force for this window until its
 	// fit request ends; fit_due says that the fit to the newest work area is
-	// not asked yet; scale_told is the scale of the last Presentation.
+	// not asked yet; scale_told is the scale of the newest Presentation,
+	// including one that waits for ring space.
 	scale_due:  bool,
 	fit_due:    bool,
 	scale_told: scale_factor.Scale,
@@ -345,9 +346,13 @@ Client :: struct {
 	// name of its module, or the nickname of a disk process. The screen of
 	// a wide grant names a window by it, never by a title that the process
 	// chose.
-	given_name:        [process_page.NICKNAME_LIMIT]u8,
-	given_name_length: int,
-	minimized:         bool,
+	given_name:         [process_page.NICKNAME_LIMIT]u8,
+	given_name_length:  int,
+	presentation_theme: settings.Theme,
+	presentation_theme_given: bool,
+	presentation_due:         bool,
+	presentation_record:      ring.Record,
+	minimized: bool,
 	// The workspace of the window: the screen shows it only while its
 	// workspace is shown (src/md/features/workspaces.md and
 	// src/md/features/tiling_window_manager.md).
@@ -1022,18 +1027,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	plan_difference_worker_start() // powerbox_dialog.odin
 	bar_layout_update()
 	settings_seen: u32
-	// settings_seen starts at 0: when the boot pass of settings wrote the page
-	// before this read, the first turn of the loop sees a change and tells
-	// each window, also the ones that read the page before the boot pass.
-	// After that first time, a new count tells the windows only when the
-	// values differ from the values that they were told last: `settings`
-	// can change the count with no end and the same values, and each told
-	// window gets one record in the ring that also carries its keys.
-	settings_told: settings.Choice
+	settings_seat_seen: u32
 	settings_told_once: bool
+	presentation_told = settings.choice_default()
 	if display.settings_page != nil {
 		// A refused page gives the defaults: the compositor draws with
 		// them, as with a page that never stays stable.
+		first_seat := settings.seat_generation_of(display.settings_page)
 		first_choice, first_ok := settings.read(display.settings_page)
 		if desktop_scale_take(first_choice, first_ok) {
 			background_build()
@@ -1048,8 +1048,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		live_settings_take(first_choice) // live_settings.fm		tiling_modifier_set(first_choice.tiling_modifier)
 		// The first presentation record of each window: a compositor that
 		// starts after the boot pass names the settings in force.
-		presentation_told   = settings.presentation_words_of(first_choice)
-		settings_count_told = u64(first_choice.change_count)
+		if first_ok && presentation_revision_is(first_choice.change_count, first_seat) {
+			_ = display.text_settings_use(first_choice)
+			presentation_told      = first_choice
+			presentation_seat_told = first_seat
+		}
 	}
 
 	shown_second: u64
@@ -1071,7 +1074,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		powerbox_picker_step(system.time()) // powerbox_picker.odin
 		plan_difference_memory_step() // powerbox_dialog.odin
 		plan_difference_reading_wait(&wait) // powerbox_dialog.odin
-		window_events_wait(&wait) // window_events.odin
+		window_events_pass(&wait) // window_events.fm
 		// Pace frames by display readiness (src/md/infrastructure/whole_frame.md):
 		// draw immediately when damaged unless a VirtIO-GPU scanout present or resize attach is in flight.
 		draw_ready := damage_count > 0 && !gpu_scanout_busy()
@@ -1086,6 +1089,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		deadline = window_close_wait(&wait, deadline) // The bound of the close of a window, and the room for its stop.
 		if display.settings_page != nil {
 			system.wait_word(&wait, &display.settings_page.change_count, settings_seen)
+			system.wait_word(&wait, &display.settings_page.seat_generation, settings_seat_seen)
 		}
 		palette_wait(&wait) // palette.odin
 		ipc_planes_wait(&wait) // ipc_planes.fm
@@ -1101,20 +1105,36 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		desktop_features_tick(now) // desktop_features.odin
 		quality_turn_start() // quality_measures.odin
 		if display.settings_page != nil {
-			// The root service changes the appearance in force alone, with
-			// no new change count, and wakes this loop.
-			// A refused page gives the defaults with its count: the windows
-			// draw with them, as with a page that never stays stable.
-			// The scale is the one setting that a refused page does not
-			// set to its default: each window holds a surface of the scale
-			// in force, and the desktop keeps it (desktop_scale_take).
-			if choice, read_ok := settings.read(display.settings_page); choice.change_count != settings_seen || choice.appearance_in_force != settings_told.appearance_in_force {
-				settings_seen = choice.change_count
-				choice.scale  = bar.scale_after_read(scale, choice.scale, read_ok)
-				if !settings_told_once || settings.values_differ(choice, settings_told) {
-					settings_told      = choice
-					settings_told_once = true
-					settings_changed(choice)
+			seat := settings.seat_generation_of(display.settings_page)
+			if choice, read_ok := settings.read(display.settings_page); choice.change_count != settings_seen || seat != settings_seat_seen || choice.appearance_in_force != presentation_told.appearance_in_force {
+				if !read_ok {
+					// Keep the last complete presentation while the writer is busy.
+					settings_seen      = choice.change_count
+					settings_seat_seen = seat
+					if seat != presentation_seat_told {
+						defaults      := presentation_told
+						defaults.theme = settings.choice_default().theme
+						defaults.font  = defaults.theme.font
+						presentation_seat_told = seat
+
+						for &client in clients {
+							client.presentation_theme_given = false
+						}
+
+						settings_changed(defaults)
+					}
+				} else if changed, themes_ok := presentation_themes_take(choice, seat); themes_ok {
+					settings_seen      = choice.change_count
+					settings_seat_seen = seat
+					presentation_seat_told = seat
+					if !settings_told_once || settings.values_differ(choice, presentation_told) {
+						settings_told_once = true
+						settings_changed(choice)
+					} else {
+						presentation_told = choice
+
+						presentation_changes_send(changed)
+					}
 				}
 			}
 		}
@@ -1481,20 +1501,22 @@ start_measures_run :: proc "contextless" () {
 // whole screen again, and tells each window: its process draws again
 // (src/library/modus/display gives it the new font before the event).
 settings_changed :: proc "contextless" (choice: settings.Choice) {
-	_ = display.text_settings_apply()
+	theme_before    := graphics.active_theme
+	contrast_before := graphics.contrast
+	_ = display.text_settings_use(choice)
 	// A new scale: the desktop has another logical size, and its grid of
 	// points another place on the screen. The windows keep their logical
 	// places; each rescales to the scale that the event below names
 	// (src/md/features/window_resize.md, "The rescale"). The loop gives the
 	// scale in force in the choice of a refused page.
-	rescaled := desktop_scale_take(choice, true)
-	settings_count_told   = u64(choice.change_count)
-	presentation_told     = settings.presentation_words_of(choice)
+	rescaled         := desktop_scale_take(choice, true)
+	presentation_told = choice
 	windows_declined_told = windows_declined_count() // scale.odin
 	// A new appearance: the background and the mark of the bar are pixels
 	// that the compositor keeps, so it draws them again; each record of the
 	// screen reads the tokens at its next frame.
-	if rescaled || graphics.appearance != background_appearance {
+	if rescaled || graphics.appearance != background_appearance || graphics.contrast != contrast_before ||
+	graphics.active_theme.palette != theme_before.palette || graphics.active_theme.colors != theme_before.colors {
 		background_build()
 		bar_mark_build()
 	}
@@ -1539,13 +1561,9 @@ settings_changed :: proc "contextless" (choice: settings.Choice) {
 	system.log_fact(.Info, Settings_Changed {windows = u64(told), font = setting_value_field(choice, .Font), subpixel_order = setting_value_field(choice, .Subpixel_Order), pointer_theme = setting_value_field(choice, .Pointer_Theme), grid_fit = setting_value_field(choice, .Grid_Fit), keyboard_layout = setting_value_field(choice, .Keyboard_Layout), appearance = setting_value_field(choice, .Appearance), scale = setting_value_field(choice, .Scale), tiling_modifier = setting_value_field(choice, .Tiling_Modifier), in_force = value_kinds.text_field(settings.appearance_in_force_names[choice.appearance_in_force], SETTING_VALUE_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], choice.zone_offset_minutes), ZONE_FIELD_BYTES)})
 }
 
-// The change count of the last choice that the windows were told: the
-// first word of each Presentation.
-settings_count_told: u64
-
-// The words of the presentation record of the last choice that the windows
-// were told (settings.presentation_words_of).
-presentation_told: [settings.PRESENTATION_WORDS]u64
+// The global choice of the last complete presentation revision.
+presentation_told: settings.Choice
+presentation_seat_told: u32
 
 // work_area_send names the work area to a window, as the display contract
 // asks of each holder: the desktop without the bar, in logical pixels.
@@ -1721,13 +1739,15 @@ window_unmade :: proc "contextless" (index: int) {
 		ring_memory = client.ring_memory,
 		ring        = client.ring,
 		generation  = client.generation,
-		window_serial     = window_serial_next(),
-		given_name        = client.given_name,
-		given_name_length = client.given_name_length,
-		local_input_only  = client.local_input_only,
-		exclude_from_capture = client.exclude_from_capture,
-		capture_allowed      = client.capture_allowed,
-		layer_allowed        = client.layer_allowed,
+		window_serial      = window_serial_next(),
+		given_name         = client.given_name,
+		given_name_length  = client.given_name_length,
+		presentation_theme = client.presentation_theme,
+		presentation_theme_given = client.presentation_theme_given,
+		local_input_only         = client.local_input_only,
+		exclude_from_capture     = client.exclude_from_capture,
+		capture_allowed  = client.capture_allowed,
+		layer_allowed    = client.layer_allowed,
 		from_disk        = client.from_disk,
 		nickname         = client.nickname,
 		hash_prefix      = client.hash_prefix,
@@ -2765,7 +2785,7 @@ rectangles_of_areas :: proc "contextless" (areas: []Rectangle, rectangles: []int
 // line, the borders, the title, the close button (docs/DESIGN.md, section
 // 9). By hand the same frame of 800 x 600 took 8.5 us, as 9 records 8.9 us
 // (one measure run, docs/INTERFACE.md, section 12).
-frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Client, x, y, content_w, content_h, title_h: int, focus, pointer_over: bool, tiled, focused_inactive, outline_title: bool) {
+frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Client, x, y, content_w, content_h, title_h: int, focus, pointer_over: bool, tiled, focused_inactive, regular_window: bool) {
 	outer_width := content_w + 2 * BORDER
 	start       := graphics.Color(focus ?graphics.colors.title: graphics.colors.title_quiet)
 	end         := graphics.Color(focus ?graphics.colors.title_end: graphics.colors.title_quiet_end)
@@ -2777,40 +2797,32 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 	parts := bar.frame_parts(x, y, content_w, content_h, BORDER, title_h)
 	title_part, bottom_part, left_part, right_part := parts[0], parts[1], parts[2], parts[3]
 	title_text_color := focus ?graphics.COLOR_WHITE: graphics.colors.dim
-	if tiled || tiling_session_is_i3() {
-		// Pure i3 chrome: 2 px border + sleek 22 px buttonless title strip, zero min/max/close buttons
-		// (applies coherently to both tiled and floating windows inside an i3 session).
-		// focused: #285577 fill / #4c7899 border / #ffffff text;
-		// focused-inactive: #5f676a fill / #333333 border / #ffffff text;
-		// unfocused: #222222 fill / #333333 border / #888888 text.
-		theme        := tiling_theme_colors()
-		title_border := focus ?theme.focused_border: (focused_inactive ?theme.inactive_border: theme.unfocused_border)
-		border_col   := title_border
-		if live_high_contrast {
-			border_col = focus ?graphics.colors.text_strong: graphics.colors.dim
+	i3_session       := tiling_session_is_i3()
+	if tiled || i3_session {
+		outline_title := i3_session && regular_window
+		colors        := tiling_frame_colors(focus, focused_inactive, regular_window, outline_title)
+		if outline_title {
+			tiling_i3_frame_records(table, x, y, content_w, content_h, title_h, colors)
+		} else {
+			if title_h > 0 {
+				interface.draw_rectangle(table, title_part.left, title_part.top, title_part.right - title_part.left, title_part.bottom - title_part.top, colors.fill)
+				interface.draw_rectangle(table, x, y, outer_width, TILING_BORDER_WIDTH, colors.rail)
+			}
+
+			for part in parts[1:] {
+				interface.draw_rectangle(table, part.left, part.top, part.right - part.left, part.bottom - part.top, colors.rail)
+			}
 		}
-		if title_h > 0 {
-			fill_col := focus ?theme.focused_bg: (focused_inactive ?theme.inactive_bg: theme.unfocused_bg)
-			interface.draw_rectangle(table, title_part.left, title_part.top, title_part.right - title_part.left, title_part.bottom - title_part.top, fill_col)
-		}
-		interface.draw_rectangle(table, bottom_part.left, bottom_part.top, bottom_part.right - bottom_part.left, bottom_part.bottom - bottom_part.top, border_col)
-		interface.draw_rectangle(table, left_part.left, left_part.top, left_part.right - left_part.left, left_part.bottom - left_part.top, border_col)
-		interface.draw_rectangle(table, right_part.left, right_part.top, right_part.right - right_part.left, right_part.bottom - right_part.top, border_col)
 		if title_h == 0 {
 			return
 		}
-		if outline_title {
-			// The fill overlaps the surface to cover the seam. The outline ends
-			// at the last row of the title so the surface cannot cover it.
-			interface.draw_outline(table, x, y, outer_width, title_h, 1, tiling_title_outline_color(theme, title_border, focus))
-		} else {
-			interface.draw_rectangle(table, x, y, outer_width, TILING_BORDER_WIDTH, border_col)
-		}
-		title_text_color = focus ?theme.focused_text: (focused_inactive ?theme.inactive_text: theme.unfocused_text)
-		title_room      := max(0, outer_width - 2 * TILING_BORDER_WIDTH - 12)
-		title := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(client.title[:]), title_room)
-		interface.draw_text(table, x + TILING_BORDER_WIDTH + 6, y + max(0, (title_h - graphics.CELL_HEIGHT) / 2), title, title_text_color, interface.FONT_INTERFACE)
+		title_room := max(0, outer_width - 2 * TILING_BORDER_WIDTH - 12)
+		title      := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(client.title[:]), title_room)
+		interface.draw_text(table, x + TILING_BORDER_WIDTH + 6, y + max(0, (title_h - graphics.CELL_HEIGHT) / 2), title, colors.text, interface.FONT_INTERFACE)
 		return
+	}
+	if focus && regular_window && !live_high_contrast && graphics.active_theme.palette != .Modus {
+		title_text_color = themed_title_text(start)
 	}
 	interface.draw_horizontal_gradient(table, title_part.left, title_part.top, title_part.right - title_part.left, 1, graphics.shade(start, 125), graphics.shade(end, 125))
 	interface.draw_horizontal_gradient(table, title_part.left, title_part.top + 1, title_part.right - title_part.left, title_part.bottom - title_part.top - 1, start, end)
@@ -3134,6 +3146,14 @@ bar_mark_build :: proc "contextless" () {
 background_build :: proc "contextless" () {
 	background_appearance = graphics.appearance
 	state := wallpaper_default_state(graphics.appearance == .Light)
+	if graphics.contrast == .High {
+		state.kind        = .Solid
+		state.solid_color = graphics.colors.background
+	} else if graphics.active_theme.palette != .Modus {
+		state.gradient_top    = graphics.colors.card_bottom
+		state.gradient_bottom = graphics.colors.background
+		state.gradient_accent = graphics.colors.point
+	}
 	wallpaper_render(&background, &state)
 }
 
@@ -3275,10 +3295,10 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 			interface.draw_rectangle(table, fill.x, fill.y, fill.width, fill.height, graphics.colors.background)
 		}
 		if client.decoration != .Client {
-			manager       := &tiling_controller_state.manager
-			fullscreen    := manager.workspaces[manager.active_workspace].fullscreen_window == win_idx
-			outline_title := tiling_session_is_i3() && !fullscreen && !is_unlock && !client.local_input_only && !client.exclude_from_capture
-			frame_records(table, client, win_x, win_y, content_w, content_h, title_h, focus, client == pointer_close, is_tiled, is_focused_inactive, outline_title)
+			manager        := &tiling_controller_state.manager
+			fullscreen     := manager.workspaces[manager.active_workspace].fullscreen_window == win_idx
+			regular_window := !fullscreen && !is_unlock && !client.local_input_only && !client.exclude_from_capture
+			frame_records(table, client, win_x, win_y, content_w, content_h, title_h, focus, client == pointer_close, is_tiled, is_focused_inactive, regular_window)
 		}
 		screen_part_end(first, nil, outer, true, true)
 		eff_eighths := window_effective_eighths(client)

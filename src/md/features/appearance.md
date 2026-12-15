@@ -2,6 +2,54 @@
 
 The desktop has two appearances: dark and light. The principal chooses one, or `auto`, which takes the light appearance during the day and the dark one at night. This file records where the colors of the two appearances live, who decides the appearance in force, when it changes, and what a change redraws. The rules of the colors are in [`docs/DESIGN.md`](../../../docs/DESIGN.md), "4. Color".
 
+## Composable themes
+
+Settings serves the theme of the principal. It already owns the font,
+appearance and contrast. A second writer or a separate preferences daemon
+can split a frame between two revisions. Keep the owner worker, settings
+page and Presentation event as the publication path.
+
+A theme combines a palette, a font and an icon style. A preset copies all
+three choices. The picker sends which components the principal edited.
+The settings owner applies those edits to its latest choices at commit.
+A component edit cannot restore a font from an earlier frame after
+`settings.set` changes the font. A preset still replaces all three choices.
+A custom palette starts from the visible colors and edits background, surface,
+text, accent, title outline and prompt independently. Derive related
+shades once when the choice changes. Keep semantic colors and high
+contrast legible. The pointer theme is a separate device setting.
+
+The default is the existing modus appearance and font. The i3 preset
+uses a black terminal, a bright green prompt, a #285577 focused title
+with a #4c7899 outline and #285577 side rails. Its lower hairline spans
+only the space between the rails. The upper hairline spans the full width.
+The title has no vertical borders. Tabs and stacks replace the client title.
+
+The settings contract owns the integer WCAG contrast calculation. The picker,
+renderer and stored palette validator must agree at the 4.5:1 threshold.
+
+A module inherits the whole desktop choice until the principal overrides
+one or more components. Clear a component to resume inheritance, including
+future changes. Resolve by the module name supplied by root, never by the
+window title. Each window receives only its effective presentation, not
+another module's choices. Disk nicknames do not claim a built-in identity.
+The console reads the same presentation as other applications. Color the
+prompt separately from input and output.
+
+Keep the selected components with the principal's other settings. Publish
+a coherent revision only after validation. A diskless session uses the
+same page without requiring a writable store. Preserve plan locks, the
+day and night rule, and the final authority of high contrast. Do not copy
+or rebuild a catalog on every frame.
+
+The global palette and icon style share the chosen-values transaction
+with the font. Module overrides use a separate object because one edit
+changes either the desktop or one module. The packed directory uses the
+remaining bytes of the settings page. A new entry that does not fit
+changes neither the store nor the page. A page revision covers both the
+desktop choice and the directory. A seat change hides the preceding
+principal's theme until the settings owner publishes for the new seat.
+
 ## The chosen form
 
 - **One table of color tokens.** A color token is a named color of the design rules: a surface, a concept, a part of the desktop. `graphics.Color_Tokens` holds each token, and `graphics.DARK_COLOR_TOKENS` and `graphics.LIGHT_COLOR_TOKENS` give its value in each appearance. The table is the one place of the values: the desktop, the processes and the light and dark forms of the site read it.

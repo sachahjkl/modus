@@ -5,10 +5,13 @@
 #module terminal_process
 
 #import "internal:terminal/grid_resize"
+#import "modus:contract/code_runs"
 #import "modus:contract/scale_factor"
+#import "modus:contract/settings"
 #import "modus:graphics"
 #import "modus:interface"
 #import "modus:layout"
+terminal :: #import "modus:terminal"
 
 @(private = "file")
 terminal_test_tree: layout.Box_Tree
@@ -173,7 +176,63 @@ terminal_mouse_selection_maps_pixels_and_extracts_utf8 :: proc() -> int {
 	return 0
 }
 
+@(private = "file")
+terminal_prompt_prefix_checks_utf8_boundary :: proc() -> int {
+	text := transmute([]u8) "é> a"
+
+	for count in (u64.[0, 1, u64(len(text)) + 1, max(u64)]) {
+		if edit_prompt_bytes(text, count) != 0 do return 65
+	}
+
+	if edit_prompt_bytes(text, 2) != 2 || edit_prompt_bytes(text, u64(len(text))) != len(text) do return 66
+	return 0
+}
+
+@(private = "file")
+terminal_prompt_uses_current_palette :: proc() -> int {
+	colors_before := grid_colors
+	defer grid_colors = colors_before
+	columns   = 4
+	edit_line = {prompt_bytes = 2, has_cursor = true}
+	edit_characters[0], edit_characters[1], edit_characters[2] = '>', ' ', 'x'
+	edit_places[0], edit_places[1], edit_places[2] = {0, 0}, {0, 1}, {0, 2}
+	edit_starts[0], edit_starts[1], edit_starts[2] = 0, 1, 2
+	echo_style := terminal.Style {tone = u8(terminal.Tone.Accent), flags = {.Prompt}}
+	row: [COLUMNS_LIMIT]Cell
+	edit_colors: [code_runs.Code_Kind]graphics.Color
+
+	for palette in (settings.Theme_Palette.[.I3, .Paper, .Custom, .Modus]) {
+		theme := settings.theme_preset(palette)
+		if palette == .Custom {
+			theme.colors[.Prompt] = theme.colors[.Text]
+		}
+		colors     := settings.theme_colors(theme, .Dark)
+		grid_colors = grid_colors_of(palette, .Standard, colors)
+		edit_colors[.None] = style_color({})
+		edit_row_fill(&row, 0, 3, 0, 3, &edit_colors)
+		if row[2].character != 'x' || row[2].color != edit_colors[.None] do return 67
+		if palette == .Modus {
+			if !row[3].reverse do return 68
+			if row[0].color != edit_colors[.None] || style_color(echo_style) != own_colors().tones[.Accent] do return 69
+		} else {
+			if row[0].color != graphics.Color(colors[.Prompt]) || style_color(echo_style) != row[0].color do return 70
+			caret := row[3]
+			if !caret.filled || caret.color != grid_colors.background || caret.background != grid_colors.text || graphics.contrast_ratio_x100(caret.color, caret.background) < 450 do return 71
+			if style_color({ flags = { .Color }, color = colors[.Background] }) != grid_colors.text do return 72
+		}
+	}
+
+	theme_before, appearance_before, contrast_before := graphics.active_theme, graphics.appearance, graphics.contrast
+	defer _ = graphics.theme_use(theme_before, appearance_before, contrast_before)
+	_ = graphics.theme_use(settings.theme_preset(.I3), .Light, .High)
+	grid_colors = grid_colors_of(graphics.active_theme.palette, graphics.contrast, graphics.theme_colors)
+	if style_color(echo_style) != graphics.colors.text_strong || graphics.contrast_ratio_x100(grid_colors.prompt, grid_colors.background) < graphics.WCAG_AAA_CONTRAST_RATIO_X100 do return 73
+	return 0
+}
+
 run_layout_tests :: proc() -> int {
+	if rc := terminal_prompt_prefix_checks_utf8_boundary(); rc != 0 do return rc
+	if rc := terminal_prompt_uses_current_palette(); rc != 0 do return rc
 	if rc := terminal_layout_refuses_bad_sizes(); rc != 0 do return rc
 	if rc := terminal_layout_non_overlap_across_grid_bounds_modes_and_scales(); rc != 0 do return rc
 	if rc := terminal_apply_surface_size_updates_grid_and_chrome(); rc != 0 do return rc

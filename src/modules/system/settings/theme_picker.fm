@@ -1,0 +1,561 @@
+#module settings_process
+
+#import "modus:contract/font_characters"
+#import "modus:contract/settings"
+#import "modus:contract/start_list"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:lucide"
+#import "modus:text_rendering"
+
+// Plan values: preview cards fit a title, two lines and a swatch strip.
+// A control column has room for a label in the built-in font.
+THEME_GAP :: 8
+THEME_BUTTON_HEIGHT :: 30
+THEME_CARD_HEIGHT :: 132
+THEME_CARD_MIN_WIDTH :: 148
+THEME_CONTROL_MIN_WIDTH :: 136
+THEME_HEX_FIELD_HEIGHT :: 55
+
+THEME_HEX_DIGITS :: 6
+THEME_SPECIMEN :: "Aa 0123"
+THEME_SPECIMEN_WIDTH :: len(THEME_SPECIMEN) * graphics.CELL_WIDTH
+
+Theme_Hex_Field :: struct {
+	// One extra byte beyond #RRGGBB lets validation show an extra digit.
+	text:  [THEME_HEX_DIGITS + 2]u8,
+	count: int,
+}
+
+Theme_Picker :: struct {
+	module:       [start_list.MODULE_NAME_SIZE]u8,
+	module_count: int,
+	module_input: [start_list.MODULE_NAME_SIZE]u8,
+	module_input_count: int,
+	module_note:        string,
+	scope_list:         interface.List_View_State,
+	scope_selected_index: int,
+	scope_enter:  bool,
+	editing:      bool,
+	focus_editor: bool,
+	submitted:    bool,
+	fields:       [settings.Theme_Color]Theme_Hex_Field,
+	preset_search, palette_search, icon_search: Theme_Option_Search,
+	preset_enter: Maybe(settings.Theme_Palette),
+	preset_matches, palette_matches: [len(theme_presets)]int,
+	icon_matches:       [len(settings.Icon_Style)]int,
+	paper_sample:       [graphics.CELL_HEIGHT][THEME_SPECIMEN_WIDTH]graphics.Color,
+	paper_sample_ready: bool,
+}
+
+theme_picker: Theme_Picker
+
+@(rodata)
+theme_presets := settings.Theme_Palette.[.Modus, .I3, .Graphite, .Paper]
+
+@(rodata)
+theme_color_names := [settings.Theme_Color]string {
+	.Background = "Background",
+	.Surface = "Surface",
+	.Text = "Text",
+	.Accent = "Accent",
+	.Outline = "Title outline",
+	.Prompt = "Prompt",
+}
+
+Theme_Picker_Areas :: struct {
+	scope, status, presets, current, palettes, fonts, icons, reset: interface.Area,
+	palette_actions, icon_actions: interface.Area,
+	editor_fields, editor_note, editor_actions: interface.Area,
+	height: int,
+}
+
+Theme_Grid :: struct {
+	area: interface.Area,
+	columns, cell_height: int,
+}
+
+theme_grid :: proc "contextless" (width, count, min_width, cell_height: int) -> Theme_Grid {
+	columns := clamp((width + THEME_GAP) / (min_width + THEME_GAP), 1, count)
+	rows    := (count + columns - 1) / columns
+	return {{width = width, height = rows * (cell_height + THEME_GAP) - THEME_GAP}, columns, cell_height}
+}
+
+theme_cell :: proc "contextless" (grid: Theme_Grid, index: int) -> interface.Area {
+	room   := grid.area.width - (grid.columns - 1) * THEME_GAP
+	column := index % grid.columns
+	left   := room * column / grid.columns
+	right  := room * (column + 1) / grid.columns
+	return {grid.area.x + left + column * THEME_GAP, grid.area.y + index / grid.columns * (grid.cell_height + THEME_GAP), right - left, grid.cell_height}
+}
+
+theme_strip :: proc "contextless" (column: interface.Area, top: ^int, height: int) -> interface.Area {
+	area := interface.Area {column.x, top^, column.width, height}
+	top^ += height + THEME_GAP
+	return area
+}
+
+theme_picker_areas :: proc "contextless" (column: interface.Area, editing: bool) -> Theme_Picker_Areas {
+	areas: Theme_Picker_Areas
+	top := column.y
+	palette_actions := theme_grid(column.width, 2, THEME_CONTROL_MIN_WIDTH, THEME_BUTTON_HEIGHT)
+	areas.scope      = theme_strip(column, &top, THEME_SCOPE_HEIGHT)
+	areas.status     = theme_strip(column, &top, 2 * interface.line_height(interface.FONT_CAPTION))
+	areas.presets    = theme_strip(column, &top, theme_gallery_height(column.width))
+
+	areas.palettes        = theme_strip(column, &top, theme_option_list_height(len(theme_presets)))
+	areas.palette_actions = theme_strip(column, &top, palette_actions.area.height)
+	if editing {
+		areas.current        = theme_strip(column, &top, THEME_CARD_HEIGHT)
+		fields_grid         := theme_grid(column.width, len(settings.Theme_Color), THEME_CONTROL_MIN_WIDTH, THEME_HEX_FIELD_HEIGHT)
+		areas.editor_fields  = theme_strip(column, &top, fields_grid.area.height)
+		areas.editor_note    = theme_strip(column, &top, 2 * interface.line_height(interface.FONT_CAPTION))
+		areas.editor_actions = theme_strip(column, &top, THEME_BUTTON_HEIGHT)
+	}
+	areas.fonts        = theme_strip(column, &top, THEME_BUTTON_HEIGHT + THEME_GAP + font_picker_height(column.width))
+	areas.icons        = theme_strip(column, &top, theme_option_list_height(len(settings.Icon_Style)))
+	areas.icon_actions = theme_strip(column, &top, THEME_BUTTON_HEIGHT)
+	areas.reset        = theme_strip(column, &top, THEME_BUTTON_HEIGHT)
+	areas.height       = top - column.y
+	return areas
+}
+
+theme_picker_height :: proc "contextless" (width: int, editing: bool) -> int {
+	return theme_picker_areas({width = width}, editing).height
+}
+
+theme_hex_read :: proc "contextless" (text: string) -> (rgb: u32, ok: bool) {
+	digits := text
+	if len(digits) > 0 && digits[0] == '#' {
+		digits = digits[1:]
+	}
+	if len(digits) != THEME_HEX_DIGITS {
+		return 0, false
+	}
+
+	for index in 0..<len(digits) {
+		character := digits[index]
+		digit: u8
+		switch {
+		case character >= '0' && character <= '9':
+			digit = character - '0'
+		case character >= 'a' && character <= 'f':
+			digit = character - 'a' + 10
+		case character >= 'A' && character <= 'F':
+			digit = character - 'A' + 10
+		case:
+			return 0, false
+		}
+		rgb = (rgb << 4) | u32(digit)
+	}
+
+	return rgb, true
+}
+
+theme_hex_seed :: proc "contextless" (field: ^Theme_Hex_Field, rgb: u32) {
+	field.text    = {}
+	field.text[0] = '#'
+
+	for index in 0..<THEME_HEX_DIGITS {
+		shift := 4 * (THEME_HEX_DIGITS - 1 - index)
+		field.text[index + 1] = "0123456789ABCDEF" [(rgb >> uint(shift)) & 15]
+	}
+
+	field.count = THEME_HEX_DIGITS + 1
+}
+
+theme_draft_read :: proc "contextless" (picker: ^Theme_Picker, effective: settings.Theme) -> (draft: settings.Theme, hex_ok, contrast_ok: bool) {
+	draft         = effective
+	draft.palette = .Custom
+
+	for role in settings.Theme_Color {
+		field    := &picker.fields[role]
+		word, ok := theme_hex_read(string(field.text[:field.count]))
+		if !ok {
+			return effective, false, false
+		}
+		draft.colors[role] = word
+	}
+
+	return draft, true, settings.theme_valid(draft)
+}
+
+theme_button :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, group: interface.Element_Identity, label: string, focused: ^interface.Area, active := false, disabled := false, primary := false) -> bool {
+	result := interface.button_styled(frame, area, interface.identity_in(group, label), label, primary ? .Primary: .Secondary, open = active, disabled = disabled)
+	if result.focused {
+		focused^ = area
+	}
+	return result.activated
+}
+
+theme_line :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area, label: string, color: graphics.Color, font: interface.Font = interface.FONT_INTERFACE_BOLD) {
+	interface.draw_text(table, area.x, area.y + (area.height - interface.line_height(font)) / 2, interface.text_fit(table, font, label, area.width), color, font)
+}
+
+theme_note_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area, note: string, ink: graphics.Color) {
+	font       := interface.FONT_CAPTION
+	line, rest := interface.text_wrap_line(table, font, note, area.width)
+	interface.draw_text(table, area.x, area.y, line, ink, font)
+	interface.draw_text(table, area.x, area.y + interface.line_height(font), interface.text_fit(table, font, rest, area.width), ink, font)
+}
+
+// The bitmap is independent of the font that Settings itself uses.
+theme_spleen_sample :: proc "contextless" (table: ^interface.Draw_Table, x, y: int, sample: string, ink: graphics.Color) {
+	for byte, index in transmute([]u8) sample {
+		glyph, ok := font_characters.character_index(rune(byte))
+		if !ok do continue
+
+		for bits, row in graphics.font[glyph] {
+			left := 0
+
+			for left < graphics.CELL_WIDTH {
+				if bits & (u8(0x80) >> uint(left)) == 0 {
+					left += 1
+					continue
+				}
+				right := left + 1
+
+				for right < graphics.CELL_WIDTH && bits & (u8(0x80) >> uint(right)) != 0 {
+					right += 1
+				}
+
+				interface.draw_rectangle(table, x + index * graphics.CELL_WIDTH + left, y + row, right - left, 1, ink)
+				left = right
+			}
+		}
+	}
+}
+
+theme_paper_sample :: proc "contextless" (table: ^interface.Draw_Table, x, y: int, ink: graphics.Color) -> bool {
+	if !text_rendering.face_opened(.Cells) {
+		return false
+	}
+	if !theme_picker.paper_sample_ready {
+		canvas := graphics.Canvas {raw_data(theme_picker.paper_sample[0][:]), THEME_SPECIMEN_WIDTH, graphics.CELL_HEIGHT, THEME_SPECIMEN_WIDTH}
+
+		for character, index in THEME_SPECIMEN {
+			graphics.character_of_set(&text_rendering.state.font_set, .Cells, canvas, index * graphics.CELL_WIDTH, 0, character, graphics.COLOR_WHITE, text_rendering.size_of_scale(1))
+		}
+
+		theme_picker.paper_sample_ready = true
+	}
+
+	for row, row_index in theme_picker.paper_sample {
+		left := 0
+
+		for left < len(row) {
+			// A monochrome specimen avoids color fringes from the current panel's subpixel order.
+			if row[left] & 0x00FF00 < 0x008000 {
+				left += 1
+				continue
+			}
+			right := left + 1
+
+			for right < len(row) && row[right] & 0x00FF00 >= 0x008000 {
+				right += 1
+			}
+
+			interface.draw_rectangle(table, x + left, y + row_index, right - left, 1, ink)
+			left = right
+		}
+	}
+
+	return true
+}
+
+theme_icon_sample :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area, style: settings.Icon_Style, ink, accent: graphics.Color) {
+	x := area.x + (area.width - 16) / 2
+	y := area.y + (area.height - 16) / 2
+	switch style {
+	case .Outline:
+		interface.draw_outline(table, x + 1, y + 2, 14, 12, 1, ink)
+	case .Bold:
+		interface.draw_outline(table, x + 1, y + 2, 14, 12, 2, ink)
+	case .Badge:
+		interface.draw_rectangle(table, x, y, 16, 16, accent)
+		interface.draw_outline(table, x + 3, y + 4, 10, 8, 1, ink)
+	}
+}
+
+theme_font_sample :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area, font: settings.Font, ink: graphics.Color) {
+	bitmap_y := area.y + (area.height - graphics.CELL_HEIGHT) / 2
+	switch font {
+	case .Spleen:
+		theme_spleen_sample(table, area.x, bitmap_y, THEME_SPECIMEN, ink)
+	case .Paper_Mono:
+		if !theme_paper_sample(table, area.x, bitmap_y, ink) {
+			theme_line(table, area, THEME_SPECIMEN, ink, {})
+		}
+	case .Vector:
+		theme_line(table, area, THEME_SPECIMEN, ink, interface.FONT_INTERFACE)
+	}
+}
+
+theme_preview :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area, theme: settings.Theme, title: string, selected, hovered: bool) {
+	appearance := settings.Appearance_In_Force.Light if graphics.appearance == .Light else settings.Appearance_In_Force.Dark
+	colors     := settings.theme_colors(theme, appearance)
+	background := graphics.Color(colors[.Background])
+	surface    := graphics.Color(colors[.Surface])
+	text       := graphics.Color(colors[.Text])
+	accent     := graphics.Color(colors[.Accent])
+	outline    := graphics.Color(colors[.Outline])
+	prompt     := graphics.Color(colors[.Prompt])
+	exterior   := graphics.colors.track
+	if selected || hovered {
+		exterior = graphics.colors.chosen
+	}
+	interface.draw_rectangle(table, area.x, area.y, area.width, area.height, graphics.colors.card_bottom)
+	interface.draw_outline(table, area.x, area.y, area.width, area.height, selected ?2: 1, exterior)
+
+	left := area.x + 10
+	room := area.width - 20
+	theme_line(table, {left, area.y + 5, room - 20, 24}, title, graphics.colors.text_strong)
+	if selected {
+		interface.draw_icon(table, area.x + area.width - 24, area.y + 10, 14, lucide.CHECK, graphics.colors.text_strong)
+	}
+
+	window_y := area.y + 33
+	interface.draw_rectangle(table, left, window_y, room, 71, background)
+	interface.draw_rectangle(table, left, window_y, room, 22, accent)
+	if theme.palette == .I3 {
+		interface.draw_rectangle(table, left, window_y, room, 1, outline)
+		interface.draw_rectangle(table, left + 2, window_y + 21, room - 4, 1, outline)
+		// The rails meet the lower title line at its inner ends.
+		interface.draw_rectangle(table, left, window_y + 21, 2, 50, accent)
+		interface.draw_rectangle(table, left + room - 2, window_y + 21, 2, 50, accent)
+		interface.draw_rectangle(table, left + 2, window_y + 69, room - 4, 2, accent)
+	} else {
+		interface.draw_outline(table, left, window_y, room, 71, 1, outline)
+	}
+	chrome_text := graphics.Color(graphics.COLOR_WHITE)
+	if graphics.contrast_ratio_x100(graphics.COLOR_BLACK, accent) > graphics.contrast_ratio_x100(graphics.COLOR_WHITE, accent) {
+		chrome_text = graphics.COLOR_BLACK
+	}
+	title_inset := 8
+	if theme.palette != .I3 {
+		theme_icon_sample(table, {left + 4, window_y + 1, 21, 20}, theme.icons, chrome_text, surface)
+		title_inset = 29
+	}
+	theme_line(table, {left + title_inset, window_y + 1, room - title_inset - 6, 20}, "Console", chrome_text, interface.FONT_CAPTION)
+	body_x       := left + 8
+	body_width   := room - 16
+	cells        := interface.Font {kind = .Cells_8x16}
+	prompt_width := interface.text_measured_width(table, cells, "> ")
+	theme_line(table, {body_x, window_y + 26, prompt_width, 18}, "> ", prompt, cells)
+	theme_line(table, {body_x + prompt_width, window_y + 26, body_width - prompt_width, 18}, "help()", text, cells)
+	interface.draw_rectangle(table, left + 4, window_y + 48, room - 8, 19, surface)
+	theme_font_sample(table, {body_x, window_y + 48, body_width, 19}, theme.font, text)
+	theme_swatch_strip(table, {left, window_y + 76, room, 13}, colors)
+}
+
+theme_editor_draw :: proc "contextless" (frame: ^interface.Frame, areas: Theme_Picker_Areas, picker: ^Theme_Picker, name: string, current: settings.Theme_Override, disabled: bool, focused: ^interface.Area) -> bool {
+	grid     := theme_grid(areas.editor_fields.width, len(settings.Theme_Color), THEME_CONTROL_MIN_WIDTH, THEME_HEX_FIELD_HEIGHT)
+	grid.area = areas.editor_fields
+	group    := interface.identity("custom theme colors")
+
+	for role in settings.Theme_Color {
+		field        := &picker.fields[role]
+		cell         := theme_cell(grid, int(role))
+		label        := theme_color_names[role]
+		label_area   := interface.Area {cell.x, cell.y, cell.width, interface.LINE}
+		word, hex_ok := theme_hex_read(string(field.text[:field.count]))
+		if hex_ok {
+			label_area.width -= 20
+			chip := interface.Area {cell.x + cell.width - 14, cell.y + 2, 14, 14}
+			interface.draw_rectangle(frame.table, chip.x, chip.y, chip.width, chip.height, graphics.Color(word))
+			interface.draw_outline(frame.table, chip.x, chip.y, chip.width, chip.height, 1, graphics.colors.edge)
+		}
+		theme_line(frame.table, label_area, label, graphics.colors.text)
+		input := interface.Area {cell.x, cell.y + interface.LINE + 4, cell.width, THEME_BUTTON_HEIGHT}
+		id    := interface.identity_in(group, label)
+		if picker.focus_editor && role == .Background {
+			frame.state.focus = id
+		}
+		if disabled {
+			theme_line(frame.table, input, string(field.text[:field.count]), graphics.colors.dim, {})
+		} else {
+			result := interface.text_input(frame, input, id, field.text[:], &field.count, "#RRGGBB", name = label)
+			if result.focused {
+				focused^ = input
+			}
+		}
+		if _, ok := theme_hex_read(string(field.text[:field.count])); !ok {
+			interface.draw_outline(frame.table, input.x, input.y, input.width, input.height, 1, graphics.colors.failed)
+		}
+	}
+
+	picker.focus_editor         = false
+	draft, hex_ok, contrast_ok := theme_draft_read(picker, current.theme)
+	note := "Enter six hexadecimal digits for each color."
+	if hex_ok {
+		note = contrast_ok ?"Text and prompt have enough contrast.": "Use more contrast between text, prompt and the two surfaces."
+	}
+	ink := contrast_ok ?graphics.colors.dim: graphics.colors.warning
+	if store_view.theme_pending {
+		note = "Saving theme"
+	} else if store_view.theme_note != "" {
+		note = store_view.theme_note
+		ink  = graphics.colors.warning
+	}
+	theme_note_draw(frame.table, areas.editor_note, note, ink)
+
+	buttons     := theme_grid(areas.editor_actions.width, 2, THEME_CONTROL_MIN_WIDTH, THEME_BUTTON_HEIGHT)
+	buttons.area = areas.editor_actions
+	apply       := theme_button(frame, theme_cell(buttons, 0), group, "Apply colors", focused, disabled = disabled || !contrast_ok, primary = true)
+	cancel      := theme_button(frame, theme_cell(buttons, 1), group, "Cancel", focused, disabled = disabled)
+	if apply {
+		picker.submitted = true
+		window_theme_change(name, {.Palette}, {theme = draft, palette = true})
+		return true
+	}
+	if cancel {
+		picker.editing    = false
+		picker.submitted  = false
+		frame.state.focus = interface.identity_in(interface.identity("theme palette"), "Custom")
+		return true
+	}
+	return false
+}
+
+theme_picker_draw :: proc "contextless" (frame: ^interface.Frame, area, view: interface.Area, choice: settings.Choice, focused: ^interface.Area) -> bool {
+	picker := &theme_picker
+	// Register every control for Tab. Only visible controls can take a click.
+	pointer_known := frame.input.pointer_known
+	frame.input.pointer_known = pointer_known && interface.area_contains(view, frame.input.pointer_x, frame.input.pointer_y)
+	defer frame.input.pointer_known = pointer_known
+
+	pending := store_view.theme_pending
+	redraw  := false
+	if picker.submitted && !pending {
+		picker.submitted = false
+		if store_view.theme_note == "" {
+			picker.editing    = false
+			frame.state.focus = interface.identity_in(interface.identity("theme palette"), "Custom")
+			redraw = true
+		}
+	}
+
+	areas := theme_picker_areas(area, picker.editing)
+	scope_was_waiting := picker.scope_enter
+	scope_changed, scope_redraw := theme_scope_draw(frame, areas.scope, view, picker, pending, focused)
+	if scope_changed do font_searches[.Appearance].picker.pending_activation = false
+	scope_activation := Theme_Scope_Activation.Idle
+	switch {
+	case picker.scope_enter:
+		scope_activation = .Waiting
+	case scope_changed:
+		scope_activation = .Selected
+	case scope_was_waiting:
+		scope_activation = .Cancelled
+	}
+	redraw   = redraw || scope_redraw
+	editing := picker.editing
+
+	module_name := picker.module
+	name        := string(module_name[:picker.module_count])
+	global      := name == ""
+	current     := settings.Theme_Override {theme = choice.theme, palette = true, font = true, icons = true}
+	read_ok     := true
+	if !global {
+		current, read_ok = settings.theme_override_read(page, name)
+		current.theme    = settings.theme_resolve(choice.theme, current)
+	}
+	scope := interface.identity("theme scope")
+	note  := picker.module_note
+	if note == "" {
+		switch {
+		case pending && !editing:
+			note = "Saving theme"
+		case store_view.theme_note != "" && !editing:
+			note = store_view.theme_note
+		case !read_ok:
+			note = "Cannot read the module theme. Try again."
+		}
+	}
+	theme_note_draw(frame.table, areas.status, note, graphics.colors.dim)
+
+	font_locked := settings.setting_locked(kept_plan, .Font)
+	disabled    := pending || !read_ok || scope_activation == .Waiting || scope_activation == .Cancelled
+	if preset, chosen := theme_gallery_draw(frame, areas.presets, picker, current, global, disabled, font_locked, focused, scope_activation); chosen {
+		picker.preset_search = {}
+		picker.editing       = false
+		window_theme_change(name, THEME_ALL_COMPONENTS, {theme = preset, palette = true, font = true, icons = true})
+		redraw = true
+	}
+
+	if editing && areas.current.height > 0 {
+		preview, _, readable := theme_draft_read(picker, current.theme)
+		if !readable do preview = current.theme
+		theme_preview(frame.table, areas.current, preview, "Custom preview", false, false)
+	}
+
+	if palette, chosen := theme_palette_options_draw(frame, areas.palettes, picker, current, choice.appearance_in_force, disabled, focused); chosen {
+		picker.editing = false
+		window_theme_change(name, {.Palette}, {theme = {palette = palette}, palette = true})
+		redraw = true
+	}
+	palette_group       := interface.identity("theme palette")
+	palette_actions     := theme_grid(area.width, 2, THEME_CONTROL_MIN_WIDTH, THEME_BUTTON_HEIGHT)
+	palette_actions.area = areas.palette_actions
+	if theme_button(frame, theme_cell(palette_actions, 0), palette_group, "Custom", focused, picker.editing || (current.palette && current.theme.palette == .Custom), disabled) && !editing {
+		colors := settings.theme_colors(current.theme, choice.appearance_in_force)
+
+		for role in settings.Theme_Color {
+			theme_hex_seed(&picker.fields[role], colors[role])
+		}
+
+		picker.editing      = true
+		picker.focus_editor = true
+		redraw = true
+	}
+	if !global && theme_button(frame, theme_cell(palette_actions, 1), palette_group, "Inherit palette", focused, !current.palette, disabled) {
+		picker.editing = false
+		window_theme_change(name, {.Palette}, {})
+		redraw = true
+	}
+	if editing && theme_editor_draw(frame, areas, picker, name, current, disabled, focused) {
+		redraw = true
+	}
+
+	font_header := interface.Area {areas.fonts.x, areas.fonts.y, areas.fonts.width, THEME_BUTTON_HEIGHT}
+	theme_line(frame.table, font_header, font_locked ?"Font (locked)": "Font", graphics.colors.text)
+	if !global {
+		button      := font_header
+		button.width = min(button.width, THEME_CONTROL_MIN_WIDTH)
+		button.x    += font_header.width - button.width
+		if theme_button(frame, button, interface.identity("theme font"), "Inherit font", focused, !current.font, disabled || font_locked) {
+			window_theme_change(name, {.Font}, {})
+			redraw = true
+		}
+	}
+	font_area        := areas.fonts
+	font_area.y      += THEME_BUTTON_HEIGHT + THEME_GAP
+	font_area.height -= THEME_BUTTON_HEIGHT + THEME_GAP
+	if font, chosen := settings_font_picker(frame, font_area, .Appearance, current.theme.font, focused); chosen && !disabled && !font_locked {
+		window_theme_change(name, {.Font}, {theme = {font = font}, font = true})
+		redraw = true
+	}
+
+	if icons, chosen := theme_icon_options_draw(frame, areas.icons, picker, current, disabled, focused); chosen {
+		window_theme_change(name, {.Icons}, {theme = {icons = icons}, icons = true})
+		redraw = true
+	}
+	if !global && theme_button(frame, areas.icon_actions, interface.identity("theme icons"), "Inherit icons", focused, !current.icons, disabled) {
+		window_theme_change(name, {.Icons}, {})
+		redraw = true
+	}
+
+	if global {
+		preset := settings.theme_preset(.Modus)
+		if theme_button(frame, areas.reset, scope, "Restore modus defaults", focused, disabled = disabled || (font_locked && current.theme.font != preset.font)) {
+			picker.editing = false
+			window_theme_change(name, THEME_ALL_COMPONENTS, {theme = preset, palette = true, font = true, icons = true})
+			redraw = true
+		}
+	} else if theme_button(frame, areas.reset, scope, "Inherit all from desktop", focused, disabled = disabled || (!current.palette && !current.font && !current.icons)) {
+		picker.editing = false
+		window_theme_change(name, THEME_ALL_COMPONENTS, {})
+		redraw = true
+	}
+	return redraw
+}

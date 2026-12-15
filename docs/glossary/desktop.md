@@ -988,6 +988,15 @@ The design: `docs/POINTERS.md`, "3. The format of the system: one pointer theme 
 
 Do not use: cursor size.
 
+### Desktop theme
+
+A desktop theme combines a color palette, a font and an icon style for one principal.
+
+A module can inherit each component or replace it. The color palette assigns colors to roles such as the title outline and console prompt.
+The pointer theme controls the pointer pictures separately. See [The setting](../FONTS.md#7-the-setting).
+
+Do not use: skin.
+
 ### Pointer theme
 
 A pointer theme is the pointer pictures of each pointer shape, with a name, a license and an attribution.
@@ -1364,7 +1373,7 @@ Do not use: maximum window size.
 
 The presentation record is the record that the holder of the display writes on the window ring of a window: how that window must draw now.
 
-It holds the scale of its surface, the appearance in force, the font and its grid fit, the order of the stripes, the contrast, the motion, the locale of the window, and the time zone. The holder of the display writes it at the start of the window and at each change. A window maps no shared page of settings. The scale and the time zone are an accepted fingerprint: a window draws at its scale and shows the local time.
+It holds the scale of its surface, the appearance in force, the effective desktop theme and grid fit, the order of the stripes, the contrast, the locale of the window, and the time zone. The holder of the display writes it at the start of the window and at each change. A window maps no shared page of settings. The scale and the time zone are an accepted fingerprint: a window draws at its scale and shows the local time.
 
 The design: `src/md/features/module_settings.md`, "The presentation record".
 

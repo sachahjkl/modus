@@ -1,0 +1,87 @@
+#module settings_process
+
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/settings"
+#import "modus:interface"
+#import "modus:system"
+
+// Each view retains its search when the other category is opened.
+Font_View :: enum { Display, Appearance }
+
+Font_Search_Phase :: enum { Idle, Requested, Ready }
+
+Font_Search :: struct {
+	picker: interface.Font_Picker_State,
+	// The owner fills one index while the window uses the other.
+	indexes: [2][len(system_font_entries)]int,
+	next:    int,
+	result:  interface.Font_Picker_Results,
+	phase:   Font_Search_Phase,
+	query:   [interface.FONT_PICKER_QUERY_BYTES]u8,
+	length:  int,
+	active:  u32,
+}
+
+font_searches: [Font_View]Font_Search
+
+// Only the owner scans the catalog. No lock is held during the search.
+font_search_step :: proc "contextless" () {
+	for &search in font_searches {
+		system.lock(&owner_lock)
+		requested := search.phase == .Requested
+		system.unlock(&owner_lock)
+		if !requested do continue
+
+		query   := string(search.query[:search.length])
+		indexes := search.indexes[search.next][:]
+		_        = interface.font_picker_prepare(&search.result, system_font_entries[:], query, search.active, indexes)
+		system.lock(&owner_lock)
+		search.phase = .Ready
+		system.unlock(&owner_lock)
+		intrinsics.atomic_add(&discovered_dirty, 1)
+		system.word_wake(&discovered_dirty)
+	}
+}
+
+font_search_sync :: proc "contextless" (search: ^Font_Search, active: u32) {
+	system.lock(&owner_lock)
+	if search.phase == .Ready {
+		search.picker.results = search.result
+		search.result         = {}
+		search.next  = 1 - search.next
+		search.phase = .Idle
+	}
+	query   := interface.font_picker_query(&search.picker)
+	request := search.phase == .Idle && !interface.font_picker_results_current(&search.picker.results, system_font_entries[:], query, active)
+	if request {
+		search.length = copy(search.query[:], query)
+		search.active = active
+		search.phase  = .Requested
+	}
+	system.unlock(&owner_lock)
+	if request {
+		intrinsics.atomic_add(&owner_wake, 1)
+		system.word_wake(&owner_wake)
+	}
+}
+
+font_picker_height :: proc "contextless" (width: int) -> int {
+	return width >= interface.FONT_PICKER_SPLIT_MIN_WIDTH ?FONT_PICKER_SPLIT_HEIGHT: FONT_PICKER_STACKED_HEIGHT
+}
+
+settings_font_picker :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, view: Font_View, font: settings.Font, focused: ^interface.Area) -> (target: settings.Font, chosen: bool) {
+	search := &font_searches[view]
+	active := u32(font)
+	search.picker.search_id = interface.identity("font_picker_search")
+	if view == .Appearance do search.picker.search_id = interface.identity("theme_font_picker_search")
+	font_search_sync(search, active)
+	id, picked := interface.font_picker_draw(frame, area, &search.picker, system_font_entries[:], active)
+	if frame.state.focus == search.picker.search_id {
+		focused^ = area
+	}
+	// The text input can change the query during this frame.
+	font_search_sync(search, active)
+	if !picked do return font, false
+	return enum_word.member_of_word(settings.Font, u64(id))
+}

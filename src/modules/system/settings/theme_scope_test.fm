@@ -1,0 +1,217 @@
+#+build !freestanding
+#module settings_process
+
+#import "modus:contract/settings"
+#import "modus:display"
+#import "modus:interface"
+#import "std:testing"
+
+@(private = "file")
+theme_scope_filters_large_catalog_without_losing_source_indices :: proc(t: ^testing.T) {
+	names: [1002]string
+	copy(names[:], theme_scope_defaults[:])
+
+	for &name in names[2:] {
+		name = "other_module"
+	}
+
+	names[512]  = "terminal"
+	names[1001] = "remote_terminal"
+	storage: [len(names)]int
+	filter := Theme_Scope_Filter {indices = storage[:]}
+
+	query: Theme_Scope_Query
+	query.length = copy(query.text[:], "missing")
+	theme_scope_filter(names[:], &filter, query)
+	testing.expect_value(t, filter.count, 0)
+
+	query        = {}
+	query.length = copy(query.text[:], "TERMINAL")
+	theme_scope_filter(names[:], &filter, query)
+	testing.expect_value(t, filter.count, 2)
+	view := Theme_Scope_View {names = names[:], indices = filter.indices[:filter.count], filtered = true, selected = "remote_terminal"}
+	testing.expect_value(t, theme_scope_row(&view, 0).label, "terminal")
+	testing.expect(t, !theme_scope_row(&view, 0).active)
+	testing.expect_value(t, theme_scope_row(&view, 1).label, "remote_terminal")
+	testing.expect(t, theme_scope_row(&view, 1).active)
+
+	testing.expect_value(t, filter.indices[0], 512)
+	testing.expect_value(t, filter.indices[1], 1001)
+}
+
+@(private = "file")
+theme_scope_keyboard_moves_from_console_to_next_picker :: proc(t: ^testing.T) {
+	records: [1024]interface.Draw_Record
+	text: [4096]u8
+	table := interface.Draw_Table {records = records[:], text = text[:]}
+	state := interface.Interface_State {focus = theme_scope_search_id()}
+	input: interface.Input
+	picker: Theme_Picker
+	scope    := interface.Area {0, 0, 320, THEME_SCOPE_HEIGHT}
+	next     := interface.Area {0, THEME_SCOPE_HEIGHT, 320, THEME_BUTTON_HEIGHT}
+	viewport := interface.Area {0, 0, 320, 400}
+	focus: interface.Area
+	next_id := interface.identity("next picker")
+
+	input.keys[0]   = {code = display.KEY_DOWN}
+	input.keys[1]   = {code = display.KEY_ENTER, character = '\n'}
+	input.key_count = 2
+	frame        := interface.frame_begin(&table, &state, &input)
+	activated, _ := theme_scope_draw(&frame, scope, viewport, &picker, false, &focus)
+	testing.expect(t, activated)
+	testing.expect_value(t, string(picker.module[:picker.module_count]), "console")
+	testing.expect(t, !interface.button(&frame, next, next_id, "Next picker").activated)
+	interface.frame_end(&frame)
+
+	input         = {}
+	input.keys[0] = {code = interface.KEY_TAB}
+	input.key_count = 1
+	frame        = interface.frame_begin(&table, &state, &input)
+	activated, _ = theme_scope_draw(&frame, scope, viewport, &picker, false, &focus)
+	testing.expect(t, !activated)
+	testing.expect(t, interface.button(&frame, next, next_id, "Next picker").focused)
+	testing.expect_value(t, string(picker.module[:picker.module_count]), "console")
+	interface.frame_end(&frame)
+}
+
+@(private = "file")
+theme_scope_pending_enter_survives_tab_to_presets :: proc(t: ^testing.T, module_query, expected_scope: string, preset_before_result: bool) {
+	test_page: settings.Page
+	page = &test_page
+	defer page = nil
+	theme_picker = {}
+	defer theme_picker = {}
+
+	// Drive the result handoff without starting a worker or entering the kernel.
+	query: Theme_Scope_Query
+	query.length        = copy(query.text[:], module_query)
+	theme_scope_catalog = theme_scope_defaults[:]
+	theme_scope_catalog_ready = true
+	theme_scope_request       = query
+	defer {
+		theme_scope_catalog        = nil
+		theme_scope_catalog_ready  = false
+		theme_scope_request        = {}
+		theme_scope_result         = {}
+		theme_scope_result_pending = false
+		theme_scope_view_filter    = {}
+	}
+	theme_picker.module_input        = query.text
+	theme_picker.module_input_count  = query.length
+	font_searches[.Appearance].phase = .Requested
+	defer font_searches[.Appearance] = {}
+	// A chosen preset clears its search before it sends the write. Keep the
+	// owner busy so the test can check the picker without sending a wake.
+	owner_queue.theme_pending = true
+	defer owner_queue.theme_pending = false
+
+	records: [4096]interface.Draw_Record
+	text: [8192]u8
+	table    := interface.Draw_Table {records = records[:], text = text[:]}
+	state    := interface.Interface_State {focus = theme_scope_search_id()}
+	area     := interface.Area {width = 480}
+	viewport := interface.Area {width = area.width, height = 600}
+	choice   := settings.choice_default()
+	focus: interface.Area
+	input: interface.Input
+
+	_      = interface.input_add(&input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+	frame := interface.frame_begin(&table, &state, &input)
+	_      = theme_picker_draw(&frame, area, viewport, choice, &focus)
+	interface.frame_end(&frame)
+	testing.expect(t, theme_picker.scope_enter)
+	testing.expect_value(t, theme_picker.module_count, 0)
+
+	stale: Theme_Scope_Query
+	stale.length = copy(stale.text[:], "desktop")
+	stale_indices: [len(theme_scope_defaults)]int
+	theme_scope_result.indices = stale_indices[:]
+	theme_scope_filter(theme_scope_catalog, &theme_scope_result, stale)
+	theme_scope_result_pending = true
+
+	input = {}
+	_     = interface.input_add(&input, {kind = .Key, code = interface.KEY_TAB, pressed = true})
+	_     = interface.input_add(&input, {kind = .Key, character = 'i', pressed = true})
+	_     = interface.input_add(&input, {kind = .Key, character = '3', pressed = true})
+	if preset_before_result do _ = interface.input_add(&input, { kind = .Key, code = display.KEY_ENTER, pressed = true })
+	frame = interface.frame_begin(&table, &state, &input)
+	_     = theme_picker_draw(&frame, area, viewport, choice, &focus)
+	interface.frame_end(&frame)
+	preset_id := interface.identity("Search theme presets")
+	testing.expect_value(t, state.focus, preset_id)
+	testing.expect(t, theme_picker.scope_enter)
+	testing.expect_value(t, theme_picker.module_count, 0)
+	testing.expect_value(t, string(theme_picker.preset_search.text[:theme_picker.preset_search.count]), "i3")
+	if preset_before_result {
+		preset, queued := theme_picker.preset_enter.?
+		testing.expect(t, queued && preset == .I3)
+	}
+
+	match_indices: [len(theme_scope_defaults)]int
+	theme_scope_result.indices = match_indices[:]
+	theme_scope_filter(theme_scope_catalog, &theme_scope_result, query)
+	theme_scope_result_pending = true
+
+	input = {}
+	if !preset_before_result do _ = interface.input_add(&input, { kind = .Key, code = display.KEY_ENTER, pressed = true })
+	frame = interface.frame_begin(&table, &state, &input)
+	_     = theme_picker_draw(&frame, area, viewport, choice, &focus)
+	interface.frame_end(&frame)
+	testing.expect(t, !theme_picker.scope_enter)
+	testing.expect_value(t, state.focus, preset_id)
+	testing.expect_value(t, string(theme_picker.module[:theme_picker.module_count]), expected_scope)
+	_, queued := theme_picker.preset_enter.?
+	testing.expect(t, !queued)
+	testing.expect_value(t, theme_picker.preset_search.count, expected_scope == "" ?2: 0)
+}
+
+@(private = "file")
+theme_scope_edit_discards_preset_before_new_enter :: proc(t: ^testing.T) {
+	query: Theme_Scope_Query
+	query.length        = copy(query.text[:], "console")
+	theme_scope_catalog = theme_scope_defaults[:]
+	theme_scope_catalog_ready = true
+	theme_scope_request       = query
+	defer {
+		theme_scope_catalog       = nil
+		theme_scope_catalog_ready = false
+		theme_scope_request       = {}
+	}
+
+	picker := Theme_Picker {scope_enter = true, preset_enter = settings.Theme_Palette.I3}
+	picker.module_input_count = copy(picker.module_input[:], "notes")
+	state := interface.Interface_State {focus = theme_scope_search_id()}
+	records: [1024]interface.Draw_Record
+	text: [4096]u8
+	table := interface.Draw_Table {records = records[:], text = text[:]}
+	input: interface.Input
+	focus: interface.Area
+	scope := interface.Area {width = 320, height = THEME_SCOPE_HEIGHT}
+
+	_ = interface.input_add(&input, {kind = .Key, character = 'a', modifiers = display.MODIFIER_CONTROL, pressed = true})
+
+	for character in "console" {
+		_ = interface.input_add(&input, {kind = .Key, character = character, pressed = true})
+	}
+
+	_      = interface.input_add(&input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+	frame := interface.frame_begin(&table, &state, &input)
+	activated, _ := theme_scope_draw(&frame, scope, scope, &picker, false, &focus)
+	interface.frame_end(&frame)
+
+	testing.expect(t, !activated && picker.scope_enter)
+	testing.expect_value(t, string(picker.module_input[:picker.module_input_count]), "console")
+	_, queued := picker.preset_enter.?
+	testing.expect(t, !queued)
+}
+
+run_theme_scope_tests :: proc() -> int {
+	t: testing.T
+	theme_scope_filters_large_catalog_without_losing_source_indices(&t)
+	theme_scope_keyboard_moves_from_console_to_next_picker(&t)
+	theme_scope_pending_enter_survives_tab_to_presets(&t, "absent", "", true)
+	theme_scope_pending_enter_survives_tab_to_presets(&t, "console", "console", true)
+	theme_scope_pending_enter_survives_tab_to_presets(&t, "console", "console", false)
+	theme_scope_edit_discards_preset_before_new_enter(&t)
+	return t.failed
+}

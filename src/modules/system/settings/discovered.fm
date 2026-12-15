@@ -813,6 +813,7 @@ discovered_refresh_module :: proc "contextless" (index: int) {
 @(private = "file")
 discovered_worker_entry :: proc "c" (argument: rawptr) -> ! {
 	discovered_prepare((^system.Context)(argument))
+	theme_scope_catalog_prepare(live_image)
 	system.lock(&discovered_lock)
 	discovered_ready = true
 	system.unlock(&discovered_lock)
@@ -833,6 +834,7 @@ discovered_worker_entry :: proc "c" (argument: rawptr) -> ! {
 	seen := intrinsics.atomic_load_explicit(&discovered_worker_wake, .Acquire)
 
 	for {
+		theme_scope_worker_step()
 		live_worker_step()
 		if request, has_request := discovered_dequeue(); has_request {
 			if request.module_index >= 0 && request.module_index < discovered_set.module_count {

@@ -2,6 +2,7 @@
 // modus:interface (zero-heap, inspired by Trame's font_picker.fm).
 #module interface
 
+#import "modus:display"
 #import "modus:graphics"
 
 // Responsive split threshold: horizontal split at or above 480 px, stacked below.
@@ -16,9 +17,7 @@ FONT_PICKER_SPECIMEN_GLYPHS :: "Aa Bb Cc 0O 1Il -> !="
 FONT_PICKER_SPECIMEN_PANGRAM :: "The quick brown fox jumps over the lazy dog 0123456789"
 FONT_PICKER_PREVIEW_HEADER :: "12 px · 16 px · 24 px"
 
-// Inline capacity: fast index cache for filtered font lists without heap allocation.
-@(private = "file")
-FONT_PICKER_INDEX_CACHE :: 256
+FONT_PICKER_QUERY_BYTES :: 64 // Plan value: room for a family name or a short filter.
 
 // One selectable font entry in the picker.
 Font_Entry :: struct {
@@ -33,11 +32,109 @@ Font_Entry :: struct {
 // Persistent state kept by the caller across frames.
 Font_Picker_State :: struct {
 	list:         List_View_State,
-	query:        [64]u8,
+	query:        [FONT_PICKER_QUERY_BYTES]u8,
 	query_len:    int,
 	query_caret:  int,
 	query_anchor: int,
+	search_id:    Element_Identity,
 	preview_size_idx: int,
+	results:       Font_Picker_Results,
+	specimen_line: Font_Picker_Specimen_Line,
+	list_started:  bool,
+	pending_activation: bool,
+	pending_query:      [FONT_PICKER_QUERY_BYTES]u8,
+	pending_query_len:  int,
+}
+
+// A caller can draw the sample with a face that the draw table cannot select
+// directly. Fit the sample to the given area.
+Font_Picker_Specimen_Line :: proc "contextless" (table: ^Draw_Table, area: Area, entry: Font_Entry, sample: string, size_px: u16, ink: graphics.Color)
+
+// Publish this value between frames. The catalog and the index memory stay
+// immutable while a published result uses them.
+Font_Picker_Results :: struct {
+	catalog:      []Font_Entry,
+	indexes:      []int,
+	count:        int,
+	query:        [FONT_PICKER_QUERY_BYTES]u8,
+	query_len:    int,
+	active_id:    u32,
+	active_index: int,
+	ready:        bool,
+}
+
+// The returned string borrows the edit buffer. Copy it before handing it to a worker.
+font_picker_query :: proc "contextless" (state: ^Font_Picker_State) -> string {
+	return string(state.query[:clamp(state.query_len, 0, len(state.query))])
+}
+
+@(private = "file")
+font_picker_results_match :: proc "contextless" (results: ^Font_Picker_Results, fonts: []Font_Entry, query: string) -> bool {
+	return results.ready && len(results.catalog) == len(fonts) && raw_data(results.catalog) == raw_data(fonts) &&
+	query == string(results.query[:results.query_len])
+}
+
+font_picker_results_current :: proc "contextless" (results: ^Font_Picker_Results, fonts: []Font_Entry, query: string, active_id: u32) -> bool {
+	return font_picker_results_match(results, fonts, query) && results.active_id == active_id
+}
+
+// Call outside the frame. For a new nonempty query, give one index slot per
+// catalog entry. A reused query keeps the existing index and reads it only.
+// Reset results if the catalog changes in place. A refusal changes nothing.
+font_picker_prepare :: proc "contextless" (results: ^Font_Picker_Results, fonts: []Font_Entry, query: string, active_id: u32, indexes: []int) -> bool {
+	if results == nil || len(query) > FONT_PICKER_QUERY_BYTES {
+		return false
+	}
+	if font_picker_results_match(results, fonts, query) {
+		if results.active_id != active_id {
+			results.active_id    = active_id
+			results.active_index = font_picker_find_active(results)
+		}
+		return true
+	}
+	if len(query) > 0 && len(indexes) < len(fonts) {
+		return false
+	}
+
+	next := Font_Picker_Results {catalog = fonts, active_id = active_id, active_index = -1, ready = true}
+	next.query_len = copy(next.query[:], query)
+	if len(query) == 0 {
+		next.count        = len(fonts)
+		next.active_index = font_picker_find_active(&next)
+	} else {
+		for entry, index in fonts {
+			if font_picker_matches(entry, query) {
+				indexes[next.count] = index
+				if entry.id == active_id {
+					next.active_index = next.count
+				}
+				next.count += 1
+			}
+		}
+
+		next.indexes = indexes[:next.count]
+	}
+	results^ = next
+	return true
+}
+
+@(private = "file")
+font_picker_source_index :: proc "contextless" (results: ^Font_Picker_Results, index: int) -> int {
+	if index < 0 || index >= results.count {
+		return -1
+	}
+	return results.query_len == 0 ?index: results.indexes[index]
+}
+
+@(private = "file")
+font_picker_find_active :: proc "contextless" (results: ^Font_Picker_Results) -> int {
+	for index := results.count - 1; index >= 0; index -= 1 {
+		if results.catalog[font_picker_source_index(results, index)].id == results.active_id {
+			return index
+		}
+	}
+
+	return -1
 }
 
 // font_picker_preview_size_px maps a preview size index (0..2) to 12, 16, or 24 px.
@@ -101,43 +198,18 @@ font_picker_layout :: proc "contextless" (area: Area) -> (list_pane, specimen_pa
 
 @(private = "file")
 Font_Picker_View :: struct {
-	fonts:        []Font_Entry,
-	query:        string,
-	active_id:    u32,
-	cached:       [FONT_PICKER_INDEX_CACHE]int,
-	cached_count: int,
-}
-
-@(private = "file")
-font_picker_source_index :: proc "contextless" (view: ^Font_Picker_View, filtered_index: int) -> int {
-	if filtered_index < 0 {
-		return -1
-	}
-	if filtered_index < view.cached_count {
-		return view.cached[filtered_index]
-	}
-	seen := 0
-
-	for entry, i in view.fonts {
-		if font_picker_matches(entry, view.query) {
-			if seen == filtered_index {
-				return i
-			}
-			seen += 1
-		}
-	}
-
-	return -1
+	results:   ^Font_Picker_Results,
+	active_id: u32,
 }
 
 @(private = "file")
 font_picker_row_at :: proc "contextless" (user: rawptr, index: int) -> List_View_Row {
 	view    := (^Font_Picker_View)(user)
-	src_idx := font_picker_source_index(view, index)
-	if src_idx < 0 || src_idx >= len(view.fonts) {
+	src_idx := font_picker_source_index(view.results, index)
+	if src_idx < 0 {
 		return {}
 	}
-	entry := view.fonts[src_idx]
+	entry := view.results.catalog[src_idx]
 	return List_View_Row {
 		label    = entry.name,
 		subtitle = entry.subtitle,
@@ -172,12 +244,25 @@ font_picker_specimen_font :: proc "contextless" (is_mono: bool, size_px: u16) ->
 }
 
 @(private = "file")
+font_picker_draw_specimen_line :: proc "contextless" (state: ^Font_Picker_State, table: ^Draw_Table, area: Area, entry: Font_Entry, sample: string, size_px: u16, color: graphics.Color, font: Font) {
+	if state.specimen_line != nil {
+		state.specimen_line(table, area, entry, sample, size_px, color)
+		return
+	}
+	fitted := text_fit(table, font, sample, area.width)
+	if len(fitted) > 0 {
+		draw_text(table, area.x, area.y, fitted, color, font)
+	}
+}
+
+@(private = "file")
 font_picker_draw_specimen :: proc "contextless" (
 	frame: ^Frame,
 	area: Area,
 	state: ^Font_Picker_State,
 	entry: Font_Entry,
 	has_entry: bool,
+	searching: bool,
 ) {
 	if area.width <= 2 || area.height <= 2 {
 		return
@@ -195,7 +280,8 @@ font_picker_draw_specimen :: proc "contextless" (
 	defer draw_clip_pop(table)
 
 	if !has_entry {
-		msg := text_fit(table, FONT_INTERFACE, "No matching fonts", max(inner.width - 2 * FONT_PICKER_CARD_PAD, 0))
+		message := searching ?"Searching fonts": "No matching fonts"
+		msg     := text_fit(table, FONT_INTERFACE, message, max(inner.width - 2 * FONT_PICKER_CARD_PAD, 0))
 		if len(msg) > 0 {
 			draw_text(table, inner.x + FONT_PICKER_CARD_PAD, inner.y + FONT_PICKER_CARD_PAD, msg, theme.text_dim, FONT_INTERFACE)
 		}
@@ -291,19 +377,13 @@ font_picker_draw_specimen :: proc "contextless" (
 
 	// Line 1: glyph legibility specimen.
 	if body_y + specimen_h <= max_y && content_w > 0 {
-		glyphs := text_fit(table, specimen_font, FONT_PICKER_SPECIMEN_GLYPHS, content_w)
-		if len(glyphs) > 0 {
-			draw_text(table, content_x, body_y, glyphs, theme.text_strong, specimen_font)
-		}
+		font_picker_draw_specimen_line(state, table, {content_x, body_y, content_w, specimen_h}, entry, FONT_PICKER_SPECIMEN_GLYPHS, active_px, theme.text_strong, specimen_font)
 		body_y += specimen_h + 8
 	}
 
 	// Line 2: pangram + numerals specimen.
 	if body_y + specimen_h <= max_y && content_w > 0 {
-		pangram := text_fit(table, specimen_font, FONT_PICKER_SPECIMEN_PANGRAM, content_w)
-		if len(pangram) > 0 {
-			draw_text(table, content_x, body_y, pangram, theme.text, specimen_font)
-		}
+		font_picker_draw_specimen_line(state, table, {content_x, body_y, content_w, specimen_h}, entry, FONT_PICKER_SPECIMEN_PANGRAM, active_px, theme.text, specimen_font)
 		body_y += specimen_h + 10
 	}
 
@@ -319,12 +399,42 @@ font_picker_draw_specimen :: proc "contextless" (
 		if body_y + lh > max_y || content_w <= 0 {
 			break
 		}
-		sample := text_fit(table, f, FONT_PICKER_SPECIMEN_GLYPHS, content_w)
-		if len(sample) > 0 {
-			draw_text(table, content_x, body_y, sample, theme.text_dim, f)
-		}
+		font_picker_draw_specimen_line(state, table, {content_x, body_y, content_w, lh}, entry, FONT_PICKER_SPECIMEN_GLYPHS, sz, theme.text_dim, f)
 		body_y += lh + 4
 	}
+}
+
+@(private = "file")
+font_picker_search :: proc "contextless" (frame: ^Frame, area: Area, state: ^Font_Picker_State, search_id: Element_Identity) -> (search: Element_Result, navigation_key_count: int) {
+	input := frame.input
+	reserved: [KEY_CAPACITY]bool
+	first_enter := input.key_count
+
+	for index in 0..<input.key_count {
+		key := &input.keys[index]
+		if key.taken {
+			continue
+		}
+		if key.code == display.KEY_ENTER {
+			first_enter = index
+			break
+		}
+		// Keep plain Home and End for the list. Modified keys edit the text.
+		if key.modifiers == 0 && (key.code == display.KEY_HOME || key.code == display.KEY_END) {
+			key.taken       = true
+			reserved[index] = true
+		}
+	}
+
+	search = text_input(frame, area, search_id, state.query[:], &state.query_len, "Search fonts...", "Search fonts")
+
+	for index in 0..<first_enter {
+		if reserved[index] {
+			input.keys[index].taken = false
+		}
+	}
+
+	return search, search.activated ?first_enter: input.key_count
 }
 
 // font_picker_draw draws a searchable virtualized font list paired with a live
@@ -351,33 +461,39 @@ font_picker_draw :: proc "contextless" (
 	// Search input at the top of the list pane.
 	search_h    := min(FONT_PICKER_SEARCH_HEIGHT, list_pane.height)
 	search_area := Area {list_pane.x, list_pane.y, list_pane.width, search_h}
-	search_id   := identity("font_picker_search")
-	search_res  := text_input(frame, search_area, search_id, state.query[:], &state.query_len, "Search fonts...", "Search fonts")
+	search_id   := state.search_id
+	if search_id == 0 {
+		search_id = identity("font_picker_search")
+	}
+	search_res, navigation_key_count := font_picker_search(frame, search_area, state, search_id)
 	if search_res.focused {
 		state.query_caret  = clamp(frame.state.text_caret, 0, state.query_len)
 		state.query_anchor = clamp(frame.state.text_anchor, 0, state.query_len)
 	}
 
-	query := string(state.query[:state.query_len])
-
-	// Build zero-heap filtered view.
-	view := Font_Picker_View {
-		fonts     = fonts,
-		query     = query,
-		active_id = active_id,
-	}
+	query := font_picker_query(state)
+	ready := font_picker_results_match(&state.results, fonts, query)
+	view  := Font_Picker_View {results = &state.results, active_id = active_id}
 	matched_count := 0
 	active_index  := -1
-
-	for entry, i in fonts {
-		if font_picker_matches(entry, query) {
-			if entry.id == active_id do active_index = matched_count
-			if view.cached_count < FONT_PICKER_INDEX_CACHE {
-				view.cached[view.cached_count] = i
-				view.cached_count += 1
-			}
-			matched_count += 1
+	if ready {
+		matched_count = state.results.count
+		if state.results.active_id == active_id {
+			active_index = state.results.active_index
 		}
+	}
+
+	if !search_res.focused || search_res.changed || query != string(state.pending_query[:state.pending_query_len]) {
+		state.pending_activation = false
+	}
+	if search_res.activated && !ready {
+		state.pending_query_len  = copy(state.pending_query[:], query)
+		state.pending_activation = true
+	}
+	if ready && state.pending_activation {
+		search_res.activated     = true
+		state.pending_activation = false
+		navigation_key_count     = 0
 	}
 
 	// Virtualized List_View below the search input with submatch highlighting.
@@ -386,44 +502,43 @@ font_picker_draw :: proc "contextless" (
 	list_area := Area {list_pane.x, list_y, list_pane.width, list_h}
 	style     := LIST_VIEW_STYLE_DEFAULT
 	style.highlight_query = query
+	if ready && !state.list_started && list_area.width > 2 && list_area.height > 2 {
+		state.list_started = true
+		if !search_res.changed && active_index >= 0 {
+			state.list.focused_index = active_index
+			list_view_scroll_to_row(&state.list, active_index, max(list_h - 2, 0), list_view_row_height(style), matched_count)
+		}
+	}
 
-	activated_idx := picker_list_draw(frame, list_area, &state.list, matched_count, active_index, font_picker_row_at, &view, style, search_res, search_id)
+	key_count := frame.input.key_count
+	frame.input.key_count = navigation_key_count
+	activated_index      := picker_list_draw(frame, list_area, &state.list, matched_count, active_index, font_picker_row_at, &view, style, search_res, search_id)
+	frame.input.key_count = key_count
 
-	if activated_idx >= 0 && activated_idx < matched_count {
-		if src_idx := font_picker_source_index(&view, activated_idx); src_idx >= 0 && src_idx < len(fonts) {
+	if ready {
+		if src_idx := font_picker_source_index(&state.results, activated_index); src_idx >= 0 {
 			chosen_id = fonts[src_idx].id
 			chosen    = true
 		}
 	}
 
-	// Pick the font to show in the Specimen Viewer: hovered > focused > active > first.
+	// List focus falls back to the active result or the first row.
 	preview_entry: Font_Entry
 	has_preview := false
-	if state.list.hovered_index >= 0 && state.list.hovered_index < matched_count {
-		if src_idx := font_picker_source_index(&view, state.list.hovered_index); src_idx >= 0 {
+	if matched_count > 0 {
+		preview_index := state.list.hovered_index
+		if preview_index < 0 || preview_index >= matched_count {
+			preview_index = state.list.focused_index
+		}
+		if preview_index < 0 || preview_index >= matched_count {
+			preview_index = max(active_index, 0)
+		}
+		if src_idx := font_picker_source_index(&state.results, preview_index); src_idx >= 0 {
 			preview_entry = fonts[src_idx]
-			has_preview   = true
-		}
-	} else if state.list.focused_index >= 0 && state.list.focused_index < matched_count {
-		if src_idx := font_picker_source_index(&view, state.list.focused_index); src_idx >= 0 {
-			preview_entry = fonts[src_idx]
-			has_preview   = true
-		}
-	} else {
-		for entry in fonts {
-			if entry.id == active_id {
-				preview_entry = entry
-				has_preview   = true
-				break
-			}
-		}
-
-		if !has_preview && len(fonts) > 0 {
-			preview_entry = fonts[0]
 			has_preview   = true
 		}
 	}
 
-	font_picker_draw_specimen(frame, specimen_pane, state, preview_entry, has_preview)
+	font_picker_draw_specimen(frame, specimen_pane, state, preview_entry, has_preview, !ready)
 	return chosen_id, chosen
 }

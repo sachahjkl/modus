@@ -114,7 +114,7 @@ MODULE_BUDGET :: system.Stated_Budget {threads = 3, window_width = LARGEST_WIDTH
 // holder of the display leaves at each scale, with its title.
 #assert(LEAST_HEIGHT + 40 <= scale_factor.WORK_AREA_LEAST_HEIGHT)
 
-// Plan value: layout metrics for the 9-category Lucide settings sidebar,
+// Plan value: layout metrics for the Lucide settings sidebar,
 // compact icon strip, and interactive controls.
 SIDEBAR_MIN_WIDTH :: 620 // Below this width, sidebar collapses to a compact icon strip.
 SIDEBAR_WIDTH :: 220
@@ -136,7 +136,7 @@ KB_ITEM_HEIGHT :: 32
 KB_LIST_HEIGHT :: 240 // The viewport of the layout list: 7 rows and a part, so that the list scrolls.
 INFO_ROW_HEIGHT :: 24
 
-// Closed set of 9 navigation categories in the settings control center.
+// Closed set of navigation categories in the settings control center.
 Navigation_Category :: enum u8 {
 	Display  = 0,
 	Keyboard = 1,
@@ -146,7 +146,8 @@ Navigation_Category :: enum u8 {
 	Sound   = 5,
 	Network = 6,
 	Region_And_Language = 7,
-	System = 8,
+	System     = 8,
+	Appearance = 9,
 }
 
 @(rodata)
@@ -160,6 +161,7 @@ navigation_categories := [len(Navigation_Category)]Navigation_Category {
 	.Network,
 	.Region_And_Language,
 	.System,
+	.Appearance,
 }
 
 @(rodata)
@@ -173,6 +175,7 @@ navigation_category_icons := [Navigation_Category]rune {
 	.Network = lucide.GLOBE,
 	.Region_And_Language = lucide.CLOCK_4,
 	.System = lucide.CPU,
+	.Appearance = lucide.SPARKLES,
 }
 
 @(rodata)
@@ -186,6 +189,7 @@ navigation_sidebar_labels := [Navigation_Category]string {
 	.Network = "Network",
 	.Region_And_Language = "Region and language",
 	.System = "System",
+	.Appearance = "Appearance",
 }
 
 @(rodata)
@@ -199,6 +203,7 @@ navigation_category_subtitles := [Navigation_Category]string {
 	.Network = "Network adapters, live traffic, and IPv4 configuration",
 	.Region_And_Language = "Time zone and preferred interface languages",
 	.System = "Session, display, keyboard, sound and saved settings",
+	.Appearance = "Themes, colors, fonts and icons for the desktop or a module",
 }
 
 // Closed set of actions in the settings right-click menu and Ctrl+K palette.
@@ -224,6 +229,7 @@ Settings_Menu_Action :: enum u32 {
 	Scale_150        = 18,
 	Scale_200        = 19,
 	Open_Palette     = 20,
+	Category_Appearance = 21,
 }
 
 navigation_category: Navigation_Category = .Display
@@ -234,8 +240,7 @@ kb_filter_length: int
 kb_test_buffer: [128]u8 // Plan value: live keyboard layout tester input text.
 kb_test_length: int
 kb_list_state: interface.List_View_State
-font_picker_state: interface.Font_Picker_State
-font_picker_selected_id: u32
+
 cursor_list_state: interface.List_View_State
 cursor_filter_buffer: [32]u8
 cursor_filter_length: int
@@ -368,8 +373,9 @@ kept_load :: proc "contextless" () -> Kept_Load {
 	kept_choice, kept_zone_offset_minutes, kept_layers = settings.choice_of_kept({}, nil, false, kept_plan)
 	if !has_store {
 		kept_record_readable = true
-		if page != nil && intrinsics.atomic_load_explicit(&page.change_count, .Acquire) > 0 {
+		if page != nil && intrinsics.atomic_load_explicit(&page.change_count, .Acquire) > 0 && intrinsics.atomic_load_explicit(&page.theme_seat_generation, .Acquire) == owner_theme_seat {
 			if current, ok := settings.read(page); ok {
+				_        = theme_session_restore(current)
 				changes := settings.kept_changes_of(kept_choice, kept_zone_offset_minutes, current, current.zone_offset_minutes, {})
 				_        = kept_write(changes.changes[:changes.count], changes.languages_changed, current.languages)
 			}
@@ -383,7 +389,12 @@ kept_load :: proc "contextless" () -> Kept_Load {
 		return .Read_Refused
 	}
 	languages, languages_found, languages_status := storage.read(&store, storage.ROOT, settings.KEPT_LANGUAGES_OBJECT_NAME, kept_languages_bytes[:], &error)
-	return kept_decode(bytes, found, languages, languages_found, languages_status == .Ok)
+	load := kept_decode(bytes, found, languages, languages_found, languages_status == .Ok)
+	theme_overrides_load()
+	if load == .Read_Refused || kept_theme_read_refused do return .Read_Refused
+	if load == .Unreadable || kept_theme_damaged do return .Unreadable
+	if kept_theme_directory.length != 0 do return .Kept
+	return load
 }
 
 // The two slices borrow the read buffers. Never use a previous length
@@ -503,12 +514,13 @@ in_force_now :: proc "contextless" (choice: settings.Choice) -> (settings.Appear
 // the setting or the appearance changes, or when `always`: the log then
 // has it before the line of the compositor that the write causes.
 page_write :: proc "contextless" (choice: settings.Choice, zone_offset_minutes: i32, always := false) {
+	if settings.seat_generation_of(page) != owner_theme_seat do return
 	before, before_ok := settings.read(page)
 	in_force, moment  := in_force_now(choice)
 	if always || !before_ok || before.appearance != choice.appearance || before.appearance_in_force != in_force {
 		appearance_log(choice.appearance, in_force, moment)
 	}
-	settings.write(page, choice, zone_offset_minutes, in_force)
+	settings.write(page, choice, zone_offset_minutes, in_force, &kept_theme_directory, owner_theme_seat, settings.setting_locked(kept_plan, .Font))
 	system.word_wake(&page.change_count, 64)
 }
 
@@ -527,8 +539,10 @@ appearance_edge_step :: proc "contextless" (wait: ^system.Wait) -> u64 {
 	in_force, moment := in_force_at(choice, now)
 	if in_force != choice.appearance_in_force {
 		appearance_log(choice.appearance, in_force, moment)
-		settings.write(page, choice, choice.zone_offset_minutes, in_force)
-		system.word_wake(&page.change_count, 64)
+		if settings.seat_generation_of(page) == owner_theme_seat {
+			settings.write(page, choice, choice.zone_offset_minutes, in_force)
+			system.word_wake(&page.change_count, 64)
+		}
 	}
 	if choice.appearance != .Auto || !moment.known {
 		return system.WAIT_FOREVER
@@ -621,7 +635,9 @@ change :: proc "contextless" (choice: settings.Choice, zone_offset_minutes: i32,
 		languages_buffer: [LANGUAGES_FIELD_BYTES]u8
 		system.log_fact(.Info, Languages_Changed {languages = value_kinds.text_field(languages_text(choice.languages, languages_buffer[:LANGUAGES_FIELD_BYTES - 1]), LANGUAGES_FIELD_BYTES), store = store_field(keep_result)})
 	}
-	page_write(choice, zone)
+	published      := choice
+	published.theme = kept_choice.theme
+	page_write(published, zone)
 	return decision.kept
 }
 
@@ -1421,7 +1437,7 @@ settings_of_category :: proc "contextless" (category: Navigation_Category) -> []
 		return sound_settings[:]
 	case .Keyboard:
 		return keyboard_settings[:]
-	case .Network, .Region_And_Language, .System:
+	case .Network, .Region_And_Language, .System, .Appearance:
 		return nil
 	}
 	return nil
@@ -1695,12 +1711,13 @@ Language_Boxes :: struct {
 // The boxes of the window that the draw reads after the solve. NO_BOX: the
 // frame has no such element.
 Settings_Boxes :: struct {
-	has_sidebar: bool, // True when width >= SIDEBAR_MIN_WIDTH (full 220px sidebar), false for 48px compact icon strip.
-	sidebar:     layout.Box_Index, // Left navigation sidebar (full or compact icon strip).
-	view:        layout.Box_Index, // The part of the window that scrolls.
-	scroll_bar:  layout.Box_Index, // NO_BOX: the content fits the view.
-	store_note:  layout.Box_Index, // NO_BOX unless a store write failed.
-	cards:       [Navigation_Category]layout.Box_Index,
+	has_sidebar:  bool, // True when width >= SIDEBAR_MIN_WIDTH (full 220px sidebar), false for 48px compact icon strip.
+	sidebar:      layout.Box_Index, // Left navigation sidebar (full or compact icon strip).
+	view:         layout.Box_Index, // The part of the window that scrolls.
+	scroll_bar:   layout.Box_Index, // NO_BOX: the content fits the view.
+	store_note:   layout.Box_Index, // NO_BOX unless a store write failed.
+	cards:        [Navigation_Category]layout.Box_Index,
+	theme_picker: layout.Box_Index,
 	kb_tester_card:    layout.Box_Index,
 	wm_shortcuts_card: layout.Box_Index,
 	languages_card:    layout.Box_Index,
@@ -2097,7 +2114,7 @@ setting_row_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Setting
 			boxes.scale_declined = builder_add(builder, line_box(interface.caption_height(table, texts.declined_notice, room)))
 		}
 	} else if setting == .Font {
-		picker_h := room >= interface.FONT_PICKER_SPLIT_MIN_WIDTH ?FONT_PICKER_SPLIT_HEIGHT: FONT_PICKER_STACKED_HEIGHT
+		picker_h := font_picker_height(room)
 		setting_boxes.control = builder_add(builder, line_box(picker_h))
 	} else if setting == .Pointer_Theme {
 		setting_boxes.control = builder_add(builder, line_box(CURSOR_PICKER_HEIGHT))
@@ -2117,7 +2134,7 @@ setting_row_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Setting
 	builder_close(builder)
 }
 
-// category_add adds the card(s) for one of the 9 categories.
+// Each category supplies its own cards.
 category_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_Boxes, table: ^interface.Draw_Table, texts: ^Frame_Texts, category: Navigation_Category, room: int, tokens: layout.Element_Tokens, kb_query: string) {
 	gap    := int(tokens.gap)
 	widths := text_width_cache_get(table)
@@ -2300,6 +2317,11 @@ category_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_B
 
 		flow_end(&flow)
 		builder_close(builder)
+		card_close(builder)
+
+	case .Appearance:
+		boxes.cards[category] = card_open(builder, tokens, true)
+		boxes.theme_picker    = builder_add(builder, line_box(theme_picker_height(room, theme_picker.editing)))
 		card_close(builder)
 
 	case .System:
@@ -2779,36 +2801,14 @@ volume_slider_draw :: proc "contextless" (frame: ^interface.Frame, slider_area, 
 
 // System font catalog for the reusable Display Font Picker & Specimen Viewer.
 // Every entry maps 1:1 to a real settings.Font value rendered live across all windows.
-FONT_ENTRY_SPLEEN_ID :: u32(1)
-FONT_ENTRY_PAPER_MONO_ID :: u32(2)
+FONT_ENTRY_SPLEEN_ID :: u32(settings.Font.Spleen)
+FONT_ENTRY_PAPER_MONO_ID :: u32(settings.Font.Paper_Mono)
 @(rodata)
 system_font_entries := interface.Font_Entry.[
 	{name = "B612 Sans", subtitle = "Proportional vector interface font", badge = "Vector · UI", is_mono = false, is_vector = true, id = 0},
 	{name = "Paper Mono", subtitle = "Vector monospace font for UI & code", badge = "Vector · Mono", is_mono = true, is_vector = true, id = FONT_ENTRY_PAPER_MONO_ID},
 	{name = "Spleen 8x16", subtitle = "Crisp fixed-grid bitmap font", badge = "Bitmap · Mono", is_mono = true, is_vector = false, id = FONT_ENTRY_SPLEEN_ID},
 ]
-
-font_picker_active_id :: proc "contextless" (font: settings.Font) -> u32 {
-	switch font {
-	case .Vector:
-		return 0
-	case .Spleen:
-		return FONT_ENTRY_SPLEEN_ID
-	case .Paper_Mono:
-		return FONT_ENTRY_PAPER_MONO_ID
-	}
-	return 0
-}
-
-font_picker_font_of_id :: proc "contextless" (id: u32) -> settings.Font {
-	switch id {
-	case FONT_ENTRY_SPLEEN_ID:
-		return .Spleen
-	case FONT_ENTRY_PAPER_MONO_ID:
-		return .Paper_Mono
-	}
-	return .Vector
-}
 
 CURSOR_PICKER_HEIGHT :: 180
 
@@ -3285,13 +3285,13 @@ persistence_of :: proc "contextless" () -> (text: string, healthy: bool) {
 	switch {
 	case !has_store:
 		return "Session only", false
-	case kept_record_unread:
+	case kept_record_unread || kept_theme_read_refused:
 		return "Read refused", false
-	case !kept_record_readable || kept_languages_unreadable:
+	case !kept_record_readable || kept_languages_unreadable || kept_theme_damaged:
 		return "Unreadable settings", false
 	case store_write_refused:
 		return "Write refused", false
-	case kept_record_length == 0 && !kept_languages_found:
+	case kept_record_length == 0 && !kept_languages_found && kept_theme_directory.length == 0:
 		return "No saved choices", true
 	}
 	return "Saved", true
@@ -3587,7 +3587,7 @@ settings_context_menu_open :: proc "contextless" (x, y, width, height: int, has_
 
 	for category, idx in navigation_categories {
 		items[count] = {
-			id       = u32(Settings_Menu_Action.Category_Display) + u32(idx),
+			id       = category == .Appearance ?u32(Settings_Menu_Action.Category_Appearance): u32(Settings_Menu_Action.Category_Display) + u32(idx),
 			label    = navigation_sidebar_labels[category],
 			disabled = navigation_category == category && search_length == 0,
 		}
@@ -3610,7 +3610,7 @@ settings_palette_open :: proc "contextless" (height: int, has_modules: bool) {
 
 	for category, idx in navigation_categories {
 		items[count] = {
-			id       = u32(Settings_Menu_Action.Category_Display) + u32(idx),
+			id       = category == .Appearance ?u32(Settings_Menu_Action.Category_Appearance): u32(Settings_Menu_Action.Category_Display) + u32(idx),
 			label    = navigation_sidebar_labels[category],
 			category = "Category",
 		}
@@ -3665,6 +3665,12 @@ settings_menu_action_run :: proc "contextless" (action_word: u32, choice: settin
 		navigation_category = .Region_And_Language; search_length = 0; view_scroll = 0; return true
 	case .Category_System:
 		navigation_category = .System; search_length = 0; view_scroll = 0; return true
+	case .Category_Appearance:
+		navigation_category = .Appearance
+		search_length       = 0
+		view_scroll         = 0
+		window_memory.drawing.state.focus = theme_scope_search_id()
+		return true
 	case .Clear_Search:
 		search_length = 0
 		view_scroll   = 0
@@ -3703,8 +3709,7 @@ settings_menu_action_run :: proc "contextless" (action_word: u32, choice: settin
 	return false
 }
 
-// alt_category_index returns the 0-based category index (0..8) when Alt+1..9
-// is pressed (matching scan codes 0x02..0x0A or characters '1'..'9'), else -1.
+// Alt+1 through Alt+9, then Alt+0, follow the order of the sidebar.
 alt_category_index :: proc "contextless" (code: u32, character: rune, modifiers: u32) -> int {
 	if (modifiers & (display.MODIFIER_ALT | display.MODIFIER_CONTROL)) == 0 {
 		return -1
@@ -3714,6 +3719,9 @@ alt_category_index :: proc "contextless" (code: u32, character: rune, modifiers:
 	}
 	if character >= '1' && character <= '9' {
 		return int(character - '1')
+	}
+	if code == 0x0B || character == '0' {
+		return int(Navigation_Category.Appearance)
 	}
 	return -1
 }
@@ -3745,7 +3753,8 @@ sidebar_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Are
 	}
 
 	category_count := len(Navigation_Category)
-	row_h      := compact ?SIDEBAR_COMPACT_ROW_HEIGHT: SIDEBAR_ROW_HEIGHT
+	// Fit every category above the footer, including at the least height.
+	row_h      := min(compact ?SIDEBAR_COMPACT_ROW_HEIGHT: SIDEBAR_ROW_HEIGHT, max((area.height - (y - area.y) - 24) / category_count - 2, SIDEBAR_ICON_SIZE))
 	row_stride := row_h + 2
 	nav_x      := compact ? (area.x + 4): (area.x + 6)
 	nav_w      := max(area.width - (compact ?9: 13), 1)
@@ -3821,7 +3830,7 @@ Draw_Outcome :: struct {
 }
 
 // draw builds the window from its layout tree at the size of the window
-// now: 9-category Lucide sidebar (or compact icon strip < 620 px), section
+// now: Lucide sidebar (or compact icon strip < 620 px), section
 // cards, scroll bar, right-click context menu, and Ctrl+K command palette.
 draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	window_store_sync()
@@ -3836,7 +3845,7 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	has_modules := discovered_snapshot.module_count > 0
 	outcome: Draw_Outcome
 
-	// Handle Ctrl+K / Ctrl+Shift+P toggle, Alt+1..9 category jump, and open overlay keys before widgets.
+	// Shortcuts and open overlays take their keys before the widgets.
 	for &key in frame.input.keys[:frame.input.key_count] {
 		if key.taken {
 			continue
@@ -3956,11 +3965,8 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 				if setting_boxes.control != layout.NO_BOX {
 					control_area := area_of(tree, setting_boxes.control)
 					if setting == .Font {
-						active_id         := font_picker_active_id(choice.font)
-						chosen_id, chosen := interface.font_picker_draw(&frame, control_area, &font_picker_state, system_font_entries[:], active_id)
+						target_font, chosen := settings_font_picker(&frame, control_area, .Display, choice.font, &focus_area)
 						if chosen && !locked {
-							font_picker_selected_id = chosen_id
-							target_font := font_picker_font_of_id(chosen_id)
 							if target_font != choice.font {
 								if changed, changed_ok, _ := with_value(choice, .Font, int(target_font)); changed_ok {
 									given: settings.Given
@@ -4090,6 +4096,10 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 			case .System:
 				system_tab_draw(&frame, &boxes, choice, &focus_area)
 				system_drawn = true
+			case .Appearance:
+				if theme_picker_draw(&frame, area_of(tree, boxes.theme_picker), view, choice, &focus_area) {
+					outcome.draw_again = true
+				}
 			case .Display, .Pointer_And_Input, .Accessibility:
 			}
 		}
@@ -4211,6 +4221,10 @@ settings_window_events :: proc "contextless" (drawing: ^interface.Window_Drawing
 		}
 		interface.input_add(&drawing.input, event)
 		came = true
+		// The next Tab uses the focus order after this activation.
+		if event.kind == .Key && event.pressed && (event.code == display.KEY_ENTER || event.character == ' ') && display.rescale_draws(&window.rescale) {
+			break
+		}
 		// Input holds one press. Draw its result before a later click
 		// replaces its coordinates or targets the previous category.
 		if event.kind == .Pointer && (drawing.input.released || drawing.input.right_released) && display.rescale_draws(&window.rescale) {

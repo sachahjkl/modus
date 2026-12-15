@@ -186,14 +186,19 @@ list_view_draw :: proc "contextless" (frame: ^Frame, area: Area, state: ^List_Vi
 		frame.under_pointer = identity("list_view")
 	}
 
-	// The wheel: the list under the pointer takes the notches.
+	// Let the enclosing scroll area take the wheel if the list cannot move.
+	limit := list_view_scroll_limit(view.height, height, total)
+	state.scroll_px = clamp(state.scroll_px, 0, limit)
 	if inside && input.wheel != 0 {
-		state.scroll_px += clamp(input.wheel, -LIST_VIEW_ROW_LIMIT, LIST_VIEW_ROW_LIMIT) * height * SCROLL_WHEEL_LINES_PER_NOTCH
-		input.wheel      = 0
+		delta  := clamp(input.wheel, -LIST_VIEW_ROW_LIMIT, LIST_VIEW_ROW_LIMIT) * height * SCROLL_WHEEL_LINES_PER_NOTCH
+		target := clamp(state.scroll_px + delta, 0, limit)
+		if target != state.scroll_px {
+			state.scroll_px = target
+			input.wheel     = 0
+		}
 	}
 
 	// The thumb: a press on it begins a drag, a press on the track moves one page.
-	limit := list_view_scroll_limit(view.height, height, total)
 	if bar {
 		thumb_start, thumb_length := list_view_thumb(bar_area.height, view.height, content, clamp(state.scroll_px, 0, limit))
 		if input.pressed && area_contains(bar_area, input.press_x, input.press_y) {
@@ -325,7 +330,8 @@ list_view_draw_highlighted_text :: proc "contextless" (table: ^Draw_Table, x, y:
 @(private = "file")
 list_view_draw_row :: proc "contextless" (table: ^Draw_Table, area: Area, row: List_View_Row, style: List_View_Style, hovered: bool) {
 	if row.active {
-		draw_rectangle(table, area.x, area.y, area.width, area.height, graphics.shade(graphics.colors.chosen, 70))
+		// The label uses the surface text color in light and dark palettes.
+		draw_rectangle(table, area.x, area.y, area.width, area.height, graphics.mix(graphics.colors.card_bottom, graphics.colors.chosen, 32))
 		draw_rectangle(table, area.x, area.y, 3, area.height, graphics.colors.kernel)
 	} else if hovered {
 		draw_rectangle(table, area.x, area.y, area.width, area.height, graphics.colors.track)

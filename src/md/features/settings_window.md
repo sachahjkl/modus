@@ -40,6 +40,40 @@ A principal who opens the window must see each choice, what it does, the value i
 - **Slim status footer.** A 24 px footer bar replaces the static keyboard action bar: a status badge on the left (`Kept in store` or `Session only`), and an interactive `Ctrl+K` pill on the right cleared by 22 px from the bottom-right resize grip.
 - **The window is resizable** from 400 × 320 to 1024 × 800 logical pixels, opening at 784 × 624 logical pixels so the sidebar and content split shows immediately on the desktop.
 
+## Theme picker
+
+A keyboard activation ends the input batch so the next Tab uses the
+updated focus order. If Enter waits for a search result, Tab can move
+focus without cancelling the selection. Theme controls cannot submit
+changes until the result for that query selects the scope or shows no
+match. Enter in the preset gallery keeps the selected preset while it
+waits. Apply that preset to the scope selected by the result. If the
+module query changes or has no match, discard both pending selections.
+
+Appearance has its own category. The narrow sidebar uses icons. At low
+heights the sidebar reduces row spacing to keep every category in view.
+
+The picker starts with the desktop scope. Search the module list by name.
+Use bounded lists for modules, palettes and icon styles. The theme gallery
+uses the same search and scroll model with a row of cards as its unit.
+The layout depends on the viewport, not the number of choices.
+
+Display and Appearance share the font picker and specimen viewer. A separate
+button for each font makes the settings page grow with the catalog.
+Each picker keeps its own search and scroll position. The owner worker
+builds the matching row index in an inactive buffer. The window exchanges
+buffers at a frame boundary. It never waits for a search to finish.
+Each result belongs to one query and active font.
+Other modules use the stable module name. Preview cards show window
+chrome, console text, and the colors of the preset before it is applied.
+Selecting a preset replaces all components. Font, icon style and palette
+can also be selected independently. A module can return each component
+to the desktop choice without changing its other overrides.
+
+The custom palette is a draft seeded from the effective colors.
+Apply sends one complete palette after all six values pass validation.
+Cancel drops the draft. Changing scope drops the draft as well.
+
 ## Key repeat
 
 The Keyboard card keeps the initial delay and the repeat rate separately.

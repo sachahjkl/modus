@@ -92,6 +92,7 @@
 #import "modus:contract/enum_word"
 op :: #import "modus:contract/operation"
 #import "modus:contract/reference_screen"
+#import "modus:contract/settings"
 #import "modus:display"
 #import "modus:text_rendering"
 #import "modus:graphics"
@@ -370,6 +371,28 @@ own_colors :: proc "contextless" () -> ^Terminal_Colors {
 	return &terminal_colors[graphics.appearance]
 }
 
+Grid_Colors :: struct {
+	background, text, prompt: graphics.Color,
+	minimum_contrast:         u32, // WCAG ratio times 100. Zero keeps the Modus colors.
+}
+
+grid_colors: Grid_Colors
+
+grid_colors_of :: proc "contextless" (palette: settings.Theme_Palette, contrast: settings.Contrast_Mode, colors: settings.Theme_Colors) -> Grid_Colors {
+	if palette == .Modus && contrast == .Standard {
+		return {}
+	}
+	minimum := contrast == .High ?graphics.WCAG_AAA_CONTRAST_RATIO_X100: u32(450)
+	return {graphics.Color(colors[.Background]), graphics.Color(colors[.Text]), graphics.Color(colors[.Prompt]), minimum}
+}
+
+grid_readable_color :: proc "contextless" (color: graphics.Color) -> graphics.Color {
+	if grid_colors.minimum_contrast != 0 && graphics.contrast_ratio_x100(color, grid_colors.background) < grid_colors.minimum_contrast {
+		return grid_colors.text
+	}
+	return color
+}
+
 // ---- The lines that the terminal keeps. Only the reader uses them.
 
 LINE_CAPACITY :: 1 << 16
@@ -433,12 +456,13 @@ status_line: Status_Line
 
 // The line that the process changes (terminal.Kind.Edit).
 Edit_Line :: struct {
-	text:       [terminal.EDIT_TEXT_LIMIT]u8,
-	length:     int,
-	cursor:     int,
-	has_cursor: bool,
-	style:      terminal.Style,
-	code:       code_runs.Edit_Code_Runs, // Checked against the text. None: the line is plain.
+	text:         [terminal.EDIT_TEXT_LIMIT]u8,
+	length:       int,
+	prompt_bytes: int,
+	cursor:       int,
+	has_cursor:   bool,
+	style:        terminal.Style,
+	code:         code_runs.Edit_Code_Runs, // Checked against the text. None: the line is plain.
 }
 edit_line: Edit_Line
 // The parts of the next edit line, which wait for its Edit record.
@@ -493,16 +517,18 @@ Request :: struct {
 	stopped: bool, // The process stopped: the reader writes a line that says it.
 	cause:   op.Stop_Cause,
 	outcome: op.Stop_Outcome,
+	presentation_generation: u64,
 }
 
 Cell :: interface.Text_Grid_Cell
 
 View :: struct {
-	cells:   [ROWS_LIMIT][COLUMNS_LIMIT]Cell,
-	top:     u64,
-	count:   u64, // The lines since the start.
-	oldest:  u64,
-	gone:    bool, // The terminal does not have the lines of the cells now.
+	cells:  [ROWS_LIMIT][COLUMNS_LIMIT]Cell,
+	top:    u64,
+	count:  u64, // The lines since the start.
+	oldest: u64,
+	gone:   bool, // The terminal does not have the lines of the cells now.
+	presentation_generation: u64,
 	records: u64,
 	bytes:   u64,
 	status:  Status_Line,
@@ -684,6 +710,7 @@ apply :: proc "contextless" (record: ring.Record) {
 		}
 		edit_line        = {style = transmute(terminal.Style) record.values[0]}
 		edit_line.length = terminal.edit_staging_end(&edit_staging, first, second, &edit_line.text)
+		edit_line.prompt_bytes = edit_prompt_bytes(edit_line.text[:edit_line.length], record.values[3])
 		if record.values[1] != terminal.NO_CURSOR {
 			edit_line.has_cursor = true
 			edit_line.cursor     = int(min(record.values[1], u64(edit_line.length)))
@@ -741,29 +768,32 @@ apply :: proc "contextless" (record: ring.Record) {
 	}
 }
 
-// style_color gives the color of a run of text: its own color with the
-// flag Color; if not, the color of its value kind when it has one; if not,
-// the color of its code kind when the kind has one; if not, the color of
-// its tone. Each color but its own is the one of the appearance in force,
-// read at each draw. The bytes of the style come from another process: a
-// tone that names no tone draws in the color of plain text, and a value
-// kind or a code kind that names no kind gives no color of its own.
+// Refuse a prefix that runs past the edit text or ends inside a character.
+edit_prompt_bytes :: proc "contextless" (text: []u8, count: u64) -> int {
+	if count > u64(len(text)) || text_encoding.complete_characters(text[:int(count)]) != int(count) {
+		return 0
+	}
+	return int(count)
+}
+
 style_color :: proc "contextless" (style: terminal.Style) -> graphics.Color {
 	if .Color in style.flags {
-		return style.color & 0xFFFFFF
+		return grid_readable_color(style.color & 0xFFFFFF)
+	}
+	if grid_colors.minimum_contrast != 0 && .Prompt in style.flags {
+		return grid_colors.prompt
 	}
 	colors := own_colors()
-	plain  := colors.tones[.Default]
-	if tone, tone_ok := terminal.tone_of_byte(style.tone); tone_ok {
-		plain = colors.tones[tone]
+	tone   := terminal.tone_of_byte(style.tone) or_else .Default
+	plain  := colors.tones[tone]
+	if grid_colors.minimum_contrast != 0 && (tone == .Default || tone == .Strong) {
+		plain = grid_colors.text
 	}
 	if value_kind, value_kind_ok := value_kinds.value_kind_of(style.value_kind); value_kind_ok && value_kind != .None {
-		return graphics.value_kind_color(value_kind, graphics.appearance, plain)
+		return grid_readable_color(graphics.value_kind_color(value_kind, graphics.appearance, plain))
 	}
-	code_kind := code_runs.code_kind_of(style.code) or {
-		return plain
-	}
-	return terminal.code_kind_color(code_kind, plain)
+	code_kind := code_runs.code_kind_of(style.code) or_else .None
+	return grid_readable_color(terminal.code_kind_color(code_kind, plain))
 }
 
 // The text of each record is UTF-8 from another process: a cell holds one
@@ -1171,8 +1201,7 @@ line_fill :: proc "contextless" (number: u64, skip: int, first: int) -> (written
 
 // edit_row_fill writes one row of the edit line, as the flow of its
 // characters placed them, and the cursor.
-edit_row_fill :: proc "contextless" (row: ^[COLUMNS_LIMIT]Cell, edit_row: int, edit_count: int, edit_cursor_row: int, edit_cursor_column: int) {
-	edit_color := style_color(edit_line.style)
+edit_row_fill :: proc "contextless" (row: ^[COLUMNS_LIMIT]Cell, edit_row, edit_count, edit_cursor_row, edit_cursor_column: int, edit_colors: ^[code_runs.Code_Kind]graphics.Color) {
 	wide_row: Wide_Row
 	code_cursor := 0 // The run of code of the bytes of this row, in order.
 
@@ -1180,13 +1209,23 @@ edit_row_fill :: proc "contextless" (row: ^[COLUMNS_LIMIT]Cell, edit_row: int, e
 		if int(edit_places[character_index][0]) != edit_row {
 			continue
 		}
-		kind := code_runs.code_runs_kind_at(&edit_line.code, int(edit_starts[character_index]), &code_cursor)
-		wide_cells.row_put(wide_row[:columns], int(edit_places[character_index][1]), edit_characters[character_index], Cell {color = terminal.code_kind_color(kind, edit_color)})
+		start := int(edit_starts[character_index])
+		kind  := code_runs.code_runs_kind_at(&edit_line.code, start, &code_cursor)
+		color := edit_colors[kind]
+		if grid_colors.minimum_contrast != 0 && start < edit_line.prompt_bytes {
+			color = grid_colors.prompt
+		}
+		wide_cells.row_put(wide_row[:columns], int(edit_places[character_index][1]), edit_characters[character_index], Cell {color = color})
 	}
 
 	cells_from_wide(row, wide_row[:columns])
 	if edit_line.has_cursor && edit_cursor_row == edit_row && edit_cursor_column < columns {
-		row[edit_cursor_column] = {character = max(row[edit_cursor_column].character, ' '), reverse = true, color = own_colors().cursor}
+		character := max(row[edit_cursor_column].character, ' ')
+		if grid_colors.minimum_contrast != 0 {
+			row[edit_cursor_column] = {character = character, filled = true, color = grid_colors.background, background = grid_colors.text}
+		} else {
+			row[edit_cursor_column] = {character = character, reverse = true, color = own_colors().cursor}
+		}
 	}
 }
 
@@ -1275,9 +1314,11 @@ view_make :: proc "contextless" () {
 	if request.follow || cleared || top > follow_top || (top == follow_top && follow_skip == 0) {
 		top, skip = follow_top, follow_skip
 	}
-	// The held view shows lines that the terminal does not have now: the
-	// view keeps its cells.
-	view.gone = !request.follow && !cleared && top == view.top && top < oldest
+	// A held view can keep discarded lines until a new presentation needs
+	// their styles again. Then start at the oldest line still available.
+	same_presentation := request.presentation_generation == view.presentation_generation
+	view.presentation_generation = request.presentation_generation
+	view.gone = same_presentation && !request.follow && !cleared && top == view.top && top < oldest
 	if view.gone {
 		view.list_columns = 0
 		view.text_lines   = 0
@@ -1305,13 +1346,19 @@ view_make :: proc "contextless" () {
 		view.text_lines += 1
 	}
 
-	edit_top := row_index // The row of the view of the first row of the edit line.
+	edit_top   := row_index // The row of the view of the first row of the edit line.
+	edit_color := style_color(edit_line.style)
+	edit_colors: [code_runs.Code_Kind]graphics.Color
+
+	for kind in code_runs.Code_Kind {
+		edit_colors[kind] = grid_readable_color(terminal.code_kind_color(kind, edit_color))
+	}
 
 	for edit_index in 0..<int(edit_rows) {
 		if row_index >= rows {
 			break
 		}
-		edit_row_fill(&view.cells[row_index], edit_first_row + edit_index, edit_count, edit_cursor_row, edit_cursor_column)
+		edit_row_fill(&view.cells[row_index], edit_first_row + edit_index, edit_count, edit_cursor_row, edit_cursor_column, &edit_colors)
 		row_index += 1
 	}
 
@@ -1331,6 +1378,7 @@ hint_fill :: proc "contextless" (row: ^[COLUMNS_LIMIT]Cell) {
 	text        := form == .Long ?long_text: short_text
 	marked      := hint_line.marked[form]
 	color       := style_color(hint_line.style)
+	mark_color  := grid_readable_color(own_colors().tones[.Accent])
 	place       := 0 // The byte of the form where the character starts: the mark is in bytes.
 	column      := 0
 	wide_row: Wide_Row
@@ -1338,7 +1386,7 @@ hint_fill :: proc "contextless" (row: ^[COLUMNS_LIMIT]Cell) {
 	for place < len(text) {
 		character, length := character_at(text, place)
 		in_mark      := place >= marked[0] && place < marked[0] + marked[1]
-		next, result := wide_cells.row_put(wide_row[:shown], column, character, Cell {color = in_mark ?own_colors().tones[.Accent]: color})
+		next, result := wide_cells.row_put(wide_row[:shown], column, character, Cell {color = in_mark ?mark_color: color})
 		if result == .No_Room {
 			break
 		}
@@ -1401,6 +1449,10 @@ read :: proc "c" (parameter: rawptr) -> ! {
 
 // view_take asks the reader for a view, and waits for it.
 view_take :: proc "contextless" () {
+	if request.presentation_generation != display.text_settings_generation {
+		request.presentation_generation = display.text_settings_generation
+		grid_colors = grid_colors_of(graphics.active_theme.palette, graphics.contrast, graphics.theme_colors)
+	}
 	intrinsics.atomic_store(&request_word, 1)
 	if intrinsics.atomic_exchange(&reader_idle, 0) != 0 {
 		system.word_wake(&request_word)
@@ -1530,9 +1582,8 @@ interface_text_font_tell :: proc "contextless" (table: ^interface.Draw_Table) {
 	}
 }
 
-draw :: proc "contextless" (window: ^display.Window, follow: bool) {
+draw :: proc "contextless" (window: ^display.Window, frame: ^interface.Frame, follow: bool) {
 	buffer: [27]u8
-	frame := interface.window_frame_begin(&drawing, window)
 	table := frame.table
 	interface_text_font_tell(table)
 	// Suppress underlying scroll bar input while a context menu or command palette is open.
@@ -1563,7 +1614,12 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 	}
 
 	// The text: only the rows of the window, as one text grid with selection highlight.
-	interface.draw_text_grid_selected(table, TEXT_X, text_y, view_grid(), &term_selection, graphics.colors.chosen, graphics.COLOR_WHITE)
+	selection_background := graphics.colors.chosen
+	selection_text       := graphics.Color(graphics.COLOR_WHITE)
+	if grid_colors.minimum_contrast != 0 {
+		selection_background, selection_text = grid_colors.text, grid_colors.background
+	}
+	interface.draw_text_grid_selected(table, TEXT_X, text_y, view_grid(), &term_selection, selection_background, selection_text)
 
 	// The status band spans edge to edge across the bottom of the window.
 	// With measure rates enabled, the process status sits on its own row above
@@ -1693,7 +1749,7 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 			if list_first_asked >= 0 && view.list_first == list_first_when_asked {
 				list_first = list_first_asked
 			}
-			list_scroll_result = interface.scroll_bar(&frame, list_scroll_area, list_scroll_identity, .Vertical, {total = view.list_total, visible = view.list_rows, first = list_first}, {}, "", list_view_area)
+			list_scroll_result = interface.scroll_bar(frame, list_scroll_area, list_scroll_identity, .Vertical, {total = view.list_total, visible = view.list_rows, first = list_first}, {}, "", list_view_area)
 		}
 	}
 	// The scroll bar of the lines: where the view is in the lines that the
@@ -1713,7 +1769,7 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 	case !view.gone && view.top >= view.oldest:
 		first_line = min(view.top - view.oldest, last_first)
 	}
-	scroll_result = interface.scroll_bar(&frame, scroll_area, scroll_identity, .Vertical, {total = int(max(kept, 1)), visible = int(max(shown_lines, 1)), first = int(first_line)}, {page = max(int(shown_lines) - 1, 1)}, "scroll bar", text_view_area)
+	scroll_result = interface.scroll_bar(frame, scroll_area, scroll_identity, .Vertical, {total = int(max(kept, 1)), visible = int(max(shown_lines, 1)), first = int(first_line)}, {page = max(int(shown_lines) - 1, 1)}, "scroll bar", text_view_area)
 	// Draw floating context menu and command palette last so they sit above
 	// the terminal grid, completion list, and scroll bars.
 	if term_ctx_menu.open {
@@ -1722,7 +1778,7 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 	if term_palette.open {
 		interface.command_palette_draw(table, &term_palette, width, height)
 	}
-	interface.window_frame_end(&drawing, &frame, window)
+	interface.window_frame_end(&drawing, frame, window)
 	if table.full {
 		system.log_fact(.Info, Draw_Table_Full {})
 	}
@@ -2098,8 +2154,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// the page keys of a window that does not fit the work area, and
 		// the pointer in the coordinates of the layout.
 		for event in interface.window_next_event(&drawing, &window, .Every_Event) {
-			// A new font: each record of the frame is the same, each pixel
-			// of text is not. The next frame of each picture is whole.
+			// A presentation change can affect every cell in each picture.
 			if event.kind == .Presentation {
 				interface.draw_whole_window_next(&drawing)
 				dirty = true
@@ -2387,6 +2442,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			continue
 		}
 		drawn, dirty = current, false
+		frame       := interface.window_frame_begin(&drawing, &window)
 		view_take()
 		if view.clear_generation != clear_generation_seen {
 			clear_generation_seen = view.clear_generation
@@ -2436,12 +2492,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				}
 			}
 		}
-		// The frame of the text of this process: the glyphs past the glyph
-		// cache that it draws below, as the drawing module draws them in
-		// its own copy, from the same outlines.
-		display.text_frame_begin()
-		display.text_not_kept_tell()
-		draw(&window, request.follow)
+		draw(&window, &frame, request.follow)
 		fallback_cells_tell()
 		// A frame that did not reach the compositor (a Present that the full
 		// command ring refused, a frame left out, a draw that the module

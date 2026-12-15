@@ -13,7 +13,9 @@
 #import "modus:contract/scale_factor"
 #import "modus:contract/settings"
 #import "internal:compositor/bar"
+#import "modus:display"
 #import "modus:system"
+#import "base:intrinsics"
 
 // The scale of the desktop: the scale of the settings page. The compositor
 // names it to each window in Presentation, and each window rescales to
@@ -154,6 +156,68 @@ windows_declined_count :: proc "contextless" () -> int {
 	return count
 }
 
+// presentation_theme_of reads only the row for the root-supplied module
+// name. Disk nicknames never identify a boot module.
+presentation_theme_of :: proc "contextless" (client: ^Client, choice: settings.Choice) -> settings.Theme {
+	if display.settings_page == nil || client.from_disk || client.given_name_length == 0 {
+		return choice.theme
+	}
+	name := string(client.given_name[:client.given_name_length])
+	if !settings.theme_module_name_valid(name) {
+		return choice.theme
+	}
+	custom, read_ok := settings.theme_override_read(display.settings_page, name)
+	if !read_ok {
+		return choice.theme
+	}
+	return settings.theme_resolve(choice.theme, custom)
+}
+
+// presentation_revision_is checks the snapshot after all row reads.
+presentation_revision_is :: proc "contextless" (revision, seat: u32) -> bool {
+	if display.settings_page == nil {
+		return true
+	}
+	intrinsics.atomic_thread_fence(.Acquire)
+	return intrinsics.atomic_load_explicit(&display.settings_page.change_count, .Relaxed) == revision &&
+	settings.seat_generation_of(display.settings_page) == seat
+}
+
+// presentation_themes_take stages the effective themes together, so a
+// settings write during the read cannot publish a mixed revision.
+presentation_themes_take :: proc "contextless" (choice: settings.Choice, seat: u32) -> (changed: [CLIENT_CAPACITY]bool, ok: bool) {
+	themes: [CLIENT_CAPACITY]settings.Theme
+
+	for &client, index in clients {
+		if client.ring.head != nil {
+			themes[index] = presentation_theme_of(&client, choice)
+		}
+	}
+
+	if !presentation_revision_is(choice.change_count, seat) {
+		return {}, false
+	}
+
+	for &client, index in clients {
+		if client.ring.head != nil {
+			changed[index] = !client.presentation_theme_given || client.presentation_theme != themes[index]
+			client.presentation_theme       = themes[index]
+			client.presentation_theme_given = true
+		}
+	}
+
+	return changed, true
+}
+
+// Refresh a waiting record even when this revision kept its effective theme.
+presentation_changes_send :: proc "contextless" (changed: [CLIENT_CAPACITY]bool) {
+	for &client, index in clients {
+		if client.ring.head != nil && (changed[index] || client.presentation_due) {
+			settings_changed_send(&client)
+		}
+	}
+}
+
 // settings_changed_send names the settings to a window: the count of the
 // change, the scale and the count of the windows that declined it. A
 // window whose fit waits (scale_due) is named the scale that it was told
@@ -161,7 +225,23 @@ windows_declined_count :: proc "contextless" () -> int {
 settings_changed_send :: proc "contextless" (client: ^Client) {
 	told := client.scale_due ?client.scale_told: window_effective_scale(client)
 	client.scale_told = told
-	send(client, .Presentation, {0 = settings_count_told, 1 = u64(told), 2 = u64(windows_declined_told), 3 = presentation_told[0], 4 = presentation_told[1], 5 = presentation_told[2], 6 = presentation_told[3]})
+	choice       := presentation_told
+	seat_current := settings.seat_generation_of(display.settings_page)
+	if seat_current == presentation_seat_told && !client.presentation_theme_given {
+		theme := presentation_theme_of(client, choice)
+		if presentation_revision_is(choice.change_count, seat_current) {
+			client.presentation_theme       = theme
+			client.presentation_theme_given = true
+		}
+	}
+	if settings.seat_generation_of(display.settings_page) != presentation_seat_told {
+		choice.theme = settings.choice_default().theme
+	} else if client.presentation_theme_given {
+		choice.theme = client.presentation_theme
+	}
+	choice.font  = choice.theme.font
+	choice.scale = told
+	send(client, .Presentation, settings.presentation_words_of(choice, windows_declined_told))
 }
 
 // window_scale_step names the scale in force to a window whose scale is
@@ -171,7 +251,7 @@ settings_changed_send :: proc "contextless" (client: ^Client) {
 // end of its request calls this again; a fit that grows the window waits
 // until the window shows its surface at the new scale (window_fit_after_scale),
 // since the larger size at the old, larger scale can pass its budget. It
-// gives true when it sent the Presentation.
+// gives true when it scheduled the Presentation.
 window_scale_step :: proc "contextless" (client: ^Client) -> (sent: bool) {
 	if !client.scale_due || client.resize_asked {
 		return false

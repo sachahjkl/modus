@@ -2609,7 +2609,12 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 	display_memory := system.memory_create(ring.PAGE_COUNT) or_return
 	defer system.close(display_memory)
 	client := system.give(display_holder, display_memory, {.Read, .Write}) or_return
-	system.send(&control.commands, ring.Record {kind = u32(display.Control.Client_Add), tag = client_generation_next(view), values = {0 = u64(client)}})
+	// The terminal draws for its writer. A disk nickname cannot identify a built-in module.
+	name: [3]u64
+	if !writer.from_disk {
+		name = disk_process.name_pack(system.name_of(writer.name[:]))
+	}
+	system.send(&control.commands, ring.Record {kind = u32(display.Control.Client_Add), tag = client_generation_next(view), values = {0 = u64(client), 1 = name[0], 2 = name[1], 3 = name[2]}})
 
 	// The slots of a terminal are its own: the terminal has no other role.
 	terminal_name   := role_holder_name(.Terminal)

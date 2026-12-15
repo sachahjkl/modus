@@ -22,6 +22,21 @@ The root service chooses the renderer once, before the start policy, from the mo
 - `serial_terminal` and `dom_terminal` need no screen: on a machine with no framebuffer, the console starts with them (`role_policy.console_renderer_needs_screen`). With `grid_terminal` or the desktop, a process with the grant Terminal still needs a screen.
 - The root service writes one line for a console image: "root: no compositor in the boot image: the console writes to the second serial port through serial_terminal", or the line of the grid, or of `dom_terminal`.
 
+## Desktop console theme
+
+The edit record names the prompt prefix by its byte count. Echoed commands
+mark the prompt in the style of its own run. The desktop terminal does not
+infer a prompt from its characters. The edit cursor and syntax runs still
+refer to the whole line.
+
+The desktop terminal applies the effective presentation before it asks its
+reader for a view. The reader colors the visible cells from the saved styles,
+so a palette change also recolors earlier prompts. The Modus palette keeps
+its existing styles. Other palettes use the prompt token and keep semantic
+text colors where they have enough contrast on the background. The caret
+and selection invert the readable text and background colors. High contrast
+takes precedence. The display library applies the effective cell font.
+
 ## Variant A: serial_terminal
 
 ANSI 24-bit TrueColor over COM2. `src/library/internal/serial_terminal/ansi_terminal` and `src/modules/system/serial_terminal` translate the typed records into 24-bit TrueColor ANSI escape sequences, and decode VT100 and UTF-8 input bytes back into `terminal_records.Key`.

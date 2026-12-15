@@ -657,6 +657,7 @@ edit_show :: proc "contextless" () {
 		buffer = buffer[:],
 	}
 	cursor := terminal.NO_CURSOR
+	prompt_bytes: u64
 	style: terminal.Style
 	if running {
 		elapsed := system.time() - work.since
@@ -689,7 +690,8 @@ edit_show :: proc "contextless" () {
 		// each, and flows it over its rows (terminal.edit).
 		system.write_part(&writer, PROMPT)
 		system.write_part(&writer, line_editor.line_text(&line))
-		cursor = u64(len(PROMPT) + line.caret)
+		cursor       = u64(len(PROMPT) + line.caret)
+		prompt_bytes = u64(len(PROMPT))
 	}
 	text := system.written(&writer)
 	system.lock(&output_lock)
@@ -704,7 +706,7 @@ edit_show :: proc "contextless" () {
 			run_count := edit_runs(text, int(cursor), runs[:])
 			terminal.code_runs_send(&output, .Edit, 0, runs[:run_count])
 		}
-		terminal.edit(&output, text, cursor, style, key_serial_in_line)
+		terminal.edit(&output, text, cursor, style, key_serial_in_line, prompt_bytes)
 		// The terminal has the line now: its next picture shows it.
 		if !running && pasted_characters > 0 {
 			pasted_characters = 0

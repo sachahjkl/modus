@@ -203,6 +203,7 @@ Run `nix develop -c modustool screenshots` for fresh desktop pictures. The comma
 ## What works
 
 - A UEFI boot program loads the kernel module and the boot image, then leaves the firmware.
+- In [Settings → Appearance](docs/FONTS.md#7-the-setting), choose a desktop theme. Give the console its own colors while it follows the desktop font.
 - In [Settings → Keyboard](docs/FONTS.md#7-the-setting), set the repeat delay and rate for PS/2 and USB keyboards.
 - [Test the desktop from USB](docs/INSTALL.md#usb-rehearsal) with USB and PS/2 keyboards without granting access to internal block devices.
 - Connect a USB boot mouse and keyboard to separate ports before or after startup. See the [Acer test conditions](docs/INSTALL.md#first-boot-on-the-acer-swift-3-sf314-54).

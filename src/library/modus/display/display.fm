@@ -742,11 +742,7 @@ Event_Kind :: enum u32 {
 	// the display sends it at the first event of the window and at each
 	// change. next_event writes it on the presentation page of the process
 	// and gives the new font to src/library/modus/graphics; the process
-	// draws its window again. values: the change count of the settings, the
-	// word of the scale of the compositor, to which the window rescales, the
-	// count of the windows that declined that scale (Surface_Declined), up
-	// to WINDOWS_DECLINED_LIMIT, then the settings.PRESENTATION_WORDS words
-	// of settings.presentation_words_of.
+	// draws its window again. The seven values follow settings.presentation_words_of.
 	Presentation = 3,
 	// The palette goes to an element of this window: the compositor raised
 	// it. values[0]: the act_name_hash of the act name. The window layer
@@ -973,7 +969,7 @@ SURFACE_LIMIT :: 8192
 
 // The most windows that a Presentation counts as declining the scale:
 // more than a compositor holds, so a larger word is no count.
-WINDOWS_DECLINED_LIMIT :: 64
+WINDOWS_DECLINED_LIMIT :: settings.PRESENTATION_WINDOWS_DECLINED_LIMIT
 
 // The windows that declined the scale in force, as the newest
 // Presentation of the compositor named them: the window of settings
@@ -1968,18 +1964,11 @@ event_of_record :: proc "contextless" (record: ring.Record) -> (event: Event, ok
 		// so that a sum of them stays far inside an int.
 		event.wheel = int(clamp(i64(record.values[key_path.POINTER_RECORD_WHEEL]), -key_path.WHEEL_NOTCHES_LIMIT, key_path.WHEEL_NOTCHES_LIMIT))
 	case .Presentation:
-		// The scale of the compositor: a member of the range, never a word
-		// that names no scale for a window to rescale to.
-		scale, problem := scale_factor.scale_of_word(record.values[1])
-		if problem != .None || record.values[2] > WINDOWS_DECLINED_LIMIT {
+		presentation, declined := settings.presentation_of_words(record.values) or {
 			return {}, false
 		}
-		words := [settings.PRESENTATION_WORDS]u64 {record.values[3], record.values[4], record.values[5], record.values[6]}
-		presentation := settings.presentation_of_words(words, scale) or {
-			return {}, false
-		}
-		event.scale = scale
-		event.windows_declined = int(record.values[2])
+		event.scale = presentation.scale
+		event.windows_declined = declined
 		event.presentation     = presentation
 	case .Surface_Answer:
 		answer, answer_ok := surface_answer_of_word(record.values[0])
@@ -2317,24 +2306,6 @@ interface_font_of :: proc "contextless" () -> ^Interface_Font {
 	return process_interface_font_given ? & process_interface_font: nil
 }
 
-// appearance_of_choice_use makes the appearance and contrast mode in force of a
-// choice the active tokens of the graphics package, and gives true when either changed.
-@(private)
-appearance_of_choice_use :: proc "contextless" (choice: settings.Choice) -> bool {
-	wanted := choice.appearance_in_force == .Light ?graphics.Appearance.Light: graphics.Appearance.Dark
-	wanted_contrast := choice.contrast_mode
-	changed         := false
-	if wanted != graphics.appearance {
-		graphics.appearance_use(wanted)
-		changed = true
-	}
-	if wanted_contrast != graphics.contrast {
-		graphics.contrast_use(wanted_contrast)
-		changed = true
-	}
-	return changed
-}
-
 // The face of the cells of each value of the setting "grid_fit".
 @(rodata)
 cell_faces := [settings.Grid_Fit]text_rendering.Face {
@@ -2344,21 +2315,17 @@ cell_faces := [settings.Grid_Fit]text_rendering.Face {
 
 // text_settings_apply gives the choice of the settings page to
 // src/library/modus/graphics: the font, the order of the stripes, the
-// face of the cells of the grid fit, and the appearance in force. The
+// face of the cells of the grid fit, and the effective theme and contrast. The
 // private glyph cache keeps its glyphs: its key holds the face and the
 // size, and its words do not depend on the order of the stripes. A face
 // that the outlines lack draws nothing, and graphics draws in Spleen.
 //
-// It gives true when the font, the order of the stripes, a face or the
-// appearance changed, and then moves text_settings_generation. A window
+// It gives true when a drawing setting changed, and then moves
+// text_settings_generation. A window
 // compares that number with the number of its last frame: the true of one
 // call goes to that caller only, and next_event calls it too.
-// interface.window_frame_begin calls it at each frame, as the drawing
-// module does at each draw. The event Presentation alone is not
-// enough: the compositor tells only the windows that have a surface, and a
-// window that read the page before the boot pass of `settings` and made
-// its surface after it gets no event, while its cells, which the drawing
-// module draws, follow the page.
+// interface.window_frame_begin and the drawing module also read the page
+// before they use the presentation.
 text_settings_apply :: proc "contextless" () -> (changed: bool) {
 	if settings_page == nil {
 		return false
@@ -2366,9 +2333,17 @@ text_settings_apply :: proc "contextless" () -> (changed: bool) {
 	// A refused page gives the defaults: the process draws with them, as
 	// with a page that never stays stable.
 	choice, _ := settings.read(settings_page)
-	state     := &graphics.text_state
+	return text_settings_use(choice)
+}
+
+// The compositor applies the same snapshot that it names to its clients.
+text_settings_use :: proc "contextless" (choice: settings.Choice) -> (changed: bool) {
+	appearance := choice.appearance_in_force == .Light ?graphics.Appearance.Light: graphics.Appearance.Dark
+	theme      := choice.theme
+	theme.font  = choice.font
+	changed     = graphics.theme_use(theme, appearance, choice.contrast_mode)
+	state      := &graphics.text_state
 	font_before, order_before, cells_before, bold_before := state.font, state.order, state.cell_face, state.bold_face
-	changed = appearance_of_choice_use(choice)
 	font: graphics.Text_Font
 	switch choice.font {
 	case .Vector:

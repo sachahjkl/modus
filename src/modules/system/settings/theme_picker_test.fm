@@ -1,0 +1,259 @@
+#module settings_process
+
+#import "modus:contract/settings"
+#import "modus:contract/start_list"
+#import "modus:display"
+#import "modus:interface"
+#import "std:testing"
+
+@(private = "file")
+test_theme_picker_hex_parser :: proc(t: ^testing.T) {
+	for bad in (string.["", "#", "a", "#12345", "1234567", "#1234567", "0x1234", "-12345", "123 56", "12345g", "12345é"]) {
+		word, ok := theme_hex_read(bad)
+		testing.expect(t, !ok)
+		testing.expect_value(t, word, u32(0))
+	}
+
+	for word in (u32.[0, 1, 0x285577, 0x00FF00, 0xFFFFFF]) {
+		field: Theme_Hex_Field
+		theme_hex_seed(&field, word)
+		actual, ok := theme_hex_read(string(field.text[:field.count]))
+		testing.expect(t, ok)
+		testing.expect_value(t, actual, word)
+	}
+
+	word, ok := theme_hex_read("12aBcF")
+	testing.expect(t, ok)
+	testing.expect_value(t, word, u32(0x12ABCF))
+}
+
+@(private = "file")
+test_theme_picker_draft_requires_all_six_colors :: proc(t: ^testing.T) {
+	picker: Theme_Picker
+	preset := settings.theme_preset(.I3)
+	colors := settings.theme_colors(preset, .Dark)
+
+	for role in settings.Theme_Color {
+		theme_hex_seed(&picker.fields[role], colors[role])
+	}
+
+	for role in settings.Theme_Color {
+		before := picker.fields[role]
+		picker.fields[role]         = {}
+		draft, hex_ok, contrast_ok := theme_draft_read(&picker, preset)
+		testing.expect(t, !hex_ok && !contrast_ok)
+		testing.expect(t, draft == preset)
+		picker.fields[role] = before
+	}
+
+	theme_hex_seed(&picker.fields[.Text], colors[.Background])
+	_, hex_ok, contrast_ok := theme_draft_read(&picker, preset)
+	testing.expect(t, hex_ok && !contrast_ok)
+	theme_hex_seed(&picker.fields[.Text], colors[.Text])
+	draft, hex_ok, contrast_ok := theme_draft_read(&picker, preset)
+	testing.expect(t, hex_ok && contrast_ok)
+	testing.expect(t, draft == settings.Theme {palette = .Custom, colors = colors, font = preset.font, icons = preset.icons})
+}
+
+@(private = "file")
+test_theme_picker_scope_refusal_keeps_current_draft :: proc(t: ^testing.T) {
+	picker: Theme_Picker
+	theme_scope_set(&picker, "console")
+	picker.editing = true
+	theme_hex_seed(&picker.fields[.Prompt], 0x00FF00)
+
+	for bad in (string.["", "Notes", "another module", "terminal-1", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]) {
+		picker.module_input_count = copy(picker.module_input[:], bad)
+		testing.expect(t, !theme_scope_submit(&picker))
+		testing.expect_value(t, string(picker.module[:picker.module_count]), "console")
+		testing.expect(t, picker.editing)
+		testing.expect_value(t, string(picker.fields[.Prompt].text[:picker.fields[.Prompt].count]), "#00FF00")
+	}
+
+	picker.module_input_count = copy(picker.module_input[:], "a123456789012345678901234567890")
+	testing.expect_value(t, picker.module_input_count, start_list.MODULE_NAME_SIZE - 1)
+	testing.expect(t, theme_scope_submit(&picker))
+	testing.expect_value(t, picker.module_count, start_list.MODULE_NAME_SIZE - 1)
+	testing.expect(t, !picker.editing)
+}
+
+@(private = "file")
+test_theme_picker_grid_reflows_without_overlap :: proc(t: ^testing.T) {
+	for width in (int.[300, 303, 304, 399, 622, 1100]) {
+		grid := theme_grid(width, len(theme_presets), THEME_CARD_MIN_WIDTH, THEME_CARD_HEIGHT)
+
+		for index in 0..<len(theme_presets) {
+			cell := theme_cell(grid, index)
+			testing.expect(t, cell.x >= 0 && cell.x + cell.width <= width)
+			testing.expect(t, cell.y >= 0 && cell.y + cell.height <= grid.area.height)
+			testing.expect(t, cell.width >= THEME_CARD_MIN_WIDTH)
+			if index > 0 {
+				previous := theme_cell(grid, index - 1)
+				testing.expect(t, cell.y >= previous.y + previous.height || cell.x >= previous.x + previous.width)
+			}
+		}
+
+		closed := theme_picker_areas({width = width}, false)
+		opened := theme_picker_areas({width = width}, true)
+		testing.expect(t, closed.editor_fields == interface.Area {})
+		testing.expect(t, opened.editor_fields.height > 0)
+		testing.expect(t, opened.reset.y > closed.reset.y)
+		testing.expect(t, opened.reset.y + opened.reset.height <= opened.height)
+	}
+}
+
+@(private = "file")
+THEME_TEST_OPTIONS :: 1000
+
+@(private = "file")
+theme_test_label_reads: int
+
+@(private = "file")
+theme_test_option_label :: proc "contextless" (index: int) -> string {
+	theme_test_label_reads += 1
+	return index == THEME_TEST_OPTIONS - 1 ?"Ice blue": "Blue"
+}
+
+@(private = "file")
+test_theme_picker_filters_once_and_keeps_all_matches :: proc(t: ^testing.T) {
+	search: Theme_Option_Search
+	matches: [THEME_TEST_OPTIONS]int
+	theme_test_label_reads = 0
+
+	count, changed := theme_option_filter(&search, matches[:], theme_test_option_label)
+	testing.expect(t, count == len(matches) && !changed)
+	testing.expect_value(t, theme_test_label_reads, 0)
+	search.count   = copy(search.text[:], "BLUE")
+	count, changed = theme_option_filter(&search, matches[:], theme_test_option_label)
+	testing.expect(t, count == len(matches) && changed)
+	testing.expect_value(t, theme_test_label_reads, len(matches))
+	testing.expect_value(t, theme_option_source(&search, matches[:], count - 1), len(matches) - 1)
+
+	count, changed = theme_option_filter(&search, matches[:], theme_test_option_label)
+	testing.expect(t, count == len(matches) && !changed)
+	testing.expect_value(t, theme_test_label_reads, len(matches))
+
+	search.count   = copy(search.text[:], "ice")
+	count, changed = theme_option_filter(&search, matches[:], theme_test_option_label)
+	testing.expect(t, count == 1 && changed)
+	testing.expect_value(t, theme_option_source(&search, matches[:], 0), len(matches) - 1)
+	testing.expect_value(t, theme_option_index(&search, matches[:], len(matches) - 1), 0)
+	testing.expect_value(t, theme_option_index(&search, matches[:], 0), -1)
+
+	search.count   = copy(search.text[:], "absent")
+	count, changed = theme_option_filter(&search, matches[:], theme_test_option_label)
+	testing.expect(t, count == 0 && changed)
+	search.count   = 0
+	count, changed = theme_option_filter(&search, matches[:], theme_test_option_label)
+	testing.expect(t, count == len(matches) && changed)
+	testing.expect_value(t, theme_option_source(&search, matches[:], count - 1), count - 1)
+}
+
+@(private = "file")
+test_theme_picker_gallery_balances_rows :: proc(t: ^testing.T) {
+	empty := theme_gallery_grid(480, 0)
+	testing.expect_value(t, empty.rows, 0)
+	balanced := theme_gallery_grid(480, 4)
+	testing.expect(t, balanced.rows == 2 && balanced.columns == 2 && balanced.extra_rows == 0)
+
+	for width in (int.[148, 304, 480, 622, 1100]) {
+		for count in (int.[1, 4, 7, THEME_TEST_OPTIONS]) {
+			grid := theme_gallery_grid(width, count)
+			testing.expect_value(t, theme_gallery_row_first(grid, grid.rows), count)
+
+			for index in 0..<count {
+				row   := theme_gallery_row_of(grid, index)
+				first := theme_gallery_row_first(grid, row)
+				past  := theme_gallery_row_first(grid, row + 1)
+				cell  := theme_gallery_cell({width = width}, past - first, index - first, row, 0)
+				testing.expect(t, index >= first && index < past)
+				testing.expect(t, cell.x >= 0 && cell.x + cell.width <= width && cell.width >= THEME_CARD_MIN_WIDTH)
+			}
+
+			list: interface.List_View_State
+			list.scroll_px  = grid.rows * THEME_GALLERY_ROW_HEIGHT
+			first, visible := interface.list_view_visible_range(&list, THEME_GALLERY_VISIBLE_ROWS * THEME_GALLERY_ROW_HEIGHT, THEME_GALLERY_ROW_HEIGHT, grid.rows)
+			testing.expect(t, first + visible == grid.rows && visible <= THEME_GALLERY_VISIBLE_ROWS)
+		}
+	}
+}
+
+@(private = "file")
+test_theme_picker_gallery_search_owns_enter :: proc(t: ^testing.T) {
+	picker: Theme_Picker
+	records: [2048]interface.Draw_Record
+	text: [4096]u8
+	table := interface.Draw_Table {records = records[:], text = text[:]}
+	state: interface.Interface_State
+	input: interface.Input
+	focused: interface.Area
+	width      := 480
+	area       := interface.Area {width = width, height = theme_gallery_height(width)}
+	current    := settings.Theme_Override {theme = settings.theme_preset(.Modus), palette = true, font = true, icons = true}
+	state.focus = interface.identity("Search palettes")
+	_      = interface.input_add(&input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+	frame := interface.frame_begin(&table, &state, &input)
+	_, chosen := theme_gallery_draw(&frame, area, &picker, current, true, false, false, &focused)
+	testing.expect(t, !chosen && !input.keys[0].taken)
+	testing.expect_value(t, frame.focus_count, 1)
+
+	input       = {}
+	table       = {records = records[:], text = text[:]}
+	state.focus = interface.identity("Search theme presets")
+	_     = interface.input_add(&input, {kind = .Key, character = 'i', pressed = true})
+	_     = interface.input_add(&input, {kind = .Key, character = '3', pressed = true})
+	_     = interface.input_add(&input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+	frame = interface.frame_begin(&table, &state, &input)
+	preset, selected := theme_gallery_draw(&frame, area, &picker, current, true, false, false, &focused)
+	testing.expect(t, selected && preset == settings.theme_preset(.I3))
+	testing.expect_value(t, picker.preset_search.match_count, 1)
+	testing.expect_value(t, frame.focus_count, 1)
+	testing.expect(t, input.keys[2].taken && !table.refused && !table.full)
+}
+
+@(private = "file")
+test_theme_picker_gallery_wheel_reaches_outer_view :: proc(t: ^testing.T) {
+	records: [128]interface.Draw_Record
+	text: [256]u8
+	table := interface.Draw_Table {records = records[:], text = text[:]}
+	state: interface.Interface_State
+	input := interface.Input {pointer_known = true, pointer_x = 1, pointer_y = 1}
+	view  := interface.Area {width = 148, height = 2 * THEME_GALLERY_ROW_HEIGHT}
+	bar   := interface.Area {view.width + THEME_GAP, 0, interface.LIST_VIEW_BAR_WIDTH, view.height}
+	id    := interface.identity("test gallery scroll")
+	list: interface.List_View_State
+	frame      := interface.frame_begin(&table, &state, &input)
+	input.wheel = -1
+	theme_gallery_scroll(&frame, view, bar, id, 4, &list)
+	testing.expect_value(t, input.wheel, -1)
+	testing.expect_value(t, list.scroll_px, 0)
+
+	input.wheel = 1
+	theme_gallery_scroll(&frame, view, bar, id, 4, &list)
+	testing.expect_value(t, input.wheel, 0)
+	testing.expect(t, list.scroll_px > 0)
+
+	list.scroll_px = 2 * THEME_GALLERY_ROW_HEIGHT
+	input.wheel    = 1
+	theme_gallery_scroll(&frame, view, bar, id, 4, &list)
+	testing.expect_value(t, input.wheel, 1)
+	testing.expect_value(t, list.scroll_px, 2 * THEME_GALLERY_ROW_HEIGHT)
+
+	input.wheel = -1
+	theme_gallery_scroll(&frame, view, bar, id, 1, &list)
+	testing.expect_value(t, input.wheel, -1)
+	testing.expect_value(t, list.scroll_px, 0)
+}
+
+run_theme_picker_tests :: proc() -> int {
+	t: testing.T
+	test_theme_picker_hex_parser(&t)
+	test_theme_picker_draft_requires_all_six_colors(&t)
+	test_theme_picker_scope_refusal_keeps_current_draft(&t)
+	test_theme_picker_grid_reflows_without_overlap(&t)
+	test_theme_picker_filters_once_and_keeps_all_matches(&t)
+	test_theme_picker_gallery_balances_rows(&t)
+	test_theme_picker_gallery_search_owns_enter(&t)
+	test_theme_picker_gallery_wheel_reaches_outer_view(&t)
+	return t.failed
+}

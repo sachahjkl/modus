@@ -969,6 +969,12 @@ Why after each line and not at most one write in a second: a generation counts t
 
 ## 7. The colors of the code
 
+To use green prompts on black, open **Settings → Appearance**.
+Select **Console**. Under **Palette**, choose **i3**.
+To change the font and icons too, select the **i3** preset instead.
+The terminal redraws the prompt separately from the input and output.
+Select **Inherit all from desktop** to follow the desktop again.
+
 The console colors each part of a line by what it is: a function name, a type, a number or a text. The console decides the kind of each part; the terminal decides its color, so one table sets the colors of every terminal.
 
 The edit line, the line that the console writes back when Enter is pressed, and the rows of the completion list are colored by what each part is in Lex. One scanner reads them: `src/library/lex/console_language`. The parser of Lex (`src/library/lex/lex_parser`) reads its names, numbers and texts with the same procedures (`space_end`, `name_end`, `number_end`, `text_end`), so the colors and the parser agree on where a token starts and ends. The scanner calls no allocator, keeps no state, and never stops at a fault: a byte that the language does not take is one token of the kind Unknown.

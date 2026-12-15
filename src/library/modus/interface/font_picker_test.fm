@@ -57,9 +57,11 @@ font_picker_filters_highlights_and_activates :: proc(t: ^testing.T) {
 	testing.expect_value(t, font_picker_entry_badge(fonts[2]), "Bitmap · Mono")
 	testing.expect_value(t, font_picker_entry_badge(fonts[3]), "UI · Sans")
 
-	// Type "spleen" in search box and press Enter to choose Spleen 8x16 (id = 30).
+	// Enter after an edit waits for the matching results.
 	memory: Font_Picker_Frame
 	picker: Font_Picker_State
+	indexes: [len(fonts)]int
+	testing.expect(t, font_picker_prepare(&picker.results, fonts[:], "", 10, nil))
 	memory.state.focus = identity("font_picker_search")
 	_      = input_add(&memory.input, {kind = .Key, character = 's', pressed = true})
 	_      = input_add(&memory.input, {kind = .Key, character = 'p', pressed = true})
@@ -68,9 +70,17 @@ font_picker_filters_highlights_and_activates :: proc(t: ^testing.T) {
 	frame := font_picker_frame(&memory)
 	chosen_id, chosen := font_picker_draw(&frame, {0, 0, 640, 320}, &picker, fonts[:], 10)
 	frame_end(&frame)
-	testing.expect(t, chosen && chosen_id == 30)
-	testing.expect_value(t, string(picker.query[:picker.query_len]), "spl")
+	testing.expect(t, !chosen && picker.pending_activation)
+	testing.expect(t, strings.contains(string(memory.table.text[:memory.table.text_count]), "Searching fonts"))
+	testing.expect_value(t, font_picker_query(&picker), "spl")
 	testing.expect_value(t, picker.query_caret, 3)
+
+	testing.expect(t, font_picker_prepare(&picker.results, fonts[:], font_picker_query(&picker), 10, indexes[:]))
+	memory.input = {}
+	frame        = font_picker_frame(&memory)
+	chosen_id, chosen = font_picker_draw(&frame, {0, 0, 640, 320}, &picker, fonts[:], 10)
+	frame_end(&frame)
+	testing.expect(t, chosen && chosen_id == 30 && !picker.pending_activation)
 
 	// Verify specimen viewer drew the specimen text and preview size labels without refusal.
 	testing.expect(t, !memory.table.refused)
@@ -92,10 +102,99 @@ font_picker_preview_size_selector_and_tiny_area :: proc(t: ^testing.T) {
 	// Tiny area must not crash or set table.refused.
 	memory: Font_Picker_Frame
 	picker: Font_Picker_State
+	testing.expect(t, font_picker_prepare(&picker.results, fonts[:], "", 20, nil))
 	frame := font_picker_frame(&memory)
 	chosen_id, chosen := font_picker_draw(&frame, {0, 0, 80, 60}, &picker, fonts[:], 20)
 	frame_end(&frame)
 	testing.expect(t, !chosen && chosen_id == 0 && !memory.table.refused)
+}
+
+@(private = "file")
+font_picker_draw_test_frame :: proc(memory: ^Font_Picker_Frame, picker: ^Font_Picker_State, fonts: []Font_Entry, active_id := u32(1)) -> (u32, bool) {
+	frame := font_picker_frame(memory)
+	chosen_id, chosen := font_picker_draw(&frame, {0, 0, 640, 320}, picker, fonts, active_id)
+	frame_end(&frame)
+	memory.input = {}
+	return chosen_id, chosen
+}
+
+@(test)
+font_picker_prepares_deep_results_once :: proc(t: ^testing.T) {
+	TOTAL :: 1000
+	fonts: [TOTAL]Font_Entry
+	indexes: [TOTAL]int
+
+	for index in 0..<TOTAL {
+		fonts[index] = {name = "Interface", id = u32(index + 1)}
+		if index >= TOTAL / 2 {
+			fonts[index].subtitle = "Terminal"
+		}
+	}
+
+	fonts[TOTAL - 1].name = "Last font"
+
+	memory: Font_Picker_Frame
+	picker: Font_Picker_State
+	memory.state.focus = identity("font_picker_search")
+	testing.expect(t, font_picker_prepare(&picker.results, fonts[:], "", TOTAL, nil))
+	_, _ = font_picker_draw_test_frame(&memory, &picker, fonts[:], TOTAL)
+	testing.expect_value(t, picker.list.focused_index, TOTAL - 1)
+	testing.expect(t, strings.contains(string(memory.table.text[:memory.table.text_count]), "Last font"))
+	_    = input_add(&memory.input, {kind = .Key, code = display.KEY_HOME, pressed = true})
+	_, _ = font_picker_draw_test_frame(&memory, &picker, fonts[:], TOTAL)
+	testing.expect_value(t, picker.list.focused_index, 0)
+
+	testing.expect(t, font_picker_prepare(&picker.results, fonts[:], "", 1, nil))
+	_ = input_add(&memory.input, {kind = .Key, code = display.KEY_END, pressed = true})
+	_ = input_add(&memory.input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+	_ = input_add(&memory.input, {kind = .Key, code = display.KEY_UP, pressed = true})
+	chosen_id, chosen := font_picker_draw_test_frame(&memory, &picker, fonts[:])
+	testing.expect(t, chosen && chosen_id == TOTAL)
+	testing.expect_value(t, picker.list.focused_index, TOTAL - 1)
+	testing.expect(t, strings.contains(string(memory.table.text[:memory.table.text_count]), "Last font"))
+
+	picker.query_len = copy(picker.query[:], "terminal")
+	query := font_picker_query(&picker)
+	testing.expect(t, !font_picker_prepare(&picker.results, fonts[:], query, 1, indexes[:TOTAL - 1]))
+	testing.expect(t, font_picker_results_current(&picker.results, fonts[:], "", 1))
+	testing.expect(t, font_picker_prepare(&picker.results, fonts[:], query, 1, indexes[:]))
+	testing.expect_value(t, picker.results.count, TOTAL / 2)
+	testing.expect_value(t, picker.results.indexes[TOTAL / 2 - 1], TOTAL - 1)
+	testing.expect(t, font_picker_prepare(&picker.results, fonts[:], query, TOTAL, nil))
+	testing.expect_value(t, picker.results.active_index, TOTAL / 2 - 1)
+	testing.expect(t, font_picker_prepare(&picker.results, fonts[:], query, 1, nil))
+
+	for _ in 0..<3 {
+		_ = input_add(&memory.input, {kind = .Key, code = display.KEY_END, pressed = true})
+		_ = input_add(&memory.input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+		chosen_id, chosen = font_picker_draw_test_frame(&memory, &picker, fonts[:])
+		testing.expect(t, chosen && chosen_id == TOTAL && !memory.table.refused)
+		testing.expect_value(t, picker.list.focused_index, TOTAL / 2 - 1)
+		testing.expect(t, font_picker_results_current(&picker.results, fonts[:], query, 1))
+		testing.expect(t, raw_data(picker.results.indexes) == raw_data(indexes[:]))
+	}
+
+	// The list bubbles outward at its end and still takes inward scroll.
+	memory.input = {pointer_known = true, pointer_x = 20, pointer_y = 80, wheel = 1}
+	frame       := font_picker_frame(&memory)
+	_, _         = font_picker_draw(&frame, {0, 0, 640, 320}, &picker, fonts[:], 1)
+	frame_end(&frame)
+	testing.expect_value(t, memory.input.wheel, 1)
+	scroll := picker.list.scroll_px
+	memory.input.wheel = -1
+	frame = font_picker_frame(&memory)
+	_, _  = font_picker_draw(&frame, {0, 0, 640, 320}, &picker, fonts[:], 1)
+	frame_end(&frame)
+	testing.expect_value(t, memory.input.wheel, 0)
+	testing.expect(t, picker.list.scroll_px < scroll)
+
+	picker.query_len = copy(picker.query[:], "none")
+	testing.expect(t, font_picker_prepare(&picker.results, fonts[:], font_picker_query(&picker), 1, indexes[:]))
+	memory.input = {}
+	_         = input_add(&memory.input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+	_, chosen = font_picker_draw_test_frame(&memory, &picker, fonts[:])
+	testing.expect(t, !chosen && !picker.pending_activation)
+	testing.expect(t, strings.contains(string(memory.table.text[:memory.table.text_count]), "No matching fonts"))
 }
 
 run_font_picker_test :: proc() -> int {
@@ -103,5 +202,6 @@ run_font_picker_test :: proc() -> int {
 	font_picker_layout_splits_and_stacks(&state)
 	font_picker_filters_highlights_and_activates(&state)
 	font_picker_preview_size_selector_and_tiny_area(&state)
+	font_picker_prepares_deep_results_once(&state)
 	return state.failed
 }

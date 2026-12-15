@@ -1,0 +1,356 @@
+#module settings_process
+
+#import "base:intrinsics"
+#import "modus:contract/boot_info"
+#import "modus:contract/start_list"
+#import "modus:contract/module"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
+
+// Plan value: four rows show the two primary scopes and two modules without
+// pushing the first presets below the fold at the default window size.
+THEME_SCOPE_LIST_HEIGHT :: 4 * interface.LIST_VIEW_DEFAULT_ROW_HEIGHT + 2
+THEME_SCOPE_HEIGHT :: THEME_BUTTON_HEIGHT + THEME_GAP + THEME_SCOPE_LIST_HEIGHT
+
+Theme_Scope_Query :: struct {
+	text:   [start_list.MODULE_NAME_SIZE]u8,
+	length: int,
+}
+
+Theme_Scope_Filter :: struct {
+	query:   Theme_Scope_Query,
+	indices: []int,
+	count:   int,
+}
+
+Theme_Scope_Activation :: enum { Idle, Waiting, Selected, Cancelled }
+
+Theme_Scope_View :: struct {
+	names:        []string,
+	indices:      []int,
+	filtered:     bool,
+	selected:     string,
+	extra_name:   string,
+	named_action: string,
+}
+
+@(rodata)
+theme_scope_defaults := string.["", "console"]
+
+theme_scope_lock: system.Lock
+theme_scope_catalog: []string
+theme_scope_catalog_ready: bool
+theme_scope_request: Theme_Scope_Query
+theme_scope_result, theme_scope_work, theme_scope_view_filter: Theme_Scope_Filter
+theme_scope_result_pending: bool
+
+theme_scope_search_id :: proc "contextless" () -> interface.Element_Identity {
+	return interface.identity("theme scope search")
+}
+
+theme_scope_label :: proc "contextless" (name: string) -> string {
+	switch name {
+	case "":
+		return "Desktop"
+	case "console":
+		return "Console"
+	}
+	return name
+}
+
+theme_scope_name_valid :: proc "contextless" (query: Theme_Scope_Query) -> bool {
+	if query.length <= 0 || query.length >= start_list.MODULE_NAME_SIZE {
+		return false
+	}
+	length, ok := start_list.name_valid(&query.text)
+	return ok && length == query.length
+}
+
+theme_scope_catalog_names :: proc "contextless" (image: []u8, entries: []boot_info.Image_Entry, names: []string) -> int {
+	copy(names, theme_scope_defaults[:])
+	count := len(theme_scope_defaults)
+
+	for &entry in entries {
+		name_length, valid := start_list.name_valid(&entry.name)
+		if !valid {
+			continue
+		}
+		name := string(entry.name[:name_length])
+		if name == "console" {
+			continue
+		}
+		file := boot_info.image_entry_bytes(image, &entry) or_continue
+		header, problem := module.header(file)
+		if problem != .None || header.entry_export == 0 {
+			continue
+		}
+		switch header.category {
+		case .Application, .System_Tool, .Developer_Tool, .Demonstration:
+			names[count] = name
+			count       += 1
+		case .None, .Service, .Library, .Test:
+		}
+	}
+
+	return count
+}
+
+// The signed boot image and the catalog are immutable after publication.
+// The catalog and the three result buffers are sized from the image table.
+theme_scope_catalog_prepare :: proc "contextless" (image: []u8) {
+	defer intrinsics.atomic_store_explicit(&theme_scope_catalog_ready, true, .Release)
+	entries := system.image_entries(image)
+	if len(entries) == 0 {
+		return
+	}
+	capacity      := len(entries) + len(theme_scope_defaults)
+	sizes         := u64.[u64(capacity) * size_of(string), u64(3 * capacity) * size_of(int)]
+	arena, status := system.arena_create(system.arena_take_pages(sizes[:]))
+	if status != .Succeeded {
+		return
+	}
+	names, names_status     := system.arena_take(&arena, string, capacity)
+	indices, indices_status := system.arena_take(&arena, int, 3 * capacity)
+	if names_status != .Succeeded || indices_status != .Succeeded {
+		_ = system.arena_end(&arena)
+		return
+	}
+	theme_scope_catalog        = names[:theme_scope_catalog_names(image, entries, names)]
+	theme_scope_work.indices   = indices[:capacity]
+	theme_scope_result.indices = indices[capacity:2 * capacity]
+	theme_scope_view_filter.indices = indices[2 * capacity:]
+}
+
+theme_scope_filter :: proc "contextless" (names: []string, result: ^Theme_Scope_Filter, query: Theme_Scope_Query) {
+	result.query = query
+	result.count = 0
+	text        := string(query.text[:query.length])
+
+	for name, index in names {
+		if interface.find_without_case(theme_scope_label(name), text) >= 0 {
+			result.indices[result.count] = index
+			result.count += 1
+		}
+	}
+}
+
+theme_scope_worker_step :: proc "contextless" () {
+	if len(theme_scope_catalog) == 0 {
+		return
+	}
+	system.lock(&theme_scope_lock)
+	query := theme_scope_request
+	system.unlock(&theme_scope_lock)
+	if query.length == 0 || query == theme_scope_work.query {
+		return
+	}
+	theme_scope_filter(theme_scope_catalog, &theme_scope_work, query)
+	system.lock(&theme_scope_lock)
+	theme_scope_work.indices, theme_scope_result.indices = theme_scope_result.indices, theme_scope_work.indices
+	theme_scope_result.query   = query
+	theme_scope_result.count   = theme_scope_work.count
+	theme_scope_result_pending = true
+	system.unlock(&theme_scope_lock)
+	intrinsics.atomic_add(&discovered_dirty, 1)
+	system.word_wake(&discovered_dirty)
+}
+
+theme_scope_sync :: proc "contextless" (query: Theme_Scope_Query) -> (published, retry: bool) {
+	// A frame can retry rather than wait for the worker.
+	if _, acquired := intrinsics.atomic_compare_exchange_strong(&theme_scope_lock.state, 0, 1); !acquired {
+		return false, true
+	}
+	if theme_scope_result_pending {
+		theme_scope_result, theme_scope_view_filter = theme_scope_view_filter, theme_scope_result
+		theme_scope_result_pending = false
+		published = theme_scope_view_filter.query == query
+	}
+	requested := theme_scope_request != query
+	theme_scope_request = query
+	system.unlock(&theme_scope_lock)
+	if requested {
+		intrinsics.atomic_add(&discovered_worker_wake, 1)
+		system.word_wake(&discovered_worker_wake)
+	}
+	return
+}
+
+theme_scope_view_count :: proc "contextless" (view: ^Theme_Scope_View) -> int {
+	base := view.filtered ?len(view.indices): len(view.names)
+	return base + int(view.extra_name != "" || view.named_action != "")
+}
+
+theme_scope_view_name :: proc "contextless" (view: ^Theme_Scope_View, index: int) -> string {
+	if view.filtered && index < len(view.indices) {
+		return view.names[view.indices[index]]
+	}
+	if !view.filtered && index < len(view.names) {
+		return view.names[index]
+	}
+	return view.extra_name
+}
+
+theme_scope_row :: proc "contextless" (user: rawptr, index: int) -> interface.List_View_Row {
+	view := (^Theme_Scope_View)(user)
+	if view.named_action != "" && index == theme_scope_view_count(view) - 1 {
+		return {label = "Use entered module name"}
+	}
+	name := theme_scope_view_name(view, index)
+	return {label = theme_scope_label(name), active = name == view.selected}
+}
+
+theme_scope_set :: proc "contextless" (picker: ^Theme_Picker, name: string) {
+	picker.module       = {}
+	picker.module_count = copy(picker.module[:], name)
+	picker.module_input = {}
+	picker.module_input_count = 0
+	picker.module_note        = ""
+	picker.editing      = false
+	picker.focus_editor = false
+	picker.submitted    = false
+	picker.scope_enter  = false
+}
+
+theme_scope_submit :: proc "contextless" (picker: ^Theme_Picker) -> bool {
+	query: Theme_Scope_Query
+	query.length = picker.module_input_count
+	copy(query.text[:], picker.module_input[:query.length])
+	if !theme_scope_name_valid(query) {
+		picker.module_note = "Use 1 to 31 lowercase letters, digits or underscores."
+		return false
+	}
+	theme_scope_set(picker, string(query.text[:query.length]))
+	return true
+}
+
+theme_scope_draw :: proc "contextless" (frame: ^interface.Frame, area, viewport: interface.Area, picker: ^Theme_Picker, pending: bool, focused: ^interface.Area) -> (activated, redraw: bool) {
+	search_area := interface.Area {area.x, area.y, area.width, THEME_BUTTON_HEIGHT}
+	list_area   := interface.Area {area.x, area.y + THEME_BUTTON_HEIGHT + THEME_GAP, area.width, THEME_SCOPE_LIST_HEIGHT}
+	id     := theme_scope_search_id()
+	search := interface.text_input(frame, search_area, id, picker.module_input[:], &picker.module_input_count, "Search modules", name = "Search modules")
+	if search.focused {
+		focused^ = search_area
+	}
+	if search.changed {
+		picker.scope_enter  = false
+		picker.preset_enter = nil
+	}
+	if search.changed || !search.focused {
+		picker.module_note = ""
+	}
+	query: Theme_Scope_Query
+	query.length = picker.module_input_count
+	copy(query.text[:], picker.module_input[:query.length])
+	text := string(query.text[:query.length])
+	catalog_ready := intrinsics.atomic_load_explicit(&theme_scope_catalog_ready, .Acquire)
+	use_catalog   := catalog_ready && len(theme_scope_catalog) > 0
+	names         := theme_scope_defaults[:]
+	matching      := true
+	published     := false
+	if use_catalog {
+		names = theme_scope_catalog
+		published, redraw = theme_scope_sync(query)
+		matching = query.length == 0 || theme_scope_view_filter.query == query
+	}
+	view  := Theme_Scope_View {names = names, selected = string(picker.module[:picker.module_count])}
+	count := len(names)
+	fallback_indices: [len(theme_scope_defaults)]int
+	if query.length != 0 {
+		view.filtered = true
+		if matching {
+			if !use_catalog {
+				fallback: Theme_Scope_Filter
+				fallback.indices = fallback_indices[:]
+				theme_scope_filter(names, &fallback, query)
+				view.indices = fallback.indices[:fallback.count]
+			} else {
+				result      := &theme_scope_view_filter
+				view.indices = result.indices[:result.count]
+			}
+			if catalog_ready && !use_catalog && theme_scope_name_valid(query) && text != "console" {
+				view.named_action = text
+			}
+		}
+		count = theme_scope_view_count(&view)
+	} else if picker.scope_selected_index == count && view.selected != "" {
+		view.extra_name = view.selected
+		count += 1
+	}
+	if !matching && search.activated {
+		picker.scope_enter = true
+	}
+	// Tab can move focus while the worker still owes the result for Enter.
+	search.activated = matching && (search.activated || picker.scope_enter) && !pending
+	deferred        := picker.scope_enter && search.activated
+	if search.activated {
+		picker.scope_enter = false
+	}
+	list_search := search
+	if deferred {
+		// The confirmed query chooses the first match before later input can move the list.
+		list_search.focused = false
+	}
+	list_search.changed = search.changed || published || deferred
+
+	input        := frame.input
+	pressed      := input.pressed
+	input.pressed = pressed && !pending && !deferred && matching && interface.area_contains(viewport, input.press_x, input.press_y)
+	style        := interface.LIST_VIEW_STYLE_DEFAULT
+	style.highlight_query = text
+	active       := query.length == 0 ?picker.scope_selected_index: -1
+	picked       := interface.picker_list_draw(frame, list_area, &picker.scope_list, count, active, theme_scope_row, &view, style, list_search, id)
+	input.pressed = pressed
+	if count == 0 {
+		note := matching ?"No modules match.": "Searching modules"
+		theme_line(frame.table, {list_area.x + THEME_GAP, list_area.y + 1, list_area.width - 2 * THEME_GAP, interface.LIST_VIEW_DEFAULT_ROW_HEIGHT}, note, graphics.colors.dim, interface.FONT_CAPTION)
+	}
+
+	if picked < 0 || pending {
+		if search.activated && count == 0 && catalog_ready && !use_catalog && !theme_scope_name_valid(query) {
+			_ = theme_scope_submit(picker)
+			return false, true
+		}
+		return false, redraw
+	}
+
+	name     := theme_scope_view_name(&view, picked)
+	selected := picked
+	if view.named_action != "" && picked == count - 1 {
+		name     = text
+		selected = len(names)
+	} else if view.filtered {
+		selected = view.indices[picked]
+	}
+	if name != view.selected {
+		if selected == len(names) {
+			_ = theme_scope_submit(picker)
+		} else {
+			theme_scope_set(picker, name)
+		}
+	} else {
+		picker.module_input       = {}
+		picker.module_input_count = 0
+	}
+	picker.scope_selected_index     = selected
+	picker.scope_list.focused_index = selected
+	unfiltered_count := len(names) + int(selected == len(names))
+	interface.list_view_scroll_to_row(&picker.scope_list, selected, list_area.height - 2, interface.LIST_VIEW_DEFAULT_ROW_HEIGHT, unfiltered_count)
+	// Keep the focus order for the next Tab, but let no later control act on
+	// the input that selected this scope.
+	frame.input.pressed  = false
+	frame.input.released = false
+	frame.state.pressed  = 0
+
+	// With deferred Enter, this frame's keys belong to the control that took focus.
+	if !deferred || search.focused {
+		for &key in frame.input.keys[:frame.input.key_count] {
+			if key.code == display.KEY_ENTER || key.code == display.KEY_SPACE {
+				key.taken = true
+			}
+		}
+	}
+
+	return true, true
+}

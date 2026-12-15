@@ -253,6 +253,32 @@ The titles of the cards (the card of `src/library/modus/interface`) are drawn in
 
 ## 7. The setting
 
+Open **Settings → Appearance**. Choose the desktop or a module, such as the console.
+Choose a preset to set the color palette, font and icon style together.
+To keep the font and icons, change only the color palette.
+
+Use the search field above each list to narrow the choices.
+Press the arrow keys to preview a choice. Press Enter to apply it.
+Display and Appearance use the same font list and specimen viewer.
+The image includes B612 Sans, Paper Mono and Spleen 8x16.
+Search by family name or by a property such as `mono` or `bitmap`.
+
+- **modus** follows the light or dark appearance. With Auto, it changes with the time of day.
+- **i3** uses a blue title, a black console and a bright green prompt.
+- **Graphite** keeps dark surfaces. **Paper** keeps light surfaces.
+- **Custom** lets you edit the background, surface, text, accent, outline and prompt.
+  Enter each color as six hexadecimal digits. For example, `00FF00` gives bright green.
+  Text and prompt colors need a contrast ratio of at least 4.5:1 against both surfaces.
+  Select **Apply colors** to save the palette. Select **Cancel** to discard your edits.
+
+A module inherits each component until you select a replacement for it.
+For example, set the console palette to i3 and leave the font and icons on the desktop settings.
+When you change the desktop font, the console keeps its colors and uses the new font.
+Restore inheritance to follow future desktop changes again.
+
+The desktop theme does not select a window manager. You can use i3 colors in either session.
+The pointer has its own setting. Without a store, theme changes last for the session.
+
 In **Settings → Keyboard**, drag **Repeat delay** or **Repeat rate**. Use the arrow keys for single steps.
 To enter an exact number, type it in the field and press Enter. Escape cancels the edit.
 The delay slider starts at 1 ms. Type a delay above 1,000 ms to extend its range.

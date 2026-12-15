@@ -17,6 +17,45 @@ op :: #import "modus:contract/operation"
 #import "modus:system"
 #import "std:testing"
 #import "modus:contract/settings"
+#import "modus:graphics"
+
+@(test)
+presentation_page_applies_theme_only_changes :: proc(t: ^testing.T) {
+	saved_page, saved_is_presentation := settings_page, settings_page_is_presentation
+	saved_theme, saved_appearance, saved_contrast := graphics.active_theme, graphics.appearance, graphics.contrast
+	saved_font, saved_order := graphics.text_state.font, graphics.text_state.order
+	saved_cells, saved_bold := graphics.text_state.cell_face, graphics.text_state.bold_face
+	saved_generation        := text_settings_generation
+	defer {
+		settings_page, settings_page_is_presentation = saved_page, saved_is_presentation
+		_ = graphics.theme_use(saved_theme, saved_appearance, saved_contrast)
+		graphics.text_choice_set(saved_font, saved_order)
+		graphics.text_state.cell_face, graphics.text_state.bold_face = saved_cells, saved_bold
+		text_settings_generation = saved_generation
+	}
+	page: settings.Page
+	settings_page, settings_page_is_presentation = &page, true
+
+	choice := settings.choice_default()
+	presentation_page_write(choice)
+	_ = text_settings_apply()
+	generation := text_settings_generation
+
+	choice.theme      = settings.theme_preset(.I3)
+	choice.theme.font = choice.font
+	presentation_page_write(choice)
+	testing.expect(t, text_settings_apply())
+	testing.expect_value(t, text_settings_generation, generation + 1)
+	testing.expect_value(t, graphics.active_theme, choice.theme)
+	testing.expect_value(t, graphics.theme_colors[.Prompt], u32(0x00FF00))
+	testing.expect(t, !text_settings_apply())
+
+	choice.contrast_mode = .High
+	presentation_page_write(choice)
+	testing.expect(t, text_settings_apply())
+	testing.expect_value(t, graphics.active_theme, choice.theme)
+	testing.expect_value(t, graphics.colors, graphics.color_tokens_for(.Dark, .High))
+}
 
 // A part of Capture_Viewers is refused with a count past the capacity, a
 // place that is not a multiple of a part or that is past the count, and a
@@ -749,7 +788,9 @@ event_of_record_reads_each_event :: proc(t: ^testing.T) {
 	// Presentation names the scale of the compositor: a word that names
 	// no scale refuses the record: 0, 7 under the scale 1, 17 past 2, and the
 	// largest word.
-	settings_changed := ring.Record {kind = u32(Event_Kind.Presentation)}
+	chosen      := settings.choice_default()
+	chosen.scale = .Eleven_Eighths
+	settings_changed := ring.Record {kind = u32(Event_Kind.Presentation), values = settings.presentation_words_of(chosen)}
 
 	for word in (u64.[0, scale_factor.EIGHTHS_OF_ONE - 1, u64(scale_factor.Scale.Sixteen_Eighths) + 1, max(u64)]) {
 		settings_changed.values[1] = word
@@ -773,8 +814,7 @@ event_of_record_reads_each_event :: proc(t: ^testing.T) {
 	settings_changed.values[2] = 0
 	event, ok = event_of_record(settings_changed)
 	testing.expect(t, ok)
-	zeros_presentation, _ := settings.presentation_of_words({}, .Eleven_Eighths)
-	testing.expect_value(t, event, Event {kind = .Presentation, scale = .Eleven_Eighths, presentation = zeros_presentation})
+	testing.expect_value(t, event, Event {kind = .Presentation, scale = .Eleven_Eighths, presentation = chosen})
 
 	// The words of the presentation: one word that its border refuses
 	// refuses the record, at each place (settings.presentation_of_words).
@@ -785,16 +825,15 @@ event_of_record_reads_each_event :: proc(t: ^testing.T) {
 		testing.expect(t, !presentation_ok, "a Presentation with the word %x at %d is taken")
 	}
 
-	chosen := settings.choice_default()
 	chosen.font, chosen.appearance_in_force, chosen.zone_offset_minutes = .Spleen, .Light, -210
-	words := settings.presentation_words_of(chosen)
-
-	for word, index in words {
-		settings_changed.values[3 + index] = word
-	}
+	chosen.theme         = settings.theme_preset(.I3)
+	chosen.contrast_mode = .High
+	chosen.change_count  = max(u32) - 1
+	settings_changed.values = settings.presentation_words_of(chosen)
 
 	event, ok = event_of_record(settings_changed)
-	testing.expect(t, ok && event.presentation.font == .Spleen && event.presentation.appearance_in_force == .Light && event.presentation.zone_offset_minutes == -210)
+	testing.expect(t, ok)
+	testing.expect_value(t, event.presentation, chosen)
 
 	// Surface_Answer: a word of no answer and the serial 0 are refused.
 	answer := ring.Record {kind = u32(Event_Kind.Surface_Answer)}
@@ -1026,6 +1065,7 @@ pointer_lock_set_encodes_command_and_handles_full_ring :: proc(t: ^testing.T) {
 
 run_display_test :: proc() -> int {
 	state: _ft.T
+	presentation_page_applies_theme_only_changes(&state)
 	capture_viewers_parts_round_trip_and_refuse_each_edge(&state)
 	the_focus_of_a_settings_raise_refuses_a_word_that_names_no_member(&state)
 	the_layout_of_a_window_keeps_its_least_size(&state)

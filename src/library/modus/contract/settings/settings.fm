@@ -75,6 +75,8 @@ PAGE_ADDRESS :: fixed_addresses.SETTINGS_PAGE_ADDRESS // Where a process maps th
 PRESENTATION_PAGE_ADDRESS :: fixed_addresses.PRESENTATION_PAGE_ADDRESS
 GRANT_PAGE :: 12 // The handle of the context of the process `settings`: the page, with Read and Write.
 VALUE_PASS :: op.CONTEXT_VALUE_SETTINGS_PASS // The process `settings`: the word of its Pass.
+// The storage mode in the low 32 bits and the root's seat generation in
+// the high 32 bits. A delayed worker must not publish for a later seat.
 VALUE_STORAGE :: op.CONTEXT_VALUE_SETTINGS_STORAGE
 
 Storage_Mode :: enum u64 {
@@ -822,7 +824,7 @@ language_list_remove :: proc "contextless" (list: Language_List, place: int) -> 
 // The settings page: what the process `settings` writes and each process
 // with a surface reads, at PAGE_ADDRESS. A reader copies it while
 // change_count stays even and the same.
-Page :: struct {
+Page_Fields :: struct {
 	change_count:        u32, // Even when the page is stable. Each change adds 2.
 	appearance_in_force: u32, // The word of an Appearance_In_Force. Written only by `settings`.
 	values: [SETTING_CAPACITY]u32, // By Setting. A reader takes them through choice_of_values, which refuses a word that names no value.
@@ -832,15 +834,24 @@ Page :: struct {
 	requested_layout:    u32, // Zero means no request. The US layout itself has value zero.
 	seat_generation:     u32, // Root changes this when a different principal takes the seat.
 	language_count:      u32, // The languages of the list. A reader takes the list through language_list_valid.
-	languages: [LANGUAGE_LIST_CAPACITY]language_tag.Locale, // The language list, then zeros.
+	languages:    [LANGUAGE_LIST_CAPACITY]language_tag.Locale, // The language list, then zeros.
+	global_theme: Theme,
+	theme_seat_generation: u32,
+	theme_font_locked:     u32,
 }
-#assert(size_of(Page) <= 4096)
+
+Page :: struct {
+	using fields:    Page_Fields,
+	theme_directory: Theme_Directory,
+}
+#assert(size_of(Page) <= SETTINGS_PAGE_BYTES)
 
 // Choice: the values of a page, as one copy. Each value is the member of
 // its setting: the border of the page (choice_of_values) refused each word
 // that names no value, so no reader casts a word.
 Choice :: struct {
-	font: Font,
+	theme: Theme,
+	font:  Font,
 	subpixel_order:  Subpixel_Order,
 	pointer_theme:   Pointer_Theme,
 	grid_fit:        Grid_Fit,
@@ -887,7 +898,8 @@ choice_default :: proc "contextless" () -> Choice {
 // service created, before any reader maps it: the word 0 of the scale names
 // no scale, so an all-zero page is refused.
 page_defaults_write :: proc "contextless" (page: ^Page) {
-	write(page, choice_default(), 0, .Dark)
+	empty: Theme_Directory
+	write(page, choice_default(), 0, .Dark, &empty, seat_generation_of(page))
 }
 
 // Each setting takes a member of its enum or a number in its range.
@@ -1004,6 +1016,7 @@ choice_of_values :: proc "contextless" (values: [Setting]u32) -> (choice: Choice
 		}
 	}
 
+	choice.theme.font = choice.font
 	return choice, {}, true
 }
 
@@ -1081,6 +1094,7 @@ choice_of_arguments :: proc "contextless" (current: Choice, arguments: Set_Argum
 	if given_count == 0 {
 		return current, {}, .Nothing_Given
 	}
+	changed.theme.font = changed.font
 	return changed, {}, .None
 }
 
@@ -1116,7 +1130,7 @@ values_of :: proc "contextless" (choice: Choice) -> (values: [Setting]u32) {
 // different time zone, a different master volume, a different language list,
 // or a different appearance in force. The count of changes is not compared.
 values_differ :: proc "contextless" (first, second: Choice) -> bool {
-	return values_of(first) != values_of(second) || first.zone_offset_minutes != second.zone_offset_minutes || first.master_volume != second.master_volume || first.appearance_in_force != second.appearance_in_force || first.languages != second.languages
+	return first.theme.palette != second.theme.palette || first.theme.icons != second.theme.icons || first.theme.colors != second.theme.colors || values_of(first) != values_of(second) || first.zone_offset_minutes != second.zone_offset_minutes || first.master_volume != second.master_volume || first.appearance_in_force != second.appearance_in_force || first.languages != second.languages
 }
 
 // READ_TRIES: the most reads of a page that changes, or that its writer
@@ -1139,6 +1153,7 @@ read :: proc "contextless" (page: ^Page) -> (choice: Choice, ok: bool) {
 	before: u32
 
 	for _ in 0..<READ_TRIES {
+		seat  := seat_generation_of(page)
 		before = intrinsics.atomic_load_explicit(&page.change_count, .Acquire)
 		if before & 1 != 0 {
 			continue
@@ -1159,17 +1174,25 @@ read :: proc "contextless" (page: ^Page) -> (choice: Choice, ok: bool) {
 		languages: Language_List
 		languages.count = intrinsics.atomic_load_explicit(&page.language_count, .Relaxed)
 		intrinsics.mem_copy_non_overlapping(&languages.locales, &page.languages, size_of(languages.locales))
+		theme: Theme
+		theme_seat := intrinsics.atomic_load_explicit(&page.theme_seat_generation, .Relaxed)
+		if theme_seat == seat {
+			intrinsics.mem_copy_non_overlapping(&theme, &page.global_theme, size_of(theme))
+		}
 		intrinsics.atomic_thread_fence(.Acquire)
-		if intrinsics.atomic_load_explicit(&page.change_count, .Relaxed) != before {
+		if intrinsics.atomic_load_explicit(&page.change_count, .Relaxed) != before || seat_generation_of(page) != seat {
 			continue
 		}
 		values_ok, in_force_ok: bool
 		choice, _, values_ok = choice_of_values(values)
+		if theme_seat != seat do choice.font = .Vector
+		theme.font = choice.font
 		choice.appearance_in_force, in_force_ok = enum_word.member_of_word(Appearance_In_Force, u64(in_force_word))
 		languages_problem, _, _ := language_list_valid(languages)
-		if !values_ok || !in_force_ok || !master_volume_allowed(u64(volume_word)) || languages_problem != .None {
+		if !values_ok || !in_force_ok || !master_volume_allowed(u64(volume_word)) || languages_problem != .None || !theme_encoding_valid(theme) {
 			return refused_read(before), false
 		}
+		choice.theme = theme
 		choice.zone_offset_minutes = zone_offset_minutes_valid(zone_word)
 		choice.master_volume       = Master_Volume(volume_word)
 		choice.change_count        = before
@@ -1196,7 +1219,7 @@ refused_read :: proc "contextless" (change_count: u32) -> Choice {
 // a word that names no value; a language list that language_list_valid
 // refuses is written as the empty list, so the page never holds a list
 // that its readers refuse.
-write :: proc "contextless" (page: ^Page, choice: Choice, zone_offset_minutes: i32, appearance_in_force: Appearance_In_Force) {
+write :: proc "contextless" (page: ^Page, choice: Choice, zone_offset_minutes: i32, appearance_in_force: Appearance_In_Force, directory: ^Theme_Directory = nil, theme_seat: u32 = 0, font_locked: bool = false) {
 	values := values_of(choice)
 	values[.Window_Gap] = u32(window_gap_valid(choice.window_gap))
 	languages := choice.languages
@@ -1215,6 +1238,15 @@ write :: proc "contextless" (page: ^Page, choice: Choice, zone_offset_minutes: i
 	intrinsics.atomic_store_explicit(&page.appearance_in_force, u32(appearance_in_force), .Relaxed)
 	intrinsics.atomic_store_explicit(&page.language_count, languages.count, .Relaxed)
 	intrinsics.mem_copy_non_overlapping(&page.languages, &languages.locales, size_of(languages.locales))
+	theme     := choice.theme
+	theme.font = choice.font
+	intrinsics.mem_copy_non_overlapping(&page.global_theme, &theme, size_of(theme))
+	if directory != nil {
+		intrinsics.mem_copy_non_overlapping(&page.theme_directory.bytes, &directory.bytes, size_of(directory.bytes))
+		intrinsics.atomic_store_explicit(&page.theme_directory.length, directory.length, .Relaxed)
+		intrinsics.atomic_store_explicit(&page.theme_font_locked, u32(font_locked), .Relaxed)
+		intrinsics.atomic_store_explicit(&page.theme_seat_generation, theme_seat, .Relaxed)
+	}
 	intrinsics.atomic_store_explicit(&page.change_count, page.change_count + 1, .Release)
 }
 
@@ -1316,6 +1348,7 @@ choice_of_kept :: proc "contextless" (record: chosen_values.Record, languages_by
 	}
 
 	choice, _, _ = choice_of_values(values)
+	choice.theme = theme_of_kept(record, choice.font)
 	if word, layer, found := plan_values.value_in_force(TIME_ZONE_NAME, record, plan, zone_offset_minutes_allowed); found {
 		zone_offset_minutes = i32(cast(i64) word)
 		layers.time_zone    = layer
@@ -1346,28 +1379,38 @@ kept_read :: proc "contextless" (bytes: []u8) -> (choice: Choice, zone_offset_mi
 	return choice, zone_offset_minutes, layers, true
 }
 
-// The words of a presentation record after the count, the scale and the
-// windows that declined it, in the window event Presentation: the font,
-// the order of the stripes, the grid fit and the appearance in force, one
-// byte each; the time zone; the language, then the script and the region,
-// of the first language of the principal.
-PRESENTATION_WORDS :: 4
+// Presentation fits the seven value words of a ring record. The count,
+// scale and declined count come first. The next word holds the font,
+// stripe order, grid fit and appearance in its low four bytes; the zone
+// takes a signed halfword. Unused high bits of these five words carry
+// the six RGB24 colors, palette, icon style and contrast. The last two
+// words carry the first locale unchanged.
+PRESENTATION_WORDS :: 7
+PRESENTATION_WINDOWS_DECLINED_LIMIT :: 64
+
+@(private = "file")
+PRESENTATION_RGB_MASK :: 0xFF_FFFF
 
 // presentation_words_of gives the words of the presentation record of a
 // choice: what a window draws with, and nothing more. The pointer theme,
 // the layout of the keyboard and the rest of the language list stay with
 // the holders that use them.
-presentation_words_of :: proc "contextless" (choice: Choice) -> (words: [PRESENTATION_WORDS]u64) {
+presentation_words_of :: proc "contextless" (choice: Choice, windows_declined: int = 0) -> (words: [PRESENTATION_WORDS]u64) {
 	values  := values_of(choice)
-	words[0] = u64(values[.Font]) | u64(values[.Subpixel_Order]) << 8 | u64(values[.Grid_Fit]) << 16 | u64(choice.appearance_in_force) << 24
-	words[1] = cast(u64) i64(choice.zone_offset_minutes)
+	theme   := choice.theme
+	words[0] = u64(choice.change_count) | u64(theme.colors[.Background]) << 32
+	words[1] = u64(choice.scale) | u64(theme.colors[.Surface]) << 8
+	words[2] = u64(windows_declined) | u64(theme.colors[.Text]) << 8
+	words[3] = u64(values[.Font]) | u64(values[.Subpixel_Order]) << 8 | u64(values[.Grid_Fit]) << 16 | u64(choice.appearance_in_force) << 24 |
+	u64(theme.colors[.Accent]) << 32 | u64(theme.palette) << 56 | u64(theme.icons) << 59 | u64(choice.contrast_mode) << 61
+	words[4] = u64(cast(u16) i16(choice.zone_offset_minutes)) | u64(theme.colors[.Outline]) << 16 | u64(theme.colors[.Prompt]) << 40
 	if choice.languages.count > 0 {
 		locale  := choice.languages.locales[0]
-		words[2] = transmute(u64) locale.language
+		words[5] = transmute(u64) locale.language
 		script_and_region := [8]u8 {}
 		copy(script_and_region[:4], locale.script[:])
 		copy(script_and_region[4:], locale.region[:])
-		words[3] = transmute(u64) script_and_region
+		words[6] = transmute(u64) script_and_region
 	}
 	return words
 }
@@ -1375,44 +1418,61 @@ presentation_words_of :: proc "contextless" (choice: Choice) -> (words: [PRESENT
 // presentation_of_words is the border of the words of a presentation
 // record, as a window reads them from its ring: the choice that the window
 // writes on its own page, with the scale that the record names and the
-// defaults for what the record does not carry. A word that names no value
-// of its setting, bits past the four bytes, a zone out of its range, a
-// locale that is not one canonical language, or a script or a region with
-// no language, refuses the whole record.
-presentation_of_words :: proc "contextless" (words: [PRESENTATION_WORDS]u64, scale: scale_factor.Scale) -> (choice: Choice, ok: bool) {
-	if words[0] >> 32 != 0 {
-		return choice_default(), false
+// defaults for what the record does not carry. Unknown settings, nonzero
+// reserved bits, an unreadable theme or locale, or a zone out of range
+// refuse the whole record.
+presentation_of_words :: proc "contextless" (words: [PRESENTATION_WORDS]u64) -> (choice: Choice, windows_declined: int, ok: bool) {
+	if words[0] >> 56 != 0 || words[1] >> 32 != 0 || words[2] >> 32 != 0 || words[3] >> 62 != 0 ||
+	words[2] & 0xFF > PRESENTATION_WINDOWS_DECLINED_LIMIT {
+		return choice_default(), 0, false
 	}
 	values       := values_of(choice_default())
-	values[.Font] = u32(words[0] & 0xFF)
-	values[.Subpixel_Order] = u32(words[0] >> 8 & 0xFF)
-	values[.Grid_Fit]       = u32(words[0] >> 16 & 0xFF)
-	values[.Scale]         = u32(scale)
-	in_force, in_force_ok := enum_word.member_of_word(Appearance_In_Force, words[0] >> 24 & 0xFF)
+	values[.Font] = u32(words[3] & 0xFF)
+	values[.Subpixel_Order] = u32(words[3] >> 8 & 0xFF)
+	values[.Grid_Fit]       = u32(words[3] >> 16 & 0xFF)
+	values[.Scale]         = u32(words[1] & 0xFF)
+	values[.Contrast_Mode] = u32(words[3] >> 61 & 1)
+	in_force, in_force_ok := enum_word.member_of_word(Appearance_In_Force, words[3] >> 24 & 0xFF)
+	palette, palette_ok   := enum_word.member_of_word(Theme_Palette, words[3] >> 56 & 7)
+	icons, icons_ok       := enum_word.member_of_word(Icon_Style, words[3] >> 59 & 3)
+	zone         := i64(cast(i16) u16(words[4]))
 	choice, _, ok = choice_of_values(values)
-	if !ok || !in_force_ok || !zone_offset_minutes_allowed(words[1]) {
-		return choice_default(), false
+	if !ok || !in_force_ok || !palette_ok || !icons_ok || !zone_offset_minutes_allowed(cast(u64) zone) {
+		return choice_default(), 0, false
 	}
+	choice.theme = {palette = palette, font = choice.font, icons = icons, colors = {
+			.Background = u32(words[0] >> 32 & PRESENTATION_RGB_MASK),
+			.Surface = u32(words[1] >> 8 & PRESENTATION_RGB_MASK),
+			.Text = u32(words[2] >> 8 & PRESENTATION_RGB_MASK),
+			.Accent = u32(words[3] >> 32 & PRESENTATION_RGB_MASK),
+			.Outline = u32(words[4] >> 16 & PRESENTATION_RGB_MASK),
+			.Prompt = u32(words[4] >> 40),
+		}}
+	if !theme_valid(choice.theme) {
+		return choice_default(), 0, false
+	}
+	choice.change_count        = u32(words[0])
 	choice.appearance_in_force = in_force
-	choice.zone_offset_minutes = i32(cast(i64) words[1])
-	if words[2] == 0 {
-		if words[3] != 0 {
-			return choice_default(), false
+	choice.zone_offset_minutes = i32(zone)
+	windows_declined = int(words[2] & 0xFF)
+	if words[5] == 0 {
+		if words[6] != 0 {
+			return choice_default(), 0, false
 		}
-		return choice, true
+		return choice, windows_declined, true
 	}
 	locale: language_tag.Locale
-	locale.language    = transmute([8]u8) words[2]
-	script_and_region := transmute([8]u8) words[3]
+	locale.language    = transmute([8]u8) words[5]
+	script_and_region := transmute([8]u8) words[6]
 	copy(locale.script[:], script_and_region[:4])
 	copy(locale.region[:], script_and_region[4:])
 	list := Language_List {count = 1}
 	list.locales[0] = locale
 	if problem, _, _ := language_list_valid(list); problem != .None {
-		return choice_default(), false
+		return choice_default(), 0, false
 	}
 	choice.languages = list
-	return choice, true
+	return choice, windows_declined, true
 }
 
 // The border of the word of each setting, for the precedence: a word that

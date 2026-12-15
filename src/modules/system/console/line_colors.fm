@@ -101,7 +101,7 @@ echo_write :: proc "contextless" (text: string) {
 	count := console_language.line_runs(text, 0, console_language.NO_CARET, console_names, runs[:])
 	parts: [2 * code_runs.CODE_RUN_LIMIT + 2]terminal.Run
 	part_count       := 0
-	parts[part_count] = {PROMPT, {tone = u8(terminal.Tone.Accent)}}
+	parts[part_count] = {PROMPT, {tone = u8(terminal.Tone.Accent), flags = {.Prompt}}}
 	part_count       += 1
 	written := 0 // The bytes of the line in the parts so far.
 

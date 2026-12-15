@@ -7,11 +7,27 @@
 #import "modus:storage"
 #import "modus:system"
 
-// The three choices outside Setting have their own fields on the page.
+// Choices outside Setting have their own queue fields.
 ZONE_FIELD :: len(settings.Setting)
 VOLUME_FIELD :: ZONE_FIELD + 1
 LANGUAGES_FIELD :: VOLUME_FIELD + 1
-FIELD_COUNT :: LANGUAGES_FIELD + 1
+THEME_FIELD :: LANGUAGES_FIELD + 1
+FIELD_COUNT :: THEME_FIELD + 1
+
+Theme_Component :: enum { Palette, Font, Icons }
+Theme_Components :: bit_set[Theme_Component; u8]
+THEME_ALL_COMPONENTS :: Theme_Components {.Palette, .Font, .Icons}
+
+Theme_Edit :: struct {
+	components: Theme_Components,
+	selection:  settings.Theme_Override,
+}
+
+Theme_Request :: struct {
+	name:   [settings.THEME_MODULE_NAME_BYTES]u8,
+	length: int,
+	edit:   Theme_Edit,
+}
 
 Pending_Fields :: struct {
 	order:     [FIELD_COUNT]u64,
@@ -29,6 +45,8 @@ Owner_Queue :: struct {
 	serial:  u64,
 	languages_pending: bool,
 	languages_before:  settings.Language_List,
+	theme_pending:     bool,
+	theme_request:     Theme_Request,
 }
 
 Owner_Action :: struct {
@@ -39,6 +57,8 @@ Owner_Action :: struct {
 	zone:      i32,
 	volume:    settings.Master_Volume,
 	languages: settings.Language_List,
+	theme:     bool,
+	theme_request: Theme_Request,
 }
 
 Store_View :: struct {
@@ -50,6 +70,8 @@ Store_View :: struct {
 	text:    string,
 	healthy: bool,
 	languages_pending: bool,
+	theme_pending:     bool,
+	theme_note:        string,
 	note: string,
 }
 
@@ -116,6 +138,9 @@ owner_take :: proc "contextless" (queue: ^Owner_Queue) -> (action: Owner_Action,
 	} else if index == LANGUAGES_FIELD {
 		action.languages_before = queue.languages_before
 		action.languages        = fields.languages
+	} else if index == THEME_FIELD {
+		action.theme         = true
+		action.theme_request = queue.theme_request
 	} else {
 		for setting in settings.Setting {
 			if int(setting) != index do continue
@@ -128,7 +153,7 @@ owner_take :: proc "contextless" (queue: ^Owner_Queue) -> (action: Owner_Action,
 
 // Read the other fields from the committed page, never from a queued frame.
 owner_merge :: proc "contextless" (current: settings.Choice, action: Owner_Action) -> (choice: settings.Choice, ok: bool) {
-	if action.reload do return current, false
+	if action.reload || action.theme do return current, false
 	choice = current
 	if action.given.time_zone {
 		choice.zone_offset_minutes = action.zone
@@ -146,6 +171,8 @@ owner_merge :: proc "contextless" (current: settings.Choice, action: Owner_Actio
 
 		choice, _, ok = settings.choice_of_values(values)
 		if !ok do return current, false
+		choice.theme      = current.theme
+		choice.theme.font = choice.font
 		choice.zone_offset_minutes = current.zone_offset_minutes
 		choice.master_volume       = current.master_volume
 		choice.languages    = current.languages
@@ -161,6 +188,35 @@ window_change :: proc "contextless" (choice: settings.Choice, zone: i32, given: 
 	store_view.languages_pending = owner_queue.languages_pending
 	system.unlock(&owner_lock)
 	if !queued do return
+	intrinsics.atomic_add(&owner_wake, 1)
+	system.word_wake(&owner_wake)
+}
+
+owner_theme_put :: proc "contextless" (queue: ^Owner_Queue, name: string, edit: Theme_Edit) -> bool {
+	if queue.theme_pending do return false
+	queue.theme_pending        = true
+	queue.theme_request.length = copy(queue.theme_request.name[:], name)
+	queue.theme_request.edit   = edit
+	group        := &queue.groups[1 - queue.first if queue.reload else queue.first]
+	queue.serial += 1
+	group.order[THEME_FIELD] = queue.serial
+	return true
+}
+
+window_theme_change :: proc "contextless" (name: string, components: Theme_Components, selection: settings.Theme_Override) {
+	if name != "" && !settings.theme_module_name_valid(name) {
+		store_view.theme_note = "The module name is not valid."
+		return
+	}
+	system.lock(&owner_lock)
+	if !owner_theme_put(&owner_queue, name, { components, selection }) {
+		system.unlock(&owner_lock)
+		return
+	}
+	store_shared.theme_note  = ""
+	store_view.theme_note    = ""
+	store_view.theme_pending = true
+	system.unlock(&owner_lock)
 	intrinsics.atomic_add(&owner_wake, 1)
 	system.word_wake(&owner_wake)
 }
@@ -193,7 +249,7 @@ owner_layout_refused :: proc "contextless" (previous: ^Store_View, committed: se
 	}
 }
 
-owner_publish :: proc "contextless" (languages_done: bool = false, stale: bool = false, layout_result: Layout_Result = .Unchanged) {
+owner_publish :: proc "contextless" (languages_done: bool = false, stale: bool = false, layout_result: Layout_Result = .Unchanged, theme_done: bool = false, theme_note: string = "") {
 	text, healthy := persistence_of()
 	choice, _     := page_choice()
 	note := store_write_refused ?STORE_NOTE: ""
@@ -201,8 +257,10 @@ owner_publish :: proc "contextless" (languages_done: bool = false, stale: bool =
 	system.lock(&owner_lock)
 	owner_queue.writing = {}
 	if languages_done do owner_queue.languages_pending = false
-	layout_refused := owner_layout_refused(&store_shared, choice.keyboard_layout, layout_result)
-	store_shared    = {choice = choice, text = text, healthy = healthy, note = note, session_only = !has_store, layout_refused = layout_refused}
+	if theme_done do owner_queue.theme_pending = false
+	layout_refused       := owner_layout_refused(&store_shared, choice.keyboard_layout, layout_result)
+	published_theme_note := theme_note if theme_done else store_shared.theme_note
+	store_shared = {choice = choice, text = text, healthy = healthy, note = note, session_only = !has_store, layout_refused = layout_refused, theme_note = published_theme_note}
 	system.unlock(&owner_lock)
 	intrinsics.atomic_add(&discovered_dirty, 1)
 	system.word_wake(&discovered_dirty)
@@ -221,10 +279,12 @@ private_store_of :: proc "contextless" (word: u64, connected: bool) -> (private_
 }
 
 store_open :: proc "contextless" (ctx: ^system.Context) -> bool {
+	storage_word    := ctx.values[settings.VALUE_STORAGE]
+	owner_theme_seat = u32(storage_word >> 32)
 	connected: bool
 	store, connected = storage.open(ctx)
 	valid: bool
-	has_store, valid = private_store_of(ctx.values[settings.VALUE_STORAGE], connected)
+	has_store, valid = private_store_of(u64(u32(storage_word)), connected)
 	if !valid do system.stop(.Refused)
 	if !has_store {
 		system.log_fact(.Warning, No_Store {})
@@ -296,6 +356,7 @@ window_store_sync :: proc "contextless" () {
 	store_view.active_layout = store_shared.choice.keyboard_layout
 	store_view.choice        = window_choices(&owner_queue, store_shared.choice)
 	store_view.languages_pending = owner_queue.languages_pending
+	store_view.theme_pending     = owner_queue.theme_pending
 	install        := startup_pending
 	startup_pending = false
 	system.unlock(&owner_lock)
@@ -314,23 +375,31 @@ owner_entry :: proc "c" (argument: rawptr) -> ! {
 	startup_publish(resources)
 	intrinsics.atomic_add(&discovered_dirty, 1)
 	system.word_wake(&discovered_dirty)
-	_ = kept_load()
+	load := kept_load()
+	if load != .Read_Refused && load != .Unreadable && intrinsics.atomic_load_explicit(&page.theme_seat_generation, .Acquire) != owner_theme_seat {
+		page_write(kept_choice, kept_zone_offset_minutes)
+	}
 	owner_publish()
 
 	for {
 		seen   := intrinsics.atomic_load_explicit(&owner_wake, .Acquire)
 		before := intrinsics.atomic_load_explicit(&page.change_count, .Acquire)
-		calls  := system.service_run(&service)
+		font_search_step()
+		calls := system.service_run(&service)
 		system.lock(&owner_lock)
 		action, found := owner_take(&owner_queue)
 		system.unlock(&owner_lock)
-		languages_done := found && !action.reload && action.given == {}
+		languages_done := found && !action.reload && !action.theme && action.given == {}
+		theme_note     := ""
 		stale         := false
 		layout_result := Layout_Result.Unchanged
 		if found {
 			if action.reload {
 				settings_reload()
 				layout_result = .Cleared
+			} else if action.theme {
+				request   := action.theme_request
+				theme_note = theme_change(string(request.name[:request.length]), request.edit)
 			} else {
 				current, _ := page_choice()
 				accepted   := false
@@ -351,7 +420,7 @@ owner_entry :: proc "c" (argument: rawptr) -> ! {
 		system.wait_word(&wait, &page.requested_layout, 0)
 		system.wait_word(&wait, &owner_wake, seen)
 		deadline := appearance_edge_step(&wait)
-		if found || calls > 0 || layout_result != .Unchanged || before != intrinsics.atomic_load_explicit(&page.change_count, .Acquire) do owner_publish(languages_done, stale, layout_result)
+		if found || calls > 0 || layout_result != .Unchanged || before != intrinsics.atomic_load_explicit(&page.change_count, .Acquire) do owner_publish(languages_done, stale, layout_result, found && action.theme, theme_note)
 		if !found do system.wait_end(&wait, deadline)
 	}
 }

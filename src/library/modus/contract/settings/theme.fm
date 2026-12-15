@@ -1,0 +1,24 @@
+#module settings
+
+// The palette selects a recipe, not a desktop layout. A custom recipe
+// carries six RGB values in role order; presets carry zero color words.
+Theme_Palette :: enum u8 { Modus = 0, I3 = 1, Graphite = 2, Paper = 3, Custom = 4 }
+Icon_Style :: enum u8 { Outline = 0, Bold = 1, Badge = 2 }
+Theme_Color :: enum u8 { Background = 0, Surface = 1, Text = 2, Accent = 3, Outline = 4, Prompt = 5 }
+Theme_Colors :: [Theme_Color]u32
+
+Theme :: struct {
+	palette: Theme_Palette,
+	font:    Font,
+	icons:   Icon_Style,
+	colors:  Theme_Colors,
+}
+
+// The flags describe inheritance even when both choices currently
+// resolve to the same value.
+Theme_Override :: struct {
+	theme:   Theme,
+	palette: bool,
+	font:    bool,
+	icons:   bool,
+}

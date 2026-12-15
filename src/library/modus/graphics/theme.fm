@@ -1,0 +1,123 @@
+#module graphics
+
+#import "modus:contract/settings"
+
+// High contrast replaces the effective colors, not the choice.
+active_theme: settings.Theme
+theme_colors: settings.Theme_Colors = {
+	.Background = DARK_BACKGROUND,
+	.Surface = DARK_CARD_TOP,
+	.Text = DARK_TEXT,
+	.Accent = DARK_TITLE,
+	.Outline = DARK_EDGE,
+	.Prompt = DARK_KERNEL,
+}
+
+// A font or icon edit advances the presentation without recomputing colors.
+theme_use :: proc "contextless" (theme: settings.Theme, of: Appearance, mode: settings.Contrast_Mode) -> (changed: bool) {
+	palette_changed := theme.palette != active_theme.palette || theme.colors != active_theme.colors
+	colors_changed  := palette_changed || of != appearance || mode != contrast
+	changed      = colors_changed || theme != active_theme
+	active_theme = theme
+	appearance   = of
+	contrast     = mode
+	if colors_changed {
+		theme_tokens_update()
+	}
+	return changed
+}
+
+@(private = "file")
+theme_tokens_update :: proc "contextless" () {
+	colors = color_tokens_for(appearance, contrast)
+	if contrast == .High {
+		theme_colors = {
+			.Background = colors.background,
+			.Surface = colors.card_top,
+			.Text = colors.text,
+			.Accent = colors.title,
+			.Outline = colors.edge,
+			.Prompt = colors.text_strong,
+		}
+		return
+	}
+	in_force    := appearance == .Light ?settings.Appearance_In_Force.Light: settings.Appearance_In_Force.Dark
+	theme_colors = settings.theme_colors(active_theme, in_force)
+	if active_theme.palette == .Modus {
+		return
+	}
+	background := Color(theme_colors[.Background])
+	surface    := Color(theme_colors[.Surface])
+	text       := Color(theme_colors[.Text])
+	accent     := Color(theme_colors[.Accent])
+	colors.background  = background
+	colors.point       = mix(background, text, 24)
+	colors.card_top    = surface
+	colors.card_bottom = mix(surface, background, 48)
+	colors.track       = mix(surface, text, 24)
+	colors.shadow      = shade(background, 66)
+	colors.edge        = Color(theme_colors[.Outline])
+	colors.recess      = mix(background, surface, 32)
+	colors.title       = accent
+	colors.title_end   = accent
+	colors.title_quiet = colors.track
+	colors.title_quiet_end = colors.track
+	// Chosen rows always have white labels.
+	white        := Color.[COLOR_WHITE]
+	colors.chosen = theme_foreground(accent, white[:])
+
+	surfaces   := Color.[background, surface, colors.card_bottom]
+	colors.text = text
+	colors.text_strong = text
+	colors.dim         = theme_foreground(mix(text, surface, 64), surfaces[:])
+	colors.firmware    = theme_foreground(colors.firmware, surfaces[:])
+	colors.boot_program = theme_foreground(colors.boot_program, surfaces[:])
+	colors.kernel       = theme_foreground(colors.kernel, surfaces[:])
+	colors.process      = theme_foreground(colors.process, surfaces[:])
+	colors.memory       = theme_foreground(colors.memory, surfaces[:])
+	colors.machine      = theme_foreground(colors.machine, surfaces[:])
+	colors.no_entry     = theme_foreground(colors.no_entry, surfaces[:])
+	colors.resource     = theme_foreground(colors.resource, surfaces[:])
+	colors.failed       = theme_foreground(colors.failed, surfaces[:])
+	colors.warning      = theme_foreground(colors.warning, surfaces[:])
+	colors.near_limit   = theme_foreground(colors.near_limit, surfaces[:])
+	colors.link         = theme_foreground(colors.link, surfaces[:])
+
+	for &series in colors.series {
+		series = theme_foreground(series, surfaces[:])
+	}
+}
+
+@(private = "file")
+theme_foreground :: proc "contextless" (foreground: Color, surfaces: []Color) -> Color {
+	minimum_contrast :: proc "contextless" (color: Color, against: []Color) -> u32 {
+		ratio := max(u32)
+
+		for surface in against {
+			ratio = min(ratio, contrast_ratio_x100(color, surface))
+		}
+
+		return ratio
+	}
+	// Try the least change in either direction. A custom palette can put
+	// its surfaces on opposite sides of the available contrast range.
+	best, best_ratio := foreground, minimum_contrast(foreground, surfaces)
+	if best_ratio >= 450 {
+		return best
+	}
+
+	for amount in 1..=16 {
+		for target in (Color.[COLOR_BLACK, COLOR_WHITE]) {
+			candidate := mix(foreground, target, u32(amount * 255 / 16))
+			ratio     := minimum_contrast(candidate, surfaces)
+			if ratio >= 450 {
+				return candidate
+			}
+			if ratio > best_ratio {
+				best, best_ratio = candidate, ratio
+			}
+		}
+	}
+
+	return best
+}

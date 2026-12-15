@@ -1,0 +1,150 @@
+#module settings_process
+
+#import "modus:contract/chosen_values"
+#import "modus:contract/errors"
+#import "modus:contract/settings"
+#import "modus:contract/value_kinds"
+#import "modus:storage"
+#import "modus:system"
+
+kept_theme_directory: settings.Theme_Directory
+kept_theme_read_refused: bool
+kept_theme_damaged: bool
+owner_theme_seat: u32
+
+@(log_fact = "settings: the theme of {module_name} was updated: {store}")
+Theme_Changed :: struct {
+	module_name: [settings.THEME_MODULE_NAME_BYTES]u8,
+	store:       [STORE_WORDS_FIELD_BYTES]u8,
+}
+
+@(log_fact = "settings: the saved theme overrides could not be read")
+Theme_Overrides_Unreadable :: struct {}
+
+theme_overrides_load :: proc "contextless" () {
+	bytes: [settings.KEPT_THEME_OVERRIDES_BYTES]u8
+	error: errors.Error_Record
+	object, found, result  := storage.read(&store, storage.ROOT, settings.KEPT_THEME_OVERRIDES_OBJECT_NAME, bytes[:], &error)
+	kept_theme_read_refused = result != .Ok
+	kept_theme_damaged      = false
+	if !kept_theme_read_refused {
+		if !found {
+			kept_theme_directory = {}
+			return
+		}
+		if directory, ok := settings.theme_directory_decode(object); ok {
+			kept_theme_directory = directory
+			return
+		}
+		kept_theme_damaged = true
+	}
+	system.log_fact(.Warning, Theme_Overrides_Unreadable {})
+}
+
+theme_session_restore :: proc "contextless" (choice: settings.Choice) -> bool {
+	if directory, _, ok := settings.theme_directory_read(page); ok {
+		kept_theme_directory = directory
+	}
+	if choice.theme.palette == .Modus && choice.theme.icons == .Outline do return true
+	changes := settings.theme_kept_changes(choice.theme)
+	return kept_write(changes[:], false, {})
+}
+
+theme_edit_merge :: proc "contextless" (current: settings.Theme_Override, edit: Theme_Edit) -> settings.Theme_Override {
+	next := current
+	if .Palette in edit.components {
+		next.palette       = edit.selection.palette
+		next.theme.palette = edit.selection.theme.palette
+		next.theme.colors  = edit.selection.theme.colors
+	}
+	if .Font in edit.components {
+		next.font       = edit.selection.font
+		next.theme.font = edit.selection.theme.font
+	}
+	if .Icons in edit.components {
+		next.icons       = edit.selection.icons
+		next.theme.icons = edit.selection.theme.icons
+	}
+	return next
+}
+
+theme_global_keep :: proc "contextless" (edit: Theme_Edit, font_locked: bool) -> (note: string) {
+	if has_store && kept_record_unread && kept_load() == .Read_Refused {
+		return "The saved settings could not be read."
+	}
+	current := settings.Theme_Override {theme = kept_choice.theme, palette = true, font = true, icons = true}
+	custom  := theme_edit_merge(current, edit)
+	if !custom.palette || !custom.font || !custom.icons do return "Select a palette, font and icon style for the desktop."
+	if !settings.theme_valid(custom.theme) do return "The theme has unsupported values or insufficient contrast."
+	if font_locked && custom.theme.font != current.theme.font do return "The plan locks the font."
+	changes: [settings.THEME_CHOSEN_KEYS + 1]chosen_values.Change
+	count := 0
+	if .Palette in edit.components || .Icons in edit.components {
+		theme_changes := settings.theme_kept_changes(custom.theme)
+		count = copy(changes[:], theme_changes[:])
+	}
+	if !font_locked && .Font in edit.components {
+		changes[count] = {name = settings.descriptions[.Font].name, kind = .Choose, value = u64(custom.theme.font)}
+		count         += 1
+	}
+	if !kept_write(changes[:count], false, {}) do return "The store did not keep the desktop theme."
+	return ""
+}
+
+theme_override_keep :: proc "contextless" (name: string, edit: Theme_Edit, font_locked: bool) -> (note: string) {
+	if !settings.theme_module_name_valid(name) do return "The module name is not valid."
+	if font_locked && .Font in edit.components && edit.selection.font do return "The plan locks the font."
+	if kept_theme_read_refused do theme_overrides_load()
+	if kept_theme_read_refused || kept_theme_damaged do return "The saved theme overrides could not be read."
+	// A recovery read can restore overrides that the live page does not hold.
+	snapshot    := settings.Page {theme_directory = kept_theme_directory}
+	current, ok := settings.theme_override_read(&snapshot, name)
+	if !ok do return "The saved theme overrides could not be read."
+	custom    := theme_edit_merge(current, edit)
+	directory := &snapshot.theme_directory
+	switch settings.theme_directory_replace(directory, name, custom, font_locked) {
+	case .None:
+	case .Bad_Name: return "The module name is not valid."
+	case .Bad_Theme: return "The theme has unsupported values or insufficient contrast."
+	case .Damaged_Directory: return "The saved theme overrides could not be read."
+	case .Directory_Full: return "The theme override does not fit. Clear another module's override."
+	}
+	if directory^ == kept_theme_directory do return ""
+	if has_store {
+		bytes: [settings.KEPT_THEME_OVERRIDES_BYTES]u8
+		count, encoded := settings.theme_directory_encode(directory, bytes[:])
+		if !encoded do return "The theme overrides could not be encoded."
+		error: errors.Error_Record
+		_, status := storage.write(&store, storage.ROOT, settings.KEPT_THEME_OVERRIDES_OBJECT_NAME, bytes[:count], &error)
+		if status != .Ok {
+			system.log_fact(.Warning, Store_Refused(errors.error_record_fact_fields(error)))
+			return "The store did not keep the module theme."
+		}
+	}
+	kept_theme_directory = directory^
+	return ""
+}
+
+// Each action starts from the committed page and the owner's saved record.
+// The interface thread only copies the request to the owner queue.
+theme_change :: proc "contextless" (name: string, edit: Theme_Edit) -> string {
+	if settings.seat_generation_of(page) != owner_theme_seat do return "The desktop session changed."
+	if edit.components == {} do return ""
+	current, ok := page_choice()
+	if !ok do return "The current theme could not be read."
+	font_locked := settings.setting_locked(kept_plan, .Font)
+	note: string
+	if name == "" {
+		note         = theme_global_keep(edit, font_locked)
+		current.font = kept_choice.font
+		current.theme = kept_choice.theme
+	} else {
+		note = theme_override_keep(name, edit, font_locked)
+	}
+	if note != "" do return note
+	page_write(current, current.zone_offset_minutes)
+	result := Keep_Result.Kept_In_Store if has_store else .Kept_In_Session
+	target := name if name != "" else "the desktop"
+	system.log_fact(.Info, Theme_Changed {module_name = value_kinds.text_field(target, settings.THEME_MODULE_NAME_BYTES), store = store_field(result)})
+	return ""
+}

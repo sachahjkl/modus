@@ -133,6 +133,7 @@ Format :: enum u16 {
 	Input_History,
 	Operation_Sequence,
 	Operation_Regression,
+	Theme_Overrides,
 }
 
 // The identity of one format: its magic, its version and its name in a
@@ -208,6 +209,8 @@ identity :: proc "contextless" (format: Format) -> Format_Identity {
 		return {magic = "MODBFUS8", version = 2, name = "the set filter"}
 	case .Chosen_Values:
 		return {magic = "CHOSENVL", version = 3, name = "the record of chosen values"}
+	case .Theme_Overrides:
+		return {magic = "MODTHEME", version = 1, name = "the directory of module theme overrides"}
 
 		// The principals, the keys and the records of trust.
 	case .Principal_File:

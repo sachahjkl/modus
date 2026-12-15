@@ -3497,6 +3497,8 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 
 			for line in strings.split_iterator(&log, "\n") {
 				if !strings.has_prefix(line, "[settings] #") || !strings.has_suffix(line, "766563746f72h726762k6f776e6572i6f6el6672656e6368h6c69676874i312e3235\r") do continue
+				restored := screenshot_folder(arena) or { return false }
+				if !settings_console_theme(arena, &sess, restored, "console_restored", timeout_ms) do return false
 				if !settings_shutdown(arena, &sess, timeout_ms) do return false
 				out_str("modustool: [PASS] the desktop restored Light and French after reboot\n")
 				return true
@@ -3560,6 +3562,23 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			return false
 		}
 		cursor = machine_fact(arena, &sess, "[settings] #", light, saved, timeout_ms) or { return false }
+
+		// Console follows the desktop until its own preset is selected.
+		if !qmp_send_key_combo(arena, &sess, "ctrl", "k") || !qmp_type_ascii_line(arena, &sess, "appearance") do return false
+		cursor = qemu_session_wait_for(arena, &sess, "73657474696e6773zr6933\r", cursor, timeout_ms) or { return false }
+		if !qmp_tap_keys(arena, &sess, []string { "c", "o", "n", "s", "o", "l", "e", "ret", "tab", "i", "3", "ret" }) do return false
+		cursor = machine_fact(arena, &sess, "[settings] #", "636f6e736f6c65zk6b65707420696e207468652073746f7265", cursor, timeout_ms) or { return false }
+		if !settings_console_theme(arena, &sess, folder, "console_i3", timeout_ms) do return false
+
+		// Search the shared font picker and keep the module palette.
+		cursor = len(strings.to_string(&sess.com1_log))
+		if !qmp_tap_keys(arena, &sess, []string { "tab", "tab", "tab", "tab", "tab" }) do return false
+		if !qmp_type_ascii_line(arena, &sess, "paper") do return false
+		cursor = machine_fact(arena, &sess, "[settings] #", "636f6e736f6c65zk6b65707420696e207468652073746f7265", cursor, timeout_ms) or {
+			_ = capture_application(arena, &sess, folder, "font_search_refused")
+			return false
+		}
+		if !settings_console_theme(arena, &sess, folder, "console_paper_mono", timeout_ms) do return false
 		if !qmp_send_key_combo(arena, &sess, "alt", "tab") do return false
 		_ = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
 

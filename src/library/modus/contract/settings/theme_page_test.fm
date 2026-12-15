@@ -1,0 +1,139 @@
+#+build !freestanding
+#+build !modus
+#module settings
+
+#import "modus:contract/chosen_values"
+#import "modus:contract/format_header"
+#import "modus:contract/plan_values"
+#import "std:testing"
+
+theme_directory_refusals :: proc(t: ^testing.T) {
+	directory: Theme_Directory
+	selection := Theme_Override {theme = theme_preset(.I3), palette = true, font = true, icons = true}
+	too_long: [THEME_MODULE_NAME_BYTES]u8
+
+	for index in 0..<len(too_long) {
+		too_long[index] = 'a'
+	}
+
+	for name in string.["", "Upper", "a\x00b", string(too_long[:])] {
+		testing.expect_value(t, theme_directory_replace(&directory, name, selection), Theme_Override_Problem.Bad_Name)
+		testing.expect(t, directory == {})
+	}
+
+	bad := selection
+	bad.theme.icons = Icon_Style(max(u8))
+	testing.expect_value(t, theme_directory_replace(&directory, "a", bad), Theme_Override_Problem.Bad_Theme)
+	testing.expect(t, directory == {})
+
+	// Nine bytes per row. Leave room for a final row to reach the exact
+	// byte budget, independent of how much room the settings header takes.
+	for i := 0; THEME_DIRECTORY_BYTES - int(directory.length) >= 15; i += 1 {
+		name := u8.['m', u8('0' + i / 100), u8('0' + i / 10 % 10), u8('0' + i % 10)]
+		if !testing.expect(t, theme_directory_replace(&directory, string(name[:]), selection) == .None) do return
+	}
+
+	last: [THEME_MODULE_NAME_BYTES - 1]u8
+
+	for i in 0..<len(last) {
+		last[i] = 'z'
+	}
+
+	last_length := THEME_DIRECTORY_BYTES - int(directory.length) - 5
+	testing.expect_value(t, theme_directory_replace(&directory, string(last[:last_length]), selection), Theme_Override_Problem.None)
+	testing.expect_value(t, directory.length, u32(THEME_DIRECTORY_BYTES))
+	full := directory
+	testing.expect_value(t, theme_directory_replace(&directory, "a", selection), Theme_Override_Problem.Directory_Full)
+	testing.expect(t, directory == full)
+	testing.expect_value(t, theme_directory_replace(&directory, "m000", {}), Theme_Override_Problem.None)
+	testing.expect_value(t, theme_directory_replace(&directory, "a", selection), Theme_Override_Problem.None)
+}
+
+theme_directory_persists_and_filters_by_seat :: proc(t: ^testing.T) {
+	directory: Theme_Directory
+	selection := Theme_Override {theme = theme_preset(.Custom), palette = true, font = true}
+	selection.theme.font = .Paper_Mono
+	testing.expect_value(t, theme_directory_replace(&directory, "notes", selection), Theme_Override_Problem.None)
+	testing.expect_value(t, theme_directory_replace(&directory, "console", {icons = true, theme = {icons = .Bold}}), Theme_Override_Problem.None)
+	bytes: [KEPT_THEME_OVERRIDES_BYTES]u8
+	length, encoded := theme_directory_encode(&directory, bytes[:])
+	if !testing.expect(t, encoded) do return
+
+	for bad_length in int.[0, format_header.HEADER_SIZE - 1, length - 1] {
+		_, ok := theme_directory_decode(bytes[:bad_length])
+		testing.expect(t, !ok)
+	}
+
+	valid_version := bytes[format_header.VERSION_OFFSET]
+	bytes[format_header.VERSION_OFFSET] = 0
+	_, bad_version := theme_directory_decode(bytes[:length])
+	testing.expect(t, !bad_version)
+	bytes[format_header.VERSION_OFFSET] = valid_version
+	loaded, ok := theme_directory_decode(bytes[:length])
+	testing.expect(t, ok && loaded == directory)
+
+	page: Page
+	page.seat_generation = 2
+	choice      := choice_default()
+	choice.theme = theme_preset(.I3)
+	choice.font  = choice.theme.font
+	write(&page, choice, 0, .Dark, &loaded, 2, true)
+	locked, locked_ok := theme_override_read(&page, "notes")
+	testing.expect(t, locked_ok && locked.palette && !locked.font)
+	// A lock masks the saved font, and clearing visible components
+	// does not erase the font hidden under the lock.
+	testing.expect_value(t, theme_directory_replace(&loaded, "notes", {}, true), Theme_Override_Problem.None)
+	write(&page, choice, 0, .Dark, &loaded, 2)
+	restored, restored_ok := theme_override_read(&page, "notes")
+	testing.expect(t, restored_ok && !restored.palette && restored.font && restored.theme.font == .Paper_Mono)
+	choice.pointer_speed = .Fast
+	write(&page, choice, 0, .Dark)
+	unchanged, unchanged_ok := theme_override_read(&page, "notes")
+	testing.expect(t, unchanged_ok && unchanged == restored)
+	page.change_count += 1
+	_, moving_ok      := theme_override_read(&page, "notes")
+	testing.expect(t, !moving_ok)
+	page.change_count    += 1
+	page.seat_generation += 1
+	hidden, hidden_ok    := theme_override_read(&page, "notes")
+	testing.expect(t, hidden_ok && hidden == {})
+	current, current_ok := read(&page)
+	testing.expect(t, current_ok && current.theme == {} && current.font == .Vector)
+}
+
+theme_global_record_follows_the_canonical_font :: proc(t: ^testing.T) {
+	theme      := theme_preset(.Custom)
+	theme.icons = .Badge
+	changes: [THEME_CHOSEN_KEYS + 1]chosen_values.Change
+	style := theme_kept_changes(theme)
+	copy(changes[:], style[:])
+	changes[len(style)] = {name = "font", kind = .Choose, value = u64(Font.Spleen)}
+	bytes, edited: [SETTINGS_PAGE_BYTES]u8
+	count, write_problem := chosen_values.write_record({}, changes[:], bytes[:])
+	if !testing.expect(t, write_problem == .None) do return
+	record, _    := chosen_values.read_record(bytes[:count])
+	chosen, _, _ := choice_of_kept(record, nil, false)
+	testing.expect(t, chosen.theme.palette == .Custom && chosen.theme.colors == theme.colors && chosen.theme.icons == .Badge)
+	testing.expect(t, chosen.font == .Spleen && chosen.theme.font == chosen.font)
+
+	lock_bytes: [chosen_values.HEADER_SIZE + chosen_values.ENTRY_SIZE]u8
+	lock_count, lock_problem := chosen_values.write_record({}, {{name = "font", kind = .Choose, value = u64(Font.Vector)}}, lock_bytes[:])
+	if !testing.expect(t, lock_problem == .None) do return
+	locks, _     := chosen_values.read_record(lock_bytes[:lock_count])
+	plan         := plan_values.Owner_Values {locks = locks}
+	locked, _, _ := choice_of_kept(record, nil, false, plan)
+	testing.expect(t, locked.font == .Vector && locked.theme.font == locked.font && locked.theme.colors == theme.colors)
+	count, write_problem = chosen_values.write_record(record, {{name = "font", kind = .Choose, value = u64(Font.Paper_Mono)}}, edited[:])
+	if !testing.expect(t, write_problem == .None) do return
+	record, _    = chosen_values.read_record(edited[:count])
+	chosen, _, _ = choice_of_kept(record, nil, false)
+	testing.expect(t, chosen.font == .Paper_Mono && chosen.theme.font == chosen.font && chosen.theme.colors == theme.colors)
+}
+
+run_theme_page_test :: proc() -> int {
+	state: testing.T
+	theme_directory_refusals(&state)
+	theme_directory_persists_and_filters_by_seat(&state)
+	theme_global_record_follows_the_canonical_font(&state)
+	return state.failed
+}

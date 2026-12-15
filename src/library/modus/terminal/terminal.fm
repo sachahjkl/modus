@@ -151,6 +151,7 @@ RUN_LIMIT :: 256 // The bytes of the text of one record.
 //           Style. values[1]: the place of the cursor, in bytes from the
 //           start of the text, or NO_CURSOR. values[2]: the serial of the
 //           newest key (Key.serial) whose character the line shows, or 0.
+//           values[3]: the byte count of the prompt prefix, or 0.
 //           No text and no cursor: the terminal shows no such line.
 //   Hint    One line under the edit line, in the dim color: what the
 //           process says about the line (the signature of the call at the
@@ -340,6 +341,7 @@ Flag :: enum u8 {
 	End_Line = 0, // The line ends after this run.
 	Color    = 1, // The run has its own color: Style.color, not the color of its tone.
 	Reverse  = 2, // The color fills the cells, and the text has the color of the background.
+	Prompt   = 3, // A Text run holds a prompt, with its tone as the default color.
 }
 
 // The style of a run: values[0] of a record. The zero value is the default.
@@ -357,7 +359,7 @@ Flag :: enum u8 {
 // Example: `{tone = u8(Tone.Number)}` writes a number.
 Style :: struct {
 	tone:       u8, // What the run is: the byte of a Tone.
-	flags:      bit_set[Flag; u8], // End_Line, Color, Reverse.
+	flags:      bit_set[Flag; u8],
 	code:       u8, // A Text record: what the run is in a line of code, the byte of a Code_Kind (code_runs.odin).
 	value_kind: u8, // The value kind of the run (modus:contract/value_kinds), or 0: none.
 	color:      u32, // Red, green, blue: 0xRRGGBB.
@@ -479,7 +481,7 @@ status :: proc "contextless" (terminal: ^Terminal, text: string, value, total: u
 // A line longer than one record goes in Edit_Part records of RUN_LIMIT
 // bytes, each cut after a whole character, then the Edit record with its
 // last part; a line past EDIT_TEXT_LIMIT is cut after a whole character.
-edit :: proc "contextless" (terminal: ^Terminal, text_given: string, cursor: u64 = NO_CURSOR, style: Style = {}, key_serial: u64 = 0) {
+edit :: proc "contextless" (terminal: ^Terminal, text_given: string, cursor: u64 = NO_CURSOR, style: Style = {}, key_serial: u64 = 0, prompt_bytes: u64 = 0) {
 	text := text_given[:record_part(text_given, EDIT_TEXT_LIMIT)]
 	rest := text
 
@@ -491,7 +493,7 @@ edit :: proc "contextless" (terminal: ^Terminal, text_given: string, cursor: u64
 	}
 
 	append(terminal, rest)
-	push(terminal, ring.Record {kind = u32(Kind.Edit), tag = u32(len(rest)), values = {0 = transmute(u64) style, 1 = cursor, 2 = key_serial}})
+	push(terminal, ring.Record {kind = u32(Kind.Edit), tag = u32(len(rest)), values = {0 = transmute(u64) style, 1 = cursor, 2 = key_serial, 3 = prompt_bytes}})
 	system.wake_reader(&terminal.ring.commands)
 }
 

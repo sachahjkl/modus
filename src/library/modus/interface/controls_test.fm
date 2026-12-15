@@ -4,6 +4,7 @@
 
 #import "std:testing"
 #import "modus:contract/draw_record"
+#import "modus:contract/settings"
 #import "modus:graphics"
 #import "modus:lucide"
 
@@ -14,6 +15,33 @@ expect_all_records_valid :: proc(t: ^testing.T, table: ^Draw_Table) {
 	for i in 0..<table.record_count {
 		_, prob := draw_record.read(table.records[i])
 		testing.expect_value(t, prob, draw_record.Problem.None)
+	}
+}
+
+@(test)
+icon_styles_change_the_drawn_shape :: proc(t: ^testing.T) {
+	saved := graphics.active_theme
+	defer graphics.active_theme = saved
+	records: [4]Draw_Record
+	text_buf: [draw_record.PATH_POINT_LIMIT]draw_record.Path_Point_Record
+	table := Draw_Table {records = records[:], text = ([^]u8)(&text_buf)[:size_of(text_buf)]}
+
+	for style in settings.Icon_Style {
+		graphics.active_theme.icons = style
+		draw_table_clear(&table)
+		draw_icon(&table, 8, 8, 24, lucide.SETTINGS, graphics.COLOR_BLACK)
+		expect_all_records_valid(t, &table)
+		count := style == .Badge ?2: 1
+		testing.expect_value(t, table.record_count, count)
+		if table.record_count != count {
+			continue
+		}
+		primitive, _  := draw_record.read(table.records[count - 1])
+		path, is_path := primitive.(draw_record.Draw_Path)
+		testing.expect(t, is_path)
+		testing.expect(t, (path.stroke_width > 0) == (style == .Bold))
+		ink: graphics.Color = style == .Badge ?graphics.COLOR_WHITE: graphics.COLOR_BLACK
+		testing.expect_value(t, path.fill_color, draw_record.opaque(ink))
 	}
 }
 
@@ -166,6 +194,7 @@ section_card_draws_icon_title_and_subtitle :: proc(t: ^testing.T) {
 
 run_controls_test :: proc() -> int {
 	state: testing.T
+	icon_styles_change_the_drawn_shape(&state)
 	toggle_switch_draws_states_and_focus_outline(&state)
 	segmented_control_hit_index_matches_bounds_and_fits_labels(&state)
 	slider_value_mapping_clamps_and_draws_valid_records(&state)

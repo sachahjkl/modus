@@ -27,8 +27,7 @@ lucide_font_get :: proc "contextless" () -> ^lucide.Icon_Font {
 	return &lucide_font_cache
 }
 
-// draw_icon renders a Lucide vector icon at `(x, y)` with side `size` pixels
-// in `color`, emitting a single antialiased filled Path record with no heap.
+// draw_icon draws the Lucide outline in the active icon style.
 draw_icon :: proc "contextless" (table: ^Draw_Table, x, y, size: int, icon: rune, color: graphics.Color, element: u32 = 0) {
 	if table == nil || icon == 0 || size <= 0 {
 		return
@@ -38,11 +37,30 @@ draw_icon :: proc "contextless" (table: ^Draw_Table, x, y, size: int, icon: rune
 		return
 	}
 	points: [draw_record.PATH_POINT_LIMIT]draw_record.Path_Point
-	count, ok := lucide.icon_outline_to_path(font, icon, x, y, size, points[:])
+	style := graphics.active_theme.icons
+	inset := 0
+	if style == .Badge && size >= 4 {
+		inset = max(1, size / 6)
+	}
+	count, ok := lucide.icon_outline_to_path(font, icon, x + inset, y + inset, size - 2 * inset, points[:])
 	if !ok || count < 2 {
 		return
 	}
-	draw_path(table, points[:count], draw_record.opaque(color), 0, 0, element)
+	ink := draw_record.opaque(color)
+	switch style {
+	case .Outline:
+		draw_path(table, points[:count], ink, 0, 0, element)
+	case .Bold:
+		// The outline's fill stays intact; a narrow stroke adds weight.
+		draw_path(table, points[:count], ink, ink, 32, element)
+	case .Badge:
+		if inset > 0 {
+			draw_rectangle(table, x, y, size, size, color, element)
+			background: graphics.Color = graphics.contrast_ratio_x100(color, graphics.COLOR_WHITE) >= graphics.contrast_ratio_x100(color, graphics.COLOR_BLACK) ?graphics.COLOR_WHITE: graphics.COLOR_BLACK
+			ink = draw_record.opaque(background)
+		}
+		draw_path(table, points[:count], ink, 0, 0, element)
+	}
 }
 
 // draw_bordered_box draws a filled rectangle with a crisp 1px inner border.

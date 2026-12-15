@@ -158,6 +158,62 @@ tiling_title_outline_color :: proc "contextless" (theme: Tiling_Theme_Colors, bo
 	return focused ?graphics.shade(border, 130): border
 }
 
+Tiling_Frame_Colors :: struct {
+	fill, rail, outline, text: graphics.Color,
+}
+
+themed_title_text :: proc "contextless" (fill: graphics.Color) -> graphics.Color {
+	text := graphics.Color(graphics.theme_colors[.Text])
+	// The catalog checks text against surfaces. A focused title uses the accent instead.
+	if graphics.contrast_ratio_x100(text, fill) >= graphics.WCAG_AA_CONTRAST_RATIO_X100 {
+		return text
+	}
+	white_contrast := graphics.contrast_ratio_x100(graphics.COLOR_WHITE, fill)
+	black_contrast := graphics.contrast_ratio_x100(graphics.COLOR_BLACK, fill)
+	return white_contrast >= black_contrast ?graphics.COLOR_WHITE: graphics.COLOR_BLACK
+}
+
+tiling_frame_colors :: proc "contextless" (focused, focused_inactive, use_palette, outline_title: bool) -> Tiling_Frame_Colors {
+	theme   := tiling_theme_colors()
+	fill    := focused ?theme.focused_bg: (focused_inactive ?theme.inactive_bg: theme.unfocused_bg)
+	border  := focused ?theme.focused_border: (focused_inactive ?theme.inactive_border: theme.unfocused_border)
+	text    := focused ?theme.focused_text: (focused_inactive ?theme.inactive_text: theme.unfocused_text)
+	rail    := live_high_contrast ? (focused ?graphics.colors.text_strong: graphics.colors.dim): border
+	outline := outline_title ?tiling_title_outline_color(theme, border, focused): border
+	if !use_palette || live_high_contrast || graphics.active_theme.palette == .Modus {
+		return {fill, rail, outline, text}
+	}
+
+	colors := graphics.theme_colors
+	if focused {
+		fill = graphics.Color(colors[.Accent])
+		return {fill, fill, graphics.Color(colors[.Outline]), themed_title_text(fill)}
+	}
+	if graphics.active_theme.palette == .I3 {
+		return {focused_inactive ?0x5F676A: 0x222222, 0x333333, 0x333333, focused_inactive ?graphics.COLOR_WHITE: 0x888888}
+	}
+	fill = graphics.Color(focused_inactive ?colors[.Surface]: colors[.Background])
+	return {fill, fill, graphics.Color(colors[.Outline]), graphics.Color(colors[.Text])}
+}
+
+tiling_i3_frame_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, content_w, content_h, title_h: int, colors: Tiling_Frame_Colors) {
+	outer_width := content_w + 2 * BORDER
+	right       := x + outer_width
+	content_y   := y + title_h
+	rail_top    := content_y
+	if title_h > 0 {
+		// The hairline and rails share edges so they meet after scaling.
+		rail_top = content_y - 1
+		interface.draw_rectangle(table, x, y + 1, outer_width, title_h - 2, colors.fill)
+		interface.draw_rectangle(table, x, y, outer_width, 1, colors.outline)
+		interface.draw_rectangle(table, x + BORDER, rail_top, content_w, 1, colors.outline)
+	}
+	content_bottom := content_y + content_h
+	interface.draw_rectangle(table, x, rail_top, BORDER, content_bottom - rail_top, colors.rail)
+	interface.draw_rectangle(table, right - BORDER, rail_top, BORDER, content_bottom - rail_top, colors.rail)
+	interface.draw_rectangle(table, x, content_bottom, outer_width, BORDER, colors.rail)
+}
+
 // Super/Alt key chord tracking: a bare Super tap opens the palette; holding
 // the active tiling modifier (Alt in a VM by default, Super on bare metal, or
 // user-chosen via settings.Tiling_Modifier) with another key runs a tiling
@@ -2143,17 +2199,16 @@ tiling_chrome_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		hw         := is_tabbed ? ((i == leaf_count - 1) ?max(1, inner_x + inner_w - hx): tab_w): inner_w
 		is_active  := win == active
 		is_focused := is_active && has_front && front_idx == win
-		theme      := tiling_theme_colors()
-		bg         := is_focused ?theme.focused_bg: (is_active ?theme.inactive_bg: theme.unfocused_bg)
-		border     := is_focused ?theme.focused_border: (is_active ?theme.inactive_border: theme.unfocused_border)
-		fg         := is_focused ?theme.focused_text: (is_active ?theme.inactive_text: theme.unfocused_text)
+		colors     := tiling_frame_colors(is_focused, is_active, true, tiling_session_is_i3())
+		interface.draw_rectangle(table, hx, hy, hw, TILING_TAB_HEIGHT, colors.fill)
 		if tiling_session_is_i3() {
-			border = tiling_title_outline_color(theme, border, is_focused)
+			interface.draw_rectangle(table, hx, hy, hw, 1, colors.outline)
+			interface.draw_rectangle(table, hx, hy + TILING_TAB_HEIGHT - 1, hw, 1, colors.outline)
+		} else {
+			interface.draw_outline(table, hx, hy, hw, TILING_TAB_HEIGHT, 1, colors.outline)
 		}
-		interface.draw_rectangle(table, hx, hy, hw, TILING_TAB_HEIGHT, bg)
-		interface.draw_outline(table, hx, hy, hw, TILING_TAB_HEIGHT, 1, border)
 		name := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(clients[win].title[:]), max(0, hw - 2 * pad))
-		interface.draw_text(table, hx + pad, hy + (TILING_TAB_HEIGHT - graphics.CELL_HEIGHT) / 2, name, fg, interface.FONT_INTERFACE)
+		interface.draw_text(table, hx + pad, hy + (TILING_TAB_HEIGHT - graphics.CELL_HEIGHT) / 2, name, colors.text, interface.FONT_INTERFACE)
 		if tiling_tab_count < CLIENT_CAPACITY {
 			tiling_tabs[tiling_tab_count] = {{hx, hy, hw, TILING_TAB_HEIGHT}, win}
 			tiling_tab_count += 1

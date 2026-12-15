@@ -378,9 +378,9 @@ The diskless image offers only Machine (principal 0). It has no named accounts.
 Use Left or Right to select i3 Tiling or Modus Desktop.
 Press Enter to continue. The choice lasts for this boot.
 
-In i3 Tiling, tiled and floating windows with system-drawn titles have a
-one-pixel outline on all four title edges. The bottom edge separates the
-title from the window content. The outline follows focus and high contrast.
+In i3 Tiling, the title color reaches both sides of the window.
+A thin line runs across the top. The lower line ends at the inner edges
+of the window borders. Both lines follow focus and high contrast.
 In tabbed and stacked layouts, the header shows the title and the window
 content starts immediately below the headers. Floating windows can cover the
 headers. Right-click an exposed header to open its window menu.

@@ -4,6 +4,7 @@
 #import "modus:display"
 #import "modus:key_path"
 #import "modus:contract/ring"
+#import "modus:contract/settings"
 #import "modus:system"
 
 // The events of a window whose ring is full
@@ -87,13 +88,22 @@ window_event_send :: proc "contextless" (client: ^Client, kind: display.Event_Ki
 	index  := client_index(client)
 	queue  := &window_queues[index]
 	target := &client.ring.completions
+	if kind == .Presentation {
+		client.presentation_record = record
+		client.presentation_due    = true
+		if !client.answer_due.due && !key_path.window_queue_waits(queue) && window_presentation_push(client, target) {
+			queue.delivered += 1
+			system.wake_reader(target)
+		}
+		return
+	}
 	// An answer of a surface request never goes lost: the window waits for
 	// it, and draws nothing while it waits for a release. It goes to the
 	// ring, or else to the one slot of the window, which window_events_pass
 	// empties first. It can pass older events of the queue: the serial of
 	// the answer, not its place, tells the window which request it ends.
 	if kind == .Surface_Answer {
-		if !client.answer_due.due && ring.push(target, record) {
+		if !client.answer_due.due && !answer_needs_presentation(client, record) && ring.push(target, record) {
 			queue.delivered += 1
 			system.wake_reader(target)
 		} else if !bar.answer_slot_keep(&client.answer_due, record) {
@@ -105,13 +115,17 @@ window_event_send :: proc "contextless" (client: ^Client, kind: display.Event_Ki
 	// drop it. A window must receive all earlier edits before saving.
 	if kind == .Close_Asked {
 		record.tag = client.close.tag
-		if !client.close_event_due && !client.answer_due.due && !key_path.window_queue_waits(queue) && ring.push(target, record) {
+		if !client.close_event_due && !client.answer_due.due && !client.presentation_due && !key_path.window_queue_waits(queue) && ring.push(target, record) {
 			queue.delivered += 1
 			system.wake_reader(target)
 		} else {
 			client.close_event_due = true
 		}
 		return
+	}
+	if !client.answer_due.due && !key_path.window_queue_waits(queue) && window_presentation_push(client, target) {
+		queue.delivered += 1
+		system.wake_reader(target)
 	}
 	if ring.count(target) == ring.capacity(target) {
 		window_queue_memory_open(index)
@@ -161,112 +175,106 @@ close_asked_record :: proc "contextless" (tag: u32) -> ring.Record {
 	return {kind = u32(display.Event_Kind.Close_Asked), tag = tag}
 }
 
-// window_events_pass sends the records that wait to each window whose ring
-// has room again, and writes the end of a loss period in the log. The loop
-// of the compositor calls it one time in each turn: it reads one count for
-// each client, and it writes only for a window that had a full ring.
-window_events_pass :: proc "contextless" () {
-	// The answers due go first, before the records of the queues, then the
-	// close of a window.
-	for &client in clients {
-		if !client.answer_due.due || client.ring.head == nil {
-			continue
-		}
-		target := &client.ring.completions
-		if record, send := bar.answer_slot_send(&client.answer_due, ring.count(target) < ring.capacity(target)); send {
-			if ring.push(target, record) {
-				system.wake_reader(target)
-			} else {
-				_ = bar.answer_slot_keep(&client.answer_due, record)
-			}
-		}
-	}
-
-	for &queue, index in window_queues {
-		client := &clients[index]
-		if !key_path.window_queue_waits(&queue) && !queue.loss.open && !client.close_event_due {
-			continue
-		}
-		if client.ring.head == nil || client.answer_due.due {
-			continue
-		}
-		target := &client.ring.completions
-		wrote  := key_path.window_queue_send_waiting(&queue, target)
-		if client.close_event_due && !key_path.window_queue_waits(&queue) && ring.push(target, close_asked_record(client.close.tag)) {
-			client.close_event_due = false
-			queue.delivered       += 1
-			wrote = true
-		}
-		if wrote do system.wake_reader(target)
-		if lost, ended := key_path.window_queue_loss_ended(&queue); ended {
-			system.log_fact(.Info, Window_Events_Read_Again {window = window_field(client.title[:]), key_records = lost[.Key], pointer_records = lost[.Pointer], other_records = lost[.Other]})
-		}
-	}
+// A release can make a window offer its next surface immediately. The scale
+// in the pending Presentation must reach it before that answer.
+@(private = "file")
+answer_needs_presentation :: proc "contextless" (client: ^Client, answer: ring.Record) -> bool {
+	return client.presentation_due && answer.values[0] == u64(display.Surface_Answer_Kind.Released)
 }
 
-// window_events_wait adds to the wait of the loop the ring of each window
-// that has records waiting: the compositor wakes when the window read half
-// of its ring, or before the window waits itself.
-//
-// It waits only on a ring that is exactly full. A process writes the read
-// counter of its ring: with a false count, the wait would end at once in
-// each turn. A window that gives a false count gets its records in a later
-// turn of the loop, and nothing more.
-window_events_wait :: proc "contextless" (wait: ^system.Wait) {
+@(private = "file")
+window_presentation_current :: proc "contextless" (client: ^Client) -> bool {
+	return client.presentation_due && settings.seat_generation_of(display.settings_page) == presentation_seat_told
+}
+
+@(private = "file")
+window_presentation_push :: proc "contextless" (client: ^Client, target: ^ring.Queue) -> bool {
+	if !window_presentation_current(client) || !ring.push(target, client.presentation_record) {
+		return false
+	}
+	client.presentation_due    = false
+	client.presentation_record = {}
+	return true
+}
+
+// window_events_drain gives the ring its waiting records and returns the
+// wait action for the first record that still needs room. A false read
+// count must not keep the compositor awake.
+@(private = "file")
+window_events_drain :: proc "contextless" (client: ^Client, queue: ^key_path.Window_Queue) -> (action: key_path.Window_Wait_Action) {
 	// Plan value: bounded drain passes per client before yielding to the next
 	// main-loop turn so one window popping concurrently cannot starve other
 	// clients or delay input handling.
 	TRIES :: 4
+	target    := &client.ring.completions
+	wrote_any := false
+	defer if wrote_any do system.wake_reader(target)
 
+	// Answers go first, after any Presentation needed by a release.
+	if client.answer_due.due && answer_needs_presentation(client, client.answer_due.record) {
+		if !window_presentation_current(client) {
+			return .None // The settings wait will refresh the seat.
+		}
+		action, wrote_any = key_path.window_record_wait_prepare(&client.presentation_due, &client.presentation_record, target, TRIES)
+		if client.presentation_due {
+			return
+		}
+		queue.delivered += 1
+	}
+	if client.answer_due.due {
+		wrote: bool
+		action, wrote = key_path.window_record_wait_prepare(&client.answer_due.due, &client.answer_due.record, target, TRIES)
+		if client.answer_due.due {
+			return
+		}
+		wrote_any        = wrote_any || wrote
+		queue.delivered += 1
+	}
+
+	wrote: bool
+	action, wrote = key_path.window_queue_wait_prepare(queue, target, TRIES)
+	wrote_any     = wrote_any || wrote
+	if lost, ended := key_path.window_queue_loss_ended(queue); ended {
+		system.log_fact(.Info, Window_Events_Read_Again {window = window_field(client.title[:]), key_records = lost[.Key], pointer_records = lost[.Pointer], other_records = lost[.Other]})
+	}
+	if key_path.window_queue_waits(queue) {
+		return
+	}
+	if window_presentation_current(client) {
+		action, wrote = key_path.window_record_wait_prepare(&client.presentation_due, &client.presentation_record, target, TRIES)
+		if client.presentation_due {
+			return
+		}
+		wrote_any        = wrote_any || wrote
+		queue.delivered += 1
+	}
+	if client.close_event_due {
+		close_record := close_asked_record(client.close.tag)
+		action, wrote = key_path.window_record_wait_prepare(&client.close_event_due, &close_record, target, TRIES)
+		if wrote {
+			queue.delivered += 1
+			wrote_any        = true
+		}
+	}
+	return
+}
+
+// Drain waiting records before new input. When preparing to sleep, wait on
+// each full ring once so a reader can wake the compositor as it makes room.
+window_events_pass :: proc "contextless" (wait: ^system.Wait = nil) {
 	for &queue, index in window_queues {
 		client := &clients[index]
-		if client.ring.head == nil {
+		if client.ring.head == nil || (!client.answer_due.due && !key_path.window_queue_waits(&queue) && !queue.loss.open && !client.presentation_due && !client.close_event_due) {
 			continue
 		}
-		target := &client.ring.completions
-		// An answer due goes before any queued event of the window and wakes
-		// the loop when the window reads its ring. The room of a ring is added
-		// once: the kernel refuses a word twice, and the words of the wait
-		// count 2 for the room of each client.
-		wrote_any := false
-		if client.answer_due.due {
-			answer_action, answer_wrote := key_path.window_record_wait_prepare(&client.answer_due.due, &client.answer_due.record, target, TRIES)
-			if answer_wrote {
-				queue.delivered += 1
-				wrote_any        = true
-			}
-			if client.answer_due.due {
-				// Never push regular queued events ahead of a still-due answer.
-				switch answer_action {
-				case .None:
-				case .Wait_Room:
-					system.wait_room(wait, target)
-				case .Continue_Now:
-					wait.full = true
-				}
-				continue
-			}
-		}
-		action, wrote := key_path.window_queue_wait_prepare(&queue, target, TRIES)
-		if action == .None && client.close_event_due && !key_path.window_queue_waits(&queue) {
-			close_record := close_asked_record(client.close.tag)
-			close_wrote: bool
-			action, close_wrote = key_path.window_record_wait_prepare(&client.close_event_due, &close_record, target, TRIES)
-			if close_wrote {
-				queue.delivered += 1
-				wrote_any        = true
-			}
-		}
-		if wrote_any || wrote {
-			system.wake_reader(target)
-		}
-		if lost, ended := key_path.window_queue_loss_ended(&queue); ended {
-			system.log_fact(.Info, Window_Events_Read_Again {window = window_field(client.title[:]), key_records = lost[.Key], pointer_records = lost[.Pointer], other_records = lost[.Other]})
+		action := window_events_drain(client, &queue)
+		if wait == nil {
+			continue
 		}
 		switch action {
 		case .None:
 		case .Wait_Room:
-			system.wait_room(wait, target)
+			system.wait_room(wait, &client.ring.completions)
 		case .Continue_Now:
 			wait.full = true
 		}

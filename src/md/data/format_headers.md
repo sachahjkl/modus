@@ -78,6 +78,7 @@ A reader of bytes from a disk, a file, an object of a store or another machine m
 | `Typed_Object` | `modus:contract/data_evolution` | `MODTYPE1`, u32 version 1 | yes: an object | `MODTYPED` v2 |
 | `Binary_Fuse_Filter` | `modus:contract/xor_filter` | `MODBF8V1`, no separate version | yes: an object of the cache | `MODBFUS8` v2 |
 | `Chosen_Values` | `modus:contract/chosen_values` | u64 `CHOSEN02`: the digits are the version | yes: a store object | `CHOSENVL` v3 |
+| `Theme_Overrides` | `modus:contract/settings` | new | yes: an object | `MODTHEME` v1 |
 | `Principal_File` | `principals` | `PRINCIPL`, a format word | yes: a store object | `PRINCIPL` v3 |
 | `Machine_Key_Record` | `principals` | `MACHINEK`, a format word | yes | `MACHINEK` v1 |
 | `Machine_Tpm_Record` | `principals` | `MACHINET`, a format word | yes | `MACHINET` v2 |

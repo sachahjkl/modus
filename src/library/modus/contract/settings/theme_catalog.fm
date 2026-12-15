@@ -1,0 +1,139 @@
+#module settings
+
+#import "modus:contract/enum_word"
+
+// A custom palette starts from the current colors in the picker. When
+// there is no current palette, the catalog starts it from dark modus.
+theme_preset :: proc "contextless" (palette: Theme_Palette) -> Theme {
+	switch palette {
+	case .Modus:
+		return {palette = .Modus, font = .Vector, icons = .Outline}
+	case .I3:
+		return {palette = .I3, font = .Spleen, icons = .Bold}
+	case .Graphite:
+		return {palette = .Graphite, font = .Vector, icons = .Bold}
+	case .Paper:
+		return {palette = .Paper, font = .Paper_Mono, icons = .Badge}
+	case .Custom:
+		return {palette = .Custom, colors = theme_colors({}, .Dark)}
+	}
+	return {palette = palette}
+}
+
+// Modus follows the appearance in force. The other palettes keep their
+// colors, including a custom palette copied from the current appearance.
+theme_colors :: proc "contextless" (theme: Theme, appearance: Appearance_In_Force) -> Theme_Colors {
+	switch theme.palette {
+	case .Modus:
+		switch appearance {
+		case .Dark:
+			return {.Background = 0x0B1018, .Surface = 0x17212E, .Text = 0xDCE4EC, .Accent = 0x3F7CC4, .Outline = 0x05070B, .Prompt = 0x4A9CF0}
+		case .Light:
+			return {.Background = 0xF4F6F8, .Surface = 0xFFFFFF, .Text = 0x0B1018, .Accent = 0x3F7CC4, .Outline = 0x808B99, .Prompt = 0x3571AF}
+		}
+	case .I3:
+		return {.Background = 0x000000, .Surface = 0x171717, .Text = 0xE8E8E8, .Accent = 0x285577, .Outline = 0x4C7899, .Prompt = 0x00FF00}
+	case .Graphite:
+		return {.Background = 0x202020, .Surface = 0x303030, .Text = 0xF0F0F0, .Accent = 0x545454, .Outline = 0x909090, .Prompt = 0xC8C8C8}
+	case .Paper:
+		return {.Background = 0xF2E9DA, .Surface = 0xFFF9EE, .Text = 0x332D25, .Accent = 0x785641, .Outline = 0x8B6A51, .Prompt = 0x705038}
+	case .Custom:
+		return theme.colors
+	}
+	return {}
+}
+
+theme_resolve :: proc "contextless" (base: Theme, custom: Theme_Override) -> Theme {
+	resolved := base
+	if custom.palette {
+		resolved.palette = custom.theme.palette
+		resolved.colors  = custom.theme.colors
+	}
+	if custom.font {
+		resolved.font = custom.theme.font
+	}
+	if custom.icons {
+		resolved.icons = custom.theme.icons
+	}
+	return resolved
+}
+
+theme_valid :: proc "contextless" (theme: Theme) -> bool {
+	return theme_override_valid({theme = theme, palette = true, font = true, icons = true})
+}
+
+// A cleared flag can retain its previous choice. That choice cannot
+// affect the validation or resolution of the active components.
+theme_override_valid :: proc "contextless" (custom: Theme_Override) -> bool {
+	if custom.palette && !theme_palette_valid(custom.theme.palette, custom.theme.colors) {
+		return false
+	}
+	if custom.font {
+		_, known := enum_word.member_of_argument(custom.theme.font)
+		if !known {
+			return false
+		}
+	}
+	if custom.icons {
+		_, known := enum_word.member_of_argument(custom.theme.icons)
+		if !known {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+theme_palette_valid :: proc "contextless" (palette: Theme_Palette, colors: Theme_Colors) -> bool {
+	switch palette {
+	case .Modus, .I3, .Graphite, .Paper:
+		return colors == Theme_Colors {}
+	case .Custom:
+		for word in colors {
+			// RGB24 has three 8-bit channels and no alpha.
+			if word > 0xFFFFFF {
+				return false
+			}
+		}
+
+		surfaces := u32.[colors[.Background], colors[.Surface]]
+
+		for surface in surfaces {
+			// WCAG AA requires 4.5:1 for normal text.
+			if contrast_ratio_x100(colors[.Text], surface) < 450 || contrast_ratio_x100(colors[.Prompt], surface) < 450 {
+				return false
+			}
+		}
+
+		return true
+	}
+	return false
+}
+
+theme_palette_name :: proc "contextless" (palette: Theme_Palette) -> string {
+	switch palette {
+	case .Modus:
+		return "modus"
+	case .I3:
+		return "i3"
+	case .Graphite:
+		return "Graphite"
+	case .Paper:
+		return "Paper"
+	case .Custom:
+		return "Custom"
+	}
+	return ""
+}
+
+icon_style_name :: proc "contextless" (icons: Icon_Style) -> string {
+	switch icons {
+	case .Outline:
+		return "Outline"
+	case .Bold:
+		return "Bold"
+	case .Badge:
+		return "Badge"
+	}
+	return ""
+}

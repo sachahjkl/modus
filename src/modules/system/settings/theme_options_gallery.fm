@@ -1,0 +1,207 @@
+#module settings_process
+
+#import "modus:contract/accessibility"
+#import "modus:contract/settings"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+
+// Divide the catalog into as few rows as the width allows. Share the
+// remainder among the first rows so four cards at a width of three fit 2 + 2.
+Theme_Gallery_Grid :: struct {
+	rows, columns, extra_rows: int,
+}
+
+theme_gallery_grid :: proc "contextless" (width, count: int) -> Theme_Gallery_Grid {
+	if count == 0 {
+		return {}
+	}
+	max_columns := max((width + THEME_GAP) / (THEME_CARD_MIN_WIDTH + THEME_GAP), 1)
+	rows        := (count - 1) / max_columns + 1
+	return {rows, count / rows, count % rows}
+}
+
+theme_gallery_row_first :: proc "contextless" (grid: Theme_Gallery_Grid, row: int) -> int {
+	return row * grid.columns + min(row, grid.extra_rows)
+}
+
+theme_gallery_row_of :: proc "contextless" (grid: Theme_Gallery_Grid, index: int) -> int {
+	long_rows := theme_gallery_row_first(grid, grid.extra_rows)
+	if index < long_rows {
+		return index / (grid.columns + 1)
+	}
+	return grid.extra_rows + (index - long_rows) / grid.columns
+}
+
+THEME_GALLERY_ROW_HEIGHT :: THEME_CARD_HEIGHT + THEME_GAP
+// Leave a gutter for the scroll bar at every width, including after a filter.
+THEME_GALLERY_BAR_WIDTH :: interface.LIST_VIEW_BAR_WIDTH + THEME_GAP
+
+theme_gallery_height :: proc "contextless" (width: int) -> int {
+	grid := theme_gallery_grid(width - THEME_GALLERY_BAR_WIDTH, len(theme_presets))
+	return THEME_BUTTON_HEIGHT + THEME_GAP + min(grid.rows, THEME_GALLERY_VISIBLE_ROWS) * THEME_GALLERY_ROW_HEIGHT
+}
+
+theme_gallery_cell :: proc "contextless" (area: interface.Area, columns, column, row, scroll: int) -> interface.Area {
+	room  := area.width - (columns - 1) * THEME_GAP
+	left  := room * column / columns
+	right := room * (column + 1) / columns
+	return {area.x + left + column * THEME_GAP, area.y + row * THEME_GALLERY_ROW_HEIGHT - scroll, right - left, THEME_CARD_HEIGHT}
+}
+
+theme_gallery_active :: proc "contextless" (current: settings.Theme_Override) -> int {
+	if !current.palette || !current.font || !current.icons || current.theme.palette == .Custom {
+		return -1
+	}
+	if settings.theme_preset(current.theme.palette) == current.theme {
+		return int(current.theme.palette)
+	}
+	return -1
+}
+
+theme_gallery_scroll :: proc "contextless" (frame: ^interface.Frame, view, bar: interface.Area, id: interface.Element_Identity, rows: int, list: ^interface.List_View_State) {
+	limit         := interface.list_view_scroll_limit(view.height, THEME_GALLERY_ROW_HEIGHT, rows)
+	list.scroll_px = clamp(list.scroll_px, 0, limit)
+	if limit == 0 {
+		return
+	}
+	input      := frame.input
+	wheel      := input.wheel
+	pass_wheel := (wheel < 0 && list.scroll_px == 0) || (wheel > 0 && list.scroll_px == limit)
+	if pass_wheel {
+		input.wheel = 0
+	}
+	result := interface.scroll_bar(frame, bar, id, .Vertical, {
+			total   = interface.list_view_content_height(THEME_GALLERY_ROW_HEIGHT, rows),
+			visible = view.height,
+			first   = list.scroll_px,
+		}, {line = THEME_GALLERY_ROW_HEIGHT}, "Theme preset scroll bar", view)
+	list.scroll_px = result.first
+	if pass_wheel {
+		input.wheel = wheel
+	}
+}
+
+theme_gallery_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, picker: ^Theme_Picker, current: settings.Theme_Override, global, disabled, font_locked: bool, focused: ^interface.Area, scope := Theme_Scope_Activation.Idle) -> (preset: settings.Theme, chosen: bool) {
+	search         := &picker.preset_search
+	matches        := picker.preset_matches[:]
+	entry, id      := theme_option_search_draw(frame, area, search, "Search theme presets", focused)
+	count, changed := theme_option_filter(search, matches, theme_preset_label)
+	if changed || scope == .Cancelled {
+		picker.preset_enter = nil
+	}
+	defer {
+		if scope != .Waiting do picker.preset_enter = nil
+	}
+	view       := theme_option_view(area)
+	bar        := interface.Area {view.x + view.width - interface.LIST_VIEW_BAR_WIDTH, view.y, interface.LIST_VIEW_BAR_WIDTH, view.height}
+	view.width -= THEME_GALLERY_BAR_WIDTH
+	grid       := theme_gallery_grid(view.width, count)
+	if grid.rows == 0 {
+		theme_line(frame.table, {view.x, view.y, view.width, interface.LINE}, "No matches", graphics.colors.dim, {})
+		return {}, false
+	}
+
+	list         := &search.list
+	active       := theme_gallery_active(current)
+	active_index := theme_option_index(search, matches, active)
+	list.focused_index = clamp(list.focused_index, 0, count - 1)
+	before_scroll     := list.scroll_px
+	if changed {
+		list.scroll_px     = 0
+		list.focused_index = 0
+	} else if !entry.focused && active_index >= 0 && list.focused_index != active_index {
+		list.focused_index = active_index
+		interface.list_view_scroll_to_row(list, theme_gallery_row_of(grid, active_index), view.height, THEME_GALLERY_ROW_HEIGHT, grid.rows)
+	}
+	if entry.focused {
+		for &key in frame.input.keys[:frame.input.key_count] {
+			if key.taken || key.modifiers & (display.MODIFIER_CONTROL | display.MODIFIER_ALT) != 0 {
+				continue
+			}
+			switch key.code {
+			case display.KEY_UP, display.KEY_DOWN, display.KEY_PAGE_UP, display.KEY_PAGE_DOWN:
+				page_cards        := max(view.height / THEME_GALLERY_ROW_HEIGHT, 1) * grid.columns
+				list.focused_index = interface.list_view_key_target(list.focused_index, key.code, page_cards + 1, count)
+				interface.list_view_scroll_to_row(list, theme_gallery_row_of(grid, list.focused_index), view.height, THEME_GALLERY_ROW_HEIGHT, grid.rows)
+				key.taken = true
+			}
+		}
+	}
+	theme_gallery_scroll(frame, view, bar, interface.identity_in(id, "scroll"), grid.rows, list)
+	if list.scroll_px != before_scroll {
+		frame.scroll_moved = true
+	}
+
+	picked := -1
+	if entry.activated {
+		picked = list.focused_index
+		if scope == .Waiting {
+			picker.preset_enter = theme_presets[theme_option_source(search, matches, picked)]
+		}
+	}
+	visible, shown := interface.draw_table_clip_area(frame.table, view)
+	if shown {
+		// The outer clip can hide part of the gallery while Settings scrolls.
+		// Locate the rows using that intersection, not the full gallery.
+		offset := visible.y - view.y + list.scroll_px
+		first  := offset / THEME_GALLERY_ROW_HEIGHT
+		past   := min((offset + visible.height - 1) / THEME_GALLERY_ROW_HEIGHT + 1, grid.rows)
+		interface.draw_clip_push(frame.table, view.x, view.y, view.width, view.height)
+
+		for row in first..<past {
+			row_first := theme_gallery_row_first(grid, row)
+			columns   := theme_gallery_row_first(grid, row + 1) - row_first
+
+			for column in 0..<columns {
+				index  := row_first + column
+				source := theme_option_source(search, matches, index)
+				option := settings.theme_preset(theme_presets[source])
+				label  := theme_preset_label(source)
+				cell   := theme_gallery_cell(view, columns, column, row, list.scroll_px)
+				hit, cell_shown := interface.area_intersect(cell, visible)
+				if !cell_shown {
+					continue
+				}
+				locked  := disabled || (font_locked && (!global || option.font != current.theme.font))
+				hovered := frame.input.pointer_known && interface.area_contains(hit, frame.input.pointer_x, frame.input.pointer_y)
+				if !locked && frame.input.pointer_known && frame.input.pressed && interface.area_contains(hit, frame.input.press_x, frame.input.press_y) {
+					picked = index
+					list.focused_index = index
+					frame.state.focus  = id
+					focused^ = {area.x, area.y, area.width, THEME_BUTTON_HEIGHT}
+				}
+				card_id := interface.identity_in(id, label)
+				states: accessibility.Element_States
+				actions: accessibility.Element_Actions
+				if locked {
+					states = {.Disabled}
+				} else {
+					actions = {.Press}
+				}
+				selected := source == active
+				interface.element_name(frame, hit, label)
+				interface.draw_element_push(frame.table, hit, u32(card_id), .Button, {name = label, states = states, actions = actions, toggle = selected ? .True: .False})
+				theme_preview(frame.table, cell, option, label, selected, hovered && !locked)
+				interface.draw_element_pop(frame.table)
+				if entry.focused && index == list.focused_index {
+					interface.draw_focus_ring(frame.table, cell, u32(card_id))
+				}
+			}
+		}
+
+		interface.draw_clip_pop(frame.table)
+	}
+	if disabled {
+		return {}, false
+	}
+	if deferred, exists := picker.preset_enter.?; scope == .Selected && exists {
+		preset = settings.theme_preset(deferred)
+	} else if picked >= 0 {
+		preset = settings.theme_preset(theme_presets[theme_option_source(search, matches, picked)])
+	} else {
+		return {}, false
+	}
+	chosen = !font_locked || (global && preset.font == current.theme.font)
+	return
+}

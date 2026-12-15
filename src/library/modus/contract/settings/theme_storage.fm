@@ -1,0 +1,66 @@
+#module settings
+
+#import "modus:contract/chosen_values"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+
+// The global font already has a chosen value. The recipe and icon style
+// share its record, so even a preset changes the three in one commit.
+THEME_CHOSEN_KEYS :: 4
+THEME_STYLE_NAME :: "theme_style"
+THEME_COLOR_NAMES := [3]string {"theme_colors_first", "theme_colors_second", "theme_colors_third"}
+
+@(private)
+theme_of_kept :: proc "contextless" (record: chosen_values.Record, font: Font) -> Theme {
+	default_theme := Theme {font = font}
+	style         := chosen_values.find(record, THEME_STYLE_NAME) or { return default_theme }
+	if style >> 16 != 0 do return default_theme
+	palette := enum_word.member_of_word(Theme_Palette, style & 0xFF) or { return default_theme }
+	icons   := enum_word.member_of_word(Icon_Style, style >> 8) or { return default_theme }
+	theme   := Theme {palette = palette, font = font, icons = icons}
+	if palette == .Custom {
+		for name, index in THEME_COLOR_NAMES {
+			word := chosen_values.find(record, name) or { return default_theme }
+			if word >> 48 != 0 do return default_theme
+			theme.colors[Theme_Color(index * 2)]     = u32(word & 0xFFFFFF)
+			theme.colors[Theme_Color(index * 2 + 1)] = u32(word >> 24)
+		}
+	}
+	return theme if theme_valid(theme) else default_theme
+}
+
+theme_kept_changes :: proc "contextless" (theme: Theme) -> (changes: [THEME_CHOSEN_KEYS]chosen_values.Change) {
+	changes[0] = {name = THEME_STYLE_NAME, kind = .Choose, value = u64(theme.palette) | u64(theme.icons) << 8}
+
+	for name, index in THEME_COLOR_NAMES {
+		changes[index + 1] = {name = name, kind = .Reset}
+		if theme.palette == .Custom {
+			first  := u64(theme.colors[Theme_Color(index * 2)])
+			second := u64(theme.colors[Theme_Color(index * 2 + 1)])
+			changes[index + 1] = {name = name, kind = .Choose, value = first | second << 24}
+		}
+	}
+
+	return
+}
+
+KEPT_THEME_OVERRIDES_OBJECT_NAME :: "theme_overrides"
+KEPT_THEME_OVERRIDES_BYTES :: format_header.HEADER_SIZE + THEME_DIRECTORY_BYTES
+
+theme_directory_decode :: proc "contextless" (bytes: []u8) -> (directory: Theme_Directory, ok: bool) {
+	if !format_header.accepted(format_header.header_read(bytes, .Theme_Overrides)) do return {}, false
+	rows := bytes[format_header.HEADER_SIZE:]
+	if !theme_directory_valid(rows) do return {}, false
+	directory.length = u32(copy(directory.bytes[:], rows))
+	return directory, true
+}
+
+theme_directory_encode :: proc "contextless" (directory: ^Theme_Directory, destination: []u8) -> (written: int, ok: bool) {
+	if directory.length > u32(len(directory.bytes)) do return 0, false
+	rows   := directory.bytes[:directory.length]
+	written = format_header.HEADER_SIZE + len(rows)
+	if written > len(destination) || !theme_directory_valid(rows) do return 0, false
+	_ = format_header.header_write(destination, .Theme_Overrides)
+	copy(destination[format_header.HEADER_SIZE:], rows)
+	return written, true
+}

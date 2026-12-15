@@ -797,62 +797,71 @@ word_of_minutes :: proc(minutes: i64) -> u64 {
 // The words of a presentation record: a byte past its setting, bits past
 // the four bytes, a zone off its step or past its range, a script with no
 // language, a language that is not canonical, each refuses the whole
-// record with the defaults. A record of zeros is the defaults with no
-// language. A choice reads back from its words, with only what a window
+// record with the defaults. A choice reads back from its words, with only what a window
 // draws with: the pointer theme and the layout of the keyboard stay the
 // defaults, and only the first language crosses.
 @(test)
 a_presentation_record_is_read_at_its_border :: proc(t: ^testing.T) {
 	good := presentation_words_of(choice_default())
-	refused: [16][PRESENTATION_WORDS]u64
-	refused_count := 0
-	push_words :: proc(items: ^[16][PRESENTATION_WORDS]u64, count: ^int, words: [PRESENTATION_WORDS]u64) {
-		items[count^] = words
-		count^       += 1
+	refuse :: proc(t: ^testing.T, words: [PRESENTATION_WORDS]u64) {
+		choice, declined, ok := presentation_of_words(words)
+		testing.expect(t, !ok && declined == 0 && choice == choice_default(), "invalid presentation words were accepted")
 	}
 
 	for shift in (u64.[0, 8, 16, 24]) {
 		words   := good
-		words[0] = (words[0] &~ (0xFF << shift)) | (0xFE << shift)
-		push_words(&refused, &refused_count, words)
+		words[3] = (words[3] &~ (0xFF << shift)) | (0xFE << shift)
+		refuse(t, words)
 	}
 
-	past    := good
-	past[0] |= u64(1) << 32
-	push_words(&refused, &refused_count, past)
+	for shift, index in (u64.[56, 32, 32, 62]) {
+		past        := good
+		past[index] |= u64(1) << shift
+		refuse(t, past)
+	}
 
-	for zone in (i64.[7, i64(ZONE_OFFSET_MINUTES_LEAST) - 15, i64(ZONE_OFFSET_MINUTES_MOST) + 15, min(i64)]) {
+	for unknown in (u64.[7 << 56, 3 << 59]) {
+		words    := good
+		words[3] |= unknown
+		refuse(t, words)
+	}
+
+	wrong_palette    := good
+	wrong_palette[4] |= u64(1) << 40
+	refuse(t, wrong_palette)
+	refuse(t, {})
+
+	for zone in (i16.[7, i16(ZONE_OFFSET_MINUTES_LEAST - 15), i16(ZONE_OFFSET_MINUTES_MOST + 15), min(i16)]) {
 		words   := good
-		words[1] = u64(zone)
-		push_words(&refused, &refused_count, words)
+		words[4] = u64(cast(u16) zone)
+		refuse(t, words)
 	}
 
 	no_language := good
-	no_language[2], no_language[3] = 0, 1
-	push_words(&refused, &refused_count, no_language)
+	no_language[5], no_language[6] = 0, 1
+	refuse(t, no_language)
 	upper       := good
 	upper_bytes := [8]u8 {'F', 'R', 0, 0, 0, 0, 0, 0}
-	upper[2]     = transmute(u64) upper_bytes
-	push_words(&refused, &refused_count, upper)
+	upper[5]     = transmute(u64) upper_bytes
+	refuse(t, upper)
 	long   := good
-	long[2] = max(u64)
-	push_words(&refused, &refused_count, long)
-
-	for words in refused[:refused_count] {
-		choice, ok := presentation_of_words(words, .Ten_Eighths)
-		testing.expect(t, !ok && !values_differ(choice, choice_default()), "invalid presentation words were accepted")
-	}
-
-	zeros, zeros_ok := presentation_of_words({}, .Ten_Eighths)
-	testing.expect(t, zeros_ok && zeros.languages.count == 0 && zeros.zone_offset_minutes == 0)
+	long[5] = max(u64)
+	refuse(t, long)
 	chosen := choice_default()
 	chosen.font, chosen.grid_fit, chosen.subpixel_order = .Spleen, .Off, .None
 	chosen.pointer_theme, chosen.keyboard_layout        = .Of_The_System, .French
-	chosen.appearance_in_force, chosen.zone_offset_minutes = .Light, ZONE_OFFSET_MINUTES_MOST
+	chosen.appearance_in_force, chosen.zone_offset_minutes  = .Light, ZONE_OFFSET_MINUTES_MOST
+	chosen.scale, chosen.change_count, chosen.contrast_mode = .Sixteen_Eighths, max(u32) - 1, .High
+	chosen.theme = {
+		palette = .Custom, font = .Spleen, icons = .Badge,
+		colors = {.Background = 0x010203, .Surface = 0x1C1B1A, .Text = 0xFFFFFF, .Accent = 0x345678, .Outline = 0xABCDEF, .Prompt = 0x00FF00},
+	}
 	locales := full_locales(t)
-	chosen.languages, _, _, _ = language_list_of_locales(locales[:3])
-	read_choice, ok := presentation_of_words(presentation_words_of(chosen), .Sixteen_Eighths)
+	chosen.languages, _, _, _  = language_list_of_locales(locales[:3])
+	read_choice, declined, ok := presentation_of_words(presentation_words_of(chosen, PRESENTATION_WINDOWS_DECLINED_LIMIT))
 	testing.expect(t, ok)
+	testing.expect_value(t, read_choice.theme, chosen.theme)
+	testing.expect(t, declined == PRESENTATION_WINDOWS_DECLINED_LIMIT && read_choice.change_count == chosen.change_count && read_choice.contrast_mode == .High)
 	testing.expect(t, read_choice.font == .Spleen && read_choice.grid_fit == .Off && read_choice.subpixel_order == .None && read_choice.scale == .Sixteen_Eighths)
 	testing.expect(t, read_choice.appearance_in_force == .Light && read_choice.zone_offset_minutes == ZONE_OFFSET_MINUTES_MOST)
 	testing.expect(t, read_choice.pointer_theme == choice_default().pointer_theme && read_choice.keyboard_layout == choice_default().keyboard_layout)

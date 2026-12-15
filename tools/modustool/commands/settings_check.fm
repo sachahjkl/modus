@@ -10,6 +10,42 @@
 #import "modus:contract/pointer_pictures"
 #import "modus:contract/scale_factor"
 
+// The left tile contains the console, not the picker preview. Check the
+// visible prompt there both before and after the store is opened again.
+settings_console_theme :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder, name: string, timeout_ms: i64) -> bool {
+	path     := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
+	deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
+
+	for {
+		mark := memory.arena_mark(arena)
+		defer memory.arena_reset(arena, mark)
+		if !capture_application(arena, sess, folder, name) do return false
+		data       := read_file_bytes(arena, path) or { return false }
+		img, issue := png.decode(data, memory.arena_allocator(arena))
+		if issue != .None do return false
+
+		for y in 0..<img.height {
+			row := img.pixels[y * img.width * 4:][:img.width / 2 * 4]
+			green, black := false, false
+
+			for x := 0; x < len(row); x += 4 {
+				// Subpixel rendering blends the green glyph with its black neighbors.
+				if row[x] < 16 && row[x + 1] >= 224 && row[x + 2] < 16 do green = true
+				if row[x] == 0 && row[x + 1] == 0 && row[x + 2] == 0 do black = true
+				if green && black {
+					out_fmt(arena, "modustool: [PASS] {}: green console prompt on black\n", name)
+					return true
+				}
+			}
+		}
+
+		if os.monotonic_nanoseconds() >= deadline {
+			err_fmt(arena, "modustool: {}: the console did not show the i3 prompt\n", name)
+			return false
+		}
+	}
+}
+
 // The desktop starts in the dark appearance at 125 percent. Search around each
 // expected centre so a different hotspot or a transparent margin does not move
 // the comparison to a neighbouring shape.

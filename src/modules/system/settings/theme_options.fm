@@ -1,0 +1,207 @@
+#module settings_process
+
+#import "modus:contract/settings"
+#import "modus:graphics"
+#import "modus:interface"
+
+// Plan values: show up to two preview rows or four compact rows.
+// Each search keeps room for a full option name, as in the font picker.
+THEME_GALLERY_VISIBLE_ROWS :: 2
+THEME_LIST_VISIBLE_ROWS :: 4
+THEME_SEARCH_BYTES :: 64
+
+Theme_Option_Label :: proc "contextless" (index: int) -> string
+
+Theme_Option_Search :: struct {
+	text, filtered_text:   [THEME_SEARCH_BYTES]u8,
+	count, filtered_count: int,
+	match_count: int,
+	list:        interface.List_View_State,
+}
+
+theme_preset_label :: proc "contextless" (index: int) -> string {
+	return settings.theme_palette_name(theme_presets[index])
+}
+
+theme_icon_label :: proc "contextless" (index: int) -> string {
+	return settings.icon_style_name(settings.Icon_Style(index))
+}
+
+// The immutable catalog supplies one index slot per option. An empty
+// query uses the catalog order directly and does not visit its entries.
+theme_option_filter :: proc "contextless" (search: ^Theme_Option_Search, matches: []int, label: Theme_Option_Label) -> (count: int, changed: bool) {
+	query  := string(search.text[:search.count])
+	changed = query != string(search.filtered_text[:search.filtered_count])
+	if changed {
+		search.filtered_count = copy(search.filtered_text[:], query)
+		search.match_count    = 0
+		if query != "" {
+			for index in 0..<len(matches) {
+				if _, _, found := interface.list_view_find_match_ci(label(index), query); found {
+					matches[search.match_count] = index
+					search.match_count         += 1
+				}
+			}
+		}
+	}
+	return query == "" ?len(matches): search.match_count, changed
+}
+
+theme_option_source :: proc "contextless" (search: ^Theme_Option_Search, matches: []int, index: int) -> int {
+	return search.count == 0 ?index: matches[index]
+}
+
+theme_option_index :: proc "contextless" (search: ^Theme_Option_Search, matches: []int, source: int) -> int {
+	if search.count == 0 || source < 0 {
+		return source
+	}
+	left, right := 0, search.match_count
+
+	for left < right {
+		middle := left + (right - left) / 2
+		if matches[middle] < source {
+			left = middle + 1
+		} else {
+			right = middle
+		}
+	}
+
+	return left < search.match_count && matches[left] == source ?left: -1
+}
+
+theme_option_search_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, search: ^Theme_Option_Search, label: string, focused: ^interface.Area) -> (result: interface.Element_Result, id: interface.Element_Identity) {
+	id     = interface.identity(label)
+	field := interface.Area {area.x, area.y, area.width, THEME_BUTTON_HEIGHT}
+	result = interface.text_input(frame, field, id, search.text[:], &search.count, label, name = label)
+	if result.focused {
+		focused^ = field
+	}
+	return
+}
+
+theme_option_view :: proc "contextless" (area: interface.Area) -> interface.Area {
+	top := THEME_BUTTON_HEIGHT + THEME_GAP
+	return {area.x, area.y + top, area.width, area.height - top}
+}
+
+theme_option_list_height :: proc "contextless" (count: int) -> int {
+	return THEME_BUTTON_HEIGHT + THEME_GAP + 2 + min(THEME_LIST_VISIBLE_ROWS, count) * interface.LIST_VIEW_DEFAULT_ROW_HEIGHT
+}
+
+Theme_Option_List :: struct {
+	search:  ^Theme_Option_Search,
+	matches: []int,
+	label:   Theme_Option_Label,
+	active:  int,
+}
+
+theme_option_row_at :: proc "contextless" (data: rawptr, index: int) -> interface.List_View_Row {
+	view   := (^Theme_Option_List)(data)
+	source := theme_option_source(view.search, view.matches, index)
+	return {label = view.label(source), active = source == view.active}
+}
+
+theme_option_list_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, options: Theme_Option_List, title: string, disabled: bool, focused: ^interface.Area) -> (picked, preview: int, specimen: interface.Area) {
+	view       := options
+	search, id := theme_option_search_draw(frame, area, view.search, title, focused)
+	count, changed := theme_option_filter(view.search, view.matches, view.label)
+	search.changed  = changed
+	list      := &view.search.list
+	list_area := theme_option_view(area)
+	// Split the row evenly. The specimen does not move when the query changes.
+	list_area.width = (list_area.width - THEME_GAP) / 2
+	specimen        = {list_area.x + list_area.width + THEME_GAP, list_area.y, area.width - list_area.width - THEME_GAP, list_area.height}
+	style := interface.LIST_VIEW_STYLE_DEFAULT
+	style.highlight_query = string(view.search.text[:view.search.count])
+
+	active := theme_option_index(view.search, view.matches, view.active)
+	if !search.focused && active >= 0 && list.focused_index != active {
+		interface.list_view_scroll_to_row(list, active, list_area.height - 2, style.row_height, count)
+	}
+	if disabled {
+		search.activated = false
+	}
+	// The outer Settings view takes the wheel at either end of this list.
+	limit        := interface.list_view_scroll_limit(list_area.height - 2, style.row_height, count)
+	scroll       := changed ?0: clamp(list.scroll_px, 0, limit)
+	input        := frame.input
+	wheel        := input.wheel
+	pass_wheel   := (wheel < 0 && scroll == 0) || (wheel > 0 && scroll == limit)
+	pressed      := input.pressed
+	visible, _   := interface.draw_table_clip_area(frame.table, list_area)
+	input.pressed = pressed && interface.area_contains(visible, input.press_x, input.press_y) && !disabled
+	if pass_wheel {
+		input.wheel = 0
+	}
+	index        := interface.picker_list_draw(frame, list_area, list, count, active, theme_option_row_at, &view, style, search, id)
+	input.pressed = pressed
+	if pass_wheel {
+		input.wheel = wheel
+	}
+
+	picked, preview = -1, view.active
+	if index >= 0 && index < count && !disabled {
+		picked   = theme_option_source(view.search, view.matches, index)
+		focused^ = {area.x, area.y, area.width, THEME_BUTTON_HEIGHT}
+	}
+	if count > 0 && (search.focused || list.hovered_index >= 0) {
+		index   = list.hovered_index >= 0 ?list.hovered_index: list.focused_index
+		preview = theme_option_source(view.search, view.matches, index)
+	}
+	if count == 0 {
+		theme_line(frame.table, {list_area.x + 10, list_area.y, list_area.width - 20, interface.LIST_VIEW_DEFAULT_ROW_HEIGHT}, "No matches", graphics.colors.dim, {})
+	}
+	return
+}
+
+theme_swatch_strip :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area, colors: settings.Theme_Colors) {
+	for role in settings.Theme_Color {
+		index := int(role)
+		left  := area.x + area.width * index / len(settings.Theme_Color)
+		right := area.x + area.width * (index + 1) / len(settings.Theme_Color)
+		interface.draw_rectangle(table, left, area.y, right - left, area.height, graphics.Color(colors[role]))
+	}
+
+	interface.draw_outline(table, area.x, area.y, area.width, area.height, 1, graphics.colors.edge)
+}
+
+theme_palette_options_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, picker: ^Theme_Picker, current: settings.Theme_Override, appearance: settings.Appearance_In_Force, disabled: bool, focused: ^interface.Area) -> (palette: settings.Theme_Palette, chosen: bool) {
+	active := -1
+	if current.palette && current.theme.palette != .Custom {
+		active = int(current.theme.palette)
+	}
+	options := Theme_Option_List {&picker.palette_search, picker.palette_matches[:], theme_preset_label, active}
+	picked, preview, specimen := theme_option_list_draw(frame, area, options, "Search palettes", disabled, focused)
+	sample := current.theme
+	if preview >= 0 {
+		sample.palette = theme_presets[preview]
+		sample.colors  = {}
+	}
+	preview_colors := settings.theme_colors(sample, appearance)
+	interface.draw_bordered_box(frame.table, specimen.x, specimen.y, specimen.width, specimen.height, graphics.colors.card_bottom, graphics.colors.edge)
+	label := settings.theme_palette_name(sample.palette)
+	theme_line(frame.table, {specimen.x + 10, specimen.y + 4, specimen.width - 20, interface.LINE}, label, graphics.colors.text)
+	body := interface.Area {specimen.x + 10, specimen.y + interface.LINE + 8, specimen.width - 20, specimen.height - interface.LINE - 34}
+	interface.draw_bordered_box(frame.table, body.x, body.y, body.width, body.height, graphics.Color(preview_colors[.Background]), graphics.Color(preview_colors[.Outline]))
+	theme_line(frame.table, {body.x + 6, body.y, body.width - 12, body.height}, "> help()", graphics.Color(preview_colors[.Prompt]), interface.Font {kind = .Cells_8x16})
+	theme_swatch_strip(frame.table, {body.x, specimen.y + specimen.height - 20, body.width, 12}, preview_colors)
+	if picked >= 0 {
+		return theme_presets[picked], true
+	}
+	return current.theme.palette, false
+}
+
+theme_icon_options_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, picker: ^Theme_Picker, current: settings.Theme_Override, disabled: bool, focused: ^interface.Area) -> (icons: settings.Icon_Style, chosen: bool) {
+	active  := current.icons ?int(current.theme.icons): -1
+	options := Theme_Option_List {&picker.icon_search, picker.icon_matches[:], theme_icon_label, active}
+	picked, preview, specimen := theme_option_list_draw(frame, area, options, "Search icon styles", disabled, focused)
+	style := preview >= 0 ?settings.Icon_Style(preview): current.theme.icons
+	interface.draw_bordered_box(frame.table, specimen.x, specimen.y, specimen.width, specimen.height, graphics.colors.card_bottom, graphics.colors.edge)
+	theme_line(frame.table, {specimen.x + 10, specimen.y + 4, specimen.width - 20, interface.LINE}, settings.icon_style_name(style), graphics.colors.text)
+	icon_area := interface.Area {specimen.x, specimen.y + interface.LINE + 4, specimen.width, specimen.height - interface.LINE - 4}
+	theme_icon_sample(frame.table, icon_area, style, graphics.colors.text, graphics.colors.track)
+	if picked >= 0 {
+		return settings.Icon_Style(picked), true
+	}
+	return current.theme.icons, false
+}

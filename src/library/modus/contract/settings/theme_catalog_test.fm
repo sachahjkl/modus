@@ -1,0 +1,140 @@
+#+build !freestanding
+#+build !modus
+#module settings
+
+#import "std:testing"
+
+@(test)
+theme_rejects_unknown_components_and_presets_with_colors :: proc(t: ^testing.T) {
+	unknown_byte    := max(u8)
+	unknown_font    := max(u32)
+	unknown_palette := Theme_Palette(unknown_byte)
+	unknown_icons   := Icon_Style(unknown_byte)
+
+	testing.expect(t, !theme_valid({palette = unknown_palette}))
+	testing.expect(t, !theme_valid({font = Font(unknown_font)}))
+	testing.expect(t, !theme_valid({icons = unknown_icons}))
+	testing.expect_value(t, theme_palette_name(unknown_palette), "")
+	testing.expect_value(t, icon_style_name(unknown_icons), "")
+
+	for palette in Theme_Palette {
+		if palette == .Custom {
+			continue
+		}
+		candidate := theme_preset(palette)
+
+		for role in Theme_Color {
+			candidate.colors[role] = 1
+			testing.expect(t, !theme_valid(candidate))
+			candidate.colors[role] = 0
+		}
+	}
+
+	testing.expect(t, theme_valid({}))
+}
+
+@(test)
+custom_theme_rejects_out_of_range_colors_and_unreadable_text :: proc(t: ^testing.T) {
+	base := theme_preset(.Custom)
+
+	for role in Theme_Color {
+		for outside_rgb24 in (u32.[0x1000000, max(u32)]) {
+			candidate := base
+			candidate.colors[role] = outside_rgb24
+			testing.expect(t, !theme_valid(candidate))
+		}
+	}
+
+	for role in (Theme_Color.[.Text, .Prompt]) {
+		for surface in (Theme_Color.[.Background, .Surface]) {
+			candidate := base
+			candidate.colors[surface] = candidate.colors[role]
+			testing.expect(t, !theme_valid(candidate))
+		}
+	}
+
+	// Against black, adjacent gray values straddle 4.5:1.
+	candidate := Theme {
+		palette = .Custom,
+		colors  = {.Text = 0x747474, .Prompt = 0xFFFFFF},
+	}
+	testing.expect(t, !theme_valid(candidate))
+	candidate.colors[.Text] = 0x757575
+	testing.expect(t, theme_valid(candidate))
+	testing.expect(t, theme_valid(base))
+}
+
+@(test)
+theme_overrides_validate_only_the_selected_components :: proc(t: ^testing.T) {
+	unknown_byte := max(u8)
+	unknown_font := max(u32)
+	saved := Theme {
+		palette = Theme_Palette(unknown_byte),
+		font    = Font(unknown_font),
+		icons   = Icon_Style(unknown_byte),
+		colors  = {.Background = max(u32)},
+	}
+	base := theme_preset(.I3)
+	testing.expect(t, !theme_override_valid({theme = saved, palette = true}))
+	testing.expect(t, !theme_override_valid({theme = saved, font = true}))
+	testing.expect(t, !theme_override_valid({theme = saved, icons = true}))
+	testing.expect(t, theme_override_valid({theme = saved}))
+	testing.expect(t, theme_resolve(base, {theme = saved}) == base)
+
+	saved.font = .Paper_Mono
+	font_only := Theme_Override {theme = saved, font = true}
+	testing.expect(t, theme_override_valid(font_only))
+	testing.expect(t, theme_resolve(base, font_only) == Theme {palette = .I3, font = .Paper_Mono, icons = .Bold})
+	testing.expect(t, theme_resolve(theme_preset(.Modus), font_only) == Theme {font = .Paper_Mono})
+
+	custom := theme_preset(.Custom)
+	custom.colors[.Background] = 0
+	custom.icons       = .Badge
+	palette_and_icons := Theme_Override {theme = custom, palette = true, icons = true}
+	testing.expect(t, theme_override_valid(palette_and_icons))
+	testing.expect(t, theme_resolve(base, palette_and_icons) == Theme {palette = .Custom, font = .Spleen, icons = .Badge, colors = custom.colors})
+}
+
+@(test)
+theme_presets_keep_distinct_readable_palettes :: proc(t: ^testing.T) {
+	for palette in Theme_Palette {
+		preset := theme_preset(palette)
+		testing.expect_value(t, preset.palette, palette)
+		testing.expect(t, theme_valid(preset))
+		testing.expect(t, theme_palette_name(palette) != "")
+
+		for appearance in Appearance_In_Force {
+			resolved := theme_colors(preset, appearance)
+			testing.expect(t, theme_valid({palette = .Custom, colors = resolved}))
+
+			for other in Theme_Palette {
+				if other == .Custom || palette == .Custom || other == palette {
+					continue
+				}
+				testing.expect(t, resolved != theme_colors(theme_preset(other), appearance))
+			}
+		}
+	}
+
+	for icons in Icon_Style {
+		testing.expect(t, icon_style_name(icons) != "")
+	}
+
+	testing.expect_value(t, theme_colors({}, .Dark)[.Background], u32(0x0B1018))
+	testing.expect_value(t, theme_colors({}, .Light)[.Surface], u32(0xFFFFFF))
+	testing.expect_value(t, theme_palette_name(.I3), "i3")
+	i3 := theme_colors(theme_preset(.I3), .Dark)
+	testing.expect_value(t, i3[.Background], u32(0x000000))
+	testing.expect_value(t, i3[.Accent], u32(0x285577))
+	testing.expect_value(t, i3[.Outline], u32(0x4C7899))
+	testing.expect_value(t, i3[.Prompt], u32(0x00FF00))
+}
+
+run_theme_catalog_test :: proc() -> int {
+	state: testing.T
+	theme_rejects_unknown_components_and_presets_with_colors(&state)
+	custom_theme_rejects_out_of_range_colors_and_unreadable_text(&state)
+	theme_overrides_validate_only_the_selected_components(&state)
+	theme_presets_keep_distinct_readable_palettes(&state)
+	return state.failed
+}

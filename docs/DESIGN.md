@@ -62,6 +62,15 @@ A surface that lies over the desktop, as a menu or a dialog, takes three more to
 
 ## 4. Color
 
+The tables below describe the modus theme. Settings resolves the palette, font and icon style for each module.
+A preset supplies all three. A module can replace any subset.
+The console prompt has a separate color from the command and its output.
+High contrast takes precedence over the theme.
+
+In the i3 palette, the focused title and side rails use `#285577`.
+The horizontal lines use `#4C7899`. The lower line ends at the inner edge of each rail.
+The title has no vertical borders.
+
 Color carries meaning, so each color names one concept of the system: the kernel is always blue, a process always green, a failure always coral. The table is in `src/library/modus/graphics/rules.fm`, and every process reads it.
 
 One color is one concept, as one term is one concept.

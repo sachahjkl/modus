@@ -250,10 +250,19 @@ layout_controller_protocol_events_and_commands :: proc(t: ^testing.T) {
 tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
 	saved_ready := tiling_shell_ready
 	saved_i3    := tiling_session_i3
+	saved_theme, saved_colors    := graphics.active_theme, graphics.theme_colors
+	saved_title, saved_title_end := graphics.colors.title, graphics.colors.title_end
+	saved_high_contrast := live_high_contrast
 	defer {
 		tiling_shell_ready = saved_ready
 		tiling_session_i3  = saved_i3
+		graphics.active_theme, graphics.theme_colors     = saved_theme, saved_colors
+		graphics.colors.title, graphics.colors.title_end = saved_title, saved_title_end
+		live_high_contrast = saved_high_contrast
 	}
+	graphics.active_theme = settings.theme_preset(.I3)
+	graphics.theme_colors = settings.theme_colors(graphics.active_theme, .Dark)
+	live_high_contrast    = false
 
 	client: Client
 	client.width     = 400
@@ -280,39 +289,43 @@ tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
 	i3_float_table := interface.Draw_Table {records = i3_float_recs[:], text = i3_float_text[:]}
 	frame_records(&i3_float_table, &client, 10, 40, client.width, client.height, TILING_TAB_HEIGHT, true, false, false, false, true)
 
-	// The i3 frame has a title fill, three client frame edges, four outline
-	// edges, and one text record. The outline replaces the thick top edge.
-	testing.expect_value(t, tiled_table.record_count, 9)
-	testing.expect_value(t, i3_float_table.record_count, 9)
-	tiled_rects := 0
-	tiled_texts := 0
+	testing.expect_value(t, tiled_table.record_count, 7)
+	testing.expect_value(t, i3_float_table.record_count, 7)
+	right     := 10 + client.width + 2 * BORDER
+	content_y := 40 + TILING_TAB_HEIGHT
+	content_bottom := content_y + client.height
+	edges := interface.Rectangle.[
+		{10, 41, right, content_y - 1},
+		{10, 40, right, 41},
+		{10 + BORDER, content_y - 1, right - BORDER, content_y},
+		{10, content_y - 1, 10 + BORDER, content_bottom},
+		{right - BORDER, content_y - 1, right, content_bottom},
+		{10, content_bottom, right, content_bottom + BORDER},
+	]
+	colors := graphics.Color.[0x285577, 0x4C7899, 0x4C7899, 0x285577, 0x285577, 0x285577]
 
-	for i in 0..<tiled_table.record_count {
-		switch draw_record.Draw_Kind(tiled_table.records[i].kind) {
-		case .Rectangle:
-			tiled_rects += 1
-		case .Text:
-			tiled_texts += 1
-		case .None, .Picture, .Text_Grid, .Gradient, .Path, .Clip_Push, .Clip_Pop, .Element_Push, .Element_Pop:
-			testing.expect(t, false, "i3 frame must emit only rectangles and one title text record")
+	for table in ([2]^interface.Draw_Table { &tiled_table, &i3_float_table }) {
+		for edge, index in edges {
+			record := table.records[index]
+			testing.expect_value(t, interface.record_rectangle(record), edge)
+			primitive, problem := draw_record.read(record)
+			testing.expect_value(t, problem, draw_record.Problem.None)
+			rectangle, is_rectangle := primitive.(draw_record.Draw_Rectangle)
+			testing.expect(t, is_rectangle)
+			testing.expect_value(t, rectangle.color, draw_record.opaque(colors[index]))
 		}
+
+		testing.expect_value(t, draw_record.Draw_Kind(table.records[len(edges)].kind), draw_record.Draw_Kind.Text)
 	}
 
-	testing.expect_value(t, tiled_rects, 8)
-	testing.expect_value(t, tiled_texts, 1)
-
-	right  := 10 + client.width + 2 * BORDER
-	bottom := 40 + TILING_TAB_HEIGHT
-	edges := interface.Rectangle.[
-		{10, 40, right, 41},
-		{10, bottom - 1, right, bottom},
-		{10, 41, 11, bottom - 1},
-		{right - 1, 41, right, bottom - 1},
-	]
-
-	for edge, index in edges {
-		testing.expect_value(t, interface.record_rectangle(tiled_table.records[4 + index]), edge)
-		testing.expect_value(t, interface.record_rectangle(i3_float_table.records[4 + index]), edge)
+	for scale in scale_factor.Scale {
+		hairline   := interface.rectangle_at_scale(tiled_table.records[2], scale)
+		left_rail  := interface.rectangle_at_scale(tiled_table.records[3], scale)
+		right_rail := interface.rectangle_at_scale(tiled_table.records[4], scale)
+		testing.expect_value(t, hairline.left, left_rail.right)
+		testing.expect_value(t, hairline.right, right_rail.left)
+		testing.expect_value(t, hairline.top, left_rail.top)
+		testing.expect_value(t, hairline.top, right_rail.top)
 	}
 
 	// In Modus Desktop floating session, floating SSD windows show min/max/close buttons.
@@ -322,21 +335,58 @@ tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
 	testing.expect(t, frame_has_title_buttons(false, false))
 	testing.expect(t, !frame_has_title_buttons(false, true))
 
+	graphics.active_theme.palette = .Custom
+	graphics.theme_colors[.Text]  = 0xFFF0E0
+	graphics.colors.title, graphics.colors.title_end = 0xFFFFFF, 0xFFFFFF
 	float_recs: [64]interface.Draw_Record
 	float_text: [256]u8
 	float_table := interface.Draw_Table {records = float_recs[:], text = float_text[:]}
-	frame_records(&float_table, &client, 10, 40, client.width, client.height, TITLE_HEIGHT, true, false, false, false, false)
+	frame_records(&float_table, &client, 10, 40, client.width, client.height, TITLE_HEIGHT, true, false, false, false, true)
 
 	float_texts := 0
 
 	for i in 0..<float_table.record_count {
 		if draw_record.Draw_Kind(float_table.records[i].kind) == .Text {
+			if float_texts == 0 {
+				primitive, problem := draw_record.read(float_table.records[i])
+				testing.expect_value(t, problem, draw_record.Problem.None)
+				title_record, is_title := primitive.(draw_record.Draw_Text)
+				testing.expect(t, is_title)
+				testing.expect_value(t, title_record.color, draw_record.opaque(graphics.COLOR_BLACK))
+			}
 			float_texts += 1
 		}
 	}
 
 	// Floating Modus Desktop frame emits both the title text and the close 'x' button glyph.
 	testing.expect(t, float_texts >= 2)
+}
+
+@(test)
+tiling_title_palette_follows_theme_and_focus :: proc(t: ^testing.T) {
+	saved_theme, saved_colors := graphics.active_theme, graphics.theme_colors
+	saved_high_contrast       := live_high_contrast
+	defer {
+		graphics.active_theme, graphics.theme_colors = saved_theme, saved_colors
+		live_high_contrast = saved_high_contrast
+	}
+
+	live_high_contrast    = false
+	graphics.active_theme = settings.theme_preset(.I3)
+	graphics.theme_colors = settings.theme_colors(graphics.active_theme, .Dark)
+	testing.expect_value(t, tiling_frame_colors(false, false, true, true), Tiling_Frame_Colors {0x222222, 0x333333, 0x333333, 0x888888})
+	testing.expect_value(t, tiling_frame_colors(false, true, true, true), Tiling_Frame_Colors {0x5F676A, 0x333333, 0x333333, graphics.COLOR_WHITE})
+
+	graphics.active_theme.palette = .Custom
+	graphics.theme_colors         = {.Background = 0x101010, .Surface = 0x202020, .Accent = 0x204020, .Outline = 0x408040, .Text = 0xFFF0E0}
+	testing.expect_value(t, tiling_frame_colors(true, false, true, true), Tiling_Frame_Colors {0x204020, 0x204020, 0x408040, 0xFFF0E0})
+	testing.expect_value(t, tiling_frame_colors(false, false, true, false), Tiling_Frame_Colors {0x101010, 0x101010, 0x408040, 0xFFF0E0})
+	graphics.theme_colors[.Accent] = 0xFFFFFF
+	testing.expect_value(t, tiling_frame_colors(true, false, true, true).text, graphics.Color(graphics.COLOR_BLACK))
+
+	live_high_contrast = true
+	theme := tiling_theme_colors()
+	testing.expect_value(t, tiling_frame_colors(true, false, true, true), Tiling_Frame_Colors {theme.focused_bg, graphics.colors.text_strong, theme.focused_text, theme.focused_text})
 }
 
 @(test)
@@ -1946,8 +1996,10 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 	r1, ok1 := ring.open(&ring1[0], ring.PAGE_COUNT)
 	testing.expect(t, ok0 && ok1)
 
-	clients[0]  = {created = true, resizable = true, ring = r0, workspace_index = 0, width = 520, height = 340, wanted_width = 520, wanted_height = 340, size_limits = {least_width = 120, least_height = 80, largest_width = 1920, largest_height = 1080}}
-	clients[1]  = {created = true, resizable = true, ring = r1, workspace_index = 0, width = 520, height = 340, wanted_width = 520, wanted_height = 340, size_limits = {least_width = 120, least_height = 80, largest_width = 1920, largest_height = 1080}}
+	clients[0] = {created = true, resizable = true, ring = r0, workspace_index = 0, width = 520, height = 340, wanted_width = 520, wanted_height = 340, size_limits = {least_width = 120, least_height = 80, largest_width = 1920, largest_height = 1080}}
+	clients[1] = {created = true, resizable = true, ring = r1, workspace_index = 0, width = 520, height = 340, wanted_width = 520, wanted_height = 340, size_limits = {least_width = 120, least_height = 80, largest_width = 1920, largest_height = 1080}}
+	copy(clients[0].title[:], "console")
+	copy(clients[1].title[:], "settings")
 	order[0]    = 0
 	order[1]    = 1
 	order_count = 2
@@ -2005,9 +2057,9 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 		testing.expect_value(t, table.record_count, 3)
 		right, bottom := tile.x + tile.width, tile.y + tile.height
 		edges := interface.Rectangle.[
-			{tile.x, bottom - BORDER - 1, right, bottom},
-			{tile.x, tile.y, content_x + 1, bottom - BORDER},
-			{right - BORDER - 1, tile.y, right, bottom - BORDER},
+			{tile.x, tile.y, content_x, bottom - BORDER},
+			{right - BORDER, tile.y, right, bottom - BORDER},
+			{tile.x, bottom - BORDER, right, bottom},
 		]
 
 		for edge, edge_index in edges {
@@ -2019,6 +2071,9 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 		testing.expect_value(t, tiling_tab_count, 2)
 		last_header := tiling_tabs[1].rect
 		testing.expect_value(t, last_header.y + last_header.height, content_y)
+		// Only the top and bottom lines separate the headers.
+		testing.expect_value(t, table.record_count, 11)
+		testing.expect_value(t, interface.record_rectangle(table.records[9]), interface.Rectangle {last_header.x, content_y - 1, last_header.x + last_header.width, content_y})
 		testing.expect_value(t, tiling_chrome_window_at(last_header.x, last_header.y), 1)
 		testing.expect(t, !tiling_chrome_press(content_x, content_y))
 		testing.expect(t, tiling_chrome_press(last_header.x, last_header.y, open_menu = true))
@@ -2229,6 +2284,7 @@ run_tiling_test :: proc() -> int {
 	tiling_tabbed_stacked_floating_and_fullscreen(&state)
 	layout_controller_protocol_events_and_commands(&state)
 	tiling_chrome_has_zero_window_buttons(&state)
+	tiling_title_palette_follows_theme_and_focus(&state)
 	tiling_focused_title_outline_keeps_contrast(&state)
 	tiling_hides_stale_surface_during_pending_resize(&state)
 	tiling_i3_work_area_and_bottom_i3bar(&state)

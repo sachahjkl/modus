@@ -19,6 +19,14 @@ Earlier windows relied on flat track rectangles (`button`) and hardcoded `graphi
 - **Structural and data controls (`data_widgets.odin`, `split_pane_divider`, `data_table`, `tree_view`, `reorder_list`)**: Interactive draggable split divider synced to `modus:layout` ratios with double-click 50/50 reset; reusable sortable, column-resizable, single/multi-select data table, which also serves a table of many rows: the caller gives the cells of the rows in view only, keeps one chosen row, and draws the cells of some columns itself in the places that the table gives; hierarchical expandable tree view with indent guides and `Left`/`Right`/`Up`/`Down` navigation; and drag-and-drop reorderable list.
 - **Floating overlays (`tooltip_draw`, `modal_dialog_begin`, `modal_dialog_end`, `context_menu`, `command_palette`)**: Window-clamped hover tooltips, dimmed scrim modal dialogs with `Escape`/outside-click dismissal, right-click context menus, and `Ctrl+K` command palettes.
 
+### The font picker
+
+- **The caller prepares search results outside the frame.** It supplies one index slot per catalog entry and publishes the prepared results with their query. The index borrows the caller's memory. The catalog and the published index stay immutable while the window uses them.
+- **A search runs only when its input changes.** Preparation reuses the index for the same catalog and query, even when the active font changes. An empty query uses catalog order directly. A frame reads visible rows and one specimen entry by index.
+- **An edit never activates an old result.** The picker waits for results that match the current query. Enter during that wait activates the focused result when those results arrive, if the search field still has focus. A further edit cancels the queued activation.
+- **The list owns unmodified Home and End.** The search field owns text editing. A wheel at the end of the list stays available to the enclosing scroll area.
+- **The specimen uses the row in view.** The chooser keeps its glyphs, pangram and size controls. A caller with its own faces supplies the line drawer so the specimen can use the actual face.
+
 ### The multi-line text input
 
 - **The state holds the text.** `Text_Area_State` holds a `text_model.Text`, a gap buffer, and a `text_model.Layout`, its display rows. The caller reads the text with `text_area_text` after a frame whose result says `changed`, and replaces it with `text_area_set`, which refuses bytes that are not a text of the model and changes nothing then.
@@ -37,6 +45,7 @@ Earlier windows relied on flat track rectangles (`button`) and hardcoded `graphi
 - **A buffer and a count of the caller for the multi-line text input.** A gap buffer is not one run of bytes; a text in one run moves the whole rest of the text at each typed key.
 - **`line_editor.Line` for the multi-line text input.** It holds one line of `line_editor.LINE_CAPACITY` bytes with no rows; the multi-line text input needs several lines and their layout. `text_model` is the model of several lines, with the same rule of the text.
 - **The lines found again in each frame.** That is work in proportion to the text in each frame, and an inline array of lines cut the text past its capacity.
+- **A font index with a scan after its inline capacity.** A jump to a deep result must cost the same as a jump to the first result.
 - **The interface font in the multi-line text input.** A wrap and a press would measure each glyph of a row; the cells give the place of each character from its column.
 - **A cut that removes the selection inside the frame.** The copy goes after the frame; a removal before it loses the text when the copy is refused.
 - **Rounded-pill switches and blurred shadows.** Rectangular forms and sharp shadows keep visual unity with `docs/DESIGN.md`.

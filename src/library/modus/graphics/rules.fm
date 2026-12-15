@@ -279,15 +279,13 @@ color_tokens_for :: proc "contextless" (of: Appearance, mode: settings.Contrast_
 // window again: a frame that kept a part of the picture before would show
 // two appearances.
 appearance_use :: proc "contextless" (of: Appearance) {
-	appearance = of
-	colors     = color_tokens_for(appearance, contrast)
+	_ = theme_use(active_theme, of, contrast)
 }
 
 // contrast_use makes one contrast mode the contrast mode in force of this
 // process and updates `colors` immediately for the current appearance.
 contrast_use :: proc "contextless" (mode: settings.Contrast_Mode) {
-	contrast = mode
-	colors   = color_tokens_for(appearance, contrast)
+	_ = theme_use(active_theme, appearance, mode)
 }
 
 // set_contrast sets the contrast mode in force for this process.

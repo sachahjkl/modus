@@ -722,7 +722,9 @@ start_store_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 	wants_store := .Store in grants && (.Data_Disk in machine_parts || work.store_override != "")
 	if .Settings in grants {
 		mode := wants_store ?settings.Storage_Mode.Private_Store: settings.Storage_Mode.Session
-		system.value_put(&work.values, settings.VALUE_STORAGE, u64(mode))
+		// A delayed settings worker belongs to the seat that started it.
+		generation := settings.seat_generation_of(settings_layout_page)
+		system.value_put(&work.values, settings.VALUE_STORAGE, u64(mode) | u64(generation) << 32)
 	}
 	fonts_only := !wants_trees && !wants_store && start_wants_fonts_storage(work)
 	if !wants_trees && !wants_store && !fonts_only {

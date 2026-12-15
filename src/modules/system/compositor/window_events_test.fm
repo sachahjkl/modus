@@ -3,6 +3,8 @@
 #module compositor
 
 #import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:contract/settings"
 #import "modus:display"
 #import "modus:system"
 #import "std:testing"
@@ -34,7 +36,7 @@ last_key_precedes_close :: proc(t: ^testing.T) {
 		for index in 0..<2 {
 			if use_wait {
 				wait: system.Wait
-				window_events_wait(&wait)
+				window_events_pass(&wait)
 			} else {
 				window_events_pass()
 			}
@@ -51,8 +53,141 @@ last_key_precedes_close :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+latest_presentation_survives_full_queues :: proc(t: ^testing.T) {
+	for prepare_wait in ([2]bool { false, true }) {
+		client := &clients[0]
+		memory: [ring.PAGE_COUNT * ring.PAGE_SIZE]u8
+		opened, ok := ring.open(&memory[0], ring.PAGE_COUNT)
+		assert(ok)
+		client.ring = opened
+		client.given_name_length = copy(client.given_name[:], "notes")
+		records: [1]ring.Record
+		window_queues[0].records = records[:]
+		old_choice, old_scale   := presentation_told, scale
+		old_page := display.settings_page
+		defer {
+			client^ = {}
+			window_queues[0]         = {}
+			presentation_told, scale = old_choice, old_scale
+			display.settings_page    = old_page
+		}
+		target := &client.ring.completions
+		filler := ring.Record {kind = u32(display.Event_Kind.Key), values = {1}}
+
+		for ring.push(target, filler) {}
+
+		window_event_send(client, .Key, {19})
+		testing.expect_value(t, window_queues[0].count, len(records))
+
+		scale = scale_factor.DEFAULT
+		page: settings.Page
+		directory: settings.Theme_Directory
+		base := settings.choice_default()
+		display.settings_page = &page
+		settings.write(&page, base, 0, .Dark, &directory, 0)
+		choice, read_ok := settings.read(&page)
+		testing.expect(t, read_ok)
+		presentation_told = choice
+		changed, taken   := presentation_themes_take(choice, 0)
+		testing.expect(t, taken && changed[0])
+		presentation_changes_send(changed)
+		testing.expect_value(t, settings.theme_directory_replace(&directory, "notes", {font = true, theme = {font = .Spleen}}), settings.Theme_Override_Problem.None)
+		settings.write(&page, base, 0, .Dark, &directory, 0)
+		choice, read_ok = settings.read(&page)
+		testing.expect(t, read_ok)
+		changed, taken = presentation_themes_take(choice, 0)
+		testing.expect(t, taken && changed[0])
+		presentation_told = choice
+		presentation_changes_send(changed)
+		// Editing another module updates the pending revision, not its theme.
+		testing.expect_value(t, settings.theme_directory_replace(&directory, "console", {font = true, theme = {font = .Paper_Mono}}), settings.Theme_Override_Problem.None)
+		settings.write(&page, base, 0, .Dark, &directory, 0)
+		choice, read_ok = settings.read(&page)
+		testing.expect(t, read_ok)
+		changed, taken = presentation_themes_take(choice, 0)
+		testing.expect(t, taken && !changed[0])
+		presentation_told = choice
+		presentation_changes_send(changed)
+		testing.expect(t, client.presentation_due)
+
+		// One freed slot is only enough for the ordered key.
+		_, _ = ring.pop(target)
+		if prepare_wait {
+			wait: system.Wait
+			window_events_pass(&wait)
+		} else {
+			window_events_pass()
+		}
+		testing.expect(t, client.presentation_due)
+		last: ring.Record
+
+		for record in ring.pop(target) do last = record
+
+		testing.expect_value(t, last, ring.Record {kind = u32(display.Event_Kind.Key), values = {19}})
+
+		// No settings change follows the drain.
+		if prepare_wait {
+			wait: system.Wait
+			window_events_pass(&wait)
+		} else {
+			window_events_pass()
+		}
+		record, received := ring.pop(target)
+		testing.expect(t, received)
+		testing.expect_value(t, record.kind, u32(display.Event_Kind.Presentation))
+		effective, _, decoded := settings.presentation_of_words(record.values)
+		testing.expect(t, decoded)
+		testing.expect_value(t, effective.font, settings.Font.Spleen)
+		testing.expect_value(t, effective.change_count, choice.change_count)
+		testing.expect(t, !client.presentation_due)
+		window_events_pass()
+		testing.expect_value(t, ring.count(target), 0)
+	}
+}
+
+@(test)
+pending_presentation_precedes_release_answer :: proc(t: ^testing.T) {
+	client := &clients[0]
+	memory: [ring.PAGE_COUNT * ring.PAGE_SIZE]u8
+	opened, ok := ring.open(&memory[0], ring.PAGE_COUNT)
+	assert(ok)
+	client.ring = opened
+	defer {
+		client^ = {}
+		window_queues[0] = {}
+	}
+	target := &client.ring.completions
+	filler := ring.Record {kind = u32(display.Event_Kind.Key)}
+
+	for ring.push(target, filler) {}
+
+	choice := settings.choice_default()
+	words  := settings.presentation_words_of(choice)
+	window_event_send(client, .Presentation, words)
+	answer := ring.Record {kind = u32(display.Event_Kind.Surface_Answer), values = {u64(display.Surface_Answer_Kind.Released), 7}}
+	window_event_send(client, .Surface_Answer, answer.values)
+	testing.expect(t, client.answer_due.due)
+
+	_, _ = ring.pop(target)
+	window_events_pass()
+	last: ring.Record
+
+	for record in ring.pop(target) do last = record
+
+	testing.expect_value(t, last, ring.Record {kind = u32(display.Event_Kind.Presentation), values = words})
+	testing.expect(t, client.answer_due.due)
+	window_events_pass()
+	record, received := ring.pop(target)
+	testing.expect(t, received)
+	testing.expect_value(t, record, answer)
+	testing.expect(t, !client.answer_due.due)
+}
+
 run_window_events_test :: proc() -> int {
 	state: testing.T
 	last_key_precedes_close(&state)
+	latest_presentation_survives_full_queues(&state)
+	pending_presentation_precedes_release_answer(&state)
 	return state.failed
 }

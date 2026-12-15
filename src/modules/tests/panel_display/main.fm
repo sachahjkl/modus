@@ -561,7 +561,7 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	client.title       = system.name_unpack({record.values[3], record.values[4], record.values[5], record.values[6]})
 	order[order_count] = index
 	order_count       += 1
-	send_event(client, .Presentation, {0 = 1, 1 = u64(PANEL_SCALE), 2 = 0, 3 = presentation_words[0], 4 = presentation_words[1], 5 = presentation_words[2], 6 = presentation_words[3]})
+	send_event(client, .Presentation, presentation_words)
 	// Full screen with zero bar height so clients see 1920x1080 on the reference screen.
 	send_event(client, .Work_Area, {0 = u64(max(screen.width, 1)), 1 = u64(max(screen.height, 1))})
 	system.log_fact(.Info, Surface_Made {width = u64(client.width), height = u64(client.height), window = window_field(client.title[:])})
@@ -660,7 +660,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	default_choice      := settings.choice_default()
 	default_choice.scale = PANEL_SCALE
-	presentation_words   = settings.presentation_words_of(default_choice)
+	default_choice.change_count = 1
+	default_choice.scale        = PANEL_SCALE
+	presentation_words = settings.presentation_words_of(default_choice)
 
 	copied := ctx^
 	copied.values[system.GRANT_VALUE_FILE_ADDRESS] = ctx.values[VALUE_FILE_ADDRESS]
