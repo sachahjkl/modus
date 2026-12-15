@@ -232,41 +232,71 @@ enumeration_read :: proc(content, file, enumeration: string) -> (members: []Enum
 
 // names_table_read reads a table of texts of an enumeration.
 names_table_read :: proc(content, file, table: string) -> (names: collections.Map(string, string), problem: string) {
-	lines        := lines_of_text(content)
-	start        := join(table, " := [")
-	sparse_start := join(table, " := #sparse [")
-	names         = rt.map_str_make(string)
-	first        := -1
-
-	for line, index in lines {
-		if (rt.str_has_prefix(line, start) || rt.str_has_prefix(line, sparse_start)) && rt.str_has_suffix(line, "{") {
-			first = index + 1
-			break
-		}
+	names   = rt.map_str_make(string)
+	tokens := rt.fm_tokenize(content)
+	open   := names_table_open(tokens, table)
+	if open < 0 {
+		return names, join(file, ": no declaration \"", table, " := [<Enumeration>]string {\" or \"", table, " := #sparse[<Enumeration>]string {\"")
 	}
 
-	if first < 0 {
-		return names, join(file, ": no line \"", start, "<Enumeration>]string {\"")
-	}
+	index := rt.fm_next_sig(tokens, open + 1)
 
-	for index in first..<len(lines) {
-		line := lines[index]
-		if line == "}" {
+	for index < len(tokens) {
+		if tokens[index].text == "}" {
 			return names, ""
 		}
-		code, _ := code_and_comment(line)
-		equals  := rt.str_index(code, " = ")
-		if !rt.str_has_prefix(code, ".") || equals < 0 {
-			return names, join(file, ", line ", rt.fmt_int(index + 1), ": a line of ", table, " is \".<Name> = \"<text>\",\"")
+		wrong_row := join(file, ", line ", rt.fmt_int(tokens[index].line), ": a line of ", table, " is `.<Name> = \"<text>\",`")
+		member    := rt.fm_next_sig(tokens, index + 1)
+		equals    := rt.fm_next_sig(tokens, member + 1)
+		literal   := rt.fm_next_sig(tokens, equals + 1)
+		if literal >= len(tokens) || tokens[index].text != "." || tokens[member].kind != .Ident || tokens[equals].text != "=" || tokens[literal].kind != .String {
+			return names, wrong_row
 		}
-		text, _, found := quoted_text_after(code, equals)
-		if !found {
-			return names, join(file, ", line ", rt.fmt_int(index + 1), ": a line of ", table, " is \".<Name> = \"<text>\",\"")
+		text, past_quote, found := odin_string_at(tokens[literal].text, 0)
+		if !found || past_quote != len(tokens[literal].text) {
+			return names, wrong_row
 		}
-		rt.map_str_set(&names, rt.str_trim_space(code[1:equals]), text)
+		index = rt.fm_next_sig(tokens, literal + 1)
+		if index < len(tokens) && tokens[index].text != "}" {
+			if tokens[index].text != "," {
+				return names, wrong_row
+			}
+			index = rt.fm_next_sig(tokens, index + 1)
+		}
+		rt.map_str_set(&names, tokens[member].text, text)
 	}
 
 	return names, join(file, ": the table ", table, " has no line \"}\" at its end")
+}
+
+@(private = "file")
+names_table_open :: proc(tokens: []rt.Fm_Token, table: string) -> int {
+	for index := 0; index < len(tokens); index += 1 {
+		if tokens[index].text == "{" {
+			index = rt.fm_find_matching(tokens, index, "{", "}")
+			continue
+		}
+		if tokens[index].kind != .Ident || tokens[index].text != table {
+			continue
+		}
+		assignment := rt.fm_next_sig(tokens, index + 1)
+		array_open := rt.fm_next_sig(tokens, assignment + 1)
+		if array_open >= len(tokens) || tokens[assignment].text != ":=" {
+			continue
+		}
+		if tokens[array_open].text == "#sparse" {
+			array_open = rt.fm_next_sig(tokens, array_open + 1)
+		}
+		enumeration  := rt.fm_next_sig(tokens, array_open + 1)
+		array_close  := rt.fm_next_sig(tokens, enumeration + 1)
+		element_type := rt.fm_next_sig(tokens, array_close + 1)
+		open         := rt.fm_next_sig(tokens, element_type + 1)
+		if open < len(tokens) && tokens[array_open].text == "[" && tokens[enumeration].kind == .Ident && tokens[array_close].text == "]" && tokens[element_type].text == "string" && tokens[open].text == "{" {
+			return open
+		}
+	}
+
+	return -1
 }
 
 // constants_read reads the constants of a file whose name starts with one of the prefixes.

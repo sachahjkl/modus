@@ -1,0 +1,48 @@
+#module site_source_readers_test
+
+#collection modus "../../../src/library/modus"
+
+foundation :: #import "../site/foundation"
+rt :: #import "../site/rt"
+#import "std:memory"
+#import "std:testing"
+
+@(test)
+test_names_table_spacing :: proc(test: ^testing.T) {
+	storage: [64 * 1024]u8
+	arena    := memory.arena_make(storage[:])
+	previous := rt.arena_set(&arena)
+	defer _ = rt.arena_set(previous)
+
+	file :: "units.fm"
+	_, wrong_type := foundation.names_table_read(`UNIT_NAMES := #sparse[Unit]u64 { .Byte = 1 }`, file, "UNIT_NAMES")
+	testing.expect_value(test, wrong_type, `units.fm: no declaration "UNIT_NAMES := [<Enumeration>]string {" or "UNIT_NAMES := #sparse[<Enumeration>]string {"`)
+
+	_, bad_row := foundation.names_table_read("UNIT_NAMES:=#sparse[Unit]string{\n.Byte=123,\n}", file, "UNIT_NAMES")
+	testing.expect_value(test, bad_row, "units.fm, line 2: a line of UNIT_NAMES is `.<Name> = \"<text>\",`")
+
+	_, bad_end := foundation.names_table_read(`UNIT_NAMES:=#sparse[Unit]string{.Byte="byte",`, file, "UNIT_NAMES")
+	testing.expect_value(test, bad_end, `units.fm: the table UNIT_NAMES has no line "}" at its end`)
+
+	sources := []string {
+		`UNIT_NAMES := [Unit]string { .Byte = "byte // \"count\"", }`,
+		`UNIT_NAMES := #sparse [Unit]string { .Byte = "byte // \"count\"", }`,
+		`UNIT_NAMES:=#sparse[Unit]string{.Byte="byte // \"count\""}`,
+		`
+// UNIT_NAMES := [Other]string { .Byte = "wrong" }
+proc_with_local :: proc() { UNIT_NAMES := [Other]string { .Byte = "wrong" } }
+UNIT_NAMES	:=	#sparse[ Unit ]string { // table
+	// Each row names one unit.
+	.Byte	=	"byte // \"count\"", // row
+}
+`,
+	}
+
+	for source in sources {
+		names, problem := foundation.names_table_read(source, file, "UNIT_NAMES")
+		testing.expect_value(test, problem, "")
+		text, found := rt.map_str_get(&names, "Byte")
+		testing.expect(test, found)
+		testing.expect_value(test, text, `byte // "count"`)
+	}
+}
