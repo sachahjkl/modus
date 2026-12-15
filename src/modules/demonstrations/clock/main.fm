@@ -769,7 +769,7 @@ next_wake :: proc "contextless" (now: u64, milliseconds: i64, known: bool) -> u6
 // event and at each wake of next_wake. It never returns; with no window,
 // it stops with Failed.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	process_context = ctx
 	window, ok     := display.open(ctx, WIDTH, HEIGHT, "clock")
 	if !ok {

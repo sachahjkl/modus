@@ -54,7 +54,7 @@ post :: proc "contextless" (title: string, body := "the border of notify") -> (r
 	return result, error, outcome
 }
 
-wrong :: proc "contextless" (what: string) -> !{
+wrong :: proc "contextless" (what: string) -> ! {
 	system.log_fact(.Warning, Wrong {what = value_kinds.text_field(what, 96)})
 	system.stop(.Failed)
 }
@@ -65,7 +65,7 @@ is_refusal :: proc "contextless" (error: errors.Error_Record, kind: errors.Kind,
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	address, mapped := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 	if mapped != .Succeeded {
 		wrong("the boot image does not map")

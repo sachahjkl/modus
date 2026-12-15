@@ -694,7 +694,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 // While an act waits for the principal, the loop also wakes to read the
 // decision of the act dialog.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	service, _ := system.service_open(ctx)
 	display_port_bind(ctx)
 	// Open the display first so startup font mapping finishes and detaches the

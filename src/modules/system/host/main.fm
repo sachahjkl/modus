@@ -64,7 +64,7 @@ space: system.Module_Space // The module and its imports, in this process.
 // (system.stop_outcome_of_grant). A fault of the
 // module stops it with the stop report of the fault.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	ring_memory        := ctx.handles[isolated.GRANT_RING]
 	region_memory      := ctx.handles[isolated.GRANT_REGION]
 	queue, ring_status := system.ring_open(ring_memory, receive_handles = true)

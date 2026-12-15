@@ -7,13 +7,13 @@
 #import "modus:source_transport"
 #import "modus:system"
 
-refuse :: proc "contextless" (problem: source_transport.Problem) -> !{
+refuse :: proc "contextless" (problem: source_transport.Problem) -> ! {
 	system.log_fact(.Error, Https_Refused {problem = u64(problem)})
 	system.stop(.Failed)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	host, _, _, ok := source_trust.inputs(ctx)
 	if !ok || (host != "source.test" && host != "github.com") do refuse(.Setup)
 	live := host == "github.com"

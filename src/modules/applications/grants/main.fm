@@ -1212,7 +1212,7 @@ take_worker_result :: proc "contextless" () -> bool {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !worker_start(ctx) {
 		system.stop(.Failed)
 	}

@@ -930,7 +930,7 @@ screen_pages_open :: proc "contextless" (ctx: ^system.Context) {
 // memory of its frame, it writes `compositor: no memory` and stops. Else it
 // never returns.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	width    := int(ctx.values[VALUE_WIDTH])
 	height   := int(ctx.values[VALUE_HEIGHT])
 	date_page = date.page_of(ctx)

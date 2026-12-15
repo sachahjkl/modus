@@ -1141,7 +1141,7 @@ core_commands_serve :: proc "contextless" () {
 // context handles, then serves stops notices, process wiring completions,
 // and core commands forever.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	core_ring_memory  = ctx.handles[ws.SERVICE_RING]
 	stops_ring_memory = ctx.handles[ws.SERVICE_STOPS_RING]
 	image_memory     := ctx.handles[ws.SERVICE_IMAGE]

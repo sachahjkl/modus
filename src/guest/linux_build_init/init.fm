@@ -86,7 +86,7 @@ directory_entries: [gb.MAX_PATH_DEPTH][8192]u8
 
 // init_main is the entry.
 @(export, link_name = "init_main")
-init_main :: proc "sysv" (_: rawptr) -> !{
+init_main :: proc "sysv" (_: rawptr) -> ! {
 	status := build()
 	_       = linux_call(uintptr(Linux_Call.Iopl), 3)
 	port_out32(u32(gb.Guest_Io_Port.Build_Exit_Status), status)

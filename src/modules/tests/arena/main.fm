@@ -39,7 +39,7 @@ op :: #import "modus:contract/operation"
 
 // entry runs the test, writes its result on the log, and stops.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// Signal the first state of work before reading the starting budget and
 	// spending the whole budget on purpose, and wait until the starter closes
 	// its side of the ready ring so those pages do not return during the test.

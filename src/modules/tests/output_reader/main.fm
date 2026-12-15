@@ -56,14 +56,14 @@ hang_deadline :: proc "contextless" () -> u64 {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 // entry waits for the first record input that has a writer, and reads it.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	deadline := hang_deadline()
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").

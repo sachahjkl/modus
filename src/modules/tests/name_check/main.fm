@@ -12,7 +12,7 @@
 PEER_ADDRESS :: 0x0A000264
 PEER_PORT :: 443
 
-wrong :: proc "contextless" (tag: u32, record: ring.Record) -> !{
+wrong :: proc "contextless" (tag: u32, record: ring.Record) -> ! {
 	system.log_fact(.Error, Wrong_Reply {request = u64(tag), reply = u64(record.tag), status = u64(record.kind), first = record.values[0], second = record.values[1]})
 	system.stop(.Failed)
 }
@@ -86,7 +86,7 @@ handshake :: proc "contextless" (endpoint: ^ring.Ring, region: []u8, local: u32,
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	endpoint, status := system.ring_open(ctx.handles[datagram.GRANT_RING])
 	if status != .Succeeded {
 		wrong(0, ring.Record {kind = u32(status)})

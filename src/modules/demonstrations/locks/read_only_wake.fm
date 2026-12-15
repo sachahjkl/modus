@@ -16,7 +16,7 @@ op :: #import "modus:contract/operation"
 read_only_waiter_word: ^u32
 read_only_waiter_ended: u32
 
-read_only_waiter :: proc "c" (parameter: rawptr) -> !{
+read_only_waiter :: proc "c" (parameter: rawptr) -> ! {
 	system.word_wait(read_only_waiter_word, 0, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
 	intrinsics.atomic_store(&read_only_waiter_ended, 1)
 	system.thread_stop()

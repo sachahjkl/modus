@@ -1033,7 +1033,7 @@ lock_takes :: proc "contextless" (machine: system.Handle) -> (control, frame: u6
 // holds (src/md/api/kernel_ring_completion_room.md, "The stop of a
 // process"). The starter reads the stop cause Itself, not Fault: the stop
 // went through, and no write to the time page ended the child.
-child :: proc "contextless" (ctx: ^system.Context) -> !{
+child :: proc "contextless" (ctx: ^system.Context) -> ! {
 	page  := (^Child_Page)(uintptr(MEASURE_ADDRESS))
 	log   := u64(ctx.handles[op.CONTEXT_LOG])
 	text  := "x"
@@ -1198,7 +1198,7 @@ explains :: proc "contextless" (record: ^errors.Error_Record, status: call_outco
 
 // failing makes failures until the stop: thread 0 maps a copy to write,
 // thread 1 asks 64 pages of a budget of 2 and the size of a copy.
-failing :: proc "c" (parameter: rawptr) -> !{
+failing :: proc "c" (parameter: rawptr) -> ! {
 	number := int(uintptr(parameter))
 	turn   := 0
 
@@ -1232,7 +1232,7 @@ failing :: proc "c" (parameter: rawptr) -> !{
 }
 
 // changing closes and makes again the handles that the failures name.
-changing :: proc "c" (parameter: rawptr) -> !{
+changing :: proc "c" (parameter: rawptr) -> ! {
 	turn := 0
 
 	for intrinsics.atomic_load(&contention.stop) == 0 {
@@ -1331,7 +1331,7 @@ process_generator: random.Generator
 // Else it never returns. A wrong case does not stop it: the log says
 // `WRONG:` before the sentence.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The random generator of this process, from the seed that its starter
 	// gave: it gives the seed of each process that this one starts.
 	if !random.generator_from_context(&process_generator, ctx) {

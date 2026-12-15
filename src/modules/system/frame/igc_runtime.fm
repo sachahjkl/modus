@@ -21,7 +21,7 @@ igc_tx_slots: [igc.RING_SIZE]Slot
 igc_rx_slots: [igc.RING_SIZE]Slot
 
 @(private = "file")
-igc_fail :: proc "contextless" (text: string) -> !{
+igc_fail :: proc "contextless" (text: string) -> ! {
 	igc.stop_controller(&igc_ctrl)
 	fail(text)
 }
@@ -152,7 +152,7 @@ igc_harvest :: proc "contextless" () -> (count: int) {
 // igc_device_entry maps BAR0 and DMA queue memory for a supported Intel
 // Ethernet controller (I225-V, 82576 igb, or 82574L e1000e), initializes TX
 // and RX descriptor rings via driver:igc, and serves the frame class ring.
-igc_device_entry :: proc "contextless" (ctx: ^system.Context, variant: igc.Controller_Variant) -> !{
+igc_device_entry :: proc "contextless" (ctx: ^system.Context, variant: igc.Controller_Variant) -> ! {
 	bar0_handle := ctx.handles[pci.GRANT_BAR]
 	if bar0_handle == 0 {
 		fail("the intel network device has no BAR0 registers")

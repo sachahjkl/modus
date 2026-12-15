@@ -127,7 +127,7 @@ act_end_log :: proc "contextless" (refusal: wide_grants.Act_Wiring_Refusal) {
 }
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -601,7 +601,7 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) {
 // entry initializes the freestanding collector service ring, data region, and
 // wide-grant manager, then loops over commands and monotonic expiry checks.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	export_service, export_ok := system.service_open(ctx)
 	has_delegated := false
 	if ctx.handles[wide_grants.SERVICE_RING_SLOT] != 0 {

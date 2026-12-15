@@ -483,7 +483,7 @@ schedule_placement_target :: proc "contextless" (thread: ^Thread, home: u32) -> 
 
 // schedule leaves the current thread and runs the next one. With none, the
 // processor waits for an interrupt. The caller holds no lock.
-schedule :: proc "contextless" () -> !{
+schedule :: proc "contextless" () -> ! {
 	cpu   := processor_self()
 	spent := budget_charge(cpu)
 	// The thread that this processor leaves, for the record of a switch.
@@ -660,7 +660,7 @@ schedule :: proc "contextless" () -> !{
 // registers of the extended state of the thread are live already: a
 // thread that continues after an entry kept them, and schedule restored a
 // thread that it took from a queue.
-run :: proc "contextless" (cpu: ^Processor, thread: ^Thread) -> !{
+run :: proc "contextless" (cpu: ^Processor, thread: ^Thread) -> ! {
 	// The one place before each return to a process: a frame that the
 	// processor would refuse stops the process here, as its own fault.
 	if refusal, value := return_frame_prepare(&thread.frame); refusal != .None {

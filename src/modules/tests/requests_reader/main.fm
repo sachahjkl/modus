@@ -72,7 +72,7 @@ hang_deadline :: proc "contextless" () -> u64 {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
@@ -141,7 +141,7 @@ end_read :: proc "contextless" (stream: ^system.Record_Input(Access_Record), nam
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	deadline := hang_deadline()
 
 	for !system.input_has_writer(&held) || !system.input_has_writer(&gapped) {

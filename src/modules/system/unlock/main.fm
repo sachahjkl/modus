@@ -775,7 +775,7 @@ principal_ask :: proc "contextless" () {
 // no_screen_stop ends a run that needs typing on a machine with no screen,
 // with one line that names what cannot be typed and what stays absent. The
 // root service starts no `unlock` again on such a machine.
-no_screen_stop :: proc "contextless" () -> !{
+no_screen_stop :: proc "contextless" () -> ! {
 	if mode == .Machine_Unlock || mode == .Machine_Recovery {
 		system.log_fact(.Info, No_Screen_For_Machine_Passphrase {})
 	} else if mode == .Unlock || mode == .Principal_Recovery {
@@ -3581,7 +3581,7 @@ principals_scan_all :: proc "contextless" () -> (found: bool) {
 // unlock does, has the TPM release a key sealed with no passphrase, and
 // stops. It asks for no passphrase and no recovery key: the run of unlock
 // of the start list does, in its window.
-machine_key_without_window :: proc "contextless" () -> !{
+machine_key_without_window :: proc "contextless" () -> ! {
 	switch machine_record_read() {
 	case .Absent:
 		system.log_fact(.Info, No_Machine_Record {})
@@ -3678,7 +3678,7 @@ machine_key_without_window :: proc "contextless" () -> !{
 // starts the session. It then stops with `Done`. A wrong passphrase
 // keeps the window open.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// With no seed, each key is refused (create).
 	if !random.generator_from_context(&generator, ctx) {
 		system.log_fact(.Info, No_Random_Seed {})
@@ -3947,7 +3947,7 @@ machine_session_begin :: proc "contextless" (window: ^display.Window) {
 	session_mode_send(window)
 }
 
-unlock_window :: proc "contextless" (ctx: ^system.Context) -> !{
+unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
 	title  := "wifi" if mode == .Wifi else "unlock"
 	height := mode == .Wifi ?WIFI_HEIGHT: HEIGHT
 	window, opened := display.open(ctx, WIDTH, height, title)

@@ -32,7 +32,7 @@ serial_write_bytes :: proc "contextless" (bytes: []u8) {
 }
 
 @(export)
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	ring_handle := ctx.handles[terminal_records.GRANT_RING]
 	text_handle := ctx.handles[terminal_records.GRANT_TEXT]
 	if ring_handle == 0 || text_handle == 0 {

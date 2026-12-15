@@ -800,7 +800,7 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 	}
 }
 
-worker_thread_entry :: proc "c" (parameter: rawptr) -> !{
+worker_thread_entry :: proc "c" (parameter: rawptr) -> ! {
 	ctx := (^system.Context)(parameter)
 	req: core.Worker_Request
 

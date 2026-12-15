@@ -831,7 +831,7 @@ draw :: proc "contextless" (window: ^display.Window) -> bool {
 // ============================================================================
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	state_init(&service_state)
 	service, _ = system.service_open(ctx)
 

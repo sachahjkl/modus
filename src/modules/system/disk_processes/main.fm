@@ -64,7 +64,7 @@ list_names: [dpc.LIST_NAME_BYTES]u8
 machine_rows: [dpc.LIST_PAGE_ROWS]dpc.List_Row
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -418,7 +418,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 // entry opens the ring of the core, the transfer region and the boot
 // image, then serves the loads.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	core_ring_memory = ctx.handles[rd.DISK_PROCESSES_RING_SLOT]
 	open_status: call_outcome.Call_Outcome
 	if core_ring, open_status = system.ring_open(core_ring_memory, receive_handles = true); open_status != .Succeeded {

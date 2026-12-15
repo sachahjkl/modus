@@ -349,7 +349,7 @@ palette_entries_copy :: proc "contextless" (user: rawptr, into: []u8) -> bool {
 
 // palette_ranking_thread is the entry of the second thread: it makes one
 // list for each request, the newest one when several came.
-palette_ranking_thread :: proc "c" (parameter: rawptr) -> !{
+palette_ranking_thread :: proc "c" (parameter: rawptr) -> ! {
 	ranking := &palette_ranking
 	done: u32
 	refused_before: palette_table.Problem

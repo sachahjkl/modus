@@ -116,7 +116,7 @@ own_placement: Own_Placement
 // record in the thread report: at the first return of its write it is on
 // that processor, because its own stint ended in that kernel entry. Each
 // later sample is taken after the kernel counted one more tick of its run.
-own_placement_run :: proc "c" (parameter: rawptr) -> !{
+own_placement_run :: proc "c" (parameter: rawptr) -> ! {
 	result := &own_placement
 	number := system.thread_record().number
 	result.first, result.read = system.thread_placement_read(0, number)
@@ -250,7 +250,7 @@ Limited_Placement_Child :: struct {
 
 limited_placement_child: Limited_Placement_Child
 
-limited_placement_child_run :: proc "c" (parameter: rawptr) -> !{
+limited_placement_child_run :: proc "c" (parameter: rawptr) -> ! {
 	child  := &limited_placement_child
 	number := system.thread_record().number
 	child.placement, child.read = system.thread_placement_read(0, number)
@@ -328,7 +328,7 @@ Placement_Waiter :: struct {
 
 placement_waiter: Placement_Waiter
 
-placement_wait_run :: proc "c" (parameter: rawptr) -> !{
+placement_wait_run :: proc "c" (parameter: rawptr) -> ! {
 	waiter := &placement_waiter
 	intrinsics.atomic_store(&waiter.number, u32(system.thread_record().number) + 1)
 	system.word_wake(&waiter.number)
@@ -810,7 +810,7 @@ placement_writer: Placement_Writer
 
 // Each round gives each spinner one processor, or each processor: the
 // spinner moves between the queues while the queues change their strategy.
-placement_write_run :: proc "c" (parameter: rawptr) -> !{
+placement_write_run :: proc "c" (parameter: rawptr) -> ! {
 	writer := &placement_writer
 
 	for round := u64(0); intrinsics.atomic_load(&changer.ended) == 0; round += 1 {

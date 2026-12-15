@@ -132,7 +132,7 @@ pending: [timed_stream.RING_CAPACITY]Pending
 pending_head: u32
 pending_count: u32
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -549,7 +549,7 @@ taken :: proc "contextless" (taken_end: u64) -> (answered: bool) {
 }
 
 // device_failed answers each pending record with Device_Error, and stops.
-device_failed :: proc "contextless" (text: string) -> !{
+device_failed :: proc "contextless" (text: string) -> ! {
 	for pending_count > 0 {
 		record := pending[pending_head]
 		ring.push(&clients.completions, ring.Record {kind = u32(timed_stream.Status.Device_Error), tag = record.tag, values = errors.ring_fail(u32(timed_stream.Command.Play), .Device, .None, 0, 0, 0, i64(virtio.status_read(&device)))})
@@ -610,7 +610,7 @@ USED_PROBLEM_TEXTS := [sound_device.Used_Problem]string {
 // order or that was not given, it writes the reason at the level error and
 // stops with `Failed`. Else it never returns.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	machine        = ctx.handles[pci.GRANT_MACHINE]
 	clients_memory = ctx.handles[timed_stream.SERVICE_RING]
 	status: call_outcome.Call_Outcome

@@ -170,7 +170,7 @@ board_draw :: proc "contextless" () {
 // changed. It then waits for an event, a call, or the next step (with no
 // end while paused). With no window, it stops with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	service, _ := system.service_open(ctx)
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "life")
 	if !ok {

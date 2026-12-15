@@ -589,7 +589,7 @@ second_run :: proc "contextless" (counts: storage.Usage) {
 // With no store or no usage, it writes `hierarchy: WRONG: no store` (or `no
 // usage`) at the level error, and stops with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	ok: bool
 	if client, ok = storage.open(ctx); !ok {
 		system.log_fact(.Error, Wrong_No_Store {})

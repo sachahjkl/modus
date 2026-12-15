@@ -122,7 +122,7 @@ BATCH_RESPONSE_SLOT_BYTES :: virtio_gpu.CTRL_HEADER_SIZE
 #assert(2 * virtio_gpu.PRESENT_RECTANGLE_CAPACITY * BATCH_REQUEST_SLOT_BYTES <= REQUEST_BUFFER_BYTES)
 #assert(2 * virtio_gpu.PRESENT_RECTANGLE_CAPACITY * BATCH_RESPONSE_SLOT_BYTES <= system.PAGE_SIZE)
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -917,7 +917,7 @@ batch_answers_wait :: proc "contextless" (requests: int) -> (received: [2 * virt
 // VirtIO-GPU control queue, discovers display geometry and Venus capability
 // sets, and serves the GPU client ring.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	machine     = ctx.handles[pci.GRANT_MACHINE]
 	ring_memory = ctx.handles[virtio_gpu.SERVICE_RING]
 	ring_status: call_outcome.Call_Outcome

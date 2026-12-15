@@ -103,7 +103,7 @@ series_color :: proc "contextless" (number: u64) -> graphics.Color {
 	return graphics.colors.series[number % graphics.SERIES_COLOR_COUNT]
 }
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Info, Start_Failed {cause = cause_field(text)})
 	system.stop(.Failed)
 }
@@ -176,7 +176,7 @@ process_generator: random.Generator
 // takes the events, looks for a node that stopped (`watch`), draws the
 // rings, and waits 33 ms or until the next event.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The random generator of this process, from the seed that its starter
 	// gave: it gives the seed of each process that this one starts.
 	if !random.generator_from_context(&process_generator, ctx) {

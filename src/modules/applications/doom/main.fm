@@ -538,7 +538,7 @@ wad_map_shipped :: proc "contextless" (s: ^Doom_State) -> (bytes: [^]u8, size: u
 }
 
 @(private = "file")
-show_missing_wad_screen :: proc "contextless" (s: ^Doom_State) -> !{
+show_missing_wad_screen :: proc "contextless" (s: ^Doom_State) -> ! {
 	system.log_fact(.Warning, Wad_Missing {})
 	if display.canvas_wait(&s.window) {
 		graphics.clear(s.window.canvas, graphics.rgb(0x16, 0x18, 0x1D))
@@ -559,7 +559,7 @@ show_missing_wad_screen :: proc "contextless" (s: ^Doom_State) -> !{
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, window_ok := display.open(ctx, WINDOW_WIDTH, WINDOW_HEIGHT, "doom")
 	if !window_ok {
 		system.stop(.Failed)

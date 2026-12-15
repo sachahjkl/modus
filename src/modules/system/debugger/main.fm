@@ -1057,7 +1057,7 @@ frame_has_its_pointer :: proc "contextless" (walked: ^Stack, frame: int) -> bool
 // serves its exports", and waits for calls and runs them for ever, in this
 // thread, which is also the debug handler of the process that it debugs.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	machine = ctx.handles[system.GRANT_MACHINE]
 	if address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}); status == .Succeeded {
 		image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]

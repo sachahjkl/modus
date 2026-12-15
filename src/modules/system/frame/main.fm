@@ -139,7 +139,7 @@ bytes_sent: u64
 bytes_received: u64
 interrupts: u64
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -497,7 +497,7 @@ harvest :: proc "contextless" () -> (count: int) {
 // that refuses its setup, it writes the reason at the level error and
 // stops with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	machine     = ctx.handles[pci.GRANT_MACHINE]
 	interrupt   = ctx.handles[pci.GRANT_INTERRUPT]
 	ring_memory = ctx.handles[frame.SERVICE_RING]

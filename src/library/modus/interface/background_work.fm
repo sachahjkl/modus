@@ -124,7 +124,7 @@ background_work_wait :: proc "contextless" (wait: ^system.Wait, work: ^Backgroun
 }
 
 @(private = "file")
-background_worker :: proc "c" (parameter: rawptr) -> !{
+background_worker :: proc "c" (parameter: rawptr) -> ! {
 	work := (^Background_Work)(parameter)
 
 	for {

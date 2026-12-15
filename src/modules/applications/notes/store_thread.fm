@@ -123,7 +123,7 @@ read_memory :: proc "contextless" () -> []u8 {
 
 // store_thread_entry runs the requests one after the other, in the order
 // in which the window thread put them.
-store_thread_entry :: proc "c" (parameter: rawptr) -> !{
+store_thread_entry :: proc "c" (parameter: rawptr) -> ! {
 	ctx := (^system.Context)(parameter)
 
 	for {

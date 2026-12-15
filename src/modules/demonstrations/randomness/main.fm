@@ -228,7 +228,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 // strength; with no window, it stops with `Failed`. The counts and the measure run once, in the main thread, after
 // the first picture.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !random.generator_from_context(&process_generator, ctx) {
 		system.log_fact(.Info, No_Random_Seed {})
 		system.stop(.Refused)

@@ -114,7 +114,7 @@ Adder :: struct {
 }
 
 // add is the entry of the threads that add to one number, for ADD_TIME.
-add :: proc "c" (parameter: rawptr) -> !{
+add :: proc "c" (parameter: rawptr) -> ! {
 	adder  := (^Adder)(parameter)
 	target := adder.with_lock ? & sum_locked: &sum_free
 	start  := system.time()
@@ -163,7 +163,7 @@ add_with_threads :: proc "contextless" (with_lock: bool) -> (total: u64) {
 }
 
 // compute is the entry of the four threads that take tiles.
-compute :: proc "c" (parameter: rawptr) -> !{
+compute :: proc "c" (parameter: rawptr) -> ! {
 	worker := (^Worker)(parameter)
 
 	for {
@@ -215,7 +215,7 @@ compute :: proc "c" (parameter: rawptr) -> !{
 // 1. The first thread never computes a tile: it fills the queue, changes
 // the word that the workers wait on, and draws at the rate of the screen.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "workers")
 	if !ok {
 		system.stop(.Failed)

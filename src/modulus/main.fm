@@ -107,7 +107,7 @@ ROOT_NAME :: "root"
 // The entry has no result and no stop code: the machine stops only with
 // the operation `Machine_Stop` or a stop of the kernel itself.
 @(export, link_name = "entry")
-entry :: proc "c" (boot: ^info.Boot_Info) -> !{
+entry :: proc "c" (boot: ^info.Boot_Info) -> ! {
 	stage_end(.Boot_Program_Tables)
 	serial_start()
 	if reading, valid := info.boot_info_check(boot); !valid {
@@ -173,7 +173,7 @@ entry :: proc "c" (boot: ^info.Boot_Info) -> !{
 	stack_switch(processors[0].stack_top, rawptr(first_run))
 }
 
-first_run :: proc "c" () -> !{
+first_run :: proc "c" () -> ! {
 	// The boot program writes the word of the test: a word that names no
 	// test stops the machine, so the kernel runs no test and no normal boot
 	// that the boot program did not name.
@@ -199,7 +199,7 @@ debug_image_pages :: proc "contextless" (boot: ^info.Boot_Info) -> (pages: u64, 
 // root_start builds the first process from the module "root" of the boot
 // image. Every other process is built by a process, with kernel operations.
 root_start :: proc "contextless" (boot: ^info.Boot_Info) {
-	fail :: proc "contextless" (text: string) -> !{
+	fail :: proc "contextless" (text: string) -> ! {
 		log("kernel: cannot start the root service: ", text)
 		machine_stop(.Start_Failed)
 	}

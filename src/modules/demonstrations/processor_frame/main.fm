@@ -465,7 +465,7 @@ pictures_fill :: proc "contextless" () {
 // part, checks a pixel that each part writes, and stops. A refused memory
 // stops it with `Failed` and a line.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The text of the drawing: the settings of the principal, the glyph
 	// caches and the interface font, as the compositor loads them.
 	display.text_settings_open(ctx)

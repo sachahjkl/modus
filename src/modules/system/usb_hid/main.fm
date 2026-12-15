@@ -27,7 +27,7 @@ hid_output: ring.Ring
 mouse_state: usb_hid.Mouse_State
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = failure_field(text)})
 	system.stop(.Failed)
 }
@@ -241,7 +241,7 @@ discover :: proc "contextless" (bindings: ^Bindings) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if ctx == nil {
 		fail("missing context")
 	}

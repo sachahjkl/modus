@@ -431,7 +431,7 @@ first_drawing_time: u64
 // draws the window at each event until the process is stopped. With no
 // window, it stops with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "interface_font")
 	if !ok || interface.hand_picture_open(&hand_picture, &window) != .Succeeded {
 		system.stop(.Failed)

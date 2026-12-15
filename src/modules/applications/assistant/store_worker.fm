@@ -72,7 +72,7 @@ store_read_room :: proc "contextless" (data: rawptr, minimum: int) -> (room: []u
 // store_worker_entry runs on the store thread: loads any saved conversation
 // once, then commits dirty conversation snapshots on demand.
 @(private = "file")
-store_worker_entry :: proc "c" (parameter: rawptr) -> !{
+store_worker_entry :: proc "c" (parameter: rawptr) -> ! {
 	ctx := (^system.Context)(parameter)
 	client, opened := storage.open(ctx)
 	load_has_bytes := false

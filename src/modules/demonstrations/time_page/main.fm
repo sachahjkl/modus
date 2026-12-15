@@ -244,7 +244,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 // draws the window at each event, and measures the time of a draw. It
 // never returns; with no window, it stops with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "time_page")
 	if !ok {
 		system.stop(.Failed)

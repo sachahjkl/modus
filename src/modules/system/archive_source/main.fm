@@ -163,7 +163,7 @@ disconnected :: proc "contextless" (service: ^system.Service, caller: ^system.Co
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	service, ok := system.service_open(ctx)
 	if !ok do system.stop(.Failed)
 	service.disconnected = disconnected

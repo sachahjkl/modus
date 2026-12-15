@@ -101,7 +101,7 @@ hit_rects: Hit_Rects
 pointer_x: int = -1
 pointer_y: int = -1
 
-installer_worker_entry :: proc "c" (parameter: rawptr) -> !{
+installer_worker_entry :: proc "c" (parameter: rawptr) -> ! {
 	worker.disks, worker.discovery_problem = discover((^system.Context)(parameter))
 	system.event_wake(&worker.discovered)
 
@@ -578,7 +578,7 @@ handle_pointer_click :: proc "contextless" (s: ^Wizard_State, x, y: int) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "installer")
 	if !ok {
 		system.stop(.Failed)

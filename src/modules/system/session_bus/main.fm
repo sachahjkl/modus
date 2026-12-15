@@ -803,7 +803,7 @@ stats :: proc "c" (result: ^Bus_Stats) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	broker_init(&broker)
 	service, _ = system.service_open(ctx)
 	plane_links_init(ctx)

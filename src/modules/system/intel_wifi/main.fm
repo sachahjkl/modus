@@ -89,7 +89,7 @@ start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) 
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	firmware, problem := iwl7265.open_firmware(ctx)
 	if problem != .None {
 		system.log_fact(.Error, Firmware_Refused {stage = u64(problem)})

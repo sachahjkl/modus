@@ -47,7 +47,7 @@ hang_deadline :: proc "contextless" () -> u64 {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
@@ -89,7 +89,7 @@ read :: proc "contextless" (serial: u32, sample: ^Sample, wakes: ^u64 = nil) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	sample: Sample
 	item, status := system.input_read(&samples, &sample, hang_deadline())
 	if status != .Ok || item.kind != .Joined || item.serial != 0 {

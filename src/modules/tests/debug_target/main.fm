@@ -129,7 +129,7 @@ fill_globals :: proc "contextless" () {
 
 // run_rounds is the loop of the main thread: one round, its count, a line
 // of the log each ROUNDS_FOR_ONE_LINE rounds, and a short sleep.
-run_rounds :: proc "contextless" () -> !{
+run_rounds :: proc "contextless" () -> ! {
 	wrong_totals: u64
 
 	for {
@@ -150,7 +150,7 @@ run_rounds :: proc "contextless" () -> !{
 }
 
 // waiter is the second thread: it waits on a word that nobody changes.
-waiter :: proc "c" (parameter: rawptr) -> !{
+waiter :: proc "c" (parameter: rawptr) -> ! {
 	for {
 		system.word_wait(&waiter_word, 0)
 	}
@@ -161,7 +161,7 @@ waiter :: proc "c" (parameter: rawptr) -> !{
 // with `Failed` when the thread does not start), then runs its rounds
 // for ever.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	#force_no_inline fill_globals()
 	if _, status := system.thread_start(waiter, nil); status != .Succeeded {
 		system.log_fact(.Info, Thread_Not_Started {status = status})

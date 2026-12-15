@@ -259,7 +259,7 @@ identification: u16
 answered: u64 // Echo requests from the wire that this service answered.
 machine_problems: network.Problem_Table // The frames that no endpoint owns.
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -1301,7 +1301,7 @@ data_passes_log :: proc "contextless" (endpoint: ^Endpoint) {
 // frame_service_stopped_fail writes the line of a frame service that
 // stopped, and stops this service: no frame moves, and the root service
 // then refuses each process that needs an endpoint.
-frame_service_stopped_fail :: proc "contextless" () -> !{
+frame_service_stopped_fail :: proc "contextless" () -> ! {
 	fail("the frame service stopped: the network device moves no frame, and this service stops")
 }
 
@@ -1383,7 +1383,7 @@ frame_service_check :: proc "contextless" () {
 // answer) and stops with `Failed`. The root service then refuses each
 // process that needs an endpoint (src/md/features/missing_hardware.md).
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	frames_memory  = ctx.handles[frame.GRANT_RING]
 	control_memory = ctx.handles[datagram.SERVICE_CONTROL]
 	status: call_outcome.Call_Outcome

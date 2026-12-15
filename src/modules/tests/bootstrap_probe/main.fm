@@ -289,7 +289,7 @@ place_of :: proc "contextless" (bytes: []u8, count: int) -> module.Table_Place {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (what: string, got: u64, expected: u64) -> !{
+wrong :: proc "contextless" (what: string, got: u64, expected: u64) -> ! {
 	system.log_fact(.Error, Wrong {got = got, expected = expected}, what)
 	system.stop(.Failed)
 }
@@ -1152,7 +1152,7 @@ run_zstd_live :: proc "contextless" () {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	opened, store_ok := storage.open(ctx)
 	if !store_ok {
 		wrong("missing private store grant", 0, 1)

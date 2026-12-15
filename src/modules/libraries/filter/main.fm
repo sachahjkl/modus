@@ -40,13 +40,13 @@ record: [module.RECORD_SIZE_LIMIT]u8
 // kept_end ends kept with an error record, and stops: no record passes a
 // condition that does not hold, and nothing else is left to do.
 @(private = "file")
-kept_end :: proc "contextless" (error: errors.Error_Record) -> !{
+kept_end :: proc "contextless" (error: errors.Error_Record) -> ! {
 	system.output_end(&kept, error)
 	system.stop(.Done)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The end of source: in the wiring ring before the first instruction
 	// for a wiring of the start, or later for a Wire.
 	for !system.input_has_writer(&source) {

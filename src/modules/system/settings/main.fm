@@ -1206,7 +1206,7 @@ repeat :: proc "c" (count: i64, error: ^errors.Error_Record) -> (outcome: call_o
 // (settings.start_answer), so this process is the one writer of the page.
 // A refused page stops the pass with Failed: the defaults of the reader
 // would take the place of the kept record of each other setting.
-appearance_next_pass :: proc "contextless" () -> !{
+appearance_next_pass :: proc "contextless" () -> ! {
 	choice, read_ok := settings.read(page)
 	if !read_ok {
 		system.log_fact(.Warning, Appearance_Next_Page_Refused {})
@@ -1241,7 +1241,7 @@ keyboard_layout_apply :: proc "contextless" (target: settings.Keyboard_Layout) -
 
 // boot_pass reads the record of the store and writes the page: the pass of
 // the boot, with no window.
-boot_pass :: proc "contextless" () -> !{
+boot_pass :: proc "contextless" () -> ! {
 	start := system.nanoseconds()
 	// The kept record holds the choices of the principal only: the defaults
 	// are never written, so a later default holds where the principal chose
@@ -4339,7 +4339,7 @@ draw_with_bar :: proc "contextless" (window: ^display.Window) {
 // - The window submits changes to the owner thread. The owner serves
 //   calls, keeps choices and updates the appearance at each time boundary.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	page_handle     := ctx.handles[settings.GRANT_PAGE]
 	address, status := system.memory_map(page_handle)
 	if status != .Succeeded {

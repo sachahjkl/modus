@@ -65,13 +65,13 @@ plans: Plans_Connection
 outlines_room: font_outlines.Record_Room
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 @(private = "file")
-wrong_call :: proc "contextless" (text: string, status: call_outcome.Call_Outcome, error: errors.Error_Record) -> !{
+wrong_call :: proc "contextless" (text: string, status: call_outcome.Call_Outcome, error: errors.Error_Record) -> ! {
 	system.log_fact(.Error, Wrong_Call {status = u64(status), error_kind = u64(error.kind), error_unit = u64(error.unit), error_argument = error.argument, error_value = error.value, error_found = error.found}, text)
 	system.stop(.Failed)
 }
@@ -111,7 +111,7 @@ decision_wait :: proc "contextless" (ticket: i64, asked_at: u64, generation_row:
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	client, storage_opened := storage.open_of_handles(
 		ctx.handles[storage.GRANT_RING],
 		ctx.handles[storage.GRANT_REGION],

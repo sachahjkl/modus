@@ -39,13 +39,13 @@ right: system.Record_Output(Probe)
 other: system.Record_Output(Other)
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// Each end comes in the wiring ring: the state is read again after
 	// each wait, and a wait ends at each new end.
 	for system.output_reader_count(&left) == 0 || system.output_reader_count(&right) == 0 {

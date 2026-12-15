@@ -719,7 +719,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 // three measures, and writes "net: the measures are done". The process
 // then waits for keys for ever: each key runs `after_key`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "net")
 	if !ok {
 		system.stop(.Failed)

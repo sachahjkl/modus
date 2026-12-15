@@ -107,7 +107,7 @@ check_native_library :: proc(image, seed, file: []u8, name: string) {
 	system.log_text("native exports verified")
 }
 
-native_library :: proc(ctx: ^system.Context, image, seed: []u8) -> !{
+native_library :: proc(ctx: ^system.Context, image, seed: []u8) -> ! {
 	name := recipe_modules[0]
 	file := compile_library(image, seed, name)
 	check_native_library(image, seed, file, name)

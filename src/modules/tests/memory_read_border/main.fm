@@ -27,7 +27,7 @@ MODULE_START_OBJECTS :: system.Start_Object.[OBJECT_PAGES, LARGE_PAGES, LARGE_PA
 buffer: [op.MEMORY_READ_LIMIT]u8
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	object := object_make(OBJECT_PAGES)
 	address, map_status := system.memory_map(object, {.Write})
 	if map_status != .Succeeded {
@@ -182,7 +182,7 @@ expect_untouched_refusal :: proc "contextless" (what: string, memory: system.Han
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }

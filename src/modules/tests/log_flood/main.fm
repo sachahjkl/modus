@@ -52,7 +52,7 @@ Flood_Fact :: struct {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	for line in u64(0)..<FLOOD_LINES {
 		system.log(.Info, "log_flood: line ", line)
 	}

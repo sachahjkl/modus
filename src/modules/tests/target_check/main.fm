@@ -6,13 +6,13 @@
 #import "modus:system"
 #import "modus:volume_transfer"
 
-stop :: proc "contextless" (step: string) -> !{
+stop :: proc "contextless" (step: string) -> ! {
 	system.log(.Error, "Target check stopped at ", step)
 	system.stop(.Failed)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	handle       := ctx.handles[block.GRANT_RING]
 	link, opened := system.ring_open(handle)
 	if opened != .Succeeded do stop("ring")

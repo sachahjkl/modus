@@ -21,7 +21,7 @@
 #import "modus:system"
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	client, opened := storage.open_of_handles(
 		ctx.handles[storage.GRANT_RING],
 		ctx.handles[storage.GRANT_REGION],

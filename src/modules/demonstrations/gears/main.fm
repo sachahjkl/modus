@@ -675,7 +675,7 @@ draw_hud_overlay :: proc "contextless" (canvas: graphics.Canvas, fps, ms_x10: u3
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "3D Gears")
 	if !ok {
 		system.stop(.Failed)

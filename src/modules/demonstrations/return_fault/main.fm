@@ -127,7 +127,7 @@ window_memory: interface.Window_Memory(256, 4096)
 // child_instruction_address writes a syscall in the last two bytes of an
 // object, maps the object with Execute at the last page below the half of a
 // process, and jumps there.
-child_instruction_address :: proc "contextless" (holds_ymm: bool) -> !{
+child_instruction_address :: proc "contextless" (holds_ymm: bool) -> ! {
 	memory, created := system.memory_create(1)
 	if created != .Succeeded {
 		system.log_fact(.Info, Instruction_Page_Not_Made {status = created})
@@ -152,7 +152,7 @@ child_instruction_address :: proc "contextless" (holds_ymm: bool) -> !{
 // child_nested_task stops with Done when the flag was set before the entry
 // and clear after it. Else it writes what it saw, and stops with Failed:
 // the stop says only right or wrong, the line says why.
-child_nested_task :: proc "contextless" () -> !{
+child_nested_task :: proc "contextless" () -> ! {
 	NESTED_TASK :: u64(1) << 14
 	before: u64
 	after := syscall_with_nested_task(&before)
@@ -258,7 +258,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 //
 // A role word that names no role stops it with `Refused`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	role, role_ok := enum_word.member_of_word(Role, ctx.values[VALUE_ROLE])
 	if !role_ok {
 		system.log_fact(.Info, Role_Word_Unknown {role = ctx.values[VALUE_ROLE]})

@@ -1481,7 +1481,7 @@ service: system.Service
 // with `Device`, and `usage` gives no count. It does not stop: the root service would start it again, with a new
 // block service and a reset of a device that still holds a request (src/md/features/missing_hardware.md).
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	date_page = date.page_of(ctx)
 	retention_rule_read(ctx)
 	// The key of the slots of the hash index: a new one at each start, so

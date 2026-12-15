@@ -54,7 +54,7 @@ one :: #force_no_inline proc "contextless" (address: uintptr) {
 // stop the process` and stops with `Failed`: that line is a fault of the
 // kernel.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.log_fact(.Info, Write_To_Address_Zero {})
 	// The value 14: 0, as no starter writes it; the compiler cannot know it.
 	// (The values 9 to 12 are the random seed of the process, 16 the

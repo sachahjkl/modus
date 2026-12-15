@@ -50,7 +50,7 @@ hang_deadline :: proc "contextless" () -> u64 {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
@@ -117,7 +117,7 @@ probe_write :: proc "contextless" (command: ring.Record) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	opened, status := system.ring_open(ctx.handles[op.CONTEXT_WIRING_RING], receive_handles = true)
 	if status != .Succeeded {
 		wrong("no wiring ring; the status", u64(status))

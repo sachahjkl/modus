@@ -1537,7 +1537,7 @@ shell_ipc_pump :: proc "contextless" () {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	shell_init(&shell_state)
 	service, _ = system.service_open(ctx)
 	shell_ipc_init(ctx)

@@ -97,7 +97,7 @@ header: ^Header
 status: ^u8
 requests: u64 // The physical address of the page of the request.
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Failed {cause = cause_field(text)})
 	system.stop(.Failed)
 }
@@ -177,7 +177,7 @@ page_holds :: proc "contextless" (bytes: [^]u8, value: u8) -> bool {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	machine := ctx.handles[pci.GRANT_MACHINE]
 	clients, ring_status := system.ring_open(ctx.handles[block.SERVICE_RING], receive_handles = true)
 	if ring_status != .Succeeded {

@@ -44,7 +44,7 @@
 //
 // A node never stops by itself: `rings` stops it.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	memory: [4]system.Handle
 	address: [4]rawptr
 

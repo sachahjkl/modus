@@ -717,7 +717,7 @@ page_tables_free :: proc "contextless" (table: u64, budget: ^u32, freed: ^Freed_
 // page_table_count_broken stops the machine: a count of held entries is not
 // what the page table holds. Only the kernel writes the counts, so this is
 // a mistake of the kernel.
-page_table_count_broken :: proc "contextless" (what: string) -> !{
+page_table_count_broken :: proc "contextless" (what: string) -> ! {
 	fault_report_begin()
 	log("kernel: the page tables of a process do not keep their counts: ", what)
 	machine_stop(.Invariant_Broken)

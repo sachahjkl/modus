@@ -56,7 +56,7 @@ FAULTS_AFTER_THE_START :: #config(FAULTS_AFTER_THE_START, false)
 // 4. In the copy built with FAULTS_AFTER_THE_START: it writes to the
 //    address 0, three calls deep (fault_one).
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.log_fact(.Info, Running {})
 	#if BUILT_OUTSIDE {
 		system.log(.Info, "visitor: built outside the sources of the system")
@@ -99,7 +99,7 @@ entry :: proc "c" (ctx: ^system.Context) -> !{
 // never inlined, so the entry keeps a frame at its call of sleep_for_ever,
 // in the source of this module: the test of the debug object of a disk
 // process waits for that frame of the entry, with its line.
-sleep_for_ever :: #force_no_inline proc "contextless" () -> !{
+sleep_for_ever :: #force_no_inline proc "contextless" () -> ! {
 	for {
 		sleep_once()
 	}

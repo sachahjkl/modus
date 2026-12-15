@@ -37,7 +37,7 @@ Job :: struct {
 	seed, sources, file: []u8,
 }
 
-worker :: proc "c" (parameter: rawptr) -> !{
+worker :: proc "c" (parameter: rawptr) -> ! {
 	context = {}
 	job    := (^Job)(parameter)
 	file, problem := c_units.compile_package(job.arena, job.seed, job.sources)

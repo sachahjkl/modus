@@ -1003,7 +1003,7 @@ storm_write :: proc "contextless" (log: u64, text: string) -> bool {
 // storm is the storm child: it writes STORM_RECORDS records, then its last
 // line, and stops with Done; with Failed when the kernel refused a record
 // for another reason than the log limit.
-storm :: proc "contextless" (ctx: ^system.Context) -> !{
+storm :: proc "contextless" (ctx: ^system.Context) -> ! {
 	log := u64(ctx.handles[op.CONTEXT_LOG])
 
 	for _ in 0..<STORM_RECORDS {
@@ -1169,7 +1169,7 @@ child_number_of :: proc "contextless" (value: u64) -> (number: u64, is_child: bo
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// A child writes its one record, which its starter reads back with the
 	// handle of the child, and stops.
 	if number, is_child := child_number_of(ctx.values[VALUE_CHILD]); is_child {

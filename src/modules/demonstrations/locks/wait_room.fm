@@ -64,7 +64,7 @@ Room_Thread_Result :: struct {
 }
 
 // room_thread_run asks for a room and ends with it.
-room_thread_run :: proc "c" (parameter: rawptr) -> !{
+room_thread_run :: proc "c" (parameter: rawptr) -> ! {
 	result := (^Room_Thread_Result)(parameter)
 	_, result.status = room_ask(0, ROOM_WORDS_ASKED, nil)
 	system.thread_stop()
@@ -152,7 +152,7 @@ room_long_wait :: proc "contextless" () -> (status: call_outcome.Call_Outcome, m
 // words; the word 0 is the first registered, the last of the bucket.
 full_frame_memory: rawptr
 
-full_frame_waiter :: proc "c" (parameter: rawptr) -> !{
+full_frame_waiter :: proc "c" (parameter: rawptr) -> ! {
 	words: [WORDS_OF_A_FRAME]op.Word
 	frame := ([^]u32)(full_frame_memory)
 
@@ -210,7 +210,7 @@ UNMAP_MEASURE_PAGES :: 4096
 
 unmap_measure_word: ^u32
 
-unmap_measure_waiter :: proc "c" (parameter: rawptr) -> !{
+unmap_measure_waiter :: proc "c" (parameter: rawptr) -> ! {
 	system.word_wait(unmap_measure_word, 0, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
 	system.thread_stop()
 }

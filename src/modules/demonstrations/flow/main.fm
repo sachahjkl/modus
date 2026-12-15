@@ -104,7 +104,7 @@ wait :: proc "contextless" (side: ^ring.Queue, for_room: bool) {
 	system.wait_end(&list)
 }
 
-write_records :: proc "c" (parameter: rawptr) -> !{
+write_records :: proc "c" (parameter: rawptr) -> ! {
 	side := &queue.commands
 	sequence: u64
 
@@ -123,7 +123,7 @@ write_records :: proc "c" (parameter: rawptr) -> !{
 	system.thread_stop()
 }
 
-read_records :: proc "c" (parameter: rawptr) -> !{
+read_records :: proc "c" (parameter: rawptr) -> ! {
 	side := &queue.commands
 	count, wrong: u64
 
@@ -251,7 +251,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 // window open until it is stopped; with no window, it stops with the code
 // 1.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "flow")
 	if !ok {
 		system.stop(.Failed)

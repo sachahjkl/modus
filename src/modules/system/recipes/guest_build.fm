@@ -320,7 +320,7 @@ guest_build_cancel :: proc "contextless" (principal: u64, recipe_hash: blake3.Ha
 // ended before it leaves the lock: a call that the lock waited for then
 // never takes the ended build for a running one.
 @(private = "file")
-guest_build_thread :: proc "c" (parameter: rawptr) -> !{
+guest_build_thread :: proc "c" (parameter: rawptr) -> ! {
 	system.lock(&service_lock)
 	if guest_job.from_ring {
 		guest_job_result = recipes_core.build_with_builders(&service_state, &guest_job.spec, guest_job.mode, &guest_workspace)

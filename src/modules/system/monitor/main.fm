@@ -1566,7 +1566,7 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 // reactive graphs and sortable process table, and runs service calls and UI
 // events between samples.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "monitor")
 	if !ok {
 		system.stop(.Failed)

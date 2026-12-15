@@ -345,7 +345,7 @@ small_viewer_frame_times: [SMALL_VIEWER_FRAME_SAMPLES]u64
 small_viewer_frame_count: int
 small_viewer_frames_logged: bool
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -1737,7 +1737,7 @@ capture_follow :: proc "contextless" () {
 // for a datagram, a record of the compositor, a change of the client table,
 // the next deadline of QUIC, or the bound of a viewer frame.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !random.generator_from_context(&process_generator, ctx) {
 		fail("no random seed in the context")
 	}

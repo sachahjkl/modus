@@ -23,7 +23,7 @@ connection: system.Call_Connection
 service: []u8
 spec: pr.Recipe_Spec
 
-fail :: proc "contextless" (message: string, detail: u64 = 0) -> !{
+fail :: proc "contextless" (message: string, detail: u64 = 0) -> ! {
 	system.log(.Error, message, " ", detail)
 	system.log_text("recipe_probe: failed")
 	system.stop(.Failed)
@@ -231,7 +231,7 @@ check_output :: proc(output: blake3.Hash, name: string, reference: []u8, out: ^E
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	context = Context {}
 	system.log_text("recipe_probe: starting")
 	ring      := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true) or { fail("root ring") }

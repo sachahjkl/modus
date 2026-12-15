@@ -249,7 +249,7 @@ counts :: proc "contextless" (processors: u64) -> (sum: Counts) {
 	return sum
 }
 
-spin :: proc "c" (parameter: rawptr) -> !{
+spin :: proc "c" (parameter: rawptr) -> ! {
 	spinner := (^Spinner)(parameter)
 	intrinsics.atomic_store(&spinner.number, u32(system.thread_record().number) + 1)
 	system.word_wake(&spinner.number)
@@ -561,7 +561,7 @@ pair_round :: proc "contextless" (side: int, turn: u32) {
 }
 
 // pair_side is the entry of one side: the parameter is the side.
-pair_side :: proc "c" (parameter: rawptr) -> !{
+pair_side :: proc "c" (parameter: rawptr) -> ! {
 	side := int(uintptr(parameter))
 
 	for intrinsics.atomic_load(&pair.stop) == 0 {
@@ -620,7 +620,7 @@ Sleeper :: struct {
 
 sleeper: Sleeper
 
-sleep_run :: proc "c" (parameter: rawptr) -> !{
+sleep_run :: proc "c" (parameter: rawptr) -> ! {
 	for index in 0..<SLEEP_COUNT {
 		deadline := system.time() + SLEEP_TIME
 		system.sleep(deadline)
@@ -882,7 +882,7 @@ change_least, change_middle, change_worst: u64
 
 changer: Changer
 
-change_run :: proc "c" (parameter: rawptr) -> !{
+change_run :: proc "c" (parameter: rawptr) -> ! {
 	for index in 0..<CHANGES {
 		start := system.nanoseconds()
 		changer.times[index] = system.nanoseconds() - start
@@ -898,7 +898,7 @@ change_run :: proc "c" (parameter: rawptr) -> !{
 	system.thread_stop()
 }
 
-brief :: proc "c" (parameter: rawptr) -> !{
+brief :: proc "c" (parameter: rawptr) -> ! {
 	system.thread_stop()
 }
 
@@ -912,7 +912,7 @@ Schedule_Writer :: struct {
 
 schedule_writer: Schedule_Writer
 
-schedule_write_run :: proc "c" (parameter: rawptr) -> !{
+schedule_write_run :: proc "c" (parameter: rawptr) -> ! {
 	for round := 0; intrinsics.atomic_load(&changer.ended) == 0; round += 1 {
 		for spinner in 0..<EQUAL_COUNT {
 			schedule := op.Thread_Schedule {
@@ -1049,7 +1049,7 @@ Own_Schedule :: struct {
 
 own_schedule: Own_Schedule
 
-own_schedule_run :: proc "c" (parameter: rawptr) -> !{
+own_schedule_run :: proc "c" (parameter: rawptr) -> ! {
 	number := system.thread_record().number
 	read_status, write_status, again_status, last_status: call_outcome.Call_Outcome
 	own_schedule.created, read_status = system.thread_schedule_read(0, number)
@@ -1195,7 +1195,7 @@ Limited_Child :: struct {
 
 limited_child: Limited_Child
 
-limited_child_run :: proc "c" (parameter: rawptr) -> !{
+limited_child_run :: proc "c" (parameter: rawptr) -> ! {
 	number := system.thread_record().number
 	limited_child.schedule, limited_child.read = system.thread_schedule_read(0, number)
 	limited_child.raise = system.thread_schedule_write(0, number, {weight = op.WEIGHT_FULL})
@@ -2018,7 +2018,7 @@ draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, p
 // The entry of scheduler: the checks of the refusals, the four cases under
 // EEVDF, the stress of schedule and placement writes, then a window.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// A process of the case of the shares has this file and no window: it
 	// only computes.
 	if threads := share_role_threads(ctx.values[SHARE_VALUE_ROLE]); threads != 0 {

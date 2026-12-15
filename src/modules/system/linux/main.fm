@@ -389,7 +389,7 @@ object_read :: proc "contextless" (client: ^storage.Client, name: string, bytes:
 }
 
 // refuse writes the cause of a refusal on the terminal (when attached) and stops.
-refuse :: proc "contextless" (text: string) -> !{
+refuse :: proc "contextless" (text: string) -> ! {
 	if session.terminal_attached {
 		terminal.line(&output, {text = text, style = {tone = u8(terminal.Tone.Bad)}})
 	}
@@ -399,7 +399,7 @@ refuse :: proc "contextless" (text: string) -> !{
 // fail ends the guest after a failure and stops. The lines that the
 // guest wrote before come first, and the line of the kernel that it wrote
 // last, which the window does not show, goes to the log.
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	console_drain(true)
 	if line, _ := guest_os.console_line_text(&kernel_log); len(line) > 0 {
 		system.log_fact(.Info, Guest_Line {text = value_kinds.text_field(string(line), 128)})
@@ -411,14 +411,14 @@ fail :: proc "contextless" (text: string) -> !{
 }
 
 // step_failed logs a kernel operation that failed, and stops.
-step_failed :: proc "contextless" (status: call_outcome.Call_Outcome, step: string) -> !{
+step_failed :: proc "contextless" (status: call_outcome.Call_Outcome, step: string) -> ! {
 	system.log_fact(.Error, Step_Failed {status_word = call_outcome.Call_Outcome_Word(status), step = value_kinds.text_field(step, 40)})
 	buffer: [160]u8
 	fail(system.format(buffer[:], "The guest cannot run: the kernel refused ", step, "."))
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	process_ctx = ctx
 	opened: bool
 	output, opened = terminal.open(ctx)
@@ -780,7 +780,7 @@ unclaimed_port_answer :: proc "contextless" (registers: ^op.Guest_Registers, exi
 }
 
 // guest_failed logs the failure of the machine and stops.
-guest_failed :: proc "contextless" (registers: op.Guest_Registers, exit_code: u64) -> !{
+guest_failed :: proc "contextless" (registers: op.Guest_Registers, exit_code: u64) -> ! {
 	system.log_fact(.Error, Guest_Failed {failure = u64(machine.failure), address = value_kinds.Hexadecimal_Sixteen_Digits(registers.rip), exits = exits, exit_code = value_kinds.Hexadecimal_Sixteen_Digits(exit_code)})
 	_ = system.process_stop(guest)
 	fail("The guest stopped: it did something that the machine of modus does not answer. The log names the address.")

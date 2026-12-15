@@ -72,7 +72,7 @@ tone_completed: bool
 
 // fail stops the process after the log fact that its caller wrote: the
 // fact says why.
-fail :: proc "contextless" () -> !{
+fail :: proc "contextless" () -> ! {
 	system.stop(.Failed)
 }
 
@@ -200,7 +200,7 @@ timed_stream_status_name :: proc "contextless" (status: timed_stream.Status) -> 
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	ring_memory := ctx.handles[timed_stream.GRANT_RING]
 	status: call_outcome.Call_Outcome
 	if stream, status = system.ring_open(ring_memory); status != .Succeeded {

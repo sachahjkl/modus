@@ -35,7 +35,7 @@ STATUS_FOUND :: 200
 STATUS_NOT_FOUND :: 404
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.log_fact(.Info, Running {interval_milliseconds = COUNT_INTERVAL_MILLISECONDS})
 	had_reader := false
 	// The start is done: the first state of work of the process

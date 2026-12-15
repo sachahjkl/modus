@@ -232,14 +232,14 @@ wait_for_stop :: proc "contextless" (process: system.Handle, what: string) -> (c
 
 // step_failed ends a child or a second debugger at a step that failed: the
 // line names the step, and the stop says only that it failed.
-step_failed :: proc "contextless" (role: string, step: string) -> !{
+step_failed :: proc "contextless" (role: string, step: string) -> ! {
 	system.log_fact(.Info, Step_Failed {role = value_kinds.text_field(role, 24), step = value_kinds.text_field(step, 56)})
 	system.stop(.Failed)
 }
 
 // child_worker is the second thread of a child of the mode With_Worker: it
 // runs the procedure of the breakpoint in a loop, and counts its rounds.
-child_worker :: proc "c" (parameter: rawptr) -> !{
+child_worker :: proc "c" (parameter: rawptr) -> ! {
 	shared := (^Shared)(parameter)
 	intrinsics.atomic_store(&shared.worker_number, u32(system.thread_record().number))
 	intrinsics.atomic_store(&shared.worker_ready, 1)
@@ -253,7 +253,7 @@ child_worker :: proc "c" (parameter: rawptr) -> !{
 
 // child_run is a child that the parent debugs: it writes its known value
 // and its addresses, then does the work of its mode.
-child_run :: proc "contextless" (ctx: ^system.Context) -> !{
+child_run :: proc "contextless" (ctx: ^system.Context) -> ! {
 	address, status := system.memory_map(ctx.handles[GRANT_SHARED], {.Write})
 	if status != .Succeeded {
 		step_failed("a child", "the map of the shared page")
@@ -343,7 +343,7 @@ child_run :: proc "contextless" (ctx: ^system.Context) -> !{
 // first thread at an execute breakpoint, then does what its mode says. It
 // stops itself with `Done` at its end; a step that failed writes the
 // line that names it and stops with `Failed`.
-second_debugger :: proc "contextless" (ctx: ^system.Context) -> !{
+second_debugger :: proc "contextless" (ctx: ^system.Context) -> ! {
 	ROLE :: "a second debugger"
 	address, status := system.memory_map(ctx.handles[GRANT_SHARED], {.Write})
 	if status != .Succeeded {
@@ -418,7 +418,7 @@ second_debugger :: proc "contextless" (ctx: ^system.Context) -> !{
 
 // parked is a thread of the parent that only waits: the parent names it by
 // a thread handle with less rights.
-parked :: proc "c" (parameter: rawptr) -> !{
+parked :: proc "c" (parameter: rawptr) -> ! {
 	for {
 		system.sleep(system.time() + 1000)
 	}
@@ -865,7 +865,7 @@ case_of_the_full_ring :: proc "contextless" () {
 //
 // A role or a mode word that names no member stops it with `Refused`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	role, role_ok := enum_word.member_of_word(Role, ctx.values[VALUE_ROLE])
 	if !role_ok {
 		system.log_fact(.Info, Role_Unknown {role_word = ctx.values[VALUE_ROLE]})

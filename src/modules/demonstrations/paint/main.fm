@@ -1861,7 +1861,7 @@ events_take :: proc "contextless" (window: ^display.Window) {
 // With no window it stops with Failed. Each turn draws a frame, then waits
 // for an event or a call. The calls run first, then the events.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	service, _ := system.service_open(ctx)
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "paint")
 	if !ok {

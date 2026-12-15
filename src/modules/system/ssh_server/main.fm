@@ -294,7 +294,7 @@ listen :: proc "contextless" (ctx: ^system.Context) -> bool {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	fact: Listening
 	if !identity(ctx, &fact) || !listen(ctx) {
 		system.log_fact(.Info, Start_Refused {})

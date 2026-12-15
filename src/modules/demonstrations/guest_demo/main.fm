@@ -131,13 +131,13 @@ switching_mapping :: proc "contextless" (guest: system.Handle) {
 
 // step_failed writes the fact of a step that gave a status that stops the
 // demonstration, and stops the process with `Failed`.
-step_failed :: proc "contextless" (step: string, status: call_outcome.Call_Outcome) -> !{
+step_failed :: proc "contextless" (step: string, status: call_outcome.Call_Outcome) -> ! {
 	system.log_fact(.Info, Step_Failed {status_word = call_outcome.Call_Outcome_Word(status), step = value_kinds.text_field(step, 40)})
 	system.stop(.Failed)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (_: ^system.Context) -> !{
+entry :: proc "c" (_: ^system.Context) -> ! {
 	name := GUEST_NAME
 	created, create_status := system.call(.Process_Create, u64(system.own_budget()), u64(uintptr(raw_data(name))), u64(len(name)))
 	if create_status != .Succeeded {

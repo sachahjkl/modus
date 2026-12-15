@@ -226,7 +226,7 @@ draw_records :: proc "contextless" (table: ^interface.Draw_Table, service: ^syst
 // draws the window, waits for an event or a call, runs the calls, then the
 // keys: Space is one add of 1.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	service, _ := system.service_open(ctx)
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "tally")
 	if !ok {

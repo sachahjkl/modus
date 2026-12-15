@@ -269,7 +269,7 @@ process_generator: random.Generator
 // no second thread, with `Failed`. Else it never returns: `stop("console")` or
 // `shutdown()` ends it.
 @(export, link_name = "entry")
-entry :: proc "c" (start_context: ^system.Context) -> !{
+entry :: proc "c" (start_context: ^system.Context) -> ! {
 	// The random generator of this process, from the seed that its starter
 	// gave: it gives the seed of each process that this one starts.
 	if !random.generator_from_context(&process_generator, start_context) {
@@ -453,7 +453,7 @@ running_line_read :: proc "contextless" () -> line_editor.Running_Line {
 // the marks of the palette and the save of the line history wait until no
 // line waits. Each is a call of another process, which a loaded host can
 // make slow, and a line that the principal entered never waits for one.
-run_lines :: proc "c" (parameter: rawptr) -> !{
+run_lines :: proc "c" (parameter: rawptr) -> ! {
 	if development_console {
 		modules, ok := development_start()
 		if !ok || !development_confirm() {

@@ -841,7 +841,7 @@ nvme_room :: proc "contextless" () -> bool {
 }
 
 @(private = "file")
-nvme_stop_all_in_flight :: proc "contextless" (cause: Device_Stop) -> !{
+nvme_stop_all_in_flight :: proc "contextless" (cause: Device_Stop) -> ! {
 	for idx in 0..<int(NVME_IO_QUEUE_SIZE) {
 		if !nvme_state.requests[idx].busy {
 			continue
@@ -862,7 +862,7 @@ nvme_stop_all_in_flight :: proc "contextless" (cause: Device_Stop) -> !{
 
 // nvme_device_entry maps BAR0 and DMA queue memory for an NVMe controller,
 // brings up Admin and I/O queue pairs, and serves the block class ring.
-nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []u8) -> !{
+nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []u8) -> ! {
 	quirks: Nvme_Quirks
 	if vendor_id, device_id, id_ok := pci_read_vendor_device(configuration); id_ok {
 		quirks = nvme_quirks_for_pci_id(vendor_id, device_id)

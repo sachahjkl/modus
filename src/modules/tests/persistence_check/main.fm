@@ -450,7 +450,7 @@ draw_body :: proc "contextless" (table: ^interface.Draw_Table, places: ^Window_P
 // - Up, Down: show an older or a newer version of the note; Enter then restores it in one commit, and Escape
 //   goes back to the current note.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "persistence_check")
 	if !ok {
 		system.stop(.Failed)

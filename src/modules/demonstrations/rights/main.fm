@@ -114,7 +114,7 @@ answer :: proc "contextless" (status: call_outcome.Call_Outcome) -> string {
 }
 
 // The entry of a thread that ends at once.
-idle :: proc "c" (parameter: rawptr) -> !{
+idle :: proc "c" (parameter: rawptr) -> ! {
 	system.thread_stop()
 }
 
@@ -125,7 +125,7 @@ idle :: proc "c" (parameter: rawptr) -> !{
 // With no window it stops with `Failed`. Each operation is noted with
 // the status that the kernel gave and the status that it must give.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "rights")
 	if !ok {
 		system.stop(.Failed)

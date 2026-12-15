@@ -751,7 +751,7 @@ draw :: proc "contextless" (frame: ^interface.Frame, width, height: int) -> (aga
 // status <status>` at the level error, and stops with `Failed`. Else it
 // never returns.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "log")
 	if !ok {
 		system.stop(.Failed)

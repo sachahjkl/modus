@@ -52,7 +52,7 @@ window_memory: interface.Window_Memory(8, 256)
 // line, shows the result in its window, then reads the events of its
 // window until it is stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	result := triple(14)
 	if result == 42 {
 		system.log_fact(.Info, Triple_Checked {})

@@ -36,7 +36,7 @@ staged_grant_spec: rd.Device_Grant_Spec
 staged_binding: dc.Device_Binding
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -253,7 +253,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 // entry initializes the delegated devices service ring and serves PCI identity
 // registration, device binding, release, and query commands until stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	open_status: call_outcome.Call_Outcome
 	if service_ring, open_status = system.ring_open(ctx.handles[rd.DEVICES_RING_SLOT]); open_status != .Succeeded {
 		fail("no devices service ring")

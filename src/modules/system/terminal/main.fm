@@ -1351,7 +1351,7 @@ hint_fill :: proc "contextless" (row: ^[COLUMNS_LIMIT]Cell) {
 
 BATCH :: 1024 // The records that the reader reads between two looks at the request.
 
-read :: proc "c" (parameter: rawptr) -> !{
+read :: proc "c" (parameter: rawptr) -> ! {
 	queue := &source.commands
 
 	for {
@@ -1920,7 +1920,7 @@ status_bar_length :: proc "contextless" (value, total: u64, length: int) -> int 
 	return int(min(shown / (total / u64(length)), u64(length)))
 }
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Info, Start_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -1948,7 +1948,7 @@ fail :: proc "contextless" (text: string) -> !{
 // stops, the terminal shows its code and keeps its lines: it does not stop
 // with it.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	name_bytes   = system.name_unpack({ctx.values[terminal.VALUE_NAME], ctx.values[terminal.VALUE_NAME + 1], ctx.values[terminal.VALUE_NAME + 2], ctx.values[terminal.VALUE_NAME + 3]})
 	process_name = system.name_of(name_bytes[:])
 	columns      = int(clamp(ctx.values[terminal.VALUE_COLUMNS], 40, COLUMNS_LIMIT))

@@ -1220,7 +1220,7 @@ wm_ipc_drain_ring :: proc "contextless" (r: ^ring.Ring) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	wm_init(&wm_state, settings.in_virtual_machine())
 	service, _ = system.service_open(ctx)
 	wm_ipc_init(ctx)

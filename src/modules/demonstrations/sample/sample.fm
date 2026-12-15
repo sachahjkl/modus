@@ -351,7 +351,7 @@ weigh :: proc "c" (first, second, third, fourth, fifth, sixth, seventh, eighth: 
 // ring" and stops with `Refused`. It writes "sample: serves its exports",
 // then waits for calls and runs them for ever. It has no window.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	service, ok := system.service_open(ctx)
 	if !ok {
 		system.log_fact(.Info, No_Service_Ring {})

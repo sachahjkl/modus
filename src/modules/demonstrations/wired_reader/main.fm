@@ -33,13 +33,13 @@ NUMBERS_WRITTEN :: 16
 numbers: system.Record_Input(Wired_Number)
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The writer starts after this process: its end comes in the wiring
 	// ring, and the state is read again after each wait. The start policy
 	// starts the writer right after this process, and the writer writes its

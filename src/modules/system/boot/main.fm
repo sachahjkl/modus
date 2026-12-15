@@ -69,7 +69,7 @@ hand_picture: interface.Hand_Picture
 // events of the window are read and dropped: the window takes no input.
 // With no window, the process stops with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "boot")
 	if !ok || interface.hand_picture_open(&hand_picture, &window) != .Succeeded {
 		system.stop(.Failed)

@@ -633,7 +633,7 @@ cycle_focus :: proc "contextless" () {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	width  := int(ctx.values[VALUE_WIDTH])
 	height := int(ctx.values[VALUE_HEIGHT])
 	fb_addr, fb_status := system.memory_map(ctx.handles[GRANT_FRAMEBUFFER])

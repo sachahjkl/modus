@@ -35,7 +35,7 @@ refused_with_no_grant :: proc "contextless" (what: string, result: i64, status: 
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	connection, file := display_connect(ctx)
 	grants := module.export_find(file, "window_grants")
 	pick   := module.export_find(file, "powerbox_pick_store")
@@ -94,7 +94,7 @@ display_connect :: proc "contextless" (ctx: ^system.Context) -> (connection: sys
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }

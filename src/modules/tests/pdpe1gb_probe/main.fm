@@ -20,7 +20,7 @@ self_index: u64
 mappings_report: op.Process_Mapping_Report
 
 @(private = "file")
-wrong :: proc "contextless" (what: string, got: u64, expected: u64) -> !{
+wrong :: proc "contextless" (what: string, got: u64, expected: u64) -> ! {
 	system.log_fact(.Error, Wrong {got = got, expected = expected}, what)
 	system.stop(.Failed)
 }
@@ -69,7 +69,7 @@ mapping_at :: proc "contextless" (address: u64) -> ^op.Process_Mapping {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	machine = ctx.handles[system.GRANT_MACHINE]
 	if machine == 0 {
 		wrong("missing machine Inspect handle", 0, 1)

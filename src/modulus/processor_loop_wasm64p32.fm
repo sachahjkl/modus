@@ -78,7 +78,7 @@ model_specific_register_trial_write_instruction: u8
 model_specific_register_trial_refused: u8
 
 // resume runs the process of the frame at the next call of the loop.
-resume :: proc "c" (frame: ^Frame) -> !{
+resume :: proc "c" (frame: ^Frame) -> ! {
 	processor_loop_frame = frame^
 	processor_loop_next  = .Run_Frame
 	page_processor_loop_unwind()
@@ -87,18 +87,18 @@ resume :: proc "c" (frame: ^Frame) -> !{
 // stack_switch calls the entry at the next call of the loop, on the fresh
 // shadow stack that the worker sets: the top of the kernel stack is not a
 // stack of WebAssembly.
-stack_switch :: proc "c" (top: u64, entry: rawptr) -> !{
+stack_switch :: proc "c" (top: u64, entry: rawptr) -> ! {
 	processor_loop_entry = (proc "c" () -> !)(entry)
 	processor_loop_next  = .Call_Entry
 	page_processor_loop_unwind()
 }
 
-processor_stop :: proc "c" () -> !{
+processor_stop :: proc "c" () -> ! {
 	page_processor_stop()
 }
 
 @(private = "file")
-idle_reenter_schedule :: proc "c" () -> !{
+idle_reenter_schedule :: proc "c" () -> ! {
 	schedule()
 }
 

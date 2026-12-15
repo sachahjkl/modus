@@ -133,7 +133,7 @@ handshake_last, handshake_least: u64 // Microseconds.
 draw_time: u64
 start_time: u64
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Info, Run_Failed {cause = value_kinds.text_field(text, CAUSE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -482,7 +482,7 @@ exchange :: proc "contextless" (incoming: []tcp.Incoming) -> (deadline: u64) {
 // draws the window at most ten times in one second. It waits for a segment,
 // a call, an event of the window, or the next timer of TCP.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !random.generator_from_context(&process_generator, ctx) {
 		system.log_fact(.Info, No_Random_Seed {})
 		system.stop(.Refused)

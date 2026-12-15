@@ -120,7 +120,7 @@ piece: [WRITE_PIECE]u8 // The bytes of one piece of a file, in the memory of thi
 service: system.Service
 process_generator: random.Generator // The random generator of this process, from the seed of its starter.
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Info, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -735,7 +735,7 @@ tcp_open :: proc "contextless" (path: string, error: ^errors.Error_Record) -> ca
 //    grant of TCP stops it;
 // 4. writes "module_files: serves the store module_files of principal N: ...".
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !random.generator_from_context(&process_generator, ctx) {
 		fail("no random seed in the context")
 	}

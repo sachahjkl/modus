@@ -83,13 +83,13 @@ Plans_Connection :: struct {
 plans: Plans_Connection
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 @(private = "file")
-wrong_call :: proc "contextless" (text: string, outcome: call_outcome.Call_Outcome, error: errors.Error_Record) -> !{
+wrong_call :: proc "contextless" (text: string, outcome: call_outcome.Call_Outcome, error: errors.Error_Record) -> ! {
 	system.log_fact(.Error, Wrong_Call {outcome = call_outcome.Call_Outcome_Word(outcome), error_kind = u64(error.kind), error_unit = u64(error.unit), error_argument = error.argument, error_value = error.value, error_found = error.found}, text)
 	system.stop(.Failed)
 }
@@ -210,7 +210,7 @@ refused_after_dialog :: proc "contextless" (plan_name: string, row: ^pr.Plan_Ent
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	image_handle        := ctx.handles[system.GRANT_IMAGE]
 	address, map_status := system.memory_map(image_handle, {})
 	if image_handle == 0 || map_status != .Succeeded {

@@ -30,7 +30,7 @@
 //   code of the module.
 // - a word that names no mode: it writes a line and stops with `Refused`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	mode, mode_ok := twins.twin_mode_of_word(ctx.values[twins.VALUE_MODE])
 	if !mode_ok {
 		system.log_fact(.Info, Mode_Word_Unknown {mode_word = ctx.values[twins.VALUE_MODE]})

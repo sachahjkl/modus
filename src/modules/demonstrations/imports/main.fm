@@ -251,7 +251,7 @@ process_generator: random.Generator
 // and the bind, writes the lines on the log, then keeps the window open
 // until the process is stopped. With no window, it stops with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The random generator of this process, from the seed that its starter
 	// gave: it gives the seed of each process that this one starts.
 	if !random.generator_from_context(&process_generator, ctx) {

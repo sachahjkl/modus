@@ -824,7 +824,7 @@ operation_fuzzing_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 // did not start. The machine has nothing else to run: this service waits
 // whatever Machine_Stop gives, so the test ends on the stop code or on its
 // hang bound, and never on a start that went on after a refusal.
-shortage_failed :: proc "contextless" () -> !{
+shortage_failed :: proc "contextless" () -> ! {
 	system.call(.Machine_Stop, u64(machine), 1)
 
 	for {
@@ -836,7 +836,7 @@ shortage_failed :: proc "contextless" () -> !{
 // the seed and the pages that every process reads. The machine does not
 // stop: the boot display stays, with the failure, until the machine is
 // stopped from outside.
-fail :: proc "contextless" (text: string, status: call_outcome.Call_Outcome) -> !{
+fail :: proc "contextless" (text: string, status: call_outcome.Call_Outcome) -> ! {
 	system.log_fact(.Error, Root_Failed {status = status, failure = text_field(text, 136)})
 	failure_show(text, status)
 
@@ -956,7 +956,7 @@ entropy_report: random.Entropy_Report
 // each pass, `reap` frees what this service held for the processes that
 // stopped. The root service never returns.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	machine = ctx.handles[op.ROOT_MACHINE]
 	// The default holders of each role, before anything resolves a role.
 	role_holders_start()

@@ -25,7 +25,7 @@ BOOT_IMAGE_AND_CONNECTION_PAGES :: 32
 MODULE_START_OBJECTS :: system.Start_Object.[BOOT_IMAGE_AND_CONNECTION_PAGES]
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	connection, file := display_connect(ctx)
 	pick := module.export_find(file, "powerbox_pick_store")
 	if pick == 0 {
@@ -92,7 +92,7 @@ display_connect :: proc "contextless" (ctx: ^system.Context) -> (connection: sys
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }

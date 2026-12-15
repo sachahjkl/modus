@@ -127,7 +127,7 @@ command_bytes: [MESSAGE_LIMIT]u8
 answer_bytes: [MESSAGE_LIMIT]u8
 region: []u8
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -793,7 +793,7 @@ lockout_authorization_check :: proc "contextless" (seeded: bool) -> (settled: bo
 // the reason at the level error and stops with `Failed`. The client then
 // receives no answer, and runs as on a machine with no TPM.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// First: the call erases the seed in the context.
 	seeded := random.generator_from_context(&generator, ctx)
 	clients, ring_status := system.ring_open(ctx.handles[tpm_service.SERVICE_RING])

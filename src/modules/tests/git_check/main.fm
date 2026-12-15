@@ -5,13 +5,13 @@
 #import "modus:source_git"
 #import "modus:system"
 
-refuse :: proc "contextless" (step: string, detail: u64 = 0) -> !{
+refuse :: proc "contextless" (step: string, detail: u64 = 0) -> ! {
 	system.log(.Error, "Git check stopped at ", step, " ", detail)
 	system.stop(.Failed)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	address, mapped := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 	if mapped != .Succeeded do refuse("image")
 	image    := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]

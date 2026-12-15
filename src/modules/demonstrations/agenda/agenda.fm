@@ -65,7 +65,7 @@ calls :: proc "c" (count: i64) -> i64 {
 //
 // The process `imports` starts two such processes from the boot image and reads their page tables: the code pages of calendar are one copy in the two. The process does nothing else and never stops by itself.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	for {
 		system.sleep(max(u64))
 	}

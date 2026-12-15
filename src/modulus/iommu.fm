@@ -2901,7 +2901,7 @@ domains_ended :: proc "contextless" (ended: u32) {
 // group would then outlive its domain, with no line: a fault of the kernel,
 // as a broken lock order.
 @(private = "file")
-bridge_control_missing :: proc "contextless" () -> !{
+bridge_control_missing :: proc "contextless" () -> ! {
 	fault_report_begin()
 	log("kernel: IOMMU: the hold of the registers of a function behind a conventional bridge, or the domain of its group, ends with no control lock: the machine stops")
 	machine_stop(.Invariant_Broken)

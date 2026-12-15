@@ -836,7 +836,7 @@ log_fact_operation :: proc "contextless" (process_index: u32, thread_index: u32,
 // available for diagnosis. The wrapper is
 // inlined, so each caller calls machine_stop_with_code: the measure of the
 // kernel stack names that one edge.
-machine_stop :: #force_inline proc "contextless" (reason: Machine_Stop_Reason) -> !{
+machine_stop :: #force_inline proc "contextless" (reason: Machine_Stop_Reason) -> ! {
 	machine_stop_with_code(u8(reason))
 }
 
@@ -852,7 +852,7 @@ Machine_Stop_Reason :: enum u8 {
 
 // machine_stop_with_code stops the machine with a code for the host: a
 // reason of the kernel, or the code of Machine_Stop.
-machine_stop_with_code :: proc "contextless" (code: u8) -> !{
+machine_stop_with_code :: proc "contextless" (code: u8) -> ! {
 	// Each other processor stops at its next kernel entry.
 	if processor_count > 1 {
 		intrinsics.atomic_store(&machine_stopping, true)

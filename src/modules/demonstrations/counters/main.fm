@@ -69,7 +69,7 @@ loop_sink: u64
 // step_failed writes the fact of a step that gave a status that stops the
 // demonstration, and stops the process with `Failed`. Its sentence starts
 // with "counters: failed: ".
-step_failed :: proc "contextless" (step: string, status: call_outcome.Call_Outcome) -> !{
+step_failed :: proc "contextless" (step: string, status: call_outcome.Call_Outcome) -> ! {
 	system.log_fact(.Info, Step_Failed {status_word = call_outcome.Call_Outcome_Word(status), step = value_kinds.text_field(step, 56)})
 	system.stop(.Failed)
 }
@@ -77,7 +77,7 @@ step_failed :: proc "contextless" (step: string, status: call_outcome.Call_Outco
 // step_not_refused writes the fact of a step that the kernel must refuse
 // with `expected` and that gave another status, and stops the process with
 // `Failed`.
-step_not_refused :: proc "contextless" (step: string, status, expected: call_outcome.Call_Outcome) -> !{
+step_not_refused :: proc "contextless" (step: string, status, expected: call_outcome.Call_Outcome) -> ! {
 	system.log_fact(.Info, Step_Not_Refused {status_word = call_outcome.Call_Outcome_Word(status), expected = expected, refused_step = value_kinds.text_field(step, 72)})
 	system.stop(.Failed)
 }
@@ -138,7 +138,7 @@ sum_of_words :: proc "contextless" (words: [^]u64, page_order: bool) -> (sum: u6
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	machine := ctx.handles[system.GRANT_MACHINE]
 
 	// 1. The right Counters is a grant: a copy of the machine handle with no

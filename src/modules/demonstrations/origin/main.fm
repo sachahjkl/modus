@@ -96,7 +96,7 @@ live :: proc "contextless" (handle: system.Handle) -> bool {
 // the log, and measures 20000 cycles of "lend and take back" and 20000 of
 // "copy and close". Then it draws the table and waits for events for ever.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "origin")
 	if !ok {
 		system.stop(.Failed)

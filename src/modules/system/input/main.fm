@@ -254,7 +254,7 @@ mouse_command :: proc "contextless" (command: u8) {
 // keyboard and no mouse` and stops with `Failed`; the compositor runs
 // with no input. Else it never returns.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	output_memory = ctx.handles[input_context.GRANT_RING]
 	status: call_outcome.Call_Outcome
 	if output, status = system.ring_open(output_memory); status != .Succeeded {

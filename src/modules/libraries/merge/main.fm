@@ -43,7 +43,7 @@ merged: system.Record_Output(system.Any_Record)
 record: [module.RECORD_SIZE_LIMIT]u8
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	first_error: errors.Error_Record
 	ended_with_error := false
 	seen := false

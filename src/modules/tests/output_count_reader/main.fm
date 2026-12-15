@@ -34,13 +34,13 @@ RECORDS_READ :: 3
 STATUS_NOT_FOUND :: 404
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
 	record: Counted
 	joined, joined_status := system.input_read(&counts, &record, deadline)

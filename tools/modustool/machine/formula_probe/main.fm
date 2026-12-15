@@ -210,7 +210,7 @@ build_system :: proc(ctx: ^system.Context) -> string {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// Generic instantiation in the kernel exceeds the 256 KiB entry stack.
 	// Use the 8 MiB stack of a host compiler thread for the same workload.
 	worker, status := system.thread_start(run_builds, rawptr(ctx), 2048)
@@ -222,7 +222,7 @@ entry :: proc "c" (ctx: ^system.Context) -> !{
 	system.stop(.Done)
 }
 
-run_builds :: proc "c" (parameter: rawptr) -> !{
+run_builds :: proc "c" (parameter: rawptr) -> ! {
 	system.log_text("formula_probe: starting")
 	context = Context {}
 	reason := build_system((^system.Context)(parameter))

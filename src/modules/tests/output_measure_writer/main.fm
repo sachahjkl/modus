@@ -71,7 +71,7 @@ LOG_FACT_SAMPLES :: 200
 WAKE_PAUSE_MILLISECONDS :: 1
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
@@ -114,7 +114,7 @@ write :: proc "contextless" (sample: Sample) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	readers := u64(system.output_reader_count(&samples))
 	if readers == 0 {
 		wrong("samples has no reader at the first instruction", 0)

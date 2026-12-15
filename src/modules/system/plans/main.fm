@@ -28,7 +28,7 @@ service_state: plans_core.Plans_State
 service_display: plans_core.Trusted_Display_Port
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -109,7 +109,7 @@ rollback_generation :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_
 // entry binds the private store, the way to the trusted display and the
 // roles page of the core, then serves the exports until stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	export_service, export_ok := system.service_open(ctx)
 	if !export_ok {
 		fail("no service ring")

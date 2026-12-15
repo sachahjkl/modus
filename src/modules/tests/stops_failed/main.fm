@@ -17,7 +17,7 @@
 #import "modus:system"
 
 @(export, link_name = "entry")
-entry :: proc "c" (_: ^system.Context) -> !{
+entry :: proc "c" (_: ^system.Context) -> ! {
 	system.log_fact(.Info, Fails_On_Purpose {})
 	system.stop(.Failed)
 }

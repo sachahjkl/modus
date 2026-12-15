@@ -362,7 +362,7 @@ request_tag: u32
 draw_logged: bool
 log_budget := quic_server.Log_Budget {limit = LOG_LIMIT}
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	// The copy of the private key for the outbound links does not outlive
 	// the service.
 	mesh_client_shutdown()
@@ -1566,7 +1566,7 @@ key_make :: proc "contextless" (configuration: ^quic.Connection_Configuration) -
 // connection goes on. The loop waits for a datagram, an event of the
 // window, the next deadline of QUIC, or the bound of a call.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !random.generator_from_context(&process_generator, ctx) {
 		fail("no random seed in the context")
 	}

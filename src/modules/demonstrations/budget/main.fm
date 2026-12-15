@@ -86,7 +86,7 @@ pressure_watch_ready: u32
 
 // pressure_watcher waits on the read-only Budget_Pressure_Page.level word via
 // Word_Wait and records the 3 expected transitions: High(1), Critical(2), Normal(0).
-pressure_watcher :: proc "c" (parameter: rawptr) -> !{
+pressure_watcher :: proc "c" (parameter: rawptr) -> ! {
 	page := pressure_watch_page
 	prev := intrinsics.atomic_load(&page.level)
 	intrinsics.atomic_store(&pressure_watch_ready, 1)
@@ -142,7 +142,7 @@ note :: proc "contextless" (text: string, refused: bool, correct: bool, parts: .
 }
 
 // wait_release is the entry of a thread that waits, then ends.
-wait_release :: proc "c" (parameter: rawptr) -> !{
+wait_release :: proc "c" (parameter: rawptr) -> ! {
 	for release == 0 {
 		system.word_wait(&release, 0)
 	}
@@ -156,7 +156,7 @@ wait_release :: proc "c" (parameter: rawptr) -> !{
 // the count of objects that the pages pay for, the pages left, and each
 // page back after the close. With no window, it stops with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "budget")
 	if !ok {
 		system.stop(.Failed)

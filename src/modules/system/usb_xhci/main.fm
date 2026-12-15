@@ -32,7 +32,7 @@ scratchpad_addr: rawptr
 ctrl_xfer_buf: [usb.MAX_CONTROL_TRANSFER_BYTES]u8
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	xhci.controller_stop(&controller)
 	system.log_fact(.Error, Service_Failed {failure = failure_field(text)})
 	system.stop(.Failed)
@@ -215,7 +215,7 @@ wait_for_recovery :: proc "contextless" (milliseconds: u64) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if ctx == nil {
 		fail("missing context")
 	}

@@ -546,7 +546,7 @@ second_run :: proc "contextless" () {
 // of the loop, and writes the object of 1 MiB under a third name. It writes "ranges: done, N wrong" and stops with
 // `Done`, or `Failed` when a case is wrong.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	ok: bool
 	if client, ok = storage.open(ctx); !ok {
 		system.log_fact(.Error, Wrong_No_Store {})

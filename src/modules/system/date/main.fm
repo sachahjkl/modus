@@ -223,7 +223,7 @@ synchronize :: proc "contextless" () -> (at_zero: i64, seconds: i64, edge_millis
 // valid date does
 // not stop it: it writes the error, and tries again at the next read.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	service, _      := system.service_open(ctx)
 	address, status := system.memory_map(ctx.handles[date.GRANT_PAGE], {.Write})
 	if status != .Succeeded || ctx.handles[date.GRANT_PORTS] == 0 {

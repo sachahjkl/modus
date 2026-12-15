@@ -960,7 +960,7 @@ signature :: proc "c" (name: ^string, export: i64, result: ^[]u8, error: ^errors
 // loop and can change the page; a key moves the page or the list. The window is drawn again only after a change.
 // The process never stops by itself: the compositor or the console stops it.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	service, _ := system.service_open(ctx)
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "manual")
 	if !ok {

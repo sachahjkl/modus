@@ -89,7 +89,7 @@ drains :: proc "contextless" (processors: u64) -> (sum: u64) {
 }
 
 // fill makes objects until the budget pays no more, and writes each page.
-fill :: proc "c" (parameter: rawptr) -> !{
+fill :: proc "c" (parameter: rawptr) -> ! {
 	filler := (^Filler)(parameter)
 	size   := u64(OBJECT_PAGES)
 
@@ -141,7 +141,7 @@ fill :: proc "c" (parameter: rawptr) -> !{
 // 5. it writes "shortage: ok, ..." or "shortage: wrong", and stops the
 //    machine with the code 0 in both cases: the test reads the log.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	machine = ctx.handles[system.GRANT_MACHINE]
 
 	// Wait for start_policy to finish its start list and return its pages

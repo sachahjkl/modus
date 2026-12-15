@@ -32,7 +32,7 @@ details_records: [operation_sequence.STEPS_MOST][op.ERROR_DETAILS_MOST]errors.Er
 waited_word: u32
 
 // The three thread entries that a step names as code.
-entry_wait_on_word :: proc "c" (_: rawptr) -> !{
+entry_wait_on_word :: proc "c" (_: rawptr) -> ! {
 	for {
 		wait := system.wait_begin()
 		system.wait_word(&wait, &waited_word, intrinsics.volatile_load(&waited_word))
@@ -40,14 +40,14 @@ entry_wait_on_word :: proc "c" (_: rawptr) -> !{
 	}
 }
 
-entry_return :: proc "c" (_: rawptr) -> !{
+entry_return :: proc "c" (_: rawptr) -> ! {
 	// A thread entry has no caller to return to: the thread ends itself.
 	system.call(.Thread_Stop, 0)
 
 	for {}
 }
 
-entry_read_address_zero :: proc "c" (_: rawptr) -> !{
+entry_read_address_zero :: proc "c" (_: rawptr) -> ! {
 	_ = intrinsics.volatile_load((^u8)(nil))
 
 	for {}
@@ -58,7 +58,7 @@ entry_read_address_zero :: proc "c" (_: rawptr) -> !{
 // stops itself with `Done`. A refusal of its sequence writes its end and
 // stops with `Refused`; a refusal of a batch, with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The service maps the results before the start, so the end of a
 	// refusal has its place too.
 	results    := (^operation_sequence.Runner_Results)(uintptr(operation_sequence.RUNNER_RESULTS_ADDRESS))
@@ -122,7 +122,7 @@ entry :: proc "c" (ctx: ^system.Context) -> !{
 
 // end_and_stop writes the end of the runner in its results, then stops it:
 // the stop outcome says what kind of end, the end says which.
-end_and_stop :: proc "contextless" (results: ^operation_sequence.Runner_Results, end: operation_sequence.Runner_End) -> !{
+end_and_stop :: proc "contextless" (results: ^operation_sequence.Runner_Results, end: operation_sequence.Runner_End) -> ! {
 	intrinsics.volatile_store(&results.end, u64(end))
 	switch end {
 	case .Ran:

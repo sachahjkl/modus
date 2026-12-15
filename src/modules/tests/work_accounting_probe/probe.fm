@@ -250,7 +250,7 @@ worker_teardown_resources :: proc "contextless" (service: ^Accounted_Service, wo
 // connection_worker_thread_entry is the entry point of each per-connection work
 // thread. It executes strictly on its client's work budget, waiting on its own
 // request word so exhausting this client's budget never holds any shared lock.
-connection_worker_thread_entry :: proc "c" (parameter: rawptr) -> !{
+connection_worker_thread_entry :: proc "c" (parameter: rawptr) -> ! {
 	worker  := (^Connection_Worker)(parameter)
 	service := worker.service
 	seen    := u32(0)

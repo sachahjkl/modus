@@ -795,7 +795,7 @@ draw_frame :: proc "contextless" (window: ^display.Window) -> interface.Action_B
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, core.DEFAULT_WIDTH, core.DEFAULT_HEIGHT, "store_explorer")
 	if !ok {
 		system.stop(.Failed)

@@ -292,7 +292,7 @@ plan_reading_copy :: proc "contextless" (_: rawptr, into: []u8) -> bool {
 // copies the object into the arena of the difference and parses it there
 // (bar.plan_difference_read), and publishes the reading. Its work is in
 // proportion to the difference, so it never runs on the interface thread.
-plan_difference_worker :: proc "c" (_: rawptr) -> !{
+plan_difference_worker :: proc "c" (_: rawptr) -> ! {
 	for {
 		system.word_wait(&plan_reading.stage, u32(Plan_Reading_Stage.Idle))
 		if plan_reading_stage() != .Requested {

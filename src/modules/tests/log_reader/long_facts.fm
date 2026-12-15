@@ -242,7 +242,7 @@ budget_fact_refused_whole :: proc "contextless" (log: u64, value_bytes: int) -> 
 // the next second; the hang bound only ends a hang. It stops with Done
 // when each status and each count of refused records held, else Failed.
 // Its parent reads its records.
-fact_budget_run :: proc "contextless" (ctx: ^system.Context) -> !{
+fact_budget_run :: proc "contextless" (ctx: ^system.Context) -> ! {
 	log        := u64(ctx.handles[op.CONTEXT_LOG])
 	budget_fact = {key = BUDGET_FACT_KEY}
 	record     := op.LOG_FACT_VALUE_CAPACITY

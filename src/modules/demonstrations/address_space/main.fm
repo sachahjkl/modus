@@ -371,7 +371,7 @@ Runner :: struct #align(64) {
 }
 runners: [3]Runner
 
-run :: proc "c" (parameter: rawptr) -> !{
+run :: proc "c" (parameter: rawptr) -> ! {
 	runner := (^Runner)(parameter)
 
 	for intrinsics.atomic_load(&runner.stop) == 0 {
@@ -452,7 +452,7 @@ protection :: proc "contextless" () {
 
 // The child: its stack is under a page with no access; it writes down
 // until it reaches it.
-child :: proc "contextless" () -> !{
+child :: proc "contextless" () -> ! {
 	memory, _  := system.memory_create(GUARD_STACK_PAGES)
 	address, _ := system.memory_map(memory, {.Write}, 0, GUARD_ADDRESS)
 	guard      := [1]op.Address_Range {{address = GUARD_ADDRESS, page_count = 1}}
@@ -502,7 +502,7 @@ guard_page :: proc "contextless" (ctx: ^system.Context) {
 // from its elastic CONTEXT_BUDGET inside a container already filled by the
 // parent's Reclaimable cache. Must succeed on the first try via synchronous
 // kernel reclaim.
-child_reclaim_peer :: proc "contextless" (ctx: ^system.Context) -> !{
+child_reclaim_peer :: proc "contextless" (ctx: ^system.Context) -> ! {
 	sync_mem         := ctx.handles[5]
 	sync_ptr, map_st := system.memory_map(sync_mem, {.Write})
 	if map_st != .Succeeded {
@@ -752,7 +752,7 @@ Waiter :: struct #align(64) {
 }
 waiter: Waiter
 
-wait_run :: proc "c" (parameter: rawptr) -> !{
+wait_run :: proc "c" (parameter: rawptr) -> ! {
 	deadline       := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
 	waiter.deadline = deadline
 	system.word_wait(waiter.word, waiter.value, deadline)
@@ -981,7 +981,7 @@ Revocation_Board :: struct {
 }
 
 // child_waits_on_object is the child of the role 4.
-child_waits_on_object :: proc "contextless" (ctx: ^system.Context) -> !{
+child_waits_on_object :: proc "contextless" (ctx: ^system.Context) -> ! {
 	board_address, _ := system.memory_map(ctx.handles[GRANT_REVOCATION_BOARD])
 	board     := (^Revocation_Board)(board_address)
 	object, _ := system.memory_map(ctx.handles[GRANT_REVOCATION_OBJECT])
@@ -1111,7 +1111,7 @@ child_stop_cause :: proc "contextless" (ctx: ^system.Context, role: u64) -> (cau
 
 // The child of the role 5: its one thread ends with Thread_Stop, and the
 // process stops with no stop of its own.
-child_last_thread :: proc "contextless" () -> !{
+child_last_thread :: proc "contextless" () -> ! {
 	system.thread_stop()
 }
 
@@ -1128,7 +1128,7 @@ Own_Handle_Board :: struct {
 // before it reads the outcome word. The child then writes the status and
 // stops itself with `Done`. Any other status, or a stop that went through,
 // is a fault that the parent sees.
-child_stop_by_own_handle :: proc "contextless" (ctx: ^system.Context) -> !{
+child_stop_by_own_handle :: proc "contextless" (ctx: ^system.Context) -> ! {
 	address, mapped := system.memory_map(ctx.handles[GRANT_REVOCATION_BOARD])
 	if mapped != .Succeeded {
 		system.log_fact(.Info, Own_Handle_Child_Board_Not_Mapped {map_status = mapped})
@@ -1250,7 +1250,7 @@ stop_word_refusals :: proc "contextless" (child: system.Handle) -> bool {
 }
 
 // The child of the role 3: it touches a page that is not committed.
-child_not_committed :: proc "contextless" () -> !{
+child_not_committed :: proc "contextless" () -> ! {
 	memory, _  := system.memory_create(16, flags = {.Uncommitted})
 	address, _ := system.memory_map(memory)
 	intrinsics.volatile_store(&([^]u8)(address)[5 * system.PAGE_SIZE], 1)
@@ -1303,7 +1303,7 @@ delegation_lines: [DELEGATION_CASES + 1][200]u8
 delegation_line_counts: [DELEGATION_CASES + 1]int
 
 // child_delegate is B: it runs case n when A writes n, and writes its result.
-child_delegate :: proc "contextless" (ctx: ^system.Context) -> !{
+child_delegate :: proc "contextless" (ctx: ^system.Context) -> ! {
 	address, _ := system.memory_map(ctx.handles[GRANT_DELEGATION_BOARD])
 	board      := (^Delegation_Board)(address)
 	memory     := ctx.handles[GRANT_DELEGATION_OBJECT]
@@ -1566,7 +1566,7 @@ neighbour: Neighbour
 // neighbour_touch writes and reads a word of a page in the same table of the
 // last level as the pages that the other thread maps and unmaps. A fault
 // here stops this process: the line "ok" never comes.
-neighbour_touch :: proc "c" (parameter: rawptr) -> !{
+neighbour_touch :: proc "c" (parameter: rawptr) -> ! {
 	for intrinsics.atomic_load(&neighbour.stop) == 0 {
 		value := intrinsics.atomic_load(&neighbour.touches) + 1
 		intrinsics.volatile_store(neighbour.word, value)
@@ -1864,7 +1864,7 @@ frame_draw :: proc "contextless" (window: ^display.Window) {
 // stopped. When the context names the role of the child, it only writes
 // down its stack into the guard page, and the kernel stops it there.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if ctx.values[VALUE_ROLE] == 1 {
 		child()
 	}

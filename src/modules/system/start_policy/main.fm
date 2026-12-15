@@ -37,7 +37,7 @@ list_page: []u8
 // service then starts the rescue start policy. A list that is absent or
 // refused is a refused input; each other stop is a failure.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	ring_status: call_outcome.Call_Outcome
 	requests_memory       = ctx.handles[system.GRANT_ROOT]
 	requests, ring_status = system.ring_open(requests_memory, receive_handles = true)

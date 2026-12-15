@@ -484,7 +484,7 @@ live_elf_room :: proc "contextless" (_: rawptr, minimum: int) -> ([]u8, bool) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	term, has_term := terminal.open(ctx)
 	if has_term {
 		live_terminal = term

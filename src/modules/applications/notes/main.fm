@@ -1510,7 +1510,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 // nothing. Then one loop waits for the events of the window, or for the
 // end of the pause of a change that waits, and draws after each turn.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "notes")
 	if !ok {
 		system.stop(.Failed)

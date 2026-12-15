@@ -137,7 +137,7 @@ secure_boot_on :: proc "contextless" () -> bool {
 
 // check_fail writes the failure of a check of the hashes, with the expected
 // and the found value, then stops.
-check_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, result: ^system_description.Check) -> !{
+check_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, result: ^system_description.Check) -> ! {
 	name     := system_description.name_of(&result.name)
 	sentence := system_description.fault_sentences[result.fault]
 	shown: bootscreen.Text
@@ -215,7 +215,7 @@ check_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, 
 
 // trust_fail writes one failure on the log and on the boot display, then
 // stops.
-trust_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, text: string) -> !{
+trust_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, text: string) -> ! {
 	print("boot program: ")
 	print(text)
 	print("\r\n")

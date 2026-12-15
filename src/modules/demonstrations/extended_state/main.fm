@@ -430,7 +430,7 @@ start_state_check :: proc "contextless" (worker: ^Worker) {
 }
 
 // worker_run is the entry of each thread of the test.
-worker_run :: proc "c" (parameter: rawptr) -> !{
+worker_run :: proc "c" (parameter: rawptr) -> ! {
 	worker := (^Worker)(parameter)
 	start_state_check(worker)
 	pass: u64 = 1
@@ -538,7 +538,7 @@ hand_over_registers :: proc "contextless" (with_avx: bool) {
 	}
 }
 
-hand_over_second :: proc "c" (_: rawptr) -> !{
+hand_over_second :: proc "c" (_: rawptr) -> ! {
 	hand_over_registers(hand_over.with_avx)
 	intrinsics.atomic_store(&hand_over.ready, 1)
 
@@ -763,7 +763,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 // with each level of registers in use, then keeps the window open until the
 // process is stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "extended_state")
 	if !ok {
 		system.stop(.Failed)

@@ -742,7 +742,7 @@ frame_build :: proc "contextless" (window: ^display.Window) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "browser")
 	if !ok {
 		system.stop(.Failed)

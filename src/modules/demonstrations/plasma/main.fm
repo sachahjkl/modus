@@ -51,7 +51,7 @@ drawing: interface.Window_Drawing
 // display.wait sleeps cleanly between phases and while the surface is not
 // drawable (for example during a rescale).
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "plasma")
 	if !ok {
 		system.stop(.Failed)

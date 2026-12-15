@@ -240,7 +240,7 @@ tint_color :: proc "contextless" (number: int, level: u32) -> graphics.Color {
 
 // spin is the entry of the threads of the first test: they compute until
 // the first thread says stop.
-spin :: proc "c" (parameter: rawptr) -> !{
+spin :: proc "c" (parameter: rawptr) -> ! {
 	for intrinsics.atomic_load(&spin_stop) == 0 {
 		intrinsics.cpu_relax()
 	}
@@ -292,7 +292,7 @@ run_together :: proc "contextless" () {
 }
 
 // compute is the entry of the four threads that take rows.
-compute :: proc "c" (parameter: rawptr) -> !{
+compute :: proc "c" (parameter: rawptr) -> ! {
 	worker := (^Worker)(parameter)
 
 	for {
@@ -359,7 +359,7 @@ load_measure :: proc "contextless" (elapsed: u64) {
 // same picture with 1, then 2, then 4 of them at work, and starts again.
 // The main thread draws the panel at the rate of the screen.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "processors")
 	if !ok {
 		system.stop(.Failed)

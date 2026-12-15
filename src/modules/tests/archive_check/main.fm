@@ -35,7 +35,7 @@ expected :: pr.Archive_Reference {
 	},
 }
 
-wrong :: proc "contextless" (what: string, value: i64 = 0) -> !{
+wrong :: proc "contextless" (what: string, value: i64 = 0) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, what)
 	system.stop(.Failed)
 }
@@ -172,7 +172,7 @@ load_fixture :: proc "contextless" (unused := false) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	opened, status := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true)
 	if status != .Succeeded do wrong("cannot open root ring", i64(status))
 	requests         = opened

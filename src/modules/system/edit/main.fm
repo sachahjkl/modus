@@ -2099,7 +2099,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 // the wheel, a resize, and the clipboard events Copy_Asked (Ctrl+C,
 // Ctrl+X) and Pasted (Ctrl+V).
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	title      := target_read(ctx)
 	window, ok := display.open(ctx, WIDTH, HEIGHT, title)
 	if !ok {

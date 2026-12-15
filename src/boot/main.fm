@@ -576,7 +576,7 @@ allocate :: proc "contextless" (page_count: u64) -> rawptr {
 
 // stop writes why the boot program cannot go on, then shows it and waits,
 // as a refusal of trust does (boot_stop), at the step of stop_step.
-stop :: proc "contextless" (text: string) -> !{
+stop :: proc "contextless" (text: string) -> ! {
 	print("boot program: ")
 	print(text)
 	print("\r\n")
@@ -593,7 +593,7 @@ stop :: proc "contextless" (text: string) -> !{
 // After a call of ExitBootServices, the watchdog is not a service that the
 // boot program may call: the stop draws on the screen, which is memory, and
 // writes on the serial port only (print).
-boot_stop :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, text: string) -> !{
+boot_stop :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, text: string) -> ! {
 	if boot != nil && display(boot, text, .Failed, step) {
 		// After the draw, print writes on the serial port only.
 		print("boot program: the boot display shows the failure\r\n")

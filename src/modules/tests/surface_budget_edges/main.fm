@@ -35,7 +35,7 @@ window_ring: ring.Ring
 ring_memory: system.Handle
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	ring_memory     = ctx.handles[system.GRANT_DISPLAY]
 	opened, status := system.ring_open(ring_memory, receive_handles = true)
 	if ring_memory == 0 || status != .Succeeded {
@@ -188,7 +188,7 @@ answer_wait :: proc "contextless" () -> (kind: display.Surface_Answer_Kind, memo
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }

@@ -134,7 +134,7 @@ compile :: proc(job: ^Job) -> bool {
 	return module_build.compile(&request, consume, rawptr(job)) > 0
 }
 
-worker :: proc "c" (parameter: rawptr) -> !{
+worker :: proc "c" (parameter: rawptr) -> ! {
 	context  = Context {}
 	job     := (^Job)(parameter)
 	job.done = compile(job)

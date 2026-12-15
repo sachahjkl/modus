@@ -453,7 +453,7 @@ policy_weights_give_back :: proc "contextless" () -> bool {
 // clock of the system. It waits on the word of the command, so a command
 // of the principal starts a round at once. When the policy goes off, each
 // thread gets its weight back before the next round.
-policy_run :: proc "c" (parameter: rawptr) -> !{
+policy_run :: proc "c" (parameter: rawptr) -> ! {
 	was_on := false
 
 	for {
@@ -634,7 +634,7 @@ share_role_threads :: proc "contextless" (value: u64) -> u64 {
 
 share_spin_count: [op.THREAD_REPORT_CAPACITY]Spinner
 
-share_spin :: proc "c" (parameter: rawptr) -> !{
+share_spin :: proc "c" (parameter: rawptr) -> ! {
 	spinner := (^Spinner)(parameter)
 
 	for {
@@ -644,7 +644,7 @@ share_spin :: proc "c" (parameter: rawptr) -> !{
 
 // share_process_run is the whole of a process of the case: threads that
 // compute until the process that started it stops it.
-share_process_run :: proc "contextless" (threads: u64) -> !{
+share_process_run :: proc "contextless" (threads: u64) -> ! {
 	for index in 1..<threads {
 		// A thread that does not start is one spinner less: the case reads
 		// the count of the ready threads, and says so.
@@ -665,7 +665,7 @@ SHORT_THREADS_ROLE :: u64(0x5348_4F52_0000_0001) // "SHOR"
 SHORT_THREADS_ALIVE :: 6
 SHORT_THREAD_ITERATIONS :: 200_000
 
-short_thread_run :: proc "c" (parameter: rawptr) -> !{
+short_thread_run :: proc "c" (parameter: rawptr) -> ! {
 	spinner := (^Spinner)(parameter)
 
 	for _ in 0..<SHORT_THREAD_ITERATIONS {
@@ -680,7 +680,7 @@ short_thread_run :: proc "c" (parameter: rawptr) -> !{
 // the next one in its place, until the process that started it stops it.
 // A creation that fails, for a slot of a thread that its budget has not
 // got back yet, is tried again at the next turn of the loop.
-short_threads_run :: proc "contextless" () -> !{
+short_threads_run :: proc "contextless" () -> ! {
 	threads: [SHORT_THREADS_ALIVE]system.Thread
 
 	for {

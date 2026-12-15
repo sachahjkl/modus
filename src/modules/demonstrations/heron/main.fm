@@ -887,7 +887,7 @@ shows_line_write :: proc "contextless" () {
 // (with no end while paused). With no random seed, it stops with
 // `Refused`; with no window, with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !random.generator_from_context(&process_generator, ctx) {
 		system.log_fact(.Info, No_Random_Seed {})
 		system.stop(.Refused)

@@ -444,7 +444,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 // service, or a refused `Attach`, it writes the reason on the log and stops
 // with `Failed`. Else it never returns.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "disk")
 	if !ok {
 		system.stop(.Failed)

@@ -42,7 +42,7 @@ copied_client_key_input: rd.Client_Key_Input
 copied_start_policy_input: rd.Start_Policy_Input
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -284,7 +284,7 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 // registration, session lifecycle, disk grant table updates, client keys, and
 // start policy choice validation until stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	open_status: call_outcome.Call_Outcome
 	// The ring takes handles: the core gives the connection of each call of
 	// a table through it.

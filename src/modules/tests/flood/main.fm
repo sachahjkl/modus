@@ -64,7 +64,7 @@ texts := string.[
 // while paused it waits for a key with no processor use. With no terminal,
 // it writes `flood: no terminal` and stops with `Refused`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	output, ok := terminal.open(ctx)
 	if !ok {
 		system.log_fact(.Info, No_Terminal {})

@@ -1133,7 +1133,7 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 	}
 }
 
-worker_thread_entry :: proc "c" (parameter: rawptr) -> !{
+worker_thread_entry :: proc "c" (parameter: rawptr) -> ! {
 	ctx       := (^system.Context)(parameter)
 	worker_ctx = ctx
 	worker_rng_ready = random.generator_from_context(&worker_rng, ctx)

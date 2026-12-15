@@ -47,7 +47,7 @@ key :: proc "contextless" (event: display.Event) {
 	else do held -= { motion }
 }
 
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, opened := display.open(ctx, 960, 540, "Kino")
 	if !opened do system.stop(.Failed)
 	_, _ = display.resizable_set(&window, {least_width = 320, least_height = 180, largest_width = MAX_WIDTH, largest_height = MAX_HEIGHT})

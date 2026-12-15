@@ -169,7 +169,7 @@ wifi_report :: proc "contextless" (progress: wifi_profile.Status, snapshot: wifi
 	system.word_wake(&wifi_progress_word)
 }
 
-wifi_worker :: proc "c" (_: rawptr) -> !{
+wifi_worker :: proc "c" (_: rawptr) -> ! {
 	progress, snapshot := wifi_submit()
 	previous := wifi_profile.Status.Preparing
 

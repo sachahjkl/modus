@@ -150,7 +150,7 @@ requests_done: u64
 blocks_moved: u64
 interrupts: u64
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -536,7 +536,7 @@ Device_Stop :: enum {
 // given back to the device: the device can still write the data region of
 // a request that it did not answer, so the service stops and the root
 // service turns the bus master off (src/md/features/missing_hardware.md).
-stop_with_each_request_failed :: proc "contextless" (cause: Device_Stop) -> !{
+stop_with_each_request_failed :: proc "contextless" (cause: Device_Stop) -> ! {
 	for slot in 0..<slot_count {
 		if !slots[slot].busy {
 			continue
@@ -589,7 +589,7 @@ stop_with_each_request_failed :: proc "contextless" (cause: Device_Stop) -> !{
 // `No_Answer` of the device, the line says the cause, and
 // the service stops with `Failed`. Else it never returns.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	machine     = ctx.handles[pci.GRANT_MACHINE]
 	interrupt   = ctx.handles[pci.GRANT_INTERRUPT]
 	ring_memory = ctx.handles[block.SERVICE_RING]

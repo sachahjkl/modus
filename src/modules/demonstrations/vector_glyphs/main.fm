@@ -209,7 +209,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 // first picture, on a scratch canvas that is not the window. The font
 // files of the candidates are opened during the first `draw`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "vector_glyphs")
 	if !ok || interface.hand_picture_open(&hand_picture, &window) != .Succeeded {
 		system.stop(.Failed)

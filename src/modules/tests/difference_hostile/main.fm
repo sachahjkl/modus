@@ -53,7 +53,7 @@ Display :: struct {
 items_text: [REVOKED_ITEMS * ITEM_BYTES]u8
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	display := display_connect(ctx)
 	uncommitted_case(&display)
 	revoked_case(&display)
@@ -221,7 +221,7 @@ display_connect :: proc "contextless" (ctx: ^system.Context) -> (display: Displa
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }

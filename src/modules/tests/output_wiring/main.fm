@@ -125,7 +125,7 @@ hang_deadline :: proc "contextless" () -> u64 {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
@@ -133,7 +133,7 @@ wrong :: proc "contextless" (text: string, value: u64) -> !{
 // wrong_refused stops as wrong does, and writes the seven words of the
 // error record of the completion too: several limits of the root service
 // give one status, and the record names the one that refused.
-wrong_refused :: proc "contextless" (text: string, status: call_outcome.Call_Outcome, answer: [7]u64) -> !{
+wrong_refused :: proc "contextless" (text: string, status: call_outcome.Call_Outcome, answer: [7]u64) -> ! {
 	system.log_fact(.Error, Wrong_Refused {status = u64(status), error_kind = answer[0], error_unit = answer[1], error_operation = answer[2], error_argument = answer[3], error_value = answer[4], error_limit = answer[5], error_found = answer[6]}, text)
 	system.stop(.Failed)
 }
@@ -426,7 +426,7 @@ asker_ends_close :: proc "contextless" (numbers: []u32, $Record_Type: typeid) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	requests_memory      = ctx.handles[system.GRANT_ROOT]
 	opened, ring_status := system.ring_open(requests_memory, receive_handles = true)
 	if ring_status != .Succeeded {
@@ -846,7 +846,7 @@ decimal_text :: proc "contextless" (digits: []u8, value: u64) -> string {
 // log_text_wrong stops with the serial, the form, the level and the text
 // of a record of the log of log_flood that is not the one that it wrote.
 @(private = "file")
-log_text_wrong :: proc "contextless" (serial: u32, record: ^output.Log_Output_Record, wanted: string) -> !{
+log_text_wrong :: proc "contextless" (serial: u32, record: ^output.Log_Output_Record, wanted: string) -> ! {
 	text, _ := output.log_output_text(record)
 	system.log_fact(.Error, Wrong_Log_Text {record_serial = u64(serial), form_word = u64(record.form), level_word = u64(record.level), more = u64(record.more), runs = u64(record.run_count)}, text, wanted)
 	system.stop(.Failed)
@@ -1146,7 +1146,7 @@ side_case :: proc "contextless" () {
 // asker_read; this process then stops, and the writer reads
 // Asker_Stopped.
 @(private = "file")
-asker_case :: proc "contextless" () -> !{
+asker_case :: proc "contextless" () -> ! {
 	rows := [1]output.Wiring {row(.Child, 0, WRITER_ASKED, .Asker, 0, 0)}
 	list_write(rows[:], nil)
 	status, answer := start_listed("output_writer", true)

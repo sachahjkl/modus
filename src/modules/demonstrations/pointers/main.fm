@@ -394,7 +394,7 @@ frame_draw :: proc "contextless" (window: ^display.Window) -> u64 {
 // stops with `Failed`. Then it draws, and draws again after each event that
 // changes the window.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	client, storage_ok := storage.open(ctx)
 	if !storage_ok {
 		system.log_fact(.Info, No_Boot_Image {})

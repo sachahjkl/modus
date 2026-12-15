@@ -87,14 +87,14 @@ probe_of :: proc "contextless" (serial: u64) -> Probe {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 // entry chooses its case by the record output that its start wired.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	switch {
 	case system.output_read_by(&probes):
 		probes_case()

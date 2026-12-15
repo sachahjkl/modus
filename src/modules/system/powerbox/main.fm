@@ -142,7 +142,7 @@ tables_make :: proc "contextless" () -> (tables: powerbox_core.Powerbox_Tables, 
 	return tables, true
 }
 
-fail :: proc "contextless" (text: string) -> !{
+fail :: proc "contextless" (text: string) -> ! {
 	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
@@ -396,7 +396,7 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 // entry initializes the delegated powerbox service rings and loops over
 // consent commands and expiry ticks until stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	export_service, export_ok := system.service_open(ctx)
 	has_delegated := false
 	if ctx.handles[powerbox.SERVICE_RING_SLOT] != 0 && ctx.handles[powerbox.TRUSTED_DISPLAY_RING_SLOT] != 0 {

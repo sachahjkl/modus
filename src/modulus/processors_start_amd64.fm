@@ -159,7 +159,7 @@ processors_start :: proc "contextless" (boot: ^info.Boot_Info) {
 }
 
 // processor_entry is where each other processor arrives from the start code.
-processor_entry :: proc "c" (cpu: ^Processor) -> !{
+processor_entry :: proc "c" (cpu: ^Processor) -> ! {
 	control_register_3_write(kernel_table)
 	// Not OSXSAVE: a processor with no xsave faults on it. The setup of the
 	// extended state sets it when this processor can save what the first

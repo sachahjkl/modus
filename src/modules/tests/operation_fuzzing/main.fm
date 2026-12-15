@@ -51,13 +51,13 @@ mailbox: []u8
 sequence_copy: [operation_sequence.SEQUENCE_BYTES_MOST]u8
 sequence: operation_sequence.Sequence
 
-failed :: proc "contextless" (text: string, status: call_outcome.Call_Outcome) -> !{
+failed :: proc "contextless" (text: string, status: call_outcome.Call_Outcome) -> ! {
 	system.log_fact(.Info, Failed {status = status, cause = cause_field(text)})
 	system.stop(.Failed)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	machine = ctx.handles[system.GRANT_MACHINE]
 	if !random.generator_from_context(&generator, ctx) {
 		failed("no random seed in the context", .Argument_Refused)

@@ -811,7 +811,7 @@ discovered_refresh_module :: proc "contextless" (index: int) {
 }
 
 @(private = "file")
-discovered_worker_entry :: proc "c" (argument: rawptr) -> !{
+discovered_worker_entry :: proc "c" (argument: rawptr) -> ! {
 	discovered_prepare((^system.Context)(argument))
 	system.lock(&discovered_lock)
 	discovered_ready = true

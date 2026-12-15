@@ -82,7 +82,7 @@ chain_actual_buffer: [BOOTSTRAP_BYTES]u8
 chain_expected_buffer: [65536]u8
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> !{
+wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong {value = value}, text)
 	system.log(.Error, "stage refused: ", text, " ", value)
 	system.stop(.Failed)
@@ -236,7 +236,7 @@ built :: proc "contextless" (what: string, recipe: blake3.Hash, mode: pr.Build_M
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	opened, ring_status := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true)
 	if ring_status != .Succeeded {
 		wrong("no root ring; the status", u64(ring_status))

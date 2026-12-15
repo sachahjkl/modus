@@ -303,7 +303,7 @@ window_store_sync :: proc "contextless" () {
 	if install do startup_install(startup_resources)
 }
 
-owner_entry :: proc "c" (argument: rawptr) -> !{
+owner_entry :: proc "c" (argument: rawptr) -> ! {
 	connected := store_open((^system.Context)(argument))
 	resources: Startup_Resources
 	if connected {

@@ -811,7 +811,7 @@ process_generator: random.Generator
 // `hostile_exports`, with no service. Then it fills a table of 65536
 // readings for the measures, runs everything, and writes the result.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !random.generator_from_context(&process_generator, ctx) {
 		system.log_fact(.Info, No_Random_Seed {})
 		system.stop(.Refused)

@@ -85,7 +85,7 @@ centers := [WORKER_COUNT][2]f32 {{-0.76, 0.12}, {0.30, 0.52}, {-0.12, 0.76}, {-0
 tints := [WORKER_COUNT][3]u32 {{2, 5, 9}, {9, 5, 2}, {3, 9, 4}, {8, 3, 9}}
 
 // draw_square is the entry of the four drawing threads.
-draw_square :: proc "c" (parameter: rawptr) -> !{
+draw_square :: proc "c" (parameter: rawptr) -> ! {
 	worker := (^Worker)(parameter)
 	center := centers[worker.number]
 	tint   := tints[worker.number]
@@ -130,7 +130,7 @@ Sum :: struct {
 	result: u64,
 }
 
-add_numbers :: proc "c" (parameter: rawptr) -> !{
+add_numbers :: proc "c" (parameter: rawptr) -> ! {
 	sum := (^Sum)(parameter)
 
 	for number in 1..=sum.last {
@@ -156,7 +156,7 @@ worker_start :: proc "contextless" (index: int) -> bool {
 // pictures that the four threads wrote, at the rate of the screen. A key 1
 // to 4 ends the thread of that square (`thread_end`), or starts a new one.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "threads")
 	if !ok {
 		system.stop(.Failed)

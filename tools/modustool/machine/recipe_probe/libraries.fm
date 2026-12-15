@@ -23,7 +23,7 @@ put_library :: proc(bytes: []u8) {
 	if call("put_memory", args[:], digest[:]) != 1 || digest != blake3.hash(bytes) do fail("library digest")
 }
 
-build_libraries :: proc(ctx: ^system.Context, image: []u8, source: string) -> !{
+build_libraries :: proc(ctx: ^system.Context, image: []u8, source: string) -> ! {
 	// Bind the recipe to the tree and the module read back from it.
 	size    := len(recipe_modules) * 3 * blake3.HASH_SIZE
 	disk    := os.memory_allocate((size + block.BLOCK_SIZE - 1) / block.BLOCK_SIZE * block.BLOCK_SIZE) or { fail("recipe disk") }

@@ -448,7 +448,7 @@ pair_round :: proc "contextless" (side: int, turn: u32) {
 }
 
 // pair_second is the entry of the second thread.
-pair_second :: proc "c" (parameter: rawptr) -> !{
+pair_second :: proc "c" (parameter: rawptr) -> ! {
 	for intrinsics.atomic_load(&pair.stop) == 0 {
 		turn := intrinsics.atomic_load(&pair.turn)
 		if turn % 2 == 0 {
@@ -820,7 +820,7 @@ Stopper :: struct {
 
 stopper: Stopper
 
-stopper_run :: proc "c" (parameter: rawptr) -> !{
+stopper_run :: proc "c" (parameter: rawptr) -> ! {
 	for intrinsics.atomic_load(&stopper.quit) == 0 {
 		target := intrinsics.atomic_exchange(&stopper.target, 0)
 		if target == 0 {
@@ -845,7 +845,7 @@ process_generator: random.Generator
 // image, no memory for the board, or a locker that does not start, with
 // `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> !{
+entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The random generator of this process, from the seed that its starter
 	// gave: it gives the seed of each process that this one starts.
 	if !random.generator_from_context(&process_generator, ctx) {
