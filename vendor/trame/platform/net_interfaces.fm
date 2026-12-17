@@ -8,15 +8,16 @@
 Address_Family :: enum u8 { IP4, IP6 }
 
 Interface_Address :: struct {
-	name:     string,     // the interface (eth0, wlp3s0, lo)
+	name:     string, // the interface (eth0, wlp3s0, lo)
 	family:   Address_Family,
-	addr:     [16]u8,     // IPv4: the first 4 bytes
+	addr:     [16]u8, // IPv4: the first 4 bytes
 	netmask:  [16]u8,
-	up:       bool,       // IFF_UP
-	loopback: bool,       // IFF_LOOPBACK
+	up:       bool, // IFF_UP
+	loopback: bool, // IFF_LOOPBACK
 }
 
 interface_addresses_destroy :: proc(list: []Interface_Address, allocator: Allocator = context.allocator) {
 	for a in list { memory.free(a.name, allocator) }
+
 	memory.free(list, allocator)
 }

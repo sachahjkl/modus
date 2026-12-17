@@ -1,0 +1,60 @@
+#module ui
+
+#import "std:collections"
+
+@(private)
+Frame_Effect :: struct {
+	owner, data: rawptr,
+	apply:       proc(data: rawptr),
+}
+
+// True while effects must follow the page and its overlays. The queue belongs to the building thread.
+frame_effects_deferred :: proc() -> bool {
+	return build_of != nil && build_of.defer_frame_effects
+}
+
+// True when another effect already needs to run first.
+frame_effects_pending :: proc() -> bool {
+	return frame_effects_deferred() && build_of.frame_effects.count != 0
+}
+
+// Storage for data kept until the current build applies its effects.
+frame_effect_allocator :: proc() -> Allocator {
+	assert(frame_effects_deferred())
+	return ui_arena_allocator(&build_of.arena)
+}
+
+// Applies immediately outside the page and overlays. In a build, keep data alive through the end of the overlays.
+frame_effect :: proc(owner, data: rawptr, apply: proc(data: rawptr)) {
+	if !frame_effects_deferred() {
+		apply(data)
+		return
+	}
+	effects := &build_of.frame_effects
+	if effects.count == 0 { effects.allocator = frame_effect_allocator() }
+	if collections.append(effects, Frame_Effect { owner, data, apply }) != .None { panic("cannot queue a frame effect") }
+}
+
+// Cancels pending effects owned by an object before its caller releases that object.
+frame_effects_cancel :: proc(owner: rawptr) {
+	if !frame_effects_pending() do return
+
+	for &effect in collections.to_slice(&build_of.frame_effects) {
+		if effect.owner == owner { effect.apply = nil }
+	}
+}
+
+@(private)
+frame_effects_apply :: proc(s: ^State) {
+	// Callbacks can append or cancel later effects. Read each slot after the previous callback returns.
+	index := 0
+
+	for index < s.frame_effects.count {
+		effect := s.frame_effects.data[index]
+		index  += 1
+		if effect.apply != nil { effect.apply(effect.data) }
+	}
+
+	s.frame_effects       = {}
+	s.defer_frame_effects = false
+}

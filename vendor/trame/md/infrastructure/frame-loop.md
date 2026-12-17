@@ -11,6 +11,10 @@ frame due waits for it (`frame_shown_pending`): a picture presented before it wo
 
 - **The word asks for a repaint only when a picture waits for it** (`frame_shown_held`). A repaint at each word drew a
   window at rest again at every refresh, for ever.
+- **A configure that changes the size is a resize step, even with no input.** Polling can read the configure after the
+  host checks the previous picture's callback and decides the frame's pace. Recheck the callback after polling. If the
+  callback is still pending, a mailbox can replace the old picture as soon as the new size is ready. FIFO still waits
+  for the callback. A resize step found after the pacing decision presents without another slot wait.
 - **What moves waits for the word in `hosts_due`, before any frame, so `hosts_due` says it waits** (`frame_shown_held`,
   `Host.word_due`). Only `host_frame` said it, and the loop never reached `host_frame`: an animation with no input
   moved only when the pointer moved, or at the patience's pace (`FRAME_SHOWN_PATIENCE_MS`, four pictures a second in a

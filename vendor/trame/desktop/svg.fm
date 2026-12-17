@@ -1,0 +1,9 @@
+#module desktop
+
+base :: #import "../base"
+
+// Render SVG bytes into a square File_Icon at the requested size. Call from a worker.
+svg_render :: proc(data: []u8, size: int, allocator: Allocator, loc := #caller_location) -> (icon: File_Icon, ok: bool) {
+	base.blocking("desktop.svg_render", loc)
+	return svg_render_native(data, size, allocator)
+}

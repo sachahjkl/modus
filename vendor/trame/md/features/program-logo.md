@@ -7,6 +7,10 @@ Lucide glyph there, or its own texture with its own code.
 
 ## Decisions
 
+- **Setup shares the window's logo.** The install offer can open before the program supplies its own texture.
+  Follow the current install logo while the dialog is open. Otherwise draw the window's program logo.
+  Keep its space during decoding so the title never moves. An initial is not the program's icon.
+
 - **Files, not `desktop.Icon`.** `set_logo` takes `[][]u8`: `ui` does not import `desktop`. A program passes the
   `png` of each of its icons.
 - **Decoded on a chore, once per State.** A PNG of 256 px is milliseconds of decoding: never on the interface's thread.

@@ -5,109 +5,186 @@ font :: #import "../font"
 paint :: #import "../paint"
 #import "std:collections"
 #import "std:os"
+mem :: #import "std:memory"
 
 // The drawing as pixels, on the CPU (a picture to copy or to save, where no frame is drawn): `scale` pixels per unit of its
 // viewBox, on `background` (sRGB, straight; transparent: {}), its colours through `o.recolor` as draw_doc has them. Texts are
 // filled from the outlines of `o`'s faces in `fonts` (a glyph without one, a colour emoji, is left out). The canvas is the
 // caller's: paint.canvas_destroy, paint.png_encode or paint.to_rgba8 for its bytes.
-raster :: proc(doc: ^Document, scale: f32, fonts: ^font.State, o: Draw_Options, background: Color = Color{}, allocator: Allocator = context.allocator) -> paint.Canvas {
+raster :: proc(doc: ^Document, scale: f32, fonts: ^font.State, o: Draw_Options, background: Color = Color {}, allocator: Allocator = context.allocator) -> paint.Canvas {
 	sz := size(doc, scale)
-	c := paint.canvas_make(max(1, int(math.ceiling(sz.x))), max(1, int(math.ceiling(sz.y))), allocator)
+	if !(scale > 0 && scale <= 16384 && sz.x >= 0 && sz.y >= 0 && sz.x <= 16384 && sz.y <= 16384) { return {} }
+	width, height := max(1, int(math.ceiling(sz.x))), max(1, int(math.ceiling(sz.y)))
+	if width * height > 16 * 1024 * 1024 do return {}
+	c := paint.canvas_make(width, height, allocator)
+	if c.pixels == nil do return {}
 	if background.a > 0 { paint.clear(&c, background) }
-	origin := Vec2{doc.view[0], doc.view[1]}
+	scratch := mem.growing_arena_make(os.page_allocator())
+	defer mem.growing_arena_destroy(&scratch)
+	scoped := context
+	scoped.temp_allocator = mem.growing_arena_allocator(&scratch)
+	context = scoped
+	if doc.layers.count > 0 {
+		raster_groups(doc, &c, scale, fonts, o, &scratch)
+		return c
+	}
+	origin := Vec2 {doc.view[0], doc.view[1]}
+	work   := RASTER_WORK
+
 	for item in collections.to_slice(&doc.items) {
-		switch it in item {
-		case Shape:
-			p := raster_path()
-			contours := collections.array_make([]Vec2, 0, context.temp_allocator)
-			closed := collections.array_make(bool, 0, context.temp_allocator)
-			pts := collections.array_make(Vec2, 0, context.temp_allocator)
-			at := Vec2{}
-			end :: proc(contours: ^collections.Array([]Vec2), closed: ^collections.Array(bool), pts: ^collections.Array(Vec2), close: bool) {
-				if pts.count > 1 { collections.append(contours, collections.to_slice(pts)); collections.append(closed, close) }
-				pts^ = collections.array_make(Vec2, 0, context.temp_allocator)
-			}
-			for s in it.segs {
-				q := (s.p - origin) * scale
-				switch s.kind {
-				case .Move:
-					end(&contours, &closed, &pts, false)
-					paint.move_to(&p, q.x, q.y)
-					collections.append(&pts, q)
-				case .Line:
-					paint.line_to(&p, q.x, q.y)
-					collections.append(&pts, q)
-				case .Quad:
-					c1 := (s.c1 - origin) * scale
-					paint.quad_to(&p, c1.x, c1.y, q.x, q.y)
-					for k in 1 ..= CURVE_LINES {
-						t := f32(k) / CURVE_LINES
-						u := 1 - t
-						collections.append(&pts, at * (u * u) + c1 * (2 * u * t) + q * (t * t))
-					}
-				case .Cubic:
-					c1, c2 := (s.c1 - origin) * scale, (s.c2 - origin) * scale
-					paint.cubic_to(&p, c1.x, c1.y, c2.x, c2.y, q.x, q.y)
-					for k in 1 ..= CURVE_LINES {
-						t := f32(k) / CURVE_LINES
-						u := 1 - t
-						collections.append(&pts, at * (u * u * u) + c1 * (3 * u * u * t) + c2 * (3 * u * t * t) + q * (t * t * t))
-					}
-				case .Close:
-					paint.close(&p)
-					if pts.count > 0 { q = pts.data[0] }
-					end(&contours, &closed, &pts, true)
-					collections.append(&pts, q)   // (a line after a close starts where the figure did)
+		raster_item(&c, item, origin, scale, fonts, o, 1, &work)
+		mem.growing_arena_clear(&scratch)
+	}
+
+	return c
+}
+
+@(private)
+raster_item :: proc(c: ^paint.Canvas, item: Item, origin: Vec2, scale: f32, fonts: ^font.State, o: Draw_Options, opacity: f32, work: ^int) {
+	switch it in item {
+	case Shape:
+		stroke_width := it.stroke != nil && it.stroke_width > 0 ?max(it.stroke_width * scale, MIN_STROKE_PX): 0
+		dashed       := stroke_width > 0 && len(it.dash) > 0
+		if !charge_path(work, it.segs, c, origin, scale, stroke_width, dashed) do return
+		p        := raster_path()
+		contours := collections.array_make([]Vec2, 0, context.temp_allocator)
+		closed   := collections.array_make(bool, 0, context.temp_allocator)
+		pts      := collections.array_make(Vec2, 0, context.temp_allocator)
+		at       := Vec2 {}
+		end :: proc(contours: ^collections.Array([]Vec2), closed: ^collections.Array(bool), pts: ^collections.Array(Vec2), close: bool) {
+			if pts.count > 1 { _ = collections.append(contours, collections.to_slice(pts)); _ = collections.append(closed, close) }
+			pts^ = collections.array_make(Vec2, 0, context.temp_allocator)
+		}
+
+		for s in it.segs {
+			q := (s.p - origin) * scale
+			switch s.kind {
+			case .Move:
+				end(&contours, &closed, &pts, false)
+				paint.move_to(&p, q.x, q.y)
+				_ = collections.append(&pts, q)
+			case .Line:
+				paint.line_to(&p, q.x, q.y)
+				_ = collections.append(&pts, q)
+			case .Quad:
+				c1 := (s.c1 - origin) * scale
+				paint.quad_to(&p, c1.x, c1.y, q.x, q.y)
+
+				for k in 1..=CURVE_LINES {
+					t := f32(k) / CURVE_LINES
+					u := 1 - t
+					_  = collections.append(&pts, at * (u * u) + c1 * (2 * u * t) + q * (t * t))
 				}
-				at = q
-			}
-			end(&contours, &closed, &pts, false)
-			if f, ok := it.fill.?; ok && f.a > 0 { paint.fill(&c, p, paint.solid(tint(f, o)), it.evenodd ? .Even_Odd : .Non_Zero) }
-			if s, ok := it.stroke.?; ok && s.a > 0 && it.stroke_width > 0 {
-				pen := paint.Pen{width = max(it.stroke_width * scale, MIN_STROKE_PX)}
-				if len(it.dash) > 0 {
-					d := raster_path()
-					for k, i in collections.to_slice(&contours) {
-						for run in dash_runs(k, closed.data[i], it.dash, scale) {
-							paint.move_to(&d, run[0].x, run[0].y)
-							for v in run[1:] { paint.line_to(&d, v.x, v.y) }
-						}
-					}
-					p = d
+			case .Cubic:
+				c1, c2 := (s.c1 - origin) * scale, (s.c2 - origin) * scale
+				paint.cubic_to(&p, c1.x, c1.y, c2.x, c2.y, q.x, q.y)
+
+				for k in 1..=CURVE_LINES {
+					t := f32(k) / CURVE_LINES
+					u := 1 - t
+					_  = collections.append(&pts, at * (u * u * u) + c1 * (3 * u * u * t) + c2 * (3 * u * t * t) + q * (t * t * t))
 				}
-				paint.stroke(&c, p, pen, paint.solid(tint(s, o)))
+			case .Close:
+				paint.close(&p)
+				if pts.count > 0 { q = pts.data[0] }
+				end(&contours, &closed, &pts, true)
+				_ = collections.append(&pts, q) // (a line after a close starts where the figure did)
 			}
-		case Text:
-			id := it.bold && o.bold != 0 ? o.bold : o.regular
-			px := it.size * scale
-			if fonts == nil || id == 0 || px < MIN_TEXT_PX { continue }
-			sh := font.shape(fonts, id, px, it.text, allocator = context.temp_allocator)
-			pen := (it.at - origin) * scale
-			switch it.anchor {
-			case .Start:
-			case .Middle: pen.x -= sh.width * 0.5
-			case .End:    pen.x -= sh.width
-			}
-			p := raster_path()
-			for g in sh.glyphs {
-				ol := font.Outline{quads = collections.array_make(font.Quad, 0, context.temp_allocator), ends = collections.array_make(int, 0, context.temp_allocator)}
-				if !font.glyph_outline(fonts, g.face, g.id, OUTLINE_TOLERANCE_EM, &ol) { continue }
-				at := pen + {g.x, g.y}
-				first := 0
-				for last in collections.to_slice(&ol.ends) {
-					for q, k in collections.to_slice(&ol.quads)[first:last] {
-						a, b, e := at + {q.p[0].x, -q.p[0].y} * px, at + {q.p[1].x, -q.p[1].y} * px, at + {q.p[2].x, -q.p[2].y} * px
-						if k == 0 { paint.move_to(&p, a.x, a.y) }
-						if q.p[1] == q.p[2] { paint.line_to(&p, e.x, e.y) } else { paint.quad_to(&p, b.x, b.y, e.x, e.y) }
+			at = q
+		}
+
+		end(&contours, &closed, &pts, false)
+		stops: [MAX_GRADIENT_STOPS]paint.Stop
+		fill := raster_brush(&it, false, origin, scale, o, opacity, stops)
+		if fill.kind != .Solid || fill.color.a > 0 { paint.fill(c, p, fill, it.evenodd ? .Even_Odd: .Non_Zero) }
+		stroke := raster_brush(&it, true, origin, scale, o, opacity, stops)
+		if (stroke.kind != .Solid || stroke.color.a > 0) && it.stroke_width > 0 {
+			pen := paint.Pen {width = max(it.stroke_width * scale, MIN_STROKE_PX), cap = it.cap}
+			if len(it.dash) > 0 {
+				d := raster_path()
+
+				for k, i in collections.to_slice(&contours) {
+					for run in dash_runs(k, closed.data[i], it.dash, scale) {
+						paint.move_to(&d, run[0].x, run[0].y)
+
+						for v in run[1:] { paint.line_to(&d, v.x, v.y) }
 					}
-					paint.close(&p)
-					first = last
 				}
+
+				p = d
 			}
-			paint.fill(&c, p, paint.solid(tint(it.color, o)))
+			paint.stroke(c, p, pen, stroke)
+		}
+	case Text:
+		id := it.bold && o.bold != 0 ?o.bold: o.regular
+		px := it.size * scale
+		if fonts == nil || id == 0 || !(px >= MIN_TEXT_PX && px <= 4096) do return
+		pen := (it.at - origin) * scale
+		if !(abs(pen.x) <= MAX_DEVICE_COORD && abs(pen.y) <= MAX_DEVICE_COORD) do return
+		cost := len(it.text) * (32 + 16 * int(px))
+		if len(it.text) > 65536 || cost > work^ do return
+		work^ -= cost
+		sh    := font.shape(fonts, id, px, it.text, allocator = context.temp_allocator)
+		switch it.anchor {
+		case .Start:
+		case .Middle: pen.x -= sh.width * 0.5
+		case .End: pen.x -= sh.width
+		}
+		p := raster_path()
+
+		for g in sh.glyphs {
+			ol := font.Outline {quads = collections.array_make(font.Quad, 0, context.temp_allocator), ends = collections.array_make(int, 0, context.temp_allocator)}
+			if !font.glyph_outline(fonts, g.face, g.id, OUTLINE_TOLERANCE_EM, &ol) { continue }
+			at    := pen + {g.x, g.y}
+			first := 0
+
+			for last in collections.to_slice(&ol.ends) {
+				for q, k in collections.to_slice(&ol.quads)[first:last] {
+					a, b, e := at + {q.p[0].x, -q.p[0].y} * px, at + {q.p[1].x, -q.p[1].y} * px, at + {q.p[2].x, -q.p[2].y} * px
+					if k == 0 { paint.move_to(&p, a.x, a.y) }
+					if q.p[1] == q.p[2] { paint.line_to(&p, e.x, e.y) } else { paint.quad_to(&p, b.x, b.y, e.x, e.y) }
+				}
+
+				paint.close(&p)
+				first = last
+			}
+		}
+
+		color  := it.color
+		color.a = clamp(color.a * opacity, 0, 1)
+		paint.fill(c, p, paint.solid(tint(color, o)))
+	}
+}
+
+@(private = "file")
+raster_brush :: proc(shape: ^Shape, stroke: bool, origin: Vec2, scale: f32, o: Draw_Options, opacity: f32, stops: []paint.Stop) -> paint.Paint {
+	color := stroke ?shape.stroke: shape.fill
+	if shape.gradients != nil {
+		g        := shape.gradients
+		gradient := stroke ?g.stroke: g.fill
+		original := stroke ?g.stroke_color: g.fill_color
+		alpha    := stroke ?g.stroke_opacity: g.fill_opacity
+		if b, ok := gradient.?; ok && color == original {
+			if !b.valid || alpha <= 0 do return {}
+			out       := b.definition.brush
+			out.sample = paint.multiply({xx = 1 / scale, yy = 1 / scale, x = origin.x, y = origin.y}, b.from_document)
+
+			for stop, i in out.stop_list {
+				col  := stop.color
+				col.a = clamp(col.a * alpha * opacity, 0, 1)
+				ink  := tint(col, o)
+				if col.a == 0 { ink.a = 0 }
+				stops[i] = {stop.at, ink}
+			}
+
+			out.stop_list = stops[:len(out.stop_list)]
+			return out
 		}
 	}
-	return c
+	c, ok := color.?
+	if !ok || c.a <= 0 do return {}
+	c.a = clamp(c.a * opacity, 0, 1)
+	return paint.solid(tint(c, o))
 }
 
 // (a curve cut in this many lines for its dashes; the fill and the solid stroke take paint's own flattening)
@@ -115,10 +192,10 @@ raster :: proc(doc: ^Document, scale: f32, fonts: ^font.State, o: Draw_Options, 
 // (glyph outlines are read within this part of an em, as draw's are)
 @(private = "file") OUTLINE_TOLERANCE_EM :: 1.0 / 1024
 
-@(private = "file")
+@(private)
 raster_path :: proc() -> paint.Path {
 	return {verbs = collections.array_make(paint.Verb, 0, context.temp_allocator), points = collections.array_make([2]f32, 0, context.temp_allocator)}
 }
 
 @(private = "file")
-tint :: proc(c: Color, o: Draw_Options) -> paint.Color { return o.recolor != nil ? o.recolor(c, o.user) : c }
+tint :: proc(c: Color, o: Draw_Options) -> paint.Color { return o.recolor != nil ?o.recolor(c, o.user): c }

@@ -19,11 +19,9 @@
 #import "base:runtime"
 fmt :: #import "std:format"
 #import "std:strings"
-#import "std:sync"
 #import "../dbus"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 @(private) SNI_WATCHER :: "org.kde.StatusNotifierWatcher"
 @(private) SNI_WATCHER_PATH :: "/StatusNotifierWatcher"
@@ -37,37 +35,35 @@ fmt :: #import "std:format"
 
 // What the Linux tray keeps beyond the shared Tray fields.
 Native_Tray :: struct {
-	conn:        ^dbus.Conn,
-	path:        string,      // this icon's object (/StatusNotifierItem/<n>)
-	menu_path:   string,      // its menu's (/MenuBar/<n>)
-	icon_rgba:   []u8,        // the icon as RGBA (StatusNotifierItem wants ARGB pixmaps)
-	icon_size:   [2]int,
-	title:       string,
-	menu_ids:    collections.Map(i32, int), // dbusmenu id -> the app's Tray_Menu_Item.id
-	next_menu_id: i32,
-	menu_revision: u32,       // of the layout, told with LayoutUpdated
-	sub_watcher: u32,         // the watcher's owner changing (a panel that restarts)
-	last_notify: u32,         // tray_notify's last notification, which the next replaces; 0 once it closed
+	conn:       ^dbus.Conn,
+	path:       string, // this icon's object (/StatusNotifierItem/<n>)
+	menu_path:  string, // its menu's (/MenuBar/<n>)
+	icon_rgba:  []u8, // the icon as RGBA (StatusNotifierItem wants ARGB pixmaps)
+	icon_size:  [2]int,
+	title:      string,
+	menu_index: collections.Array(Dbusmenu_Node),
+	menu_revision: u32, // of the layout, told with LayoutUpdated
+	sub_watcher:   u32, // the watcher's owner changing (a panel that restarts)
+	last_notify:   u32, // tray_notify's last notification, which the next replaces; 0 once it closed
 }
 
-@(private) tray_pid_counter: Atomic(u32)   // the process's icons so far, for their paths (atomic)
+@(private) tray_pid_counter: Atomic(u32) // the process's icons so far, for their paths (atomic)
 
 tray_create :: proc(w: ^Window, icon_png: []u8 = nil, tooltip: string = "") -> ^Tray {
-	if w == nil || w.offscreen { return nil }
+	if w == nil || w.offscreen do return nil
 	conn := session_bus()
-	if conn == nil { return nil }
-	t, _ := memory.new(Tray, context.allocator)
-	t.window = w
+	if conn == nil do return nil
+	t, _       := memory.new(Tray, context.allocator)
+	t.window    = w
 	t.auto_menu = true
-	t.tooltip = clone_string(tooltip)
-	t.conn = conn
-	t.title = clone_string(tooltip)
-	t.menu_ids = collections.map_make(i32, int, 0, context.allocator)
+	t.tooltip   = clone_string(tooltip)
+	t.conn      = conn
+	t.title     = clone_string(tooltip)
 	t.menu_revision = 1
-	n := tray_pid_counter.add(1) + 1
+	n     := tray_pid_counter.add(1) + 1
 	t.path = fmt.to_string("{}/{}", SNI_ITEM_PATH, n, allocator = context.allocator)
 	t.menu_path = fmt.to_string("{}/{}", DBUSMENU_PATH, n, allocator = context.allocator)
-	if icon_png != nil { tray_set_icon(t, icon_png) }   // decodes to RGBA through the hook if present
+	if icon_png != nil { tray_set_icon(t, icon_png) } // decodes to RGBA through the hook if present
 	// export the object and the menu, register with the watcher
 	dbus.export_object(conn, t.path, sni_item_handler, t)
 	dbus.export_object(conn, t.menu_path, dbusmenu_handler, t)
@@ -76,14 +72,14 @@ tray_create :: proc(w: ^Window, icon_png: []u8 = nil, tooltip: string = "") -> ^
 		dbus.export_remove(conn, t.menu_path)
 		tray_free_native(t); tray_free(t); return nil
 	}
-	t.added = true
+	t.added       = true
 	t.sub_watcher = dbus.subscribe(conn, DBUS_SERVICE, DBUS_PATH, DBUS_SERVICE, "NameOwnerChanged", sni_watcher_changed, t)
-	collections.append(&w.trays, t)
+	_ = collections.append(&w.trays, t)
 	return t
 }
 
 tray_destroy :: proc(t: ^Tray) {
-	if t == nil { return }
+	if t == nil do return
 	if t.conn != nil {
 		dbus.export_remove(t.conn, t.path)
 		dbus.export_remove(t.conn, t.menu_path)
@@ -98,7 +94,7 @@ tray_destroy :: proc(t: ^Tray) {
 }
 
 tray_set_icon :: proc(t: ^Tray, icon_png: []u8) -> bool {
-	if t == nil { return false }
+	if t == nil do return false
 	memory.free(t.icon_rgba, context.allocator)
 	t.icon_rgba, t.icon_size = nil, {}
 	if len(icon_png) > 0 {
@@ -122,7 +118,7 @@ tray_set_icon_rgba :: proc(t: ^Tray, rgba: []u8, size: [2]int) -> bool {
 }
 
 tray_set_tooltip :: proc(t: ^Tray, text: string) -> bool {
-	if t == nil { return false }
+	if t == nil do return false
 	memory.free(t.tooltip, context.allocator); t.tooltip = clone_string(text)
 	memory.free(t.title, context.allocator); t.title = clone_string(text)
 	if t.added && t.conn != nil { dbus.emit_signal(t.conn, t.path, SNI_ITEM_IFACE, "NewToolTip", "", nil) }
@@ -133,13 +129,13 @@ tray_set_tooltip :: proc(t: ^Tray, text: string) -> bool {
 
 // The notification goes through notify_linux's Notify; its results become the icon's Notify_* events.
 tray_notify :: proc(t: ^Tray, n: Tray_Notify) -> bool {
-	if t == nil || t.window == nil { return false }
+	if t == nil || t.window == nil do return false
 	urgency := Notification_Urgency.Normal
 	#partial switch n.icon {
-	case .Info:  urgency = .Low
+	case .Info: urgency = .Low
 	case .Error: urgency = .Critical
 	}
-	id := notify_send(t.window, {title = n.title, body = n.body, urgency = urgency, silent = n.silent, replace = Notification_Id(t.last_notify)}, t) or { return false }
+	id := notify_send(t.window, { title = n.title, body = n.body, .urgency, silent = n.silent, replace = Notification_Id(t.last_notify) }, t) or { return false }
 	t.last_notify = u32(id)
 	tray_push(t, {kind = .Notify_Shown})
 	return true
@@ -149,21 +145,23 @@ tray_notify :: proc(t: ^Tray, n: Tray_Notify) -> bool {
 // client-driven popup; we ask the host to show the context menu through the item's ContextMenu, if the host supports
 // it. Returns the default item when there is one (what a double click does), else nothing.
 tray_show_menu :: proc(t: ^Tray) -> (id: int, ok: bool) {
-	if t == nil { return 0, false }
-	for it in collections.to_slice(&t.menu) { if it.default { return it.id, true } }
+	if t == nil do return 0, false
+
+	for it in collections.to_slice(&t.menu) { if it.default do return it.id, true }
+
 	return 0, false
 }
 
 tray_inject :: proc(t: ^Tray, code: u32, pos: [2]i32 = {}) {
-	if t == nil { return }
+	if t == nil do return
 	kind, keyboard := tray_event_from_code(code)
-	if kind == .None { return }
-	tray_push(t, {kind = kind, pos = pos, keyboard = keyboard})
+	if kind == .None do return
+	tray_push(t, {.kind, .pos, .keyboard})
 }
 
 tray_inject_shell_restart :: proc(w: ^Window) {
 	// the StatusNotifierWatcher restarting is a StatusNotifierHostRegistered signal; re-register each item
-	for t in collections.to_slice(&w.trays) { sni_register(t); tray_push(t, {kind = .Recreated}) }
+	for t in collections.to_slice(&w.trays) { sni_register(t); tray_push(t, { kind = .Recreated }) }
 }
 
 // A synthetic code -> a Tray_Event_Kind (tray_inject): mirrors the Win32 codes so tests are portable.
@@ -179,19 +177,12 @@ tray_event_from_code :: proc(code: u32) -> (Tray_Event_Kind, bool) {
 }
 
 @(private)
-tray_destroy_all :: proc(w: ^Window) {
-	for w.trays.count > 0 { tray_destroy(w.trays.data[w.trays.count - 1]) }
-	collections.destroy(&w.trays)
-	w.trays = nil
-}
-
-@(private)
 tray_free_native :: proc(t: ^Tray) {
 	memory.free(t.path, context.allocator)
 	memory.free(t.menu_path, context.allocator)
 	memory.free(t.icon_rgba, context.allocator)
 	memory.free(t.title, context.allocator)
-	collections.destroy(&t.menu_ids)
+	collections.destroy(&t.menu_index)
 }
 
 ////////////////////////////////
@@ -200,7 +191,7 @@ tray_free_native :: proc(t: ^Tray) {
 @(private)
 sni_register :: proc(t: ^Tray) -> bool {
 	w := dbus.body_writer()
-	dbus.w_string(&w, t.path)   // (a path: the watcher takes the name from the sender, each icon has its object)
+	dbus.w_string(&w, t.path) // (a path: the watcher takes the name from the sender, each icon has its object)
 	_, ok := dbus.call(t.conn, SNI_WATCHER, SNI_WATCHER_PATH, SNI_WATCHER, "RegisterStatusNotifierItem", "s", collections.to_slice(&w.buf), TRAY_DBUS_CALL_MS)
 	return ok
 }
@@ -210,20 +201,22 @@ sni_register :: proc(t: ^Tray) -> bool {
 sni_watcher_changed :: proc(user: rawptr, msg: ^dbus.Message) {
 	t := (^Tray)(user)
 	r := dbus.msg_reader(msg)
-	if dbus.r_string(&r) != SNI_WATCHER { return }
-	_ = dbus.r_string(&r)
+	if dbus.r_string(&r) != SNI_WATCHER do return
+	_       = dbus.r_string(&r)
 	t.added = dbus.r_string(&r) != "" && sni_register(t)
-	if t.added { tray_push(t, {kind = .Recreated}) }
+	if t.added { tray_push(t, { kind = .Recreated }) }
 }
 
 // The menu changed: the host reads it again.
 @(private)
 tray_menu_changed :: proc(t: ^Tray) {
+	collections.clear(&t.menu_index)
+	dbusmenu_index_items(&t.menu_index, collections.to_slice(&t.menu))
 	t.menu_revision += 1
-	if !t.added || t.conn == nil { return }
+	if !t.added || t.conn == nil do return
 	w := dbus.body_writer()
 	dbus.w_u32(&w, t.menu_revision)
-	dbus.w_i32(&w, 0)   // the root
+	dbus.w_i32(&w, 0) // the root
 	dbus.emit_signal(t.conn, t.menu_path, DBUSMENU_IFACE, "LayoutUpdated", "ui", collections.to_slice(&w.buf))
 }
 
@@ -231,9 +224,7 @@ tray_menu_changed :: proc(t: ^Tray) {
 @(private)
 sni_item_handler :: proc(user: rawptr, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
 	t := (^Tray)(user)
-	if msg.iface == PROPS_IFACE {
-		return sni_props(t, c, msg)
-	}
+	if msg.iface == PROPS_IFACE do return sni_props(t, c, msg)
 	if msg.iface == SNI_ITEM_IFACE || msg.iface == "" {
 		switch msg.member {
 		case "Activate":
@@ -269,20 +260,22 @@ sni_read_xy :: proc(msg: ^dbus.Message) -> [2]i32 {
 sni_props :: proc(t: ^Tray, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
 	switch msg.member {
 	case "Get":
-		r := dbus.msg_reader(msg)
-		_ = dbus.r_string(&r)           // interface
-		name := dbus.r_string(&r)       // property
-		w := dbus.body_writer()
+		r    := dbus.msg_reader(msg)
+		_     = dbus.r_string(&r) // interface
+		name := dbus.r_string(&r) // property
+		w    := dbus.body_writer()
 		if !sni_write_prop(t, &w, name) { dbus.reply_error(c, msg, "org.freedesktop.DBus.Error.InvalidArgs", "No such property"); return true }
 		dbus.reply_return(c, msg, "v", collections.to_slice(&w.buf))
 		return true
 	case "GetAll":
 		w := dbus.body_writer()
 		dlen, dcontent := dbus.arg_dict_begin(&w)
-		for p in ([]string{"Category", "Id", "Title", "Status", "IconName", "IconPixmap", "ToolTip", "Menu", "ItemIsMenu"}) {
+
+		for p in ([]string { "Category", "Id", "Title", "Status", "IconName", "IconPixmap", "ToolTip", "Menu", "ItemIsMenu" }) {
 			dbus.arg_dict_entry(&w, p)
 			sni_write_prop(t, &w, p)
 		}
+
 		dbus.arg_dict_end(&w, dlen, dcontent)
 		dbus.reply_return(c, msg, "a{sv}", collections.to_slice(&w.buf))
 		return true
@@ -294,15 +287,15 @@ sni_props :: proc(t: ^Tray, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
 @(private)
 sni_write_prop :: proc(t: ^Tray, w: ^dbus.Writer, name: string) -> bool {
 	switch name {
-	case "Category":   dbus.arg_variant_string(w, "ApplicationStatus"); return true
-	// The program's id, as its windows declare it: a host keeps its choices for an icon (hidden, shown, its place) by
-	// this, so one shared name would make every program's icon one.
-	case "Id":         dbus.arg_variant_string(w, app_id_or_exe()); return true
-	case "Title":      dbus.arg_variant_string(w, t.title); return true
-	case "Status":     dbus.arg_variant_string(w, "Active"); return true
-	case "IconName":   dbus.arg_variant_string(w, ""); return true
+	case "Category": dbus.arg_variant_string(w, "ApplicationStatus"); return true
+		// The program's id, as its windows declare it: a host keeps its choices for an icon (hidden, shown, its place) by
+		// this, so one shared name would make every program's icon one.
+	case "Id": dbus.arg_variant_string(w, app_id_or_exe()); return true
+	case "Title": dbus.arg_variant_string(w, t.title); return true
+	case "Status": dbus.arg_variant_string(w, "Active"); return true
+	case "IconName": dbus.arg_variant_string(w, ""); return true
 	case "ItemIsMenu": dbus.arg_variant_bool(w, false); return true
-	case "Menu":       dbus.arg_variant_object(w, t.menu_path); return true
+	case "Menu": dbus.arg_variant_object(w, t.menu_path); return true
 	case "IconPixmap":
 		sni_write_icon_pixmap(t, w)
 		return true
@@ -330,13 +323,15 @@ sni_write_icon_pixmap :: proc(t: ^Tray, w: ^dbus.Writer) {
 		dbus.w_struct(w)
 		dbus.w_i32(w, i32(t.icon_size.x))
 		dbus.w_i32(w, i32(t.icon_size.y))
-		n := t.icon_size.x * t.icon_size.y
+		n       := t.icon_size.x * t.icon_size.y
 		argb, _ := memory.make_slice(u8, int(n * 4), context.temp_allocator)
-		for i in 0 ..< n {
+
+		for i in 0..<n {
 			r, g, b, a := t.icon_rgba[i * 4], t.icon_rgba[i * 4 + 1], t.icon_rgba[i * 4 + 2], t.icon_rgba[i * 4 + 3]
 			// ARGB in network byte order: A, R, G, B
 			argb[i * 4], argb[i * 4 + 1], argb[i * 4 + 2], argb[i * 4 + 3] = a, r, g, b
 		}
+
 		bl, bc := dbus.w_array_begin(w, 1)
 		dbus.w_bytes(w, argb)
 		dbus.w_array_end(w, bl, bc)

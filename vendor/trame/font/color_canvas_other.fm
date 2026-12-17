@@ -1,7 +1,6 @@
 #+build !windows
 #module font
 
-#import "base:runtime"
 #import "std:memory"
 #import "std:os"
 
@@ -20,14 +19,14 @@ glyph_is_color :: proc(s: ^State, face: Font_Id, gid: u16, size: f32) -> bool {
 
 color_glyph_rgba :: proc(s: ^State, face: Font_Id, gid: u16, size: f32, fg: [3]u8 = {}, allocator: Allocator = context.temp_allocator) -> (c: Color_Glyph, ok: bool) {
 	f := face_ptr(s, face)
-	if f == nil || !f.color || size <= 0 || !s.settings.color_glyphs { return }
+	if f == nil || !f.color || size <= 0 || !s.settings.color_glyphs do return
 	bm: Colr_Bitmap
 	drawn: bool
 	if colr_draws(s, f, gid) { bm, drawn = colr_draw(s, face, f, gid, size, 0, fg) } else { bm, drawn = cbdt_draw(f.colr, gid, size) }
-	if !drawn { return }
+	if !drawn do return
 	defer memory.free(bm.px, os.heap_allocator())
-	if bm.w <= 0 || bm.h <= 0 { return }
+	if bm.w <= 0 || bm.h <= 0 do return
 	px := (memory.make_slice(u8, bm.w * bm.h * 4, allocator) or_else nil)
 	copy(px, bm.px)
-	return Color_Glyph{px = px, w = bm.w, h = bm.h, ox = f32(-bm.origin.x), oy = f32(-bm.origin.y)}, true
+	return Color_Glyph {.px, w = bm.w, h = bm.h, ox = f32(-bm.origin.x), oy = f32(-bm.origin.y)}, true
 }

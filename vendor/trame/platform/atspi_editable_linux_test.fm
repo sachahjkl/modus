@@ -1,0 +1,78 @@
+#+build linux
+#module platform
+
+#import "std:testing"
+#import "std:collections"
+#import "../dbus"
+
+@(test)
+atspi_editable_ranges :: proc(t: ^testing.T) {
+	b: A11y_Bridge
+	b.app.bridge = &b
+	defer { atspi_reset(&b); collections.destroy(&b.requests) }
+	publish :: proc(b: ^A11y_Bridge, text: string) {
+		u: A11y_Update
+		defer a11y_update_destroy(&u)
+		u.root, u.focus, u.tree_info = 1, 1, b.root == 0
+		a11y_node(&u, 1, .Text_Input, {}, {.Set_Value, .Replace_Selected_Text, .Set_Text_Selection})
+		a11y_children(&u, {2})
+		a11y_str(&u, .Value, text)
+		a11y_node(&u, 2, .Text_Run)
+		a11y_str(&u, .Value, text)
+		a11y_bytes(&u, .Character_Lengths, {1, 3, 4, 1})
+		atspi_apply(b, &u)
+	}
+
+	call :: proc(t: ^testing.T, n: ^Atspi_Node, member, signature: string, start, end: i32, expected: bool) {
+		body := dbus.body_writer()
+		if signature != "s" { dbus.w_i32(&body, start) }
+		if signature == "s" || signature == "isi" { dbus.w_string(&body, "🙂é") }
+		if signature == "ii" || signature == "isi" { dbus.w_i32(&body, end) }
+		msg   := dbus.Message {iface = ATSPI_EDITABLE, .member, .signature, body_bytes = collections.to_slice(&body.buf)}
+		reply := dbus.body_writer()
+		sig   := atspi_reply(n, ":1.2", &msg, &reply)
+		if member == "CopyText" {
+			testing.expect_value(t, sig, "void")
+		} else {
+			testing.expect_value(t, sig, "b")
+			r := dbus.reader_make(collections.to_slice(&reply.buf))
+			testing.expect_value(t, dbus.r_bool(&r), expected)
+		}
+
+		for &v in collections.to_slice(&body.buf) { v = 0 }
+	}
+	publish(&b, "Ae\u0301🙂B")
+	n    := collections.get(&b.nodes, 1) or_else nil
+	node := n.data.nodes.data[0]
+	testing.expect(t, atspi_has_editable(node))
+	flags := [3]A11y_Flag {.Read_Only, .Disabled, .Hidden}
+
+	for flag in flags {
+		node.flags = {flag}
+		testing.expect(t, !atspi_has_editable(node))
+	}
+
+	node.flags, node.role = {}, u32(A11y_Role.Password_Input)
+	testing.expect(t, !atspi_has_editable(node))
+	call(t, n, "InsertText", "isi", 3, 2, false)
+	call(t, n, "DeleteText", "ii", 2, 4, false)
+	call(t, n, "CutText", "ii", 4, 1, false)
+	call(t, n, "PasteText", "i", 6, 0, false)
+	testing.expect_value(t, b.requests.count, 0)
+	call(t, n, "InsertText", "isi", 3, 4, true)
+	call(t, n, "CopyText", "ii", 1, 4, true)
+	call(t, n, "CutText", "ii", 1, 3, true)
+	call(t, n, "DeleteText", "ii", 3, 4, true)
+	call(t, n, "PasteText", "i", 5, 0, true)
+	call(t, n, "SetTextContents", "s", 0, 0, true)
+	if !testing.expect_value(t, b.requests.count, 6) do return
+	testing.expect_value(t, b.requests.data[0].value, "🙂")
+	testing.expect_value(t, b.requests.data[0].sel, [4]u64 {2, 2, 2, 2})
+	testing.expect_value(t, b.requests.data[1].sel, [4]u64 {2, 1, 2, 3})
+	testing.expect_value(t, b.requests.data[1].edit, A11y_Text_Edit.Copy)
+	testing.expect_value(t, b.requests.data[2].edit, A11y_Text_Edit.Cut)
+	testing.expect_value(t, b.requests.data[4].edit, A11y_Text_Edit.Paste)
+	testing.expect_value(t, b.requests.data[5].value, "🙂é")
+	publish(&b, "Be\u0301🙂A")
+	testing.expect_value(t, b.requests.count, 0)
+}

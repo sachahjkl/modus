@@ -34,7 +34,6 @@
 //	Writer a file written in parts beside its target, renamed over it at the end or removed
 #module fsx
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:os"
 filepath :: #import "std:path"
@@ -73,6 +72,7 @@ Folder_Entry :: struct {
 // Frees what read_folder gave.
 folder_entries_delete :: proc(entries: []Folder_Entry, allocator: Allocator = context.allocator) {
 	for e in entries { memory.free(e.name, allocator) }
+
 	memory.free(entries, allocator)
 }
 
@@ -91,14 +91,16 @@ Path_Kind :: enum u8 {
 // start of the larger one between came back.
 read_all :: proc(path: string, allocator: Allocator = context.allocator, max_size: i64 = READ_ALL_MAX_BYTES, loc := #caller_location) -> ([]byte, bool) {
 	base.blocking("fsx.read_all", loc)
-	for _ in 0 ..< READ_ALL_TRIES {
+
+	for _ in 0..<READ_ALL_TRIES {
 		buf, got := read_open(path, max_size, allocator)
 		switch got {
-		case .Whole:   return buf, true
-		case .Changed: continue   // (written in place while it was read: again)
-		case .No:      return nil, false
+		case .Whole: return buf, true
+		case .Changed: continue // (written in place while it was read: again)
+		case .No: return nil, false
 		}
 	}
+
 	return nil, false
 }
 
@@ -107,26 +109,26 @@ read_all :: proc(path: string, allocator: Allocator = context.allocator, max_siz
 
 // How write_atomic writes. The zero value is for a program's own file (its settings, its state).
 Write_Options :: struct {
-	flush:   bool,   // the file, then its folder, on the disk before it returns
-	private: bool,   // readable by its user only (POSIX: mode 0600, from its creation and after; Windows: the folder's access list)
-	keep:    bool,   // a file written over keeps what it had: POSIX its mode, owner and group (the owner where the system
-	                 // lets this user give it); Windows its access list, attributes and creation time (ReplaceFileW)
-	follow:  bool,   // a symbolic link is written through: the file at the end of its chain is replaced, the link stays
+	flush:   bool, // the file, then its folder, on the disk before it returns
+	private: bool, // readable by its user only (POSIX: mode 0600, from its creation and after; Windows: the folder's access list)
+	keep:    bool, // a file written over keeps what it had: POSIX its mode, owner and group (the owner where the system
+	// lets this user give it); Windows its access list, attributes and creation time (ReplaceFileW)
+	follow: bool, // a symbolic link is written through: the file at the end of its chain is replaced, the link stays
 }
 
 // A person's document: on the disk when it returns, what the file had kept, its link followed (an editor's save).
-DOCUMENT :: Write_Options{flush = true, keep = true, follow = true}
+DOCUMENT :: Write_Options {flush = true, keep = true, follow = true}
 
 // What write_atomic did, beyond its answer.
 Write_Report :: struct {
-	target:     string,   // the file replaced: `path`, or the end of its chain of links (temp memory)
-	existed:    bool,     // a file was there and was written over
-	kept:       bool,     // keep: everything the file had was given to the new one (false: a part the system refused,
-	                      // an owner this user may not give; the file is then this user's, its mode no wider than before)
-	hard_links: int,      // the other names of the file written over: they keep its old content (a rename makes a new file)
-	flushed:    bool,     // flush asked and done: the file and its name on the disk. Windows with `keep`: false when the
-	                      // file replaced could not be opened for writing (a file this user may replace, not write): its
-	                      // data was on the disk before the replace, the replace is done and write_atomic is true
+	target:  string, // the file replaced: `path`, or the end of its chain of links (temp memory)
+	existed: bool, // a file was there and was written over
+	kept:    bool, // keep: everything the file had was given to the new one (false: a part the system refused,
+	// an owner this user may not give; the file is then this user's, its mode no wider than before)
+	hard_links: int, // the other names of the file written over: they keep its old content (a rename makes a new file)
+	flushed:    bool, // flush asked and done: the file and its name on the disk. Windows with `keep`: false when the
+	// file replaced could not be opened for writing (a file this user may replace, not write): its
+	// data was on the disk before the replace, the replace is done and write_atomic is true
 }
 
 // The most links write_atomic follows (`follow`): a longer chain, or a loop, is refused, as the system refuses to open it
@@ -159,12 +161,14 @@ write_atomic :: proc(path: string, data: []byte, o: Write_Options = {}, report: 
 @(private)
 link_end :: proc(path: string) -> (end: string, ok: bool) {
 	at := path
-	for _ in 0 ..< LINK_CHAIN_MAX {
-		if path_kind(at) != .Link { return at, true }
+
+	for _ in 0..<LINK_CHAIN_MAX {
+		if path_kind(at) != .Link do return at, true
 		to, err := os.read_link(at, context.temp_allocator)
-		if err != .None || to == "" { return at, false }
-		at = filepath.is_absolute(to) ? to : path_join(filepath.parent(at), to)
+		if err != .None || to == "" do return at, false
+		at = filepath.is_absolute(to) ?to: path_join(filepath.parent(at), to)
 	}
+
 	return at, path_kind(at) != .Link
 }
 
@@ -175,7 +179,7 @@ link_end :: proc(path: string) -> (end: string, ok: bool) {
 // nothing: Windows' long form is read on the disk once, before main, and again only when TEMP changes (temp_form).
 temp_dir :: proc(allocator: Allocator = context.allocator, loc := #caller_location) -> string {
 	t := temp_named()
-	return t == "" ? "" : temp_form(t, allocator, loc)
+	return t == "" ?"": temp_form(t, allocator, loc)
 }
 
 // The temporary folder as the environment or the system names it (temp memory; "" when there is none).
@@ -183,7 +187,7 @@ temp_dir :: proc(allocator: Allocator = context.allocator, loc := #caller_locati
 temp_named :: proc() -> string {
 	if t := os.get_env("TEMP", context.temp_allocator); t != "" { return t }
 	d, err := os.temp_directory(context.temp_allocator)
-	return err == .None ? d : ""
+	return err == .None ?d: ""
 }
 
 // `name` in the folder `dir`, joined by `sep` (this system's by default; a remote source's own, or "/" for the relative
@@ -195,11 +199,11 @@ path_join :: proc(dir, name: string, sep: u8 = os.Path_Separator, allocator: All
 	n := name
 	if sep == '\\' { n, _ = strings.replace_all(name, "/", "\\", context.temp_allocator) }
 	if dir == "" { return (strings.clone(n, allocator) or_else "") }
-	s := [1]u8{sep}
-	d := strings.trim_right(dir, sep == '\\' ? "\\/" : string(s[:]))
+	s := [sep]
+	d := strings.trim_right(dir, sep == '\\' ?"\\/": string(s[:]))
 	// (a folder of separators alone is a root, "/" or a UNC "\\": kept whole, the name right after it)
-	if d == "" { return (strings.concatenate([]string{dir, n}, allocator) or_else "") }
-	return (strings.concatenate([]string{d, string(s[:]), n}, allocator) or_else "")
+	if d == "" { return (strings.concatenate([]string { dir, n }, allocator) or_else "") }
+	return (strings.concatenate([]string {d, string(s[:]), n}, allocator) or_else "")
 }
 
 // `name` as a file's: the characters that a system refuses in a file name (`/ \ : * ? " < > |` and the control
@@ -207,25 +211,29 @@ path_join :: proc(dir, name: string, sep: u8 = os.Path_Separator, allocator: All
 // Text past ASCII stays: a person's name for a thing stays readable in a folder. `fallback` when nothing is left.
 safe_file_name :: proc(name, fallback: string, allocator: Allocator = context.temp_allocator) -> string {
 	b := strings.builder_make(len(name), context.temp_allocator)
-	for c in transmute([]u8)name {
+
+	for c in transmute([]u8) name {
 		switch c {
-		case '/', '\\', ':', '*', '?', '"', '<', '>', '|', 0 ..< 0x20, 0x7f: strings.builder_write_byte(&b, '_')
-		case:                                                               strings.builder_write_byte(&b, c)
+		case '/', '\\', ':', '*', '?', '"', '<', '>', '|', 0..<0x20, 0x7f: _ = strings.builder_write_byte(&b, '_')
+		case: _ = strings.builder_write_byte(&b, c)
 		}
 	}
+
 	out := strings.trim(strings.to_string(&b), " .")
 	if out == "" { return (strings.clone(fallback, allocator) or_else "") }
 	// (Windows refuses the names of its devices, whatever their extension and case: "CON", "nul.txt", "COM1"; ASCII names,
 	// folded by ASCII)
 	stem := out[:strings.index_byte(out, '.') if strings.contains_rune(out, '.') else len(out)]
-	reserved := [22]string{
+	reserved := [
 		"CON", "PRN", "AUX", "NUL",
 		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
 		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-	}
+	]
+
 	for r in reserved {
-		if ascii.equal_fold(stem, r) { return (strings.concatenate([]string{"_", out}, allocator) or_else "") }
+		if ascii.equal_fold(stem, r) { return (strings.concatenate([]string { "_", out }, allocator) or_else "") }
 	}
+
 	return (strings.clone(out, allocator) or_else "")
 }
 
@@ -236,8 +244,9 @@ CREATE_UNIQUE_TRIES :: 10_000
 split_stem_ext :: proc(name: string) -> (stem, ext: string) {
 	// Keep leading-dot names (e.g. ".bashrc") whole so numbering appends " (2)" after the name.
 	for i := len(name) - 1; i > 0; i -= 1 {
-		if name[i] == '.' { return name[:i], name[i:] }
+		if name[i] == '.' do return name[:i], name[i:]
 	}
+
 	return name, ""
 }
 
@@ -247,19 +256,21 @@ split_stem_ext :: proc(name: string) -> (stem, ext: string) {
 // Caller owns `path` (under `allocator`) and must close `file`.
 create_unique :: proc(dir, name: string, private: bool = false, allocator: Allocator = context.allocator, loc := #caller_location) -> (file: os.File, path: string, ok: bool) {
 	base.blocking("fsx.create_unique", loc)
-	if name == "" { return {}, "", false }
-	perm := private ? os.Permissions{.Read_User, .Write_User} : os.Permissions_Default_File
+	if name == "" do return {}, "", false
+	perm      := private ?os.Permissions {.Read_User, .Write_User}: os.Permissions_Default_File
 	stem, ext := split_stem_ext(name)
-	for n in 1 ..= CREATE_UNIQUE_TRIES {
+
+	for n in 1..=CREATE_UNIQUE_TRIES {
 		cand_name := name if n == 1 else fmt.temp("{} ({}){}", stem, n, ext)
-		cand := path_join(dir, cand_name)
-		f, err := os.open(cand, {.Write, .Create, .Excl}, perm)
+		cand      := path_join(dir, cand_name)
+		f, err    := os.open(cand, {.Write, .Create, .Excl}, perm)
 		if err == .None {
 			owned := (strings.clone(cand, allocator) or_else "")
 			return f, owned, true
 		}
-		if err != .Already_Exists { return {}, "", false }
+		if err != .Already_Exists do return {}, "", false
 	}
+
 	return {}, "", false
 }
 
@@ -267,14 +278,16 @@ create_unique :: proc(dir, name: string, private: bool = false, allocator: Alloc
 // Removes the created file if writing, syncing or closing fails. Caller owns `path` (under `allocator`).
 write_unique :: proc(dir, name: string, data: []byte, flush: bool = false, private: bool = false, allocator: Allocator = context.allocator, loc := #caller_location) -> (path: string, ok: bool) {
 	f, out, made := create_unique(dir, name, private, allocator, loc)
-	if !made { return "", false }
+	if !made do return "", false
 	wrote := true
-	at := 0
+	at    := 0
+
 	for at < len(data) {
 		n, err := os.write(f, data[at:min(len(data), at + IO_CHUNK_MAX_BYTES)])
 		if err != .None || n <= 0 { wrote = false; break }
 		at += n
 	}
+
 	if wrote && flush { wrote = os.sync(f) == .None }
 	if os.close(f) != .None { wrote = false }
 	if !wrote {
@@ -307,13 +320,13 @@ same_volume :: proc(a, b: string, loc := #caller_location) -> bool {
 // (path_kind tells it apart, so its target is left alone). Absent: nothing to do. True when nothing is left.
 remove_tree :: proc(path: string, loc := #caller_location) -> bool {
 	base.blocking("fsx.remove_tree", loc)
-	if path == "" { return true }
+	if path == "" do return true
 	/* temp_guard */
 	if path_kind(path) == .Directory {
 		entries, err := os.read_directory(path, context.temp_allocator)
 		if err == .None {
 			for e in entries {
-				if e.type == .Directory { remove_tree(e.fullpath) } else { os.remove(e.fullpath) }
+				if e.type == .Directory { remove_tree(e.fullpath) } else { _ = os.remove(e.fullpath) }
 			}
 		}
 	}

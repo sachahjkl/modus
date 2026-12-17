@@ -18,12 +18,11 @@ fmt :: #import "std:format"
 #import "std:math"
 lucide :: #import "../lucide"
 i18n :: #import "../i18n"
-#import "std:os"
 
 Card_Stack :: struct {
-	at:    int,        // the card shown (the program may set it: a card chosen elsewhere)
-	act:   Card_Act,   // what this frame asked, read after the stack is built
-	shown: int,        // the card shown at the last build: another one is scrolled to its top
+	at:    int, // the card shown (the program may set it: a card chosen elsewhere)
+	act:   Card_Act, // what this frame asked, read after the stack is built
+	shown: int, // the card shown at the last build: another one is scrolled to its top
 	built: bool,
 }
 
@@ -35,29 +34,30 @@ Card_Act :: enum u8 { None, Previous, Next, Settle }
 @(private = "file") CARD_FOOT_SIDE_EM :: 0.8
 
 Card_Stack_Options :: struct {
-	settle:        string,   // the middle button's words ("": Acknowledge)
-	settle_icon:   string,   // its glyph ("": a check)
-	settle_intent: Maybe(Intent),   // its colour (nil: Success)
-	no_keys:       bool,     // the arrows and A are not the stack's (a field in the card takes them)
+	settle:        string, // the middle button's words ("": Acknowledge)
+	settle_icon:   string, // its glyph ("": a check)
+	settle_intent: Maybe(Intent), // its colour (nil: Success)
+	no_keys:       bool, // the arrows and A are not the stack's (a field in the card takes them)
 }
 
 // The stack, `count` cards; true when there is one to build (st.at is in 0 ..< count). Its end builds the foot.
-card_stack :: proc(id: string, st: ^Card_Stack, count: int, o: Card_Stack_Options = Card_Stack_Options{}) -> bool #expand {
+@(scoped)
+card_stack :: proc(id: string, st: ^Card_Stack, count: int, o: Card_Stack_Options = Card_Stack_Options {}) -> bool #expand {
 	__deferred_r0 := __card_stack_impl(id, st, count, o)
 	defer card_stack_end(id, st, count, o)
 	return __deferred_r0
 }
 
 @(private = "file")
-__card_stack_impl :: proc(id: string, st: ^Card_Stack, count: int, o: Card_Stack_Options = Card_Stack_Options{}) -> bool {
+__card_stack_impl :: proc(id: string, st: ^Card_Stack, count: int, o: Card_Stack_Options = Card_Stack_Options {}) -> bool {
 	st.act = .None
-	st.at = clamp(st.at, 0, max(count - 1, 0))
+	st.at  = clamp(st.at, 0, max(count - 1, 0))
 	if count > 0 && !o.no_keys {
 		// (read before the card is built: the frame shows where the key went)
 		switch {
-		case st.at > 0 && key_press(.Left):          st.at -= 1; st.act = .Previous
+		case st.at > 0 && key_press(.Left): st.at -= 1; st.act = .Previous
 		case st.at < count - 1 && key_press(.Right): st.at += 1; st.act = .Next
-		case key_press(.A):                          st.act = .Settle
+		case key_press(.A): st.act = .Settle
 		}
 	}
 	next({width = fill(), height = fill(), axis = .Y})
@@ -66,7 +66,7 @@ __card_stack_impl :: proc(id: string, st: ^Card_Stack, count: int, o: Card_Stack
 	next({width = fill(), height = fill()})
 	set_next_axis(.Y)
 	view := build_box({.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y}, "###card")
-	_ = signal(view)
+	_     = signal(view)
 	push_parent(view)
 	if st.built && st.at != st.shown { view_jump(view, 0) }
 	st.shown, st.built = st.at, true
@@ -76,9 +76,9 @@ __card_stack_impl :: proc(id: string, st: ^Card_Stack, count: int, o: Card_Stack
 }
 
 @(private)
-card_stack_end :: proc(id: string, st: ^Card_Stack, count: int, o: Card_Stack_Options) {
-	pop_parent()   // the content
-	pop_parent()   // the card's view
+card_stack_end :: proc(_: string, st: ^Card_Stack, count: int, o: Card_Stack_Options) {
+	pop_parent() // the content
+	pop_parent() // the card's view
 	em := font_size()
 	// (Previous and where the card is at the left, Next at the right, each side as wide as the other: the act is in the middle)
 	next({width = fill(), height = children_sum(), axis = .X, cross = .Center})
@@ -88,31 +88,31 @@ card_stack_end :: proc(id: string, st: ^Card_Stack, count: int, o: Card_Stack_Op
 		spacer(px(math.round(em * CARD_FOOT_SIDE_EM)))
 		next({width = fill(), height = children_sum(), axis = .X, cross = .Center})
 		if row(.Center, id = "###card_before") {
-			if button("card_prev", "", lucide.ARROW_LEFT, {height = h, disabled = count == 0 || st.at == 0, tip = i18n.tr("Previous")}).clicked {
+			if button("card_prev", "", lucide.ARROW_LEFT, { height = h, disabled = count == 0 || st.at == 0, tip = i18n.tr("Previous") }).clicked {
 				st.at -= 1
 				st.act = .Previous
 			}
 			spacer(px(em * 0.6))
 			if tags("weak") {
 				next({width = text_size(), height = px(h), text_pad = 0, font_size = em * 0.9})
-				label(fmt.temp("{} / {}###card_count", count > 0 ? st.at + 1 : 0, count))
+				label(fmt.temp("{} / {}###card_count", count > 0 ?st.at + 1: 0, count))
 			}
 			spacer(fill())
 		}
-		words := o.settle != "" ? o.settle : i18n.tr("Acknowledge")
-		icon := o.settle_icon != "" ? o.settle_icon : lucide.CHECK
-		if button("card_settle", words, icon, {intent = o.settle_intent.? or_else .Success, height = h, disabled = count == 0}).clicked {
+		words := o.settle != "" ?o.settle: i18n.tr("Acknowledge")
+		icon  := o.settle_icon != "" ?o.settle_icon: lucide.CHECK
+		if button("card_settle", words, icon, { intent = o.settle_intent.? or_else .Success, height = h, disabled = count == 0 }).clicked {
 			st.act = .Settle
 		}
 		next({width = fill(), height = children_sum(), axis = .X, cross = .Center})
 		if row(.Center, id = "###card_after") {
 			spacer(fill())
-			if button("card_next", "", lucide.ARROW_RIGHT, {height = h, disabled = count == 0 || st.at >= count - 1, tip = i18n.tr("Next")}).clicked {
+			if button("card_next", "", lucide.ARROW_RIGHT, { height = h, disabled = count == 0 || st.at >= count - 1, tip = i18n.tr("Next") }).clicked {
 				st.at += 1
 				st.act = .Next
 			}
 		}
 		spacer(px(math.round(em * CARD_FOOT_SIDE_EM)))
 	}
-	pop_parent()   // the stack
+	pop_parent() // the stack
 }

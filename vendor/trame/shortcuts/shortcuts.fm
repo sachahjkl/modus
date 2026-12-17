@@ -14,73 +14,80 @@
 // (Unavailable). See docs/shortcuts.md.
 #module shortcuts
 
-#import "base:runtime"
 #import "std:strings"
 #import "std:sync"
 #import "../platform"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // An action that takes a shortcut.
 Shortcut :: struct {
-	id:          string,            // stable: the system keeps the user's keys under it
-	description: string,            // what it does, as the system's list of shortcuts shows it
-	trigger:     platform.Hotkey,   // the keys asked; zero: none (the system may still let the user give some)
+	id: string, // stable: the system keeps the user's keys under it
+	description: string, // what it does, as the system's list of shortcuts shows it
+	trigger:     platform.Hotkey, // the keys asked; zero: none (the system may still let the user give some)
 }
 
 State :: enum u8 {
-	Waiting,       // asked, no answer yet
-	Bound,         // it works: Status.trigger says with which keys
-	No_Keys,       // none were asked, and the system gave none
-	Taken,         // another program holds these keys (Windows)
-	Refused,       // the user or the system said no
-	Unavailable,   // this desktop has no global shortcuts
+	Waiting, // asked, no answer yet
+	Bound, // it works: Status.trigger says with which keys
+	No_Keys, // none were asked, and the system gave none
+	Taken, // another program holds these keys (Windows)
+	Refused, // the user or the system said no
+	Unavailable, // this desktop has no global shortcuts
 }
 
 Status :: struct {
 	state:   State,
-	trigger: string,   // the keys as the system words them ("Ctrl+Shift+4", "Print"); "": none
+	trigger: string, // the keys as the system words them ("Ctrl+Shift+4", "Print"); "": none
 }
 
 Backend :: enum u8 { None, Portal, Windows }
 
+@(private)
+Shortcut_Status :: struct {
+	current: Status,
+	pending: Atomic(^Status),
+}
+
 Service_Options :: struct {
-	app_id: string,              // Linux: the name of the program's .desktop file, without ".desktop"
-	window: ^platform.Window,    // Windows: the window RegisterHotKey reports to
+	app_id: string, // Linux: the name of the program's .desktop file, without ".desktop"
+	window: ^platform.Window, // Windows: the window RegisterHotKey reports to
 	// called from any thread when there is something to take (an activation, a status): wake the program's loop
-	wake:   proc(user: rawptr),
-	user:   rawptr,
+	wake: proc(user: rawptr),
+	user: rawptr,
 }
 
 Service :: struct {
 	options:      Service_Options,
 	lock:         sync.Mutex,
-	activated:    collections.Array(string),       // guarded by lock; owned
-	statuses:     collections.Map(string, Status),     // guarded by lock; keys and triggers owned
-	backend:      Backend,               // guarded by lock
-	configurable: bool,                  // guarded by lock: the system has a page of its own for them (configure)
-	impl:         rawptr,                // the system's (shortcuts_<system>.fm)
+	activated:    collections.Array(string), // guarded by lock; owned
+	statuses:     collections.Map(string, Shortcut_Status), // only the owner changes the keys
+	backend:      Atomic(Backend),
+	configurable: Atomic(bool),
+	impl:         rawptr, // the system's (shortcuts_<system>.fm)
 	allocator:    Allocator,
 }
 
 start :: proc(o: Service_Options, allocator: Allocator = context.allocator) -> ^Service {
-	s, _ := memory.new(Service, allocator)
+	s, _     := memory.new(Service, allocator)
 	s.options = o
 	s.options.app_id, _ = strings.clone(o.app_id, allocator)
-	s.allocator = allocator
+	s.allocator         = allocator
 	s.activated.allocator = allocator
-	s.statuses.allocator = allocator
+	s.statuses.allocator  = allocator
 	system_start(s)
 	return s
 }
 
 stop :: proc(s: ^Service) {
-	if s == nil { return }
+	if s == nil do return
 	system_stop(s)
+
 	for id in collections.to_slice(&s.activated) { memory.free(id, s.allocator) }
+
 	collections.destroy(&s.activated)
-	for _me0 in s.statuses.entries { if _me0.state != .Occupied do continue; id := _me0.key; st := _me0.value; memory.free(id, s.allocator); memory.free(st.trigger, s.allocator) }
+
+	statuses_clear(s)
 	collections.destroy(&s.statuses)
 	memory.free(s.options.app_id, s.allocator)
 	memory.free(s, s.allocator)
@@ -89,14 +96,15 @@ stop :: proc(s: ^Service) {
 // The actions and their keys: the whole set, which replaces the one before (call it again after a change of keys).
 // Each one is Waiting until the system answers.
 bind :: proc(s: ^Service, list: []Shortcut) {
-	if s == nil { return }
+	if s == nil do return
 	; {
 		sync.mutex_lock(&s.lock); defer sync.mutex_unlock(&s.lock)
-		for _me0 in s.statuses.entries { if _me0.state != .Occupied do continue; id := _me0.key; st := _me0.value; memory.free(id, s.allocator); memory.free(st.trigger, s.allocator) }
-		collections.clear(&s.statuses)
+
+		statuses_clear(s)
+
 		for sc in list {
 			id_copy, _ := strings.clone(sc.id, s.allocator)
-			collections.set(&s.statuses, id_copy, Status{state = .Waiting})
+			_ = collections.set(&s.statuses, id_copy, Shortcut_Status {current = {state = .Waiting}})
 		}
 	}
 	system_bind(s, list)
@@ -104,55 +112,91 @@ bind :: proc(s: ^Service, list: []Shortcut) {
 
 // The ids of the shortcuts pressed since the last take, in order.
 take :: proc(s: ^Service, allocator: Allocator = context.temp_allocator) -> []string {
-	if s == nil { return nil }
+	if s == nil do return nil
 	sync.mutex_lock(&s.lock); defer sync.mutex_unlock(&s.lock)
 	out, _ := memory.make_slice(string, s.activated.count, allocator)
+
 	for id, i in collections.to_slice(&s.activated) {
 		out[i], _ = strings.clone(id, allocator)
 		memory.free(id, s.allocator)
 	}
+
 	collections.clear(&s.activated)
 	return out
 }
 
-// What the system said of one shortcut (the trigger in `allocator`).
+@(private)
+statuses_clear :: proc(s: ^Service) {
+	for &entry in s.statuses.entries {
+		if entry.state != .Occupied do continue
+		memory.free(entry.key, s.allocator)
+		memory.free(entry.value.current.trigger, s.allocator)
+		if pending := entry.value.pending.load(.Acquire); pending != nil {
+			memory.free(pending.trigger, s.allocator)
+			memory.free(pending, s.allocator)
+		}
+	}
+
+	collections.clear(&s.statuses)
+}
+
+@(private)
+publish_status :: proc(s: ^Service, slot: ^Shortcut_Status, state: State, trigger: string) {
+	reply      := memory.new(Status, s.allocator) or { return }
+	reply.state = state
+	reply.trigger, _ = strings.clone(trigger, s.allocator)
+	if previous := slot.pending.exchange(reply, .Acq_Rel); previous != nil {
+		memory.free(previous.trigger, s.allocator)
+		memory.free(previous, s.allocator)
+	}
+}
+
+// Read the latest reply on the thread that binds the shortcuts.
+@(nonblocking)
 status :: proc(s: ^Service, id: string, allocator: Allocator = context.temp_allocator) -> Status {
-	if s == nil { return {state = .Unavailable} }
-	sync.mutex_lock(&s.lock); defer sync.mutex_unlock(&s.lock)
-	st := collections.get(&s.statuses, id) or { return {state = .Unavailable} }
+	if s == nil do return { state = .Unavailable }
+	slot := collections.get_ptr(&s.statuses, id)
+	if slot == nil do return { state = .Unavailable }
+	if reply := slot.pending.exchange(nil, .Acq_Rel); reply != nil {
+		memory.free(slot.current.trigger, s.allocator)
+		slot.current = reply^
+		memory.free(reply, s.allocator)
+	}
+	st      := slot.current
 	trig, _ := strings.clone(st.trigger, allocator)
 	return {state = st.state, trigger = trig}
 }
 
+@(nonblocking)
 backend :: proc(s: ^Service) -> Backend {
-	if s == nil { return .None }
-	sync.mutex_lock(&s.lock); defer sync.mutex_unlock(&s.lock)
-	return s.backend
+	if s == nil do return .None
+	return s.backend.load(.Acquire)
 }
 
 // Whether the system has a page of its own where the user changes the keys (configure opens it).
+@(nonblocking)
 can_configure :: proc(s: ^Service) -> bool {
-	if s == nil { return false }
-	sync.mutex_lock(&s.lock); defer sync.mutex_unlock(&s.lock)
-	return s.configurable
+	if s == nil do return false
+	return s.configurable.load(.Acquire)
 }
 
 // Opens the system's page of this program's shortcuts. False: there is none.
 configure :: proc(s: ^Service) -> bool {
-	if !can_configure(s) { return false }
+	if !can_configure(s) do return false
 	return system_configure(s)
 }
 
 // Windows: a window event that is one of the service's shortcuts, taken (true). Elsewhere always false.
 feed :: proc(s: ^Service, e: platform.Event) -> bool {
-	if s == nil { return false }
+	if s == nil do return false
 	return system_feed(s, e)
 }
 
 // While `held`, the shortcuts let their keys go (Windows: a field that records keys would never get the very keys it
 // records). Elsewhere nothing: the system takes the keys only when they are pressed outside the program's own window.
+@(nonblocking)
 hold :: proc(s: ^Service, held: bool) {
-	if s == nil { return }
+	if s == nil do return
 	system_hold(s, held)
 }
 
@@ -160,13 +204,13 @@ hold :: proc(s: ^Service, held: bool) {
 // "LOGO+Print"); "" for none.
 portal_trigger :: proc(hk: platform.Hotkey, allocator: Allocator = context.temp_allocator) -> string {
 	key := platform.keysym_of(hk, context.temp_allocator)
-	if key == "" { return "" }
+	if key == "" do return ""
 	b := strings.builder_make(0, allocator)
-	if .Ctrl in hk.mods  { strings.builder_write_string(&b, "CTRL+") }
-	if .Alt in hk.mods   { strings.builder_write_string(&b, "ALT+") }
-	if .Shift in hk.mods { strings.builder_write_string(&b, "SHIFT+") }
-	if hk.super          { strings.builder_write_string(&b, "LOGO+") }
-	strings.builder_write_string(&b, key)
+	if .Ctrl in hk.mods { _, _ = strings.builder_write_string(&b, "CTRL+") }
+	if .Alt in hk.mods { _, _ = strings.builder_write_string(&b, "ALT+") }
+	if .Shift in hk.mods { _, _ = strings.builder_write_string(&b, "SHIFT+") }
+	if hk.super { _, _ = strings.builder_write_string(&b, "LOGO+") }
+	_, _ = strings.builder_write_string(&b, key)
 	return strings.to_string(&b)
 }
 
@@ -175,10 +219,8 @@ portal_trigger :: proc(hk: platform.Hotkey, allocator: Allocator = context.temp_
 
 @(private)
 set_backend :: proc(s: ^Service, b: Backend, configurable: bool) {
-	{
-		sync.mutex_lock(&s.lock); defer sync.mutex_unlock(&s.lock)
-		s.backend, s.configurable = b, configurable
-	}
+	s.configurable.store(configurable, .Release)
+	s.backend.store(b, .Release)
 	notify(s)
 }
 
@@ -188,10 +230,8 @@ set_status :: proc(s: ^Service, id: string, state: State, trigger: string) {
 	{
 		sync.mutex_lock(&s.lock); defer sync.mutex_unlock(&s.lock)
 		st := collections.get_ptr(&s.statuses, id)
-		if st == nil { return }
-		memory.free(st.trigger, s.allocator)
-		trig, _ := strings.clone(trigger, s.allocator)
-		st^ = {state = state, trigger = trig}
+		if st == nil do return
+		publish_status(s, st, state, trigger)
 	}
 	notify(s)
 }
@@ -201,9 +241,9 @@ set_status :: proc(s: ^Service, id: string, state: State, trigger: string) {
 set_all :: proc(s: ^Service, state: State) {
 	{
 		sync.mutex_lock(&s.lock); defer sync.mutex_unlock(&s.lock)
+
 		for &_me0 in s.statuses.entries { if _me0.state != .Occupied do continue; st := &_me0.value
-			memory.free(st.trigger, s.allocator)
-			st^ = {state = state}
+			publish_status(s, st, state, "")
 		}
 	}
 	notify(s)
@@ -214,7 +254,7 @@ push_activated :: proc(s: ^Service, id: string) {
 	{
 		sync.mutex_lock(&s.lock); defer sync.mutex_unlock(&s.lock)
 		id_copy, _ := strings.clone(id, s.allocator)
-		collections.append(&s.activated, id_copy)
+		_ = collections.append(&s.activated, id_copy)
 	}
 	notify(s)
 }

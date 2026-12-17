@@ -1,0 +1,152 @@
+#+build linux
+#module platform
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+@(private)
+Atspi_Address :: struct {
+	tree: A11y_Tree_Id,
+	id:   u64,
+}
+
+@(private)
+Atspi_Document :: struct {
+	host, root, focus: u64,
+}
+
+@(private)
+atspi_address :: proc(b: ^A11y_Bridge, id: u64) -> Atspi_Address {
+	return collections.get(&b.addresses, id) or_else Atspi_Address {.id}
+}
+
+// Ordinary window IDs need no table entry unless a document already uses their path.
+@(private)
+atspi_id :: proc(b: ^A11y_Bridge, tree: A11y_Tree_Id, id: u64) -> u64 {
+	if id == 0 do return 0
+	key := Atspi_Address {tree, id}
+	if path, ok := collections.get(&b.paths, key); ok { return path }
+	if tree == {} && !collections.has(&b.addresses, id) do return id
+
+	for {
+		b.serial += 1
+		path     := 0xffffffffffffffff - b.serial
+		if collections.has(&b.nodes, path) || collections.has(&b.addresses, path) { continue }
+		_ = collections.set(&b.paths, key, path)
+		_ = collections.set(&b.addresses, path, key)
+		return path
+	}
+}
+
+@(private)
+atspi_graft :: proc(u: ^A11y_Update, index: int) -> A11y_Tree_Id {
+	for p in a11y_node_props(u, index) {
+		if p.kind != .Tree_Id || p.len != A11Y_TREE_ID_BYTES do continue
+		tree: A11y_Tree_Id
+
+		for i in 0..<A11Y_TREE_ID_BYTES { tree[i] = u.bytes.data[int(p.a) + i] }
+
+		return tree
+	}
+
+	return {}
+}
+
+@(private)
+atspi_unlink :: proc(b: ^A11y_Bridge, tree: A11y_Tree_Id, host: u64) {
+	if tree == {} do return
+	doc := collections.get(&b.documents, tree) or { return }
+	if doc.host == host { collections.remove(&b.documents, tree) }
+}
+
+// Only the worker's private patch is rewritten. The host edge goes through normal diff and cache handling.
+@(private)
+atspi_translate :: proc(b: ^A11y_Bridge, u: ^A11y_Update) -> bool {
+	tree := u.tree
+	doc: Atspi_Document
+	if tree != {} {
+		doc = collections.get(&b.documents, tree) or { return false }
+		if u.tree_info {
+			if u.root == 0 do return false
+			if doc.root != 0 {
+				for entry in b.addresses.entries {
+					if entry.state == .Occupied && entry.value.tree == tree { collections.remove(&b.paths, entry.value) }
+				}
+			}
+			doc.root = atspi_id(b, tree, u.root)
+		} else if doc.root == 0 { return false }
+		doc.focus = atspi_id(b, tree, u.focus)
+		_         = collections.set(&b.documents, tree, doc)
+	} else {
+		if u.root != 0 { b.root = atspi_id(b, tree, u.root) }
+		b.window_focus = atspi_id(b, tree, u.focus)
+	}
+
+	for node, i in collections.to_slice(&u.nodes) {
+		id := atspi_id(b, tree, node.id)
+		u.nodes.data[i].id = id
+
+		for &child in a11y_node_children(u, i) { child = atspi_id(b, tree, child) }
+
+		for &p in a11y_node_props(u, i) {
+			#partial switch p.kind {
+			case .Controls..=.Radio_Group, .Text_Selection:
+				for j in 0..<int(p.len) {
+					if p.kind == .Text_Selection && j % 2 != 0 do continue
+					ref := &u.ids.data[int(p.a) + j]
+					ref^ = atspi_id(b, tree, ref^)
+				}
+			case .Active_Descendant..=.Previous_On_Line:
+				p.a = atspi_id(b, tree, p.a)
+			}
+		}
+
+		graft := atspi_graft(u, i)
+		if old, ok := collections.get(&b.nodes, id); ok {
+			before := atspi_graft(&old.data, 0)
+			if before != graft { atspi_unlink(b, before, id) }
+		}
+		if graft == {} || node.children_len != 0 do continue
+		child := collections.get(&b.documents, graft) or_else Atspi_Document {host = id}
+		if child.host != id do continue
+		_ = collections.set(&b.documents, graft, child)
+		if child.root != 0 {
+			u.nodes.data[i].children_off = u32(u.ids.count)
+			u.nodes.data[i].children_len = 1
+			_ = collections.append(&u.ids, child.root)
+		}
+	}
+
+	if tree != {} && u.tree_info {
+		host := collections.get(&b.nodes, doc.host) or { return false }
+		a11y_copy_node(u, &host.data, 0)
+		last := &u.nodes.data[u.nodes.count - 1]
+		last.children_off, last.children_len = u32(u.ids.count), 1
+		_ = collections.append(&u.ids, doc.root)
+	}
+	return true
+}
+
+@(private)
+atspi_focused :: proc(b: ^A11y_Bridge) -> u64 {
+	id := b.window_focus
+	if id == b.root do return 0
+
+	for _ in 0..=b.documents.count {
+		n    := collections.get(&b.nodes, id) or { return 0 }
+		tree := atspi_graft(&n.data, 0)
+		if tree == {} do return id
+		doc := collections.get(&b.documents, tree) or { return 0 }
+		if doc.host != id do return 0
+		id = doc.focus
+	}
+
+	return 0
+}
+
+@(private)
+atspi_drop :: proc(b: ^A11y_Bridge, index: int) {
+	memory.free(b.requests.data[index].value, os.heap_allocator())
+	collections.ordered_remove(&b.requests, index)
+}

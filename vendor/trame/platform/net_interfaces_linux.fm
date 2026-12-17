@@ -8,15 +8,16 @@
 // says nothing. Free with interface_addresses_destroy.
 interface_addresses :: proc(allocator: Allocator = context.allocator) -> []Interface_Address {
 	head: ^Ifaddrs
-	if getifaddrs(&head) != 0 { return nil }
+	if getifaddrs(&head) != 0 do return nil
 	defer freeifaddrs(head)
 	out := collections.array_make(Interface_Address, 0, allocator)
-	for family in ([]u16{AF_INET, AF_INET6}) {
+
+	for family in ([]u16 { AF_INET, AF_INET6 }) {
 		for a := head; a != nil; a = a.next {
-			if a.addr == nil || a.addr.family != family { continue }
-			ia := Interface_Address{
+			if a.addr == nil || a.addr.family != family do continue
+			ia := Interface_Address {
 				name     = (strings.clone(string(a.name), allocator) or_else ""),
-				family   = family == AF_INET ? .IP4 : .IP6,
+				family   = family == AF_INET ? .IP4: .IP6,
 				up       = a.flags & IFF_UP != 0,
 				loopback = a.flags & IFF_LOOPBACK != 0,
 			}
@@ -27,9 +28,10 @@ interface_addresses :: proc(allocator: Allocator = context.allocator) -> []Inter
 				ia.addr = (^Sockaddr_In6)(a.addr).addr
 				if a.netmask != nil { ia.netmask = (^Sockaddr_In6)(a.netmask).addr }
 			}
-			collections.append(&out, ia)
+			_ = collections.append(&out, ia)
 		}
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -60,6 +62,6 @@ libc_ifaddrs :: #foreign "system:c"
 
 @(default_calling_convention = "c", private = "file")
 #foreign libc_ifaddrs {
-	getifaddrs  :: proc(ifap: ^^Ifaddrs) -> i32 ---
+	getifaddrs :: proc(ifap: ^^Ifaddrs) -> i32 ---
 	freeifaddrs :: proc(ifa: ^Ifaddrs) ---
 }

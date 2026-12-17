@@ -25,7 +25,6 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:text/utf8"
 #import "std:text/ascii"
-#import "std:os"
 
 // A combination: a key and its modifiers. `super` is the logo key (Windows: the Windows key).
 Hotkey :: struct {
@@ -34,7 +33,7 @@ Hotkey :: struct {
 	super: bool,
 	// a key named by the character it types on the user's layout, when Key has none for it (the French ù, ²...):
 	// key is .None then
-	char:  rune,
+	char: rune,
 }
 
 // The names a hotkey's text takes, "+" between them: Ctrl, Shift, Alt, Win (or Super), then the key: a letter, a digit,
@@ -42,33 +41,35 @@ Hotkey :: struct {
 // ignored ("ctrl+shift+v").
 hotkey_parse :: proc(text: string) -> (hk: Hotkey, ok: bool) {
 	parts, _ := strings.split(text, "+", context.temp_allocator)
+
 	for p, i in parts {
 		word := strings.trim_space(p)
 		last := i == len(parts) - 1
 		switch {
 		case ascii.equal_fold(word, "ctrl") || ascii.equal_fold(word, "control"): hk.mods += {.Ctrl}
 		case ascii.equal_fold(word, "shift"): hk.mods += {.Shift}
-		case ascii.equal_fold(word, "alt"):   hk.mods += {.Alt}
+		case ascii.equal_fold(word, "alt"): hk.mods += {.Alt}
 		case ascii.equal_fold(word, "win") || ascii.equal_fold(word, "super") || ascii.equal_fold(word, "logo"): hk.super = true
 		case last:
 			hk.key = hotkey_key_of(word)
 			if hk.key == .None {
 				// a single character that names no key above: the key that types it
 				r, size := utf8.decode_rune_in_string(word)
-				if r == utf8.RUNE_ERROR || size != len(word) || r <= ' ' { return {}, false }
+				if r == utf8.RUNE_ERROR || size != len(word) || r <= ' ' do return {}, false
 				hk.char = r
 			}
 		case:
 			return {}, false
 		}
 	}
+
 	return hk, hotkey_complete(hk)
 }
 
 // Whether a combination can be a shortcut: a key and a modifier (a lone letter would take that letter from every
 // program), or Print Screen alone (no program types with it).
 hotkey_complete :: proc(hk: Hotkey) -> bool {
-	if hk.key == .None && hk.char == 0 { return false }
+	if hk.key == .None && hk.char == 0 do return false
 	return hk.mods != {} || hk.super || hk.key == .Print
 }
 
@@ -76,17 +77,19 @@ hotkey_complete :: proc(hk: Hotkey) -> bool {
 // key_text's, in the language in use.
 hotkey_text :: proc(hk: Hotkey, allocator: Allocator = context.temp_allocator) -> string {
 	b := strings.builder_make(0, allocator)
-	if .Ctrl in hk.mods  { strings.builder_write_string(&b, "Ctrl+") }
-	if .Shift in hk.mods { strings.builder_write_string(&b, "Shift+") }
-	if .Alt in hk.mods   { strings.builder_write_string(&b, "Alt+") }
-	if hk.super          { strings.builder_write_string(&b, "Win+") }
-	if hk.key == .None && hk.char != 0 { strings.builder_write_rune(&b, hk.char) }
-	for name, k in HOTKEY_KEY_NAMES { if k == hk.key && hk.key != .None { strings.builder_write_string(&b, name) } }
+	if .Ctrl in hk.mods { _, _ = strings.builder_write_string(&b, "Ctrl+") }
+	if .Shift in hk.mods { _, _ = strings.builder_write_string(&b, "Shift+") }
+	if .Alt in hk.mods { _, _ = strings.builder_write_string(&b, "Alt+") }
+	if hk.super { _, _ = strings.builder_write_string(&b, "Win+") }
+	if hk.key == .None && hk.char != 0 { _, _ = strings.builder_write_rune(&b, hk.char) }
+
+	for name, k in HOTKEY_KEY_NAMES { if k == hk.key && hk.key != .None { _, _ = strings.builder_write_string(&b, name) } }
+
 	return strings.to_string(&b)
 }
 
 @(private, rodata)
-HOTKEY_KEY_NAMES := #partial [Key]string{
+HOTKEY_KEY_NAMES := #partial[Key]string {
 	.A = "A", .B = "B", .C = "C", .D = "D", .E = "E", .F = "F", .G = "G", .H = "H", .I = "I", .J = "J", .K = "K", .L = "L",
 	.M = "M", .N = "N", .O = "O", .P = "P", .Q = "Q", .R = "R", .S = "S", .T = "T", .U = "U", .V = "V", .W = "W", .X = "X",
 	.Y = "Y", .Z = "Z",
@@ -109,7 +112,7 @@ keysym_of :: proc(hk: Hotkey, allocator: Allocator = context.temp_allocator) -> 
 keysym_name_of :: proc(k: Key) -> string { return KEYSYM_NAMES[k] }
 
 @(private, rodata)
-KEYSYM_NAMES := #partial [Key]string{
+KEYSYM_NAMES := #partial[Key]string {
 	.A = "a", .B = "b", .C = "c", .D = "d", .E = "e", .F = "f", .G = "g", .H = "h", .I = "i", .J = "j", .K = "k", .L = "l",
 	.M = "m", .N = "n", .O = "o", .P = "p", .Q = "q", .R = "r", .S = "s", .T = "t", .U = "u", .V = "v", .W = "w", .X = "x",
 	.Y = "y", .Z = "z",
@@ -123,14 +126,15 @@ KEYSYM_NAMES := #partial [Key]string{
 
 @(private)
 hotkey_key_of :: proc(word: string) -> Key {
-	for name, k in HOTKEY_KEY_NAMES { if name != "" && ascii.equal_fold(name, word) { return k } }
-	if ascii.equal_fold(word, "enter") { return .Return }
-	if ascii.equal_fold(word, "esc") { return .Escape }
+	for name, k in HOTKEY_KEY_NAMES { if name != "" && ascii.equal_fold(name, word) do return k }
+
+	if ascii.equal_fold(word, "enter") do return .Return
+	if ascii.equal_fold(word, "esc") do return .Escape
 	if ascii.equal_fold(word, "printscreen") || ascii.equal_fold(word, "print_screen") || ascii.equal_fold(word, "prtsc") { return .Print }
 	// (the other ways programs and people write them: key_text reads a program's table with these words)
 	if ascii.equal_fold(word, "pageup") || ascii.equal_fold(word, "page up") || ascii.equal_fold(word, "pgup") { return .Page_Up }
 	if ascii.equal_fold(word, "pagedown") || ascii.equal_fold(word, "page down") || ascii.equal_fold(word, "pgdn") { return .Page_Down }
-	if ascii.equal_fold(word, "del") { return .Delete }
-	if ascii.equal_fold(word, "ins") { return .Insert }
+	if ascii.equal_fold(word, "del") do return .Delete
+	if ascii.equal_fold(word, "ins") do return .Insert
 	return .None
 }

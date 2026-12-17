@@ -7,7 +7,7 @@
 #import "std:os"
 
 @(private)
-resolve :: proc(name: string, env: []string) -> (path: string, ok: bool) { return name, name != "" }
+resolve :: proc(name: string, env: []string) -> (path: string, ok: bool) { _ = env; return name, name != "" }
 
 @(private)
 spawn :: proc(desc: os.Process_Desc, resolved: string) -> (p: os.Process, err: os.Error) {

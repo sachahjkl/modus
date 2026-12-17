@@ -3,8 +3,6 @@
 #import "std:testing"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
-fmt :: #import "std:format"
 
 @(private = "file")
 framed :: proc() -> []u8 {
@@ -16,14 +14,16 @@ framed :: proc() -> []u8 {
 // A value cut short or a signature that makes no sense ends the walk, with the reader failed: it runs on the window's thread.
 @(test)
 a_walk_that_cannot_go_on_ends :: proc(t: ^testing.T) {
-	for sig in ([3]string{"(ii)", "{sv}", "(a(ii))"}) {
+	for sig in ([3]string { "(ii)", "{sv}", "(a(ii))" }) {
 		r := reader_make(nil)
 		r_skip(&r, sig)
 		testing.expectf(t, r.err, "{}: nothing to read", sig)
 	}
-	four := [8]u8{4, 0, 0, 0, 0, 0, 0, 0}
-	for sig in ([3]string{"a", "az", "a(z)"}) {
-		r := reader_make(four[:])
+
+	four := [8]u8 {4, 0, 0, 0, 0, 0, 0, 0}
+
+	for sig in ([3]string { "a", "az", "a(z)" }) {
+		r := reader_make(four)
 		r_skip(&r, sig)
 		testing.expectf(t, r.err, "{}: an array of what takes no bytes", sig)
 	}
@@ -41,14 +41,14 @@ a_message_whole_cut_or_broken :: proc(t: ^testing.T) {
 	r := msg_reader(&msg)
 	testing.expect_value(t, r_string(&r), "the body")
 
-	for cut in ([2]int{MIN_MESSAGE_BYTES, len(bytes) - 1}) {
+	for cut in ([2]int { MIN_MESSAGE_BYTES, len(bytes) - 1 }) {
 		_, n, got := parse_message(bytes[:cut], context.temp_allocator)
 		testing.expectf(t, !got && n == 0, "{} bytes: still arriving ({}, {})", cut, got, n)
 	}
 
 	endian := (memory.make_slice(u8, len(bytes), context.temp_allocator) or_else nil)
 	copy(endian, bytes)
-	endian[0] = 'x'
+	endian[0]    = 'x'
 	_, n1, got1 := parse_message(endian, context.temp_allocator)
 	testing.expect(t, !got1 && n1 < 0, "not a byte order")
 
@@ -70,11 +70,13 @@ a_message_whole_cut_or_broken :: proc(t: ^testing.T) {
 // A reply's copy shares nothing with the message it comes from, whose memory goes back when it is routed.
 @(test)
 a_reply_outlives_its_message :: proc(t: ^testing.T) {
-	bytes := framed()
+	bytes     := framed()
 	msg, _, _ := parse_message(bytes, context.temp_allocator)
-	kept := message_clone(msg, context.temp_allocator)
+	kept      := message_clone(msg, context.temp_allocator)
+
 	for &b in msg.body_bytes { b = 0 }
-	(transmute([]u8)msg.destination)[0] = 0
+
+	(transmute([]u8) msg.destination)[0] = 0
 	r := msg_reader(&kept)
 	testing.expect_value(t, r_string(&r), "the body")
 	testing.expect_value(t, kept.destination, ":1.1")
@@ -84,21 +86,22 @@ a_reply_outlives_its_message :: proc(t: ^testing.T) {
 @(test)
 a_nested_variant_reads_integer_or_fails :: proc(t: ^testing.T) {
 	// v(u 0) and v(u 1): ReadOne reply shape
-	for want in ([3]u32{0, 1, 2}) {
+	for want in ([3]u32 { 0, 1, 2 }) {
 		w := writer_make(context.temp_allocator)
 		w_signature(&w, "u")
 		w_u32(&w, want)
-		r := reader_make(collections.to_slice(&w.buf))
+		r       := reader_make(collections.to_slice(&w.buf))
 		got, ok := read_variant_u32_nested_ok(&r)
 		testing.expectf(t, ok && got == want, "v(u {}) -> ({}, {})", want, got, ok)
 	}
+
 	// v(v(u 0)) and v(v(u 2)): Read reply shape
-	for want in ([2]u32{0, 2}) {
+	for want in ([2]u32 { 0, 2 }) {
 		w := writer_make(context.temp_allocator)
 		w_signature(&w, "v")
 		w_signature(&w, "u")
 		w_u32(&w, want)
-		r := reader_make(collections.to_slice(&w.buf))
+		r       := reader_make(collections.to_slice(&w.buf))
 		got, ok := read_variant_u32_nested_ok(&r)
 		testing.expectf(t, ok && got == want, "v(v(u {})) -> ({}, {})", want, got, ok)
 	}
@@ -106,7 +109,7 @@ a_nested_variant_reads_integer_or_fails :: proc(t: ^testing.T) {
 	; {
 		w := writer_make(context.temp_allocator)
 		arg_variant_bool(&w, true)
-		r := reader_make(collections.to_slice(&w.buf))
+		r       := reader_make(collections.to_slice(&w.buf))
 		got, ok := read_variant_u32_nested_ok(&r)
 		testing.expect(t, ok && got == 1)
 	}
@@ -114,13 +117,13 @@ a_nested_variant_reads_integer_or_fails :: proc(t: ^testing.T) {
 	; {
 		w := writer_make(context.temp_allocator)
 		arg_variant_string(&w, "dark")
-		r := reader_make(collections.to_slice(&w.buf))
+		r       := reader_make(collections.to_slice(&w.buf))
 		got, ok := read_variant_u32_nested_ok(&r)
 		testing.expect(t, !ok && got == 0)
 	}
 	// truncated variant
 	; {
-		r := reader_make([]u8{1, 'u', 0})
+		r       := reader_make([]u8 {1, 'u', 0})
 		got, ok := read_variant_u32_nested_ok(&r)
 		testing.expect(t, !ok && got == 0)
 	}

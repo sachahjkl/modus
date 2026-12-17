@@ -20,9 +20,19 @@ knows neither the pointer's screen position nor the windows' order.
   `start_drag` (so a newly shown window commits its first buffer without waiting for a poll timeout) and on each turn of
   the drag's loop while it runs. It is called without a carried window too, on Wayland and X11: the program's windows
   draw the drop markers of a tab dragged as an icon ([tab-drag-out.md](tab-drag-out.md)).
-- Without the global (sway, older compositors), `carry` is ignored and `drag_carry_supported` is false. The program
+- Without the global (sway, older compositors), no window is attached and `drag_carry_supported` is false. The program
   makes the window at the drop, where the compositor places it.
-- Windows, X11, and other systems ignore `carry`: their programs move the window themselves.
+- A build updates the drop effect in memory. The Wayland event pump or drag loop sends the latest effect before
+  waiting for input. A synchronous hover callback still answers within the compositor event.
+- Windows and X11 apps move a window themselves. Windows has no drag-loop callback.
+  Its separate `local_drop_frame` callback runs after synchronous local drop events.
+
+## Drag icons
+
+The icon has its own surface. It does not inherit the source window's scale. After fitting the image to the system
+limit, convert both its size and its signed hot spot from source pixels to surface units. Only the size has a minimum
+of one. Keep the fitted pixels for `drag_image_held` and let a viewport map the full buffer to the logical size.
+Without a viewporter, reduce the buffer to that size. An integer buffer scale alone fails for odd buffer dimensions.
 
 ## Refused
 

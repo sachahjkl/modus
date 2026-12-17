@@ -9,6 +9,9 @@ The decision: a theme carries its look as data (`Theme_Look`, in `Theme_Def.look
 of data, with no finish of its own. The work goes in layers, in the order of the finding's gaps. Each layer leaves every
 existing theme looking as it did: the pixel baselines do not move.
 
+The `theme_shots` tool reads the names from the top-level `THEMES` literal without importing the interface.
+It uses the Formula parser so a change to whitespace or comments cannot change which names it reads.
+
 ## The finding, and where each gap went
 
 The experiment's file stays on its branch; what it found is here. Its gaps, each with the value that decided it then:
@@ -149,12 +152,16 @@ A relief is two parts.
 - **Rings**, per surface kind: `raised`, `pressed`, `sunken`, `groove`, `frame` (a panel), `bar` (a rimmed bar or key
   cap). A ring has its width (in pixels of `px1`), the tone of its top and left sides and of its bottom and right sides
   (a step of the face toward white, above 0, or black, below 0), and its blur. `relief_rings` draws them, outermost
-  first; `relief_round` draws a round shape's first ring as two discs a ring apart (straight rings cannot go round);
-  `relief_lines` draws a groove, each ring a line.
+  first; `relief_round` draws a round shape's first ring as two discs a ring apart (straight rings cannot go round).
+  A groove draws each ring as a line.
 
 `extra` names the code a preset draws by, beside or in place of rings. A relief of rings has none (`extra = .None`,
 `carved`): every primitive of `machined.fm` (`machined_bevel`, `machined_well`, `machined_groove`, the plate and its
 frame, `machined_box`'s rimmed bar) then draws its rings.
+
+Some surfaces have room for only one line, such as a window edge. Use the last line of the groove for that edge.
+Resolve the groove's lines once by the same rules for drawing and sampling. Compose the sampled line over the
+caller's background in the frame's blend space. The caller does not need to know how the relief supplies its tones.
 
 `Finish` stays: its values are the names of the presets `RELIEF_FLAT` (the zero value), `RELIEF_GRADIENT`,
 `RELIEF_MACHINED` and `RELIEF_EDGED`, so a program's setting still picks one. `RELIEF_BEVEL` is a preset
@@ -172,6 +179,8 @@ does not reduce to rings of the face:
 - **The edges are filled rounded shapes, drawn from the outside in**, each over the antialiased edge of the one under it
   (the dark edge, then the face inset by a pixel). Straight rings at a radius leave gaps in the curves; that is why the
   machined code stopped drawing strokes side by side.
+- **A square well has a square outer rim.** The rim expands past the dark edge by one logical pixel.
+  Expand rounded corners by the same amount to keep their arcs concentric. Keep zero radii so the rim reaches the square corners.
 - **The lines stay off the corners.** Edged's hairlines and machined's under-shade are inset by a share of the radius
   (`radius * 0.6`, `* 0.8`), not by a ring's width.
 - **Blurred and offset shadows** (`box_shadow` under a key, `inset_shadow` in a well and a pressed key) are a shape's
@@ -185,6 +194,9 @@ does not reduce to rings of the face:
 Written as data, each of these would add a field per case, and the "rings" would become the old code as a table. So
 the presets carry the flags (what used to be `finish ==` tests) and their extra; a theme that wants another look gives
 rings. The flat finish is `Relief{}`: its plain face and thin edge are the primitives' flat path.
+
+A header band fills a region whose frame belongs to its container. Share the painter between
+Markdown and applications so both use the same plate tones. Paint only the square face.
 
 The widgets' own machined touches (a radio's lit bead, a caption's face, the lamps) took the relief's rings in layer 10.
 
@@ -317,6 +329,13 @@ Refused:
   program lays out its settings around the switch's box; moving it under one theme moves the program's rows.
 - **The knob's width and height as theme data**: one theme needs them, and the sizes are Windows', not a choice a
   second theme has made yet.
+
+## Polling the themes file
+
+A poll that finds the same stamp must not wake the window. Even an empty reply draws another frame
+and can start a second round of status updates. The worker checks whether its result needs delivery.
+The task slot owns one reference. While another reference exists, work or delivery is pending.
+Cancellation and unchanged results release that reference without writing to a destroyed window.
 
 ## Left for later
 

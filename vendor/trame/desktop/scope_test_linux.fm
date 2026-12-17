@@ -14,22 +14,22 @@ fm_target :: #import "base:target"
 @(private = "file")
 Machine_Scratch :: struct {
 	dir:  string,
-	exe:  string,   // the download: what the machine half copies
+	exe:  string, // the download: what the machine half copies
 	opts: Integration_Options,
 }
 
 @(private = "file")
 machine_scratch :: proc() -> (s: Machine_Scratch) {
-	tmp, _ := os.temp_directory(context.temp_allocator)
-	s.dir = fmt.temp("{}/tk_desktop_scope_{}", tmp, test_unique_id(context.temp_allocator))
-	s.exe = fmt.temp("{}/Downloads/sample", s.dir)
-	_ = os.make_directory_all(fmt.temp("{}/Downloads", s.dir))
-	_ = os.write_entire_file(s.exe, transmute([]u8)("#!/bin/sh\n"))
-	png := transmute([]byte)string("\x89PNG\r\n\x1a\n")
-	icons := (memory.make_slice(Icon, 1, context.temp_allocator) or_else nil)
-	icons[0] = {size = 64, png = png}
-	s.opts = Integration_Options{
-		identity = test_identity(), exe = s.exe, scope = .System, start_menu = true, add_to_path = true, autostart = true, icons = icons,
+	tmp, _  := os.temp_directory(context.temp_allocator)
+	s.dir    = fmt.temp("{}/tk_desktop_scope_{}", tmp, test_unique_id(context.temp_allocator))
+	s.exe    = fmt.temp("{}/Downloads/sample", s.dir)
+	_        = os.make_directory_all(fmt.temp("{}/Downloads", s.dir))
+	_        = os.write_entire_file(s.exe, transmute([]u8)("#!/bin/sh\n"))
+	png     := transmute([]byte) string("\x89PNG\r\n\x1a\n")
+	icons   := (memory.make_slice(Icon, 1, context.temp_allocator) or_else nil)
+	icons[0] = {size = 64, .png}
+	s.opts = Integration_Options {
+		identity = test_identity(), exe = s.exe, scope = .System, start_menu = true, add_to_path = true, autostart = true, .icons,
 		machine_root = fmt.temp("{}/machine", s.dir),
 		applications_dir = fmt.temp("{}/home/share/applications", s.dir), icons_dir = fmt.temp("{}/home/share/icons/hicolor", s.dir),
 		bin_dir = fmt.temp("{}/home/bin", s.dir), autostart_dir = fmt.temp("{}/home/config/autostart", s.dir),
@@ -44,13 +44,13 @@ machine_scratch :: proc() -> (s: Machine_Scratch) {
 @(test)
 linux_install_for_everyone :: proc(t: ^testing.T) {
 	s := machine_scratch()
-	defer os.remove_all(s.dir)
-	o := s.opts
-	dir := system_install_dir(&o)
-	exe := fmt.temp("{}/{}", dir, exe_name_of(o.identity))
-	entry := fmt.temp("{}/machine/usr/local/share/applications/{}.desktop", s.dir, o.identity.slug)
-	link := fmt.temp("{}/machine/usr/local/bin/{}", s.dir, o.identity.slug)
-	icon := fmt.temp("{}/machine/usr/local/share/icons/hicolor/64x64/apps/{}.png", s.dir, o.identity.slug)
+	defer _ = os.remove_all(s.dir)
+	o         := s.opts
+	dir       := system_install_dir(&o)
+	exe       := fmt.temp("{}/{}", dir, exe_name_of(o.identity))
+	entry     := fmt.temp("{}/machine/usr/local/share/applications/{}.desktop", s.dir, o.identity.slug)
+	link      := fmt.temp("{}/machine/usr/local/bin/{}", s.dir, o.identity.slug)
+	icon      := fmt.temp("{}/machine/usr/local/share/icons/hicolor/64x64/apps/{}.png", s.dir, o.identity.slug)
 	autostart := fmt.temp("{}/{}.desktop", o.autostart_dir, o.identity.slug)
 
 	r := machine_install(&o, "1.2.0")
@@ -98,12 +98,12 @@ linux_install_for_everyone :: proc(t: ^testing.T) {
 
 	// the machine half goes; the person's half is removed by its own call
 	m := s.opts
-	r = machine_remove(&m)
+	r  = machine_remove(&m)
 	testing.expectf(t, r.error == .None, "{}: {}", (proc "contextless" (_v: Error) -> string { #partial switch _v { case .None: return "None"; case .Unsupported: return "Unsupported"; case .No_Executable: return "No_Executable"; case .Bad_Options: return "Bad_Options"; case .Io: return "Io"; case .System: return "System"; case .Not_Allowed: return "Not_Allowed"; case .Machine: return "Machine"; case .Restricted: return "Restricted"; }; return "" })(r.error), r.detail)
 	testing.expect(t, !os.exists(exe) && !os.exists(entry) && !os.exists(link) && !os.exists(icon), "the machine half is gone")
 	testing.expect(t, !os.exists(dir), "and its folder")
 	testing.expect(t, os.is_file(autostart), "the person's half stays until their own removal")
-	r = remove(&u)
+	remove(&u)
 	testing.expect(t, !os.exists(autostart))
 }
 
@@ -129,14 +129,14 @@ linux_a_link_of_root_s_is_followed :: proc(t: ^testing.T) {
 	}
 	if (proc() -> int { #if fm_target.OS == .Linux { return int(linux.getuid()) } else { return 0 } })() == 0 { return }
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	dir := fmt.temp("{}/tk_desktop_links_{}", tmp, test_unique_id(context.temp_allocator))
+	dir    := fmt.temp("{}/tk_desktop_links_{}", tmp, test_unique_id(context.temp_allocator))
 	testing.expect(t, os.make_directory_all(dir) == .None)
-	defer os.remove_all(dir)
+	defer _ = os.remove_all(dir)
 	link := fmt.temp("{}/opt", dir)
 	testing.expect(t, os.symlink("/", link) == .None)
 	testing.expect(t, folder_owned_by_root_words(link) != "", "a user's link, though it leads to root's")
 	testing.expect(t, folder_chain_words(fmt.temp("{}/Vendor/Program", link)) != "", "a folder under it")
 	// the machine half refuses before it writes or deletes, as root would (a test's machine root is never checked)
-	o := Integration_Options{identity = test_identity()}
+	o := Integration_Options {identity = test_identity()}
 	testing.expect(t, len(machine_folders(&o, "/opt/x")) >= 4, "the program's, the menu's, the thumbnailers', the PATH's")
 }

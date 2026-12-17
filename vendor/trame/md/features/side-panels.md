@@ -1,5 +1,10 @@
 # Side panels that fold
 
+An open split takes one logical pixel in the layout. Its wider hit area overlaps the two panes.
+Focus, hover and drag change the rule's colour without changing its width. Only a collapsed strip
+needs space for a visible handle. A custom grip can explicitly reserve its own width.
+Use a flat rule under a pane toolbar. A groove adds a highlight that looks like a gap above the content.
+
 A side panel stands beside a content and folds to a rail: a narrow column of icons or marks. The views' side zones
 (`views.md`, Minimise), the settings' sidebar (`prefs_page`) and any split of a program (papier's list beside its
 preview, Wren's devtools) use one mechanism, in `src/ui/side_panel.fm`:
@@ -40,9 +45,13 @@ the window's edge. The rule now reads both sides together (`view_sides_fit`, vie
 
 1. **The right side gives way first, then the left.** The left is a program's navigation (sessions, places, pages),
    the right a tool or an aside beside the content.
-2. **A side narrows before it folds.** Its least is the largest `View_Options.min_width_em` of its views. A side
+2. **A side narrows before it folds.** Its least is the largest `panel.fold_below_em` of its views. A side
    open at its extent that leaves the content less than its least shows narrower, down to its least. With no
-   `min_width_em`, its least is its extent: it does not narrow, it folds as before.
+   threshold, its least is its extent. A dialog minimum has no part in this rule.
+   One panel with `fold = .Never` keeps the whole zone open, including inactive tabs. A rail replaces
+   the entire zone, so a per-tab decision can hide a panel that must stay open. Mask saved folds instead
+   of erasing them. When the panel leaves, the remaining panels get their previous choice back.
+   Use a normal splitter and omit fold controls. A side without a rail shrinks to leave room for content.
 3. **The rule's `open` is the side's least**, not its extent: a side folds when even at its least it leaves the content
    less than `content_min`. With no `min_width_em` this is the rule above, unchanged.
 4. **The room of each side:**

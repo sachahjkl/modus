@@ -13,12 +13,12 @@ Face_State :: struct { hot, pressing, toggled: f32 }
 
 // A face in its state, as draw_face paints it.
 Face :: struct {
-	color:  Color,   // its colour (alpha 0: no face)
-	sheen:  f32,     // the finish's light on it (0: a plain colour)
-	sunk:   f32,     // 0..1: pressed in (a lit face inverts, a key goes in)
-	rim:    bool,    // the finish's lit line round it (box_rimmed)
-	raised: bool,    // a face that appears under the pointer as a key (a ghost button: its tags' hover_sheen)
-	appear: f32,     // 0..1: how far a face that has no colour at rest has appeared
+	color:  Color, // its colour (alpha 0: no face)
+	sheen:  f32, // the finish's light on it (0: a plain colour)
+	sunk:   f32, // 0..1: pressed in (a lit face inverts, a key goes in)
+	rim:    bool, // the finish's lit line round it (box_rimmed)
+	raised: bool, // a face that appears under the pointer as a key (a ghost button: its tags' hover_sheen)
+	appear: f32, // 0..1: how far a face that has no colour at rest has appeared
 }
 
 // A toggled face under the pointer lifts this share of a hover step: it is sunk, it moves less.
@@ -36,7 +36,7 @@ face_state :: proc(b: ^Box) -> Face_State {
 	return {
 		hot      = box_hot(b),
 		pressing = b.active_t * min(1, b.hot_t / PRESS_HOT_FULL),
-		toggled  = .Held in b.flags ? 1 : 0,
+		toggled  = .Held in b.flags ?1: 0,
 	}
 }
 
@@ -51,9 +51,9 @@ face_step :: proc(st: Face_State, hover, press: f32) -> f32 {
 // `c` (translucent) laid over `under` as the frame blends it: an opaque colour. (The theme's translucent entries are
 // tuned for the blend space: draw.alpha_like_linear.)
 face_over :: proc(c, under: Color, space: draw.Blend_Space) -> Color {
-	o := Color{c.r, c.g, c.b, 1}
-	u := Color{under.r, under.g, under.b, 1}
-	m := space == .Linear ? draw.mix(u, o, c.a) : srgb_mix(u, o, c.a)
+	o  := Color {c.r, c.g, c.b, 1}
+	u  := Color {under.r, under.g, under.b, 1}
+	m  := space == .Linear ?draw.mix(u, o, c.a): srgb_mix(u, o, c.a)
 	m.a = 1
 	return m
 }
@@ -63,34 +63,34 @@ face_over :: proc(c, under: Color, space: draw.Blend_Space) -> Color {
 // call it.
 face_of :: proc(rest, under, tint: Color, st: Face_State, hover, press, hover_sheen: f32, space: draw.Blend_Space) -> (f: Face) {
 	f.color = rest
-	k := face_step(st, hover, press)
-	if k <= FACE_EPS { return }
+	k      := face_step(st, hover, press)
+	if k <= FACE_EPS do return
 	f.sunk = max(st.toggled, st.pressing)
 	if rest.a >= FACE_OPAQUE {
 		f.color = srgb_step(rest, tint, k)
 		return
 	}
 	// (a face translucent at rest, a selected row's tint, or none, a ghost button's: opaque once it has appeared)
-	f.appear = min(1, st.hot + st.pressing + st.toggled)
-	f.color = srgb_step(face_over(rest, under, space), tint, k)
+	f.appear  = min(1, st.hot + st.pressing + st.toggled)
+	f.color   = srgb_step(face_over(rest, under, space), tint, k)
 	f.color.a = math.lerp(rest.a, 1, f.appear)
 	if rest.a <= FACE_EPS && hover_sheen > FACE_EPS {
 		f.raised = true
-		f.sheen = hover_sheen
+		f.sheen  = hover_sheen
 	}
 	return
 }
 
 // The face `b` draws: its background, and with .Draw_Hot_Effects its state's (face_of, with its tags' steps).
 box_face :: proc(s: ^State, b: ^Box) -> Face {
-	rest := .Draw_Background in b.flags ? b.bg : Color{}
-	f := Face{color = rest}
+	rest := .Draw_Background in b.flags ?b.bg: Color {}
+	f    := Face {color = rest}
 	if .Draw_Hot_Effects in b.flags {
 		hover := color_from_tags(s, b.tags_key, "hover_fill")
 		press := color_from_tags(s, b.tags_key, "press_fill")
 		sheen := color_from_tags(s, b.tags_key, "hover_sheen").a
-		under := b.parent != nil ? box_under(b.parent) : s.backdrop
-		f = face_of(rest, under, {hover.r, hover.g, hover.b, 1}, face_state(b), hover.a, press.a, sheen, s.space)
+		under := b.parent != nil ?box_under(b.parent): s.backdrop
+		f      = face_of(rest, under, {hover.r, hover.g, hover.b, 1}, face_state(b), hover.a, press.a, sheen, s.space)
 	}
 	if !f.raised {
 		f.sheen = box_sheen(s, b)
@@ -105,7 +105,7 @@ box_face :: proc(s: ^State, b: ^Box) -> Face {
 // Paints face `f` on `r`: the finish's, sunk as far as it is; a raised face that appears is a key rising out of the
 // surface in the machined and edged finishes.
 draw_face :: proc(s: ^State, dc: ^draw.Context, r: Rect, radii: [4]f32, f: Face) {
-	if f.color.a <= FACE_EPS { return }
+	if f.color.a <= FACE_EPS do return
 	if s.theme == nil || !s.theme.relief.sheen {
 		draw.rect_corners(dc, r, colors4(f.color), radii)
 		return

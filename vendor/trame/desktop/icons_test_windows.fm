@@ -1,0 +1,42 @@
+#+build windows
+#module desktop
+
+#import "std:strings"
+#import "std:testing"
+
+@(test)
+shell_icon_overlay_mask :: proc(t: ^testing.T) {
+	index, mask := shell_icon_parts(0x0f12_3456)
+	testing.expect_value(t, index, 0x0012_3456)
+	testing.expect_value(t, mask, 0x0f00)
+	index, mask = shell_icon_parts(0x0012_3456)
+	testing.expect_value(t, index, 0x0012_3456)
+	testing.expect_value(t, mask, 0)
+}
+
+@(test)
+shell_icons_from_paths :: proc(t: ^testing.T) {
+	path    := system_file("cmd.exe", .System)
+	missing := strings.concatenate([]string {path, "\\missing.txt"}, context.temp_allocator) or_else ""
+
+	for name in ([2]string { path, missing }) {
+		icon, ok := file_icon(name, false, 40)
+		defer file_icon_destroy(&icon)
+		testing.expect(t, ok, name)
+		if !ok do continue
+		testing.expect(t, icon.size.x >= 40 && icon.size.y >= 40, name)
+		testing.expect_value(t, len(icon.rgba), icon.size.x * icon.size.y * 4)
+	}
+}
+
+@(test)
+recycle_bin_stock_icon :: proc(t: ^testing.T) {
+	small, small_ok := trash_icon(16)
+	defer file_icon_destroy(&small)
+	large, large_ok := trash_icon(48)
+	defer file_icon_destroy(&large)
+	testing.expect(t, small_ok && large_ok, "Recycle Bin stock icon")
+	if !small_ok || !large_ok do return
+	testing.expect(t, large.size.x > small.size.x && large.size.y > small.size.y)
+	testing.expect_value(t, len(large.rgba), large.size.x * large.size.y * 4)
+}

@@ -3,14 +3,12 @@
 // The toolkit's sources of the palette that live in ui: the program's commands, and the views' moves. The settings'
 // source is prefs_page's (palette_settings_add). src/md/features/palette.md, "The toolkit's sources".
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:strings"
 config :: #import "../config"
 i18n :: #import "../i18n"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // What the commands source takes beside the table. A command's id is its key in the usage memory ("command:<id>"); its
 // keys shown are the keys in effect, the person's; an alias typed whole puts its command first.
@@ -18,50 +16,50 @@ Palette_Commands_Options :: struct {
 	// the version of the table, `disabled` and `hidden` as the program counts their changes (ids, labels, groups, tags,
 	// icons, keys, what can act, what exists). 0: none changes in place; the palette knows them by their addresses. A
 	// change of the keymap needs none: the source follows its version
-	version:    u64,
+	version: u64,
 	// the commands that do not exist in this state (an agent that lacks them), by index; nil: none. Not offered: not
 	// listed, not found, not in Recent, no alias puts one first, its form does not open. Unlike `disabled` (greyed,
 	// listed: it exists but cannot act now). Read when the version changes, never at a frame. Its key does nothing too:
 	// the program reads it with command_pressed(c, disabled = hidden[i] || disabled[i])
-	hidden:     []bool,
+	hidden: []bool,
 	// the values a String argument without its own choices may take, and their labels (English, i18n.later), for
 	// command `index` (Command.arguments); nil, nil: a free field. Read once when the argument's step opens, kept until
 	// it closes: a list changed meanwhile shows at the step's next opening
-	choices:    proc(user: rawptr, index: int, argument: string) -> (labels, values: []string),
+	choices: proc(user: rawptr, index: int, argument: string) -> (labels, values: []string),
 	// the value argument `argument` of command `index` starts on, as the settings file writes it (the session's title,
 	// the model in use), in `allocator`; read once when its form opens, the form keeps a copy. Not ok, or a value the
 	// argument refuses: its Def.default
-	initial:    proc(user: rawptr, index: int, argument: string, allocator: Allocator) -> (value: string, ok: bool),
+	initial: proc(user: rawptr, index: int, argument: string, allocator: Allocator) -> (value: string, ok: bool),
 	// each command's detail, by index ("Session · Fix the build": what it acts on), weak after its title; part of
 	// `version` (a new detail, a new version). Shown, not searched: a detail shared by many commands would find them all
-	details:    []string,
+	details: []string,
 	// whether toggle command `index` (Command.toggle) is on now: read for the rows built only, at each build, so a flip
 	// shows at once and ranks nothing again. nil: no mark. `user` is given to it
-	checked:    proc(user: rawptr, index: int) -> bool,
-	user:       rawptr,
+	checked: proc(user: rawptr, index: int) -> bool,
+	user:    rawptr,
 }
 
 // The commands source: the program's table, `disabled`, and the options, copied but the table.
 Palette_Commands :: struct {
 	source:   Palette_Source,
-	table:    []Command,   // the program's: valid while the palette is open
+	table:    []Command, // the program's: valid while the palette is open
 	disabled: collections.Array(bool),
 	hidden:   collections.Array(bool),
 	// each command's index in the last answer, by its index in the table (-1: hidden): an alias's row. Made at a read
-	rows:     collections.Array(int),
-	details:  []string,    // (owned)
-	version:  u64,
-	sources:  [4]rawptr,   // the addresses of the table, `disabled`, `hidden` and `details` (version 0)
-	count:    int,
-	made:     bool,
-	checked:  proc(user: rawptr, index: int) -> bool,
-	choices:  proc(user: rawptr, index: int, argument: string) -> (labels, values: []string),
-	initial:  proc(user: rawptr, index: int, argument: string, allocator: Allocator) -> (value: string, ok: bool),
-	user:     rawptr,
-	index:    collections.Map(string, int),   // a command's index by its id: the mark's and the alias's lookup
+	rows:    collections.Array(int),
+	details: []string, // (owned)
+	version: u64,
+	sources: [4]rawptr, // the addresses of the table, `disabled`, `hidden` and `details` (version 0)
+	count:   int,
+	made:    bool,
+	checked: proc(user: rawptr, index: int) -> bool,
+	choices: proc(user: rawptr, index: int, argument: string) -> (labels, values: []string),
+	initial: proc(user: rawptr, index: int, argument: string, allocator: Allocator) -> (value: string, ok: bool),
+	user:    rawptr,
+	index:   collections.Map(string, int), // a command's index by its id: the mark's and the alias's lookup
 	// the keymap of the window it was given in (keymap_use) and its version when the items were made: the keys shown,
 	// the aliases as tags and the alternates follow it
-	keymap:   ^Keymap,
+	keymap:         ^Keymap,
 	keymap_version: u64,
 }
 
@@ -70,14 +68,14 @@ Palette_Commands :: struct {
 Palette_Moves :: struct {
 	source: Palette_Source,
 	vc:     View_Commands,
-	listed: u64,   // a fingerprint of the moves listed (the palette's own left out) when the version last moved
+	listed: u64, // a fingerprint of the moves listed (the palette's own left out) when the version last moved
 }
 
 // What the palette lists of the program's: its commands (the table, valid while the palette is open), those that cannot
 // act now (`disabled[i]`; nil: none), and the options. The first call adds the commands source (`>`, plain, listed
 // with nothing typed, remembered) and the views' moves source (`>`, plain). Call it at each build: it compares the
 // version, the counts and the addresses only, and copies on a change. A command chosen: palette_chosen_command.
-palette_commands :: proc(p: ^Command_Palette, table: []Command, disabled: []bool, o: Palette_Commands_Options = Palette_Commands_Options{}) {
+palette_commands :: proc(p: ^Command_Palette, table: []Command, disabled: []bool, o: Palette_Commands_Options = Palette_Commands_Options {}) {
 	c := &p.commands
 	if c.source.read == nil {
 		c.source = {
@@ -92,18 +90,18 @@ palette_commands :: proc(p: ^Command_Palette, table: []Command, disabled: []bool
 		palette_add(p, &p.moves.source)
 	}
 	c.table = table
-	km := state_keymap()   // (nil before any window: a program may fill its palette first; a later call reads it)
+	km     := state_keymap() // (nil before any window: a program may fill its palette first; a later call reads it)
 	c.source.alternates = {}
 	if km != nil { c.source.alternates.ctrl, c.source.alternates.alt = i18n.later("Set a key"), i18n.later("Make the letters its alias") }
 	c.source.user = p
 	// (a command with arguments opens its form with the forms runner: prefs_page's, which has the control table)
-	c.source.runner = p.forms.open != nil ? &p.forms : nil
-	c.checked, c.choices, c.initial, c.user = o.checked, o.choices, o.initial, o.user   // (read at each build or each form: no version)
-	keymap_version := km != nil ? km.version : 0
-	addresses := [4]rawptr{raw_data(table), raw_data(disabled), raw_data(o.hidden), raw_data(o.details)}
+	c.source.runner = p.forms.open != nil ? & p.forms: nil
+	c.checked, c.choices, c.initial, c.user = o.checked, o.choices, o.initial, o.user // (read at each build or each form: no version)
+	keymap_version := km != nil ?km.version: 0
+	addresses      := [4]rawptr {raw_data(table), raw_data(disabled), raw_data(o.hidden), raw_data(o.details)}
 	if c.made && o.version == c.version && len(table) == c.count && len(disabled) == c.disabled.count &&
-		len(o.hidden) == c.hidden.count && km == c.keymap && keymap_version == c.keymap_version &&
-		(o.version != 0 || addresses == c.sources) { return }
+	len(o.hidden) == c.hidden.count && km == c.keymap && keymap_version == c.keymap_version &&
+	(o.version != 0 || addresses == c.sources) {return}
 	_ = collections.resize(&c.disabled, len(disabled))
 	copy(collections.to_slice(&c.disabled), disabled)
 	_ = collections.resize(&c.hidden, len(o.hidden))
@@ -114,16 +112,18 @@ palette_commands :: proc(p: ^Command_Palette, table: []Command, disabled: []bool
 	c.keymap, c.keymap_version = km, keymap_version
 	// (the ids' index, made on a change only: the mark of a row in view and an alias typed are one lookup)
 	collections.clear(&c.index)
-	for cmd, i in table { if cmd.id != "" { collections.set(&c.index, cmd.id, i) } }
+
+	for cmd, i in table { if cmd.id != "" { _ = collections.set(&c.index, cmd.id, i) } }
+
 	c.source.version += 1
 }
 
 // The arguments of the command `id` of the commands source, and its index in the table (-1, nil: none): what a forms
 // runner opens (prefs_page.palette_forms_use).
 palette_command_arguments :: proc(p: ^Command_Palette, id: string) -> (index: int, arguments: []config.Def) {
-	c := &p.commands
+	c     := &p.commands
 	i, ok := collections.get(&c.index, id)
-	if !ok || i >= len(c.table) || palette_command_hidden(c, i) { return -1, nil }
+	if !ok || i >= len(c.table) || palette_command_hidden(c, i) do return -1, nil
 	return i, c.table[i].arguments
 }
 
@@ -131,7 +131,7 @@ palette_command_arguments :: proc(p: ^Command_Palette, id: string) -> (index: in
 // (English) and values; nil, nil: none.
 palette_command_choices :: proc(p: ^Command_Palette, index: int, argument: string) -> (labels, values: []string) {
 	c := &p.commands
-	if c.choices == nil { return nil, nil }
+	if c.choices == nil do return nil, nil
 	return c.choices(c.user, index, argument)
 }
 
@@ -139,7 +139,7 @@ palette_command_choices :: proc(p: ^Command_Palette, index: int, argument: strin
 // settings file writes it, in `allocator`; ok false: none, its default stays.
 palette_command_initial :: proc(p: ^Command_Palette, index: int, argument: string, allocator: Allocator = context.temp_allocator) -> (value: string, ok: bool) {
 	c := &p.commands
-	if c.initial == nil { return "", false }
+	if c.initial == nil do return "", false
 	return c.initial(c.user, index, argument, allocator)
 }
 
@@ -152,11 +152,11 @@ palette_command_hidden :: proc(c: ^Palette_Commands, i: int) -> bool { return i 
 @(private)
 palette_alias_first :: proc(p: ^Command_Palette) -> (row: int, id: string) {
 	c := &p.commands
-	if c.keymap == nil || p.query == "" { return -1, "" }
+	if c.keymap == nil || p.query == "" do return -1, ""
 	id = keymap_alias_command(c.keymap, p.query)
-	if id == "" { return -1, "" }
+	if id == "" do return -1, ""
 	i := collections.get(&c.index, id) or_else -1
-	if i < 0 || i >= c.rows.count { return -1, "" }
+	if i < 0 || i >= c.rows.count do return -1, ""
 	return c.rows.data[i], id
 }
 
@@ -166,7 +166,7 @@ palette_alias_first :: proc(p: ^Command_Palette) -> (row: int, id: string) {
 @(private)
 palette_commands_alternate :: proc(p: ^Command_Palette, ch: Palette_Choice) -> bool {
 	c := &p.commands
-	if ch.source != &c.source || c.keymap == nil || ch.id == "" { return false }
+	if ch.source != &c.source || c.keymap == nil || ch.id == "" do return false
 	switch ch.mods {
 	case {.Ctrl}:
 		if i, ok := collections.get(&c.index, ch.id); ok && i < len(c.table) { keymap_recorder_open(p, ch.id, c.table[i].label) }
@@ -184,23 +184,26 @@ palette_commands_alternate :: proc(p: ^Command_Palette, ch: Palette_Choice) -> b
 palette_commands_mark :: proc(src: ^Palette_Source, id: string) -> bool {
 	p := (^Command_Palette)(src.user)
 	c := &p.commands
-	if c.checked == nil { return false }
+	if c.checked == nil do return false
 	i, ok := collections.get(&c.index, id)
-	if !ok || i >= len(c.table) || !c.table[i].toggle { return false }
+	if !ok || i >= len(c.table) || !c.table[i].toggle do return false
 	return c.checked(c.user, i)
 }
 
 @(private = "file")
 palette_strings_clone :: proc(list: []string) -> []string {
-	if list == nil { return nil }
+	if list == nil do return nil
 	out := (memory.make_slice(string, len(list), context.allocator) or_else nil)
+
 	for x, i in list { out[i] = (strings.clone(x, context.allocator) or_else "") }
+
 	return out
 }
 
 @(private = "file")
 palette_strings_free :: proc(list: []string) {
 	for x in list { memory.free(x, context.allocator) }
+
 	memory.free(list, context.allocator)
 }
 
@@ -216,27 +219,31 @@ palette_commands_free :: proc(c: ^Palette_Commands) {
 
 // The commands in the language in use (their English and their aliases among their tags), each one's first key in effect
 // and whether it can act, in an answer of their own: the table can change once the palette closes, the answer stays.
-@(private = "file")
-palette_commands_read :: proc(p: ^Command_Palette, src: ^Palette_Source, q: Palette_Question) {
+@(private = "file", active, nonblocking)
+palette_commands_read :: proc(p: ^Command_Palette, _: ^Palette_Source, q: Palette_Question) {
 	c := &p.commands
 	a: Palette_Answer
 	al := palette_answer_allocator(&a)
 	// (a hidden command is no item: the ranking, Recent and the empty list then never meet it)
 	offered := len(c.table)
+
 	for h, i in collections.to_slice(&c.hidden) { if h && i < len(c.table) { offered -= 1 } }
-	a.items = (memory.make_slice(Palette_Item, int(offered), al) or_else nil)
-	_ = collections.resize(&c.rows, len(c.table))
-	row := 0
+
+	a.items = (memory.make_slice(Palette_Item, offered, al) or_else nil)
+	_       = collections.resize(&c.rows, len(c.table))
+	row    := 0
 	// (the aliases by their command: one pass over them, not one per command)
 	aliases: collections.Map(string, collections.Array(string))
 	if c.keymap != nil && c.keymap.aliases.count > 0 {
 		aliases = collections.map_make(string, collections.Array(string), c.keymap.aliases.count, context.temp_allocator)
+
 		for _me0 in c.keymap.aliases.entries { if _me0.state != .Occupied do continue; alias := _me0.key; id := _me0.value;
 			list := collections.get(&aliases, id) or_else collections.array_make(string, 0, context.temp_allocator)
-			collections.append(&list, alias)
-			collections.set(&aliases, id, list)
+			_     = collections.append(&list, alias)
+			_     = collections.set(&aliases, id, list)
 		}
 	}
+
 	for cmd, i in c.table {
 		if palette_command_hidden(c, i) { c.rows.data[i] = -1; continue }
 		label, group, tags := command_shown(cmd)
@@ -246,17 +253,18 @@ palette_commands_read :: proc(p: ^Command_Palette, src: ^Palette_Source, q: Pale
 			copy(all[len(tags):], collections.to_slice(&own))
 			tags = all
 		}
-		detail := i < len(c.details) ? c.details[i] : ""
-		it := Palette_Item{
-			id = cmd.id, title = label, detail = detail, group = group, tags = tags, icon = cmd.icon, keys = keys_first_text(c.keymap, cmd),
+		detail := i < len(c.details) ?c.details[i]: ""
+		it := Palette_Item {
+			id = cmd.id, title = label, .detail, .group, .tags, icon = cmd.icon, keys = keys_first_text(c.keymap, cmd),
 			disabled = i < c.disabled.count && c.disabled.data[i], stays = cmd.toggle, runs = len(cmd.arguments) > 0,
-			act = cmd.id != "" ? fmt.temp("command:{}", cmd.id) : "",
+			act = cmd.id != "" ?fmt.temp("command:{}", cmd.id): "",
 		}
-		a.items[row] = palette_item_clone(it, al)
+		a.items[row]   = palette_item_clone(it, al)
 		c.rows.data[i] = row
 		row += 1
 	}
-	palette_answer(q, &a)
+
+	_ = palette_answer_here(q, &a)
 }
 
 // (at each build while open) The moves follow the views of the program's window the palette is over: over a view's own
@@ -266,48 +274,65 @@ palette_commands_read :: proc(p: ^Command_Palette, src: ^Palette_Source, q: Pale
 @(private = "file")
 palette_moves_poll :: proc(p: ^Command_Palette, src: ^Palette_Source) {
 	m := &p.moves
-	if !views_commands_update(&m.vc, views(), p.owner != nil ? style_root(p.owner) : nil) { return }
+	if !views_commands_update(&m.vc, views(), p.owner != nil ?style_root(p.owner): nil) { return }
 	// (FNV-1a over what the source lists: one pass over the open views' moves, only when the views changed)
 	h := u64(0xcbf29ce484222325)
 	mix :: proc(h: ^u64, s: string) {
-		for i in 0 ..< len(s) { h^ = (h^ ~ u64(s[i])) * 0x100000001b3 }
-		h^ = (h^ ~ 0xff) * 0x100000001b3   // (a separator: "ab"+"c" is not "a"+"bc")
+		for i in 0..<len(s) { h^ = (h^ ~ u64(s[i])) * 0x100000001b3 }
+
+		h^ = (h^ ~ 0xff) * 0x100000001b3 // (a separator: "ab"+"c" is not "a"+"bc")
 	}
+
 	for cmd, i in m.vc.commands {
 		a := m.vc.acts[i]
-		if a.id == PALETTE_VIEW { continue }
+		if a.id == PALETTE_VIEW do continue
 		mix(&h, a.id); mix(&h, a.instance); mix(&h, cmd.label); mix(&h, cmd.group); mix(&h, cmd.icon)
 		h = (h ~ u64(a.act)) * 0x100000001b3
 	}
-	if h == m.listed && src.version != 0 { return }
-	m.listed = h
+
+	if h == m.listed && src.version != 0 do return
+	m.listed     = h
 	src.version += 1
 }
 
-// A move's id: its view, its instance, its act.
+// Only the action and view kind exclude slashes. The instance can contain any path.
 @(private = "file")
 palette_move_id :: proc(a: View_Command, allocator: Allocator = context.temp_allocator) -> string {
-	return fmt.to_string("{}|{}|{}", a.id, a.instance, (proc "contextless" (_v: View_Act) -> string { #partial switch _v { case .Window: return "Window"; case .Float: return "Float"; case .Dock_Left: return "Dock_Left"; case .Dock_Right: return "Dock_Right"; case .Dock_Bottom: return "Dock_Bottom"; case .Reattach: return "Reattach"; case .Close: return "Close"; case .New_Tab: return "New_Tab"; }; return "" })(a.act), allocator = allocator)
+	action := ""
+	switch a.act {
+	case .Window: action = "Window"
+	case .Float: action = "Float"
+	case .Dock_Left: action = "Dock_Left"
+	case .Dock_Right: action = "Dock_Right"
+	case .Dock_Bottom: action = "Dock_Bottom"
+	case .Reattach: action = "Reattach"
+	case .Close: action = "Close"
+	case .New_Tab: action = "New_Tab"
+	}
+	return fmt.to_string("{}/{}", action, view_instance_key(a.id, a.instance), allocator = allocator)
 }
 
 @(private = "file")
-palette_moves_read :: proc(p: ^Command_Palette, src: ^Palette_Source, q: Palette_Question) {
+palette_moves_read :: proc(p: ^Command_Palette, _: ^Palette_Source, q: Palette_Question) {
 	vc := &p.moves.vc
 	a: Palette_Answer
-	al := palette_answer_allocator(&a)
+	al    := palette_answer_allocator(&a)
 	items := collections.array_make(Palette_Item, len(vc.commands), al)
+
 	for cmd, i in vc.commands {
 		m := vc.acts[i]
-		if m.id == PALETTE_VIEW { continue }   // (the palette does not move itself from its own list)
-		collections.append(&items, palette_item_clone({id = palette_move_id(m), title = cmd.label, group = cmd.group, icon = cmd.icon}, al))
+		if m.id == PALETTE_VIEW do continue // (the palette does not move itself from its own list)
+		_ = collections.append(&items, palette_item_clone({id = palette_move_id(m), title = cmd.label, group = cmd.group, icon = cmd.icon}, al))
 	}
+
 	a.items = collections.to_slice(&items)
-	palette_answer(q, &a)
+	_       = palette_answer_here(q, &a)
 }
 
 @(private = "file")
-palette_moves_act :: proc(p: ^Command_Palette, src: ^Palette_Source, c: Palette_Choice) {
+palette_moves_act :: proc(p: ^Command_Palette, _: ^Palette_Source, c: Palette_Choice) {
 	vc := &p.moves.vc
+
 	for m in vc.acts {
 		if palette_move_id(m) == c.id { views_command_run(views(), m); return }
 	}

@@ -13,10 +13,10 @@
 // same operator, source texture, clip mask and scissor). Clip masks, layers (shadows, filters), copies of the backdrop (the
 // blend modes) and read-backs live here, with the pools of the textures they need.
 
-CANVAS_POOL_IDLE :: 240        // submits an unused pooled texture survives
+CANVAS_POOL_IDLE :: 240 // submits an unused pooled texture survives
 CANVAS_BLUR_DIRECT_SIGMA :: 24 // a blur above this runs on an image reduced by 2, 4, 8...
 @(private) CANVAS_BLUR_MAX_REDUCTIONS :: 4
-@(private) CANVAS_BLUR_MIN_SIGMA :: 0.01   // at or below it a blur is a copy
+@(private) CANVAS_BLUR_MIN_SIGMA :: 0.01 // at or below it a blur is a copy
 @(private) CANVAS_MAX_ANISOTROPY :: 16
 // The Composite_Op of the canvas2d package: Source_Over = 0 .. Xor = 10 are blend states; from 11 on the blend modes read
 // the backdrop and the shader writes the result.
@@ -30,10 +30,10 @@ CANVAS_BLUR_DIRECT_SIGMA :: 24 // a blur above this runs on an image reduced by 
 @(private) CANVAS_FX_BLUR :: 1
 @(private) CANVAS_FX_DOWN :: 2
 // Texture_Data.canvas
-@(private) CANVAS_TEX_SOURCE :: 1    // a source of canvas pixels
-@(private) CANVAS_TEX_TARGET :: 2    // a canvas (render target, kept)
-@(private) CANVAS_TEX_MASK :: 3      // a R8 clip mask / layer
-@(private) CANVAS_TEX_SCRATCH :: 4   // an RGBA scratch target (not a canvas: no state)
+@(private) CANVAS_TEX_SOURCE :: 1 // a source of canvas pixels
+@(private) CANVAS_TEX_TARGET :: 2 // a canvas (render target, kept)
+@(private) CANVAS_TEX_MASK :: 3 // a R8 clip mask / layer
+@(private) CANVAS_TEX_SCRATCH :: 4 // an RGBA scratch target (not a canvas: no state)
 
 @(private)
 Canvas_Pool_Tex :: struct {
@@ -91,7 +91,7 @@ Canvas_Pipeline :: struct {
 	submits: int,
 	failed:  bool,
 	stats:   Canvas_Stats,
-	d12:     D12_Canvas,   // Direct3D 12 root signature and pipelines
+	d12:     D12_Canvas, // Direct3D 12 root signature and pipelines
 }
 
 ////////////////////////////////
@@ -122,78 +122,86 @@ canvas_supported :: proc(r: ^Renderer) -> bool {
 // Declares that a canvas texture has no alpha channel (getContext("2d", { alpha: false })): draws leave alpha alone.
 canvas_set_opaque :: proc(r: ^Renderer, t: Texture, opaque: bool) {
 	#if HAS_D3D12 {
-		if !is_d3d12(r) || int(t) <= 0 || int(t) >= r.textures.count { return }
-		s := canvas_state(r, t)
+		if !is_d3d12(r) || int(t) <= 0 || int(t) >= r.textures.count do return
+		s       := canvas_state(r, t)
 		s.opaque = opaque
 	}
 }
 
 #if HAS_D3D12 {
-@(private)
-canvas_state :: proc(r: ^Renderer, t: Texture) -> ^Canvas_State {
-	cp := &r.canvas
-	if s, ok := collections.get(&cp.states, t); ok { return s }
-	s, _ := memory.new(Canvas_State, context.allocator)
-	_ = collections.set(&cp.states, t, s)
-	return s
-}
-
-@(private)
-canvas_state_free :: proc(r: ^Renderer, t: Texture) {
-	cp := &r.canvas
-	s := collections.get(&cp.states, t) or { return }
-	for _me0 in s.masks.entries { if _me0.state != .Occupied do continue; m := _me0.value; pool_release(r, m) }
-	collections.destroy(&s.masks)
-	memory.free(s, context.allocator)
-	_ = collections.remove(&cp.states, t)
-}
-
-// Frees the CPU side of the canvas renderer (renderer teardown, after its device objects went).
-@(private)
-canvas_pipeline_free :: proc(r: ^Renderer) {
-	cp := &r.canvas
-	for _me0 in cp.states.entries { if _me0.state != .Occupied do continue; s := _me0.value; collections.destroy(&s.masks); memory.free(s, context.allocator) }
-	collections.destroy(&cp.states)
-	collections.destroy(&cp.pool)
-	collections.destroy(&cp.layers)
-	cp^ = {}
-}
-
-// A texture of exactly w x h (R8 or RGBA8, a render target) from the pool, empty and not yet cleared.
-@(private)
-pool_acquire :: proc(r: ^Renderer, w, h: int, r8: bool) -> Texture {
-	cp := &r.canvas
-	for &p in collections.to_slice(&cp.pool) {
-		if !p.used && p.w == w && p.h == h && p.r8 == r8 { p.used, p.idle = true, 0; return p.tex }
+	@(private)
+	canvas_state :: proc(r: ^Renderer, t: Texture) -> ^Canvas_State {
+		cp := &r.canvas
+		if s, ok := collections.get(&cp.states, t); ok { return s }
+		s, _ := memory.new(Canvas_State, context.allocator)
+		_     = collections.set(&cp.states, t, s)
+		return s
 	}
-	td := Texture_Data{w = w, h = h, size = max(w, h), kind = .RGBA, space = .Srgb, canvas = r8 ? CANVAS_TEX_MASK : CANVAS_TEX_SCRATCH}
-	if !canvas_texture_objects(r, &td) { return 0 }
-	t := add_texture(r, td)
-	_ = collections.append(&cp.pool, Canvas_Pool_Tex{tex = t, w = w, h = h, r8 = r8, used = true})
-	return t
-}
 
-@(private)
-pool_release :: proc(r: ^Renderer, t: Texture) {
-	for &p in collections.to_slice(&r.canvas.pool) { if p.tex == t { p.used, p.idle = false, 0; return } }
-}
+	@(private)
+	canvas_state_free :: proc(r: ^Renderer, t: Texture) {
+		cp := &r.canvas
+		s  := collections.get(&cp.states, t) or { return }
 
-@(private)
-pool_recycle :: proc(r: ^Renderer) {
-	cp := &r.canvas
-	for i := cp.pool.count - 1; i >= 0; i -= 1 {
-		p := &cp.pool.data[i]
-		if p.used { continue }
-		p.idle += 1
-		if p.idle > CANVAS_POOL_IDLE {
-			destroy_texture(r, p.tex)
-			_ = collections.unordered_remove(&cp.pool, i)
+		for _me0 in s.masks.entries { if _me0.state != .Occupied do continue; m := _me0.value; pool_release(r, m) }
+
+		collections.destroy(&s.masks)
+		memory.free(s, context.allocator)
+		_ = collections.remove(&cp.states, t)
+	}
+
+	// Frees the CPU side of the canvas renderer (renderer teardown, after its device objects went).
+	@(private)
+	canvas_pipeline_free :: proc(r: ^Renderer) {
+		cp := &r.canvas
+
+		for _me0 in cp.states.entries { if _me0.state != .Occupied do continue; s := _me0.value; collections.destroy(&s.masks); memory.free(s, context.allocator) }
+
+		collections.destroy(&cp.states)
+		collections.destroy(&cp.pool)
+		collections.destroy(&cp.layers)
+		cp^ = {}
+	}
+
+	// A texture of exactly w x h (R8 or RGBA8, a render target) from the pool, empty and not yet cleared.
+	@(private)
+	pool_acquire :: proc(r: ^Renderer, w, h: int, r8: bool) -> Texture {
+		cp := &r.canvas
+
+		for &p in collections.to_slice(&cp.pool) {
+			if !p.used && p.w == w && p.h == h && p.r8 == r8 { p.used, p.idle = true, 0; return p.tex }
+		}
+
+		td := Texture_Data {.w, .h, size = max(w, h), kind = .RGBA, space = .Srgb, canvas = r8 ?CANVAS_TEX_MASK: CANVAS_TEX_SCRATCH}
+		if !canvas_texture_objects(r, &td) do return 0
+		t := add_texture(r, td)
+		_  = collections.append(&cp.pool, Canvas_Pool_Tex {tex = t, .w, .h, .r8, used = true})
+		return t
+	}
+
+	@(private)
+	pool_release :: proc(r: ^Renderer, t: Texture) {
+		for &p in collections.to_slice(&r.canvas.pool) { if p.tex == t { p.used, p.idle = false, 0; return } }
+	}
+
+	@(private)
+	pool_recycle :: proc(r: ^Renderer) {
+		cp := &r.canvas
+
+		for i := cp.pool.count - 1; i >= 0; i -= 1 {
+			p := &cp.pool.data[i]
+			if p.used do continue
+			p.idle += 1
+			if p.idle > CANVAS_POOL_IDLE {
+				destroy_texture(r, p.tex)
+				_ = collections.unordered_remove(&cp.pool, i)
+			}
 		}
 	}
-}
-}   // when HAS_D3D12
+} // when HAS_D3D12
 
 canvas_stats :: proc(r: ^Renderer) -> Canvas_Stats { return r.canvas.stats }
+
 canvas_stats_reset :: proc(r: ^Renderer) { r.canvas.stats = {} }
 
 ////////////////////////////////
@@ -233,11 +241,11 @@ canvas_read :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, out: []u8) -> boo
 // An asynchronous read-back (toBlob and the like): canvas_read_begin copies the block into a read-back buffer of its own and
 // returns at once; canvas_read_ready says whether the GPU is done; canvas_read_finish copies the pixels out and frees it.
 Canvas_Read :: struct {
-	d12:        D12_Buffer,   // the READBACK buffer, rows d12_row bytes apart, filled by the submit of d12_serial
+	d12:        D12_Buffer, // the READBACK buffer, rows d12_row bytes apart, filled by the submit of d12_serial
 	d12_row:    int,
 	d12_serial: u64,
 	w, h:       int,
-	generation: u64,          // the device_generation they are of: a later device answers nothing about them
+	generation: u64, // the device_generation they are of: a later device answers nothing about them
 }
 
 canvas_read_begin :: proc(r: ^Renderer, t: Texture, x, y, w, h: int) -> (rd: Canvas_Read, ok: bool) {
@@ -246,7 +254,7 @@ canvas_read_begin :: proc(r: ^Renderer, t: Texture, x, y, w, h: int) -> (rd: Can
 }
 
 canvas_read_ready :: proc(r: ^Renderer, rd: Canvas_Read) -> bool {
-	#if HAS_D3D12 { if is_d3d12(r) { return d12_canvas_read_ready(r, rd) } }
+	#if HAS_D3D12 { if is_d3d12(r) do return d12_canvas_read_ready(r, rd) }
 	return true
 }
 

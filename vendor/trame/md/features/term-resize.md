@@ -22,6 +22,8 @@ pixels at every frame and its lines folded and unfolded, "not anchored".
   cells leave, and a box larger than the grid while it moves, look like more of the screen, never like a frame around
   it. `Style.background` is painted only until the first picture.
 - **One rest for the box and the zoom.** Both are "the room changed": one clock (`moved_ms`), one wake at its end.
+- **The window prepares cell widths.** The grid measures the regular and bold faces through the window's text cache.
+  If a face is missing, a worker resolves it and the next build uses the result.
 
 ## Refused
 

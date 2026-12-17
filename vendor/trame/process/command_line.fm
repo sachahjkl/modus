@@ -18,23 +18,23 @@ PATHEXT_DEFAULT :: ".COM;.EXE;.BAT;.CMD"
 // Why a command line cannot be made.
 Command_Line_Error :: enum u8 {
 	None,
-	Nul,             // an argument or the program holds a NUL: the system's strings end there
-	Program_Quote,   // the program's name holds a '"': no file name has one, and it cannot be quoted
-	Script_Name,     // a script's path holds '"', '^' or '%', or ends with '\': cmd.exe would read it
-	Line_Break,      // a script's argument holds '\r' or '\n': cmd.exe ends the command there
+	Nul, // an argument or the program holds a NUL: the system's strings end there
+	Program_Quote, // the program's name holds a '"': no file name has one, and it cannot be quoted
+	Script_Name, // a script's path holds '"', '^' or '%', or ends with '\': cmd.exe would read it
+	Line_Break, // a script's argument holds '\r' or '\n': cmd.exe ends the command there
 }
 
 // What CreateProcessW is given.
 Command_Line :: struct {
-	application: string,   // the file that runs: the program, or cmd.exe for a script
-	line:        string,   // the whole command line, the program's own name first
+	application: string, // the file that runs: the program, or cmd.exe for a script
+	line:        string, // the whole command line, the program's own name first
 }
 
 // A file name or path that ends with .bat or .cmd (any case). Trailing dots and spaces do not count: Windows drops them
 // from a file name, so "run.bat. " runs run.bat.
 is_script :: proc(path: string) -> bool {
 	p := strings.trim_right(path, ". ")
-	if len(p) < 4 { return false }
+	if len(p) < 4 do return false
 	ext := p[len(p) - 4:]
 	return ascii.equal_fold(ext, ".bat") || ascii.equal_fold(ext, ".cmd")
 }
@@ -42,32 +42,40 @@ is_script :: proc(path: string) -> bool {
 // The application and the command line that run `args` (args[0] the program's name as the caller wrote it) through
 // the file `resolved` (args[0] found by resolve_command). A script runs through `<system_dir>\cmd.exe`. In `allocator`.
 windows_command_line :: proc(resolved: string, args: []string, system_dir: string, allocator: Allocator = context.allocator) -> (c: Command_Line, err: Command_Line_Error) {
-	if len(args) == 0 { return {}, .None }
-	for a in args { if strings.index_byte(a, 0) >= 0 { return {}, .Nul } }
-	if strings.index_byte(resolved, 0) >= 0 { return {}, .Nul }
+	if len(args) == 0 do return {}, .None
+
+	for a in args { if strings.index_byte(a, 0) >= 0 do return {}, .Nul }
+
+	if strings.index_byte(resolved, 0) >= 0 do return {}, .Nul
 	b := strings.builder_make(0, allocator)
 	if is_script(resolved) {
 		if strings.index_any(resolved, "\"^%") >= 0 || strings.has_suffix(resolved, "\\") { return {}, .Script_Name }
-		for a in args[1:] { if strings.index_any(a, "\r\n") >= 0 { return {}, .Line_Break } }
+
+		for a in args[1:] { if strings.index_any(a, "\r\n") >= 0 do return {}, .Line_Break }
+
 		_, _ = strings.builder_write_string(&b, `cmd.exe /e:ON /v:OFF /d /c ""`)
 		_, _ = strings.builder_write_string(&b, resolved)
-		_ = strings.builder_write_byte(&b, '"')
+		_    = strings.builder_write_byte(&b, '"')
+
 		for a in args[1:] {
 			_ = strings.builder_write_byte(&b, ' ')
 			append_script_arg(&b, a)
 		}
-		_ = strings.builder_write_byte(&b, '"')
-		cmd, _ := strings.concatenate([]string{strings.trim_right(system_dir, "\\/"), "\\cmd.exe"}, allocator)
+
+		_       = strings.builder_write_byte(&b, '"')
+		cmd, _ := strings.concatenate([]string {strings.trim_right(system_dir, "\\/"), "\\cmd.exe"}, allocator)
 		return {application = cmd, line = strings.to_string(&b)}, .None
 	}
-	if strings.index_byte(args[0], '"') >= 0 { return {}, .Program_Quote }
-	_ = strings.builder_write_byte(&b, '"')
+	if strings.index_byte(args[0], '"') >= 0 do return {}, .Program_Quote
+	_    = strings.builder_write_byte(&b, '"')
 	_, _ = strings.builder_write_string(&b, args[0])
-	_ = strings.builder_write_byte(&b, '"')
+	_    = strings.builder_write_byte(&b, '"')
+
 	for a in args[1:] {
 		_ = strings.builder_write_byte(&b, ' ')
 		append_program_arg(&b, a)
 	}
+
 	app, _ := strings.clone(resolved, allocator)
 	return {application = app, line = strings.to_string(&b)}, .None
 }
@@ -79,18 +87,21 @@ append_program_arg :: proc(b: ^strings.Builder, arg: string) {
 	quote := len(arg) == 0 || strings.index_any(arg, " \t") >= 0
 	if quote { _ = strings.builder_write_byte(b, '"') }
 	backslashes := 0
-	for i in 0 ..< len(arg) {
+
+	for i in 0..<len(arg) {
 		c := arg[i]
 		if c == '\\' {
 			backslashes += 1
 		} else {
-			if c == '"' { for _ in 0 ..= backslashes { _ = strings.builder_write_byte(b, '\\') } }
+			if c == '"' { for _ in 0..=backslashes { _ = strings.builder_write_byte(b, '\\') } }
 			backslashes = 0
 		}
 		_ = strings.builder_write_byte(b, c)
 	}
+
 	if quote {
-		for _ in 0 ..< backslashes { _ = strings.builder_write_byte(b, '\\') }
+		for _ in 0..<backslashes { _ = strings.builder_write_byte(b, '\\') }
+
 		_ = strings.builder_write_byte(b, '"')
 	}
 }
@@ -102,9 +113,10 @@ append_program_arg :: proc(b: ^strings.Builder, arg: string) {
 append_script_arg :: proc(b: ^strings.Builder, arg: string) {
 	UNQUOTED :: "#$*+-./:?@\\_"
 	quote := len(arg) == 0 || arg[len(arg) - 1] == '\\'
+
 	for r in arg {
 		if r < 0x80 {
-			c := u8(r)
+			c     := u8(r)
 			alnum := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 			if !alnum && strings.index_byte(UNQUOTED, c) < 0 { quote = true }
 		} else if r <= 0x9F || r == utf8.RUNE_ERROR {
@@ -112,15 +124,18 @@ append_script_arg :: proc(b: ^strings.Builder, arg: string) {
 			quote = true
 		}
 	}
+
 	if quote { _ = strings.builder_write_byte(b, '"') }
 	backslashes := 0
-	for i in 0 ..< len(arg) {
+
+	for i in 0..<len(arg) {
 		c := arg[i]
 		if c == '\\' {
 			backslashes += 1
 		} else {
 			if c == '"' {
-				for _ in 0 ..< backslashes { _ = strings.builder_write_byte(b, '\\') }
+				for _ in 0..<backslashes { _ = strings.builder_write_byte(b, '\\') }
+
 				_ = strings.builder_write_byte(b, '"')
 			} else if c == '%' || c == '\r' {
 				_, _ = strings.builder_write_string(b, "%%cd:~,")
@@ -129,8 +144,10 @@ append_script_arg :: proc(b: ^strings.Builder, arg: string) {
 		}
 		_ = strings.builder_write_byte(b, c)
 	}
+
 	if quote {
-		for _ in 0 ..< backslashes { _ = strings.builder_write_byte(b, '\\') }
+		for _ in 0..<backslashes { _ = strings.builder_write_byte(b, '\\') }
+
 		_ = strings.builder_write_byte(b, '"')
 	}
 }
@@ -144,53 +161,57 @@ File_Exists :: proc(path: string, user: rawptr) -> bool
 // `pathext` (PATHEXT's value; PATHEXT_DEFAULT when "") is added in turn, after the name as it is when it already ends
 // with one of them. In `allocator`; ok false: not found.
 resolve_command :: proc(name: string, path_env: string, pathext: string, windows: bool, exists: File_Exists, user: rawptr = nil, allocator: Allocator = context.allocator) -> (found: string, ok: bool) {
-	if name == "" || strings.index_byte(name, 0) >= 0 { return }
+	if name == "" || strings.index_byte(name, 0) >= 0 do return
 	if has_folder(name, windows) {
 		cloned, _ := strings.clone(name, allocator)
 		return cloned, true
 	}
-	list_sep: u8 = windows ? ';' : ':'
-	exts := pathext != "" ? pathext : PATHEXT_DEFAULT
-	listed := false
+	list_sep: u8 = windows ?';': ':'
+	exts        := pathext != "" ?pathext: PATHEXT_DEFAULT
+	listed      := false
 	if windows {
 		rest := exts
+
 		for e in strings.split_by_byte_iterator(&rest, ';') {
 			if e != "" && len(name) > len(e) && ascii.equal_fold(name[len(name) - len(e):], e) { listed = true }
 		}
 	}
 	rest := path_env
+
 	for dir in strings.split_by_byte_iterator(&rest, list_sep) {
-		d := windows ? strings.trim(dir, "\"") : dir
-		if !is_absolute(d, windows) { continue }
-		sep := windows ? "\\" : "/"
+		d := windows ?strings.trim(dir, "\""): dir
+		if !is_absolute(d, windows) do continue
+		sep := windows ?"\\": "/"
 		if strings.has_suffix(d, "/") || (windows && strings.has_suffix(d, "\\")) { sep = "" }
 		if !windows || listed {
-			p, _ := strings.concatenate([]string{d, sep, name}, allocator)
-			if exists(p, user) { return p, true }
+			p, _ := strings.concatenate([]string {d, sep, name}, allocator)
+			if exists(p, user) do return p, true
 			memory.free(p, allocator)
-			if !windows { continue }
+			if !windows do continue
 		}
 		er := exts
+
 		for e in strings.split_by_byte_iterator(&er, ';') {
-			if e == "" { continue }
-			p, _ := strings.concatenate([]string{d, sep, name, e}, allocator)
-			if exists(p, user) { return p, true }
+			if e == "" do continue
+			p, _ := strings.concatenate([]string {d, sep, name, e}, allocator)
+			if exists(p, user) do return p, true
 			memory.free(p, allocator)
 		}
 	}
+
 	return
 }
 
 @(private = "file")
 has_folder :: proc(name: string, windows: bool) -> bool {
-	if strings.index_byte(name, '/') >= 0 { return true }
-	if !windows { return false }
+	if strings.index_byte(name, '/') >= 0 do return true
+	if !windows do return false
 	return strings.index_byte(name, '\\') >= 0 || (len(name) >= 2 && name[1] == ':')
 }
 
 @(private = "file")
 is_absolute :: proc(dir: string, windows: bool) -> bool {
-	if !windows { return strings.has_prefix(dir, "/") }
-	if strings.has_prefix(dir, `\\`) || strings.has_prefix(dir, "//") { return true }
+	if !windows do return strings.has_prefix(dir, "/")
+	if strings.has_prefix(dir, `\\`) || strings.has_prefix(dir, "//") do return true
 	return len(dir) >= 3 && dir[1] == ':' && (dir[2] == '\\' || dir[2] == '/') && ((dir[0] >= 'a' && dir[0] <= 'z') || (dir[0] >= 'A' && dir[0] <= 'Z'))
 }

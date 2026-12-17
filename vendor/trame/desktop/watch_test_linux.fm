@@ -7,20 +7,17 @@ fmt :: #import "std:format"
 #import "std:testing"
 time :: #import "std:temporal"
 #import "std:memory"
-#import "base:target"
-#import "base:intrinsics"
-#import "std:sys/linux"
 
 @(private = "file")
 Wakes :: struct {
-	count: Atomic(int),  // atomic
+	count: Atomic(int), // atomic
 	sema:  sync.Sema,
 }
 
 @(private = "file")
 count_wake :: proc(user: rawptr) {
 	w := (^Wakes)(user)
-	_ = w.count.add(1, .Acq_Rel)
+	_  = w.count.add(1, .Acq_Rel)
 	sync.sema_post(&w.sema)
 }
 
@@ -28,10 +25,12 @@ count_wake :: proc(user: rawptr) {
 @(private = "file")
 woke_after :: proc(w: ^Wakes, before: int) -> bool {
 	deadline := time.monotonic_now()
+
 	for w.count.load(.Acquire) <= before {
-		if time.monotonic_since(deadline) > 10 * time.Second { return false }
+		if time.monotonic_since(deadline) > 10 * time.Second do return false
 		_ = (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } })(&w.sema, 10 * time.Second)
 	}
+
 	return true
 }
 
@@ -39,11 +38,11 @@ woke_after :: proc(w: ^Wakes, before: int) -> bool {
 // then what changes in it, then its removal and its making again; the Desktop that appears too.
 @(test)
 watch_follows_places_that_come_and_go :: proc(t: ^testing.T) {
-	root := fmt.to_string("{}/tk_watch_{}", os.get_env("TMPDIR", context.temp_allocator) != "" ? os.get_env("TMPDIR", context.temp_allocator) : "/tmp", i64(time.instant_to_unix_nanoseconds(time.instant_now())))
+	root := fmt.to_string("{}/tk_watch_{}", os.get_env("TMPDIR", context.temp_allocator) != "" ?os.get_env("TMPDIR", context.temp_allocator): "/tmp", i64(time.instant_to_unix_nanoseconds(time.instant_now())))
 	defer memory.free(root, context.allocator)
 	testing.expect(t, os.make_directory_all(root) == .None)
-	defer os.remove_all(root)
-	o := Integration_Options{
+	defer _ = os.remove_all(root)
+	o := Integration_Options {
 		identity = test_identity(),
 		applications_dir = fmt.temp("{}/share/applications", root), icons_dir = fmt.temp("{}/share/icons/hicolor", root),
 		bin_dir = fmt.temp("{}/bin", root), autostart_dir = fmt.temp("{}/config/autostart", root), config_dir = fmt.temp("{}/config", root),
@@ -52,7 +51,7 @@ watch_follows_places_that_come_and_go :: proc(t: ^testing.T) {
 	wakes: Wakes
 	w := watch_start(&o, count_wake, &wakes)
 	testing.expect(t, w != nil)
-	if w == nil { return }
+	if w == nil do return
 	defer watch_stop(w)
 
 	// the install folder is made, two levels down from what exists
@@ -61,7 +60,7 @@ watch_follows_places_that_come_and_go :: proc(t: ^testing.T) {
 	testing.expect(t, woke_after(&wakes, n), "the install folder that came")
 	// a file in it
 	n = wakes.count.load(.Acquire)
-	testing.expect(t, os.write_entire_file(fmt.temp("{}/sample_install.txt", o.install_dir), transmute([]byte)string("x")) == .None)
+	testing.expect(t, os.write_entire_file(fmt.temp("{}/sample_install.txt", o.install_dir), transmute([]byte) string("x")) == .None)
 	testing.expect(t, woke_after(&wakes, n), "a file written in the install folder")
 	// removed, then made again: followed again through the ancestor
 	n = wakes.count.load(.Acquire)
@@ -71,7 +70,7 @@ watch_follows_places_that_come_and_go :: proc(t: ^testing.T) {
 	testing.expect(t, os.make_directory_all(o.install_dir) == .None)
 	testing.expect(t, woke_after(&wakes, n), "the install folder made again")
 	n = wakes.count.load(.Acquire)
-	testing.expect(t, os.write_entire_file(fmt.temp("{}/sample", o.install_dir), transmute([]byte)string("x")) == .None)
+	testing.expect(t, os.write_entire_file(fmt.temp("{}/sample", o.install_dir), transmute([]byte) string("x")) == .None)
 	testing.expect(t, woke_after(&wakes, n), "a file in the install folder made again")
 	// the Desktop
 	n = wakes.count.load(.Acquire)

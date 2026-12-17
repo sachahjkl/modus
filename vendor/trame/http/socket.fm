@@ -6,19 +6,18 @@
 
 #import "std:strings"
 time :: #import "std:temporal"
-#import "std:os"
 
 Message_Kind :: enum {
 	Text,
 	Binary,
-	Close,   // the server closed the socket: `code` and its reason in `data`; the calls after it are .Closed
+	Close, // the server closed the socket: `code` and its reason in `data`; the calls after it are .Closed
 }
 
 // One whole message (its fragments joined). `data` points into the socket: valid until the next ws_recv.
 Message :: struct {
 	kind: Message_Kind,
 	data: []u8,
-	code: int,   // .Close: the server's close code (1000: normal; 1005: none given)
+	code: int, // .Close: the server's close code (1000: normal; 1005: none given)
 }
 
 // (Socket: the system's own struct, Windows socket and other socket)
@@ -26,18 +25,18 @@ Message :: struct {
 // A WebSocket to `url` (ws:// or wss://). `req.headers` go with the handshake (Authorization); `req.timeout` bounds the
 // handshake (0: TIMEOUT), `req.connect_timeout` its connection; `req.max_bytes` bounds one message (0: MAX_BYTES).
 // `req.compressed` does nothing here (a handshake has no body; frames are not compressed). No redirect is followed.
-ws_connect :: proc(url: string, req: Request = Request{}) -> (s: ^Socket, err: Error) {
+ws_connect :: proc(url: string, req: Request = Request {}) -> (s: ^Socket, err: Error) {
 	// (url_parse knows http and https: the same address with the scheme of its handshake)
 	http_url: string = switch {
-	case strings.has_prefix(url, "ws://"):  (strings.concatenate([]string{"http://", url[len("ws://"):]}, context.temp_allocator) or_else "")
-	case strings.has_prefix(url, "wss://"): (strings.concatenate([]string{"https://", url[len("wss://"):]}, context.temp_allocator) or_else "")
+	case strings.has_prefix(url, "ws://"): (strings.concatenate([]string {"http://", url[len("ws://"):]}, context.temp_allocator) or_else "")
+	case strings.has_prefix(url, "wss://"): (strings.concatenate([]string {"https://", url[len("wss://"):]}, context.temp_allocator) or_else "")
 	case: return nil, .Bad_Url
 	}
 	if err = request_check("GET", http_url, req); err != .None { return }
 	r := req
 	if r.max_bytes <= 0 { r.max_bytes = MAX_BYTES }
 	if r.timeout <= 0 { r.timeout = TIMEOUT }
-	r.compressed = false   // (the handshake's request is the stream's job on Windows: it must not ask for a coding)
+	r.compressed = false // (the handshake's request is the stream's job on Windows: it must not ask for a coding)
 	return ws_connect_system(url, http_url, r)
 }
 
@@ -50,7 +49,7 @@ ws_recv :: proc(s: ^Socket, wait: time.Duration = 0) -> (m: Message, err: Error)
 
 // Sends one message, .Text or .Binary (a .Close is ws_close's). Any thread: the sends are one at a time.
 ws_send :: proc(s: ^Socket, data: []u8, kind: Message_Kind = Message_Kind.Text) -> Error {
-	if kind == .Close { return .Bad_Request }
+	if kind == .Close do return .Bad_Request
 	return ws_send_system(s, data, kind)
 }
 
@@ -66,14 +65,14 @@ ws_close :: proc(s: ^Socket) {
 // Where a wait ends: now + wait, or never (wait 0).
 @(private)
 deadline_of :: proc(wait: time.Duration) -> (deadline: time.Monotonic_Instant, bounded: bool) {
-	if wait <= 0 { return {}, false }
+	if wait <= 0 do return {}, false
 	return time.monotonic_advance(time.monotonic_now(), wait), true
 }
 
 // The milliseconds left until `deadline`, at least 0; -1: no deadline.
 @(private)
 ms_left :: proc(deadline: time.Monotonic_Instant, bounded: bool) -> int {
-	if !bounded { return -1 }
+	if !bounded do return -1
 	left := time.monotonic_diff(time.monotonic_now(), deadline)
 	return max(int(time.duration_milliseconds(left) + 0.999), 0)
 }

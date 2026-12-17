@@ -10,10 +10,11 @@
 //     off the interface thread, matches target MIME types and selection rules, and launches via platform.launch_detached.
 //   * Other systems: returns an empty list.
 
-#import "base:runtime"
+#import "base:intrinsics"
+#import "base:target"
 #import "std:strings"
-#import "std:sync"
 thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "std:text/ascii"
 base :: #import "../base"
 #import "../platform"
@@ -26,47 +27,48 @@ CONTEXT_MENU_MAX_DEPTH :: 8
 
 // One entry in a system shell context menu (plain value data safe to read on the interface thread).
 Context_Item :: struct {
-	id:        u32,            // opaque id passed back to context_menu_invoke (0 for submenus and separators)
-	label:     string,         // display text (Windows '&' mnemonics stripped)
-	verb:      string,         // canonical shell verb when known ("7-Zip", "open", ""; optional)
-	separator: bool,           // visual divider
+	id:        u32, // opaque id passed back to context_menu_invoke (0 for submenus and separators)
+	label:     string, // display text (Windows '&' mnemonics stripped)
+	verb:      string, // canonical shell verb when known ("7-Zip", "open", ""; optional)
+	separator: bool, // visual divider
 	disabled:  bool,
-	icon:      File_Icon,      // optional straight RGBA8 bitmap (Windows HBITMAP / Linux theme icon); empty when absent
+	icon:      File_Icon, // optional straight RGBA8 bitmap (Windows HBITMAP / Linux theme icon); empty when absent
 	children:  []Context_Item, // non-empty for a submenu
 }
 
 // What the caller asks shell actions for.
 Context_Target :: struct {
 	paths:         []string, // selected paths (or one folder path when `background` is true)
-	background:    bool,     // true: right-clicked on the folder's empty background rather than on items
+	background:    bool, // true: right-clicked on the folder's empty background rather than on items
 	exclude_verbs: []string, // canonical verbs to omit (ASCII case-insensitive, e.g. "open", "cut", "copy", "delete")
 }
 
-// Called on the Context_Menu worker thread when a query finishes. The caller owns `items` (context_items_destroy) and
-// typically posts them to the interface thread via ui.post.
+// Runs off the owner's thread. The callback owns `items` (context_items_destroy) and can post them to the interface.
 Context_Ready_Proc :: proc(user: rawptr, serial: u64, items: []Context_Item)
+Context_Lost_Proc :: proc(user: rawptr)
+// False means the caller still owns data and work will not run.
+Context_Submit_Proc :: proc(work: proc(data: rawptr), data: rawptr) -> bool
 
-// Asynchronous shell context-menu controller. One per window / menu owner; its worker thread starts lazily on the first
-// context_menu_query and stops in context_menu_destroy.
+// One controller per menu owner. Call its procedures on the owner's thread.
 Context_Menu :: struct {
-	lock:       sync.Mutex,
-	wake:       sync.Cond,
-	worker:     ^thread.Thread,
-	stopping:   bool,
+	worker:      ^Context_Worker,
 	next_serial: u64,
+}
 
-	// Pending work (guarded by `lock`): a newer query supersedes any older queued query.
-	has_query:  bool,
-	query:      Context_Query_Req,
-	has_invoke: bool,
-	invoke_serial: u64,
-	invoke_id:  u32,
-	invoke_hwnd: rawptr,
-	has_clear:  bool,
+@(private)
+Context_Worker :: struct {
+	refs:     int,
+	revision: u64,
+	query:    ^Context_Query_Req,
+	closed:   Context_Query_Req, // a sentinel in the query slot
+	invoke:   ^Context_Invoke,
+}
 
-	// Owned exclusively by the worker thread once started.
-	active_serial: u64,
-	native:        Context_Menu_Native,
+@(private)
+Context_Invoke :: struct {
+	serial: u64,
+	id:     u32,
+	hwnd:   rawptr,
 }
 
 @(private)
@@ -76,96 +78,114 @@ Context_Query_Req :: struct {
 	background:    bool,
 	exclude_verbs: []string,
 	on_ready:      Context_Ready_Proc,
-	user:          rawptr,
+	on_lost:       Context_Lost_Proc,
+	user: rawptr,
 }
 
-// Starts an asynchronous query for `target`. Returns the monotonic `serial` of this query (0 when `target.paths` is
-// empty or `on_ready` is nil). Any older queued query is superseded; `on_ready` runs on the worker thread with `items`
-// allocated from the heap (free with context_items_destroy).
-context_menu_query :: proc(m: ^Context_Menu, target: Context_Target, on_ready: Context_Ready_Proc, user: rawptr) -> u64 {
-	if len(target.paths) == 0 || on_ready == nil { return 0 }
-	a := os.heap_allocator()
-	req := Context_Query_Req{
-		paths         = clone_strings(target.paths, a),
+// Submit must queue its work off the owner's thread. Zero leaves callback data with the caller.
+// After acceptance, on_ready takes the heap items, or on_lost releases the callback data if the query is discarded.
+// on_lost can run on the owner's thread and must not wait.
+context_menu_query :: proc(m: ^Context_Menu, target: Context_Target, submit: Context_Submit_Proc, on_ready: Context_Ready_Proc, user: rawptr, on_lost: Context_Lost_Proc = nil) -> u64 {
+	if len(target.paths) == 0 || submit == nil || on_ready == nil do return 0
+	heap := os.heap_allocator()
+	req  := memory.new(Context_Query_Req, heap) or { return 0 }
+	m.next_serial += 1
+	serial        := m.next_serial
+	req^ = {
+		.serial,
+		paths         = clone_strings(target.paths, heap),
 		background    = target.background,
-		exclude_verbs = clone_strings(target.exclude_verbs, a),
-		on_ready      = on_ready,
-		user          = user,
+		exclude_verbs = clone_strings(target.exclude_verbs, heap),
+		.on_ready,
+		.on_lost,
+		.user,
 	}
-	sync.mutex_lock(&m.lock)
-	defer sync.mutex_unlock(&m.lock)
-	if m.stopping {
-		query_req_destroy(&req)
+	if len(req.paths) != len(target.paths) || len(req.exclude_verbs) != len(target.exclude_verbs) {
+		query_req_destroy(req)
 		return 0
 	}
-	if m.worker == nil {
-		context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
-		m.worker = thread.create_and_start_with_data(rawptr(m), context_menu_worker)
-		if m.worker == nil {
-			query_req_destroy(&req)
+	worker := m.worker
+	if worker != nil && intrinsics.atomic_load(&worker.query) == &worker.closed {
+		context_worker_release(worker)
+		m.worker, worker = nil, nil
+	}
+	if worker == nil {
+		worker  = memory.new(Context_Worker, heap) or { query_req_destroy(req); return 0 }
+		worker^ = {refs = 2, revision = serial, query = req}
+		if !submit(context_menu_start, worker) {
+			query_req_destroy(req)
+			memory.free(worker, heap)
 			return 0
 		}
+		m.worker = worker
+		return serial
 	}
-	m.next_serial += 1
-	req.serial = m.next_serial
-	if m.has_query { query_req_destroy(&m.query) }
-	m.query = req
-	m.has_query = true
-	m.has_clear = false
-	sync.cond_signal(&m.wake)
-	return req.serial
+	intrinsics.atomic_store(&worker.revision, serial)
+	previous, replaced := context_menu_exchange(worker, req)
+	if !replaced { query_req_destroy(req); return 0 }
+	query_req_discard(previous)
+	return serial
 }
 
 // Invokes item `id` from the active session matching `serial` on the worker thread. `win` is the owner window (used as
 // parent HWND on Windows; nil is allowed). Ignored if `serial` is stale or `id` is 0.
 context_menu_invoke :: proc(m: ^Context_Menu, serial: u64, id: u32, win: ^platform.Window = nil) {
-	if serial == 0 || id == 0 { return }
-	if base.restricted() { return }   // (an item's command is the user's to change, HKCU's verbs or a service menu: base.restricted)
-	hwnd := win != nil ? platform.native_surface_handles(win).hwnd : nil
-	sync.mutex_lock(&m.lock)
-	defer sync.mutex_unlock(&m.lock)
-	if m.stopping || m.worker == nil { return }
-	m.has_invoke = true
-	m.invoke_serial = serial
-	m.invoke_id = id
-	m.invoke_hwnd = hwnd
-	sync.cond_signal(&m.wake)
+	worker := m.worker
+	if serial == 0 || id == 0 || worker == nil do return
+	if base.restricted() do return // (an item's command is the user's to change, HKCU's verbs or a service menu: base.restricted)
+	hwnd: rawptr
+	#if target.OS == .Windows { if win != nil { hwnd = rawptr(win.hwnd) } }
+	heap    := os.heap_allocator()
+	request := memory.new(Context_Invoke, heap) or { return }
+	request^ = {.serial, .id, .hwnd}
+	memory.free(intrinsics.atomic_exchange(&worker.invoke, request), heap)
 }
 
 // Releases any active native shell session on the worker thread (call when the menu closes).
 context_menu_clear :: proc(m: ^Context_Menu) {
-	sync.mutex_lock(&m.lock)
-	defer sync.mutex_unlock(&m.lock)
-	if m.worker == nil { return }
-	if m.has_query {
-		query_req_destroy(&m.query)
-		m.has_query = false
-	}
-	m.has_clear = true
-	sync.cond_signal(&m.wake)
+	worker := m.worker
+	if worker == nil do return
+	m.next_serial += 1
+	intrinsics.atomic_store(&worker.revision, m.next_serial)
+	previous, _ := context_menu_exchange(worker, nil)
+	query_req_discard(previous)
 }
 
-// Stops and joins the worker thread and releases any active native session.
+// Closes the controller without waiting. A callback already running can finish after this call returns.
 context_menu_destroy :: proc(m: ^Context_Menu) {
-	w: ^thread.Thread
-	; {
-		sync.mutex_lock(&m.lock)
-		m.stopping = true
-		if m.has_query {
-			query_req_destroy(&m.query)
-			m.has_query = false
-		}
-		m.has_invoke = false
-		m.has_clear = false
-		w = m.worker
-		sync.cond_signal(&m.wake)
-		sync.mutex_unlock(&m.lock)
-	}
-	if w != nil {
-		thread.join(w)
-		thread.destroy(w)
+	if worker := m.worker; worker != nil {
+		query_req_discard(context_menu_close(worker))
+		context_worker_release(worker)
 	}
 	m^ = {}
+}
+
+// Producers and the worker exchange ownership of the latest query. Only close can replace the sentinel.
+@(private = "file")
+context_menu_exchange :: proc(worker: ^Context_Worker, request: ^Context_Query_Req) -> (^Context_Query_Req, bool) {
+	previous := intrinsics.atomic_load(&worker.query)
+
+	for previous != &worker.closed {
+		current, replaced := intrinsics.atomic_compare_exchange_strong(&worker.query, previous, request)
+		if replaced do return previous, true
+		previous = current
+	}
+
+	return nil, false
+}
+
+@(private = "file")
+context_menu_close :: proc(worker: ^Context_Worker) -> ^Context_Query_Req {
+	previous := intrinsics.atomic_exchange(&worker.query, &worker.closed)
+	return previous != &worker.closed ?previous: nil
+}
+
+@(private = "file")
+context_worker_release :: proc(worker: ^Context_Worker) {
+	if intrinsics.atomic_sub(&worker.refs, 1) != 1 do return
+	heap := os.heap_allocator()
+	memory.free(worker.invoke, heap)
+	memory.free(worker, heap)
 }
 
 // Frees a tree of Context_Item allocated by `allocator` (items from on_ready use runtime.heap_allocator()).
@@ -176,21 +196,23 @@ context_items_destroy :: proc(items: []Context_Item, allocator: Allocator = cont
 		file_icon_destroy(&it.icon, allocator)
 		if len(it.children) > 0 { context_items_destroy(it.children, allocator) }
 	}
+
 	memory.free(items, allocator)
 }
 
 @(private = "file")
 clone_file_icon :: proc(ic: File_Icon, allocator: Allocator) -> File_Icon {
-	if len(ic.rgba) == 0 || ic.size.x <= 0 || ic.size.y <= 0 { return {} }
+	if len(ic.rgba) == 0 || ic.size.x <= 0 || ic.size.y <= 0 do return {}
 	px := (memory.make_slice(u8, len(ic.rgba), allocator) or_else nil)
 	copy(px, ic.rgba)
-	return File_Icon{rgba = px, size = ic.size}
+	return File_Icon {rgba = px, size = ic.size}
 }
 
 // Deep copy of a Context_Item slice into `allocator`.
 context_items_clone :: proc(items: []Context_Item, allocator: Allocator = context.allocator) -> []Context_Item {
-	if len(items) == 0 { return nil }
+	if len(items) == 0 do return nil
 	out := (memory.make_slice(Context_Item, len(items), allocator) or_else nil)
+
 	for it, i in items {
 		out[i] = {
 			id        = it.id,
@@ -202,6 +224,7 @@ context_items_clone :: proc(items: []Context_Item, allocator: Allocator = contex
 			children  = context_items_clone(it.children, allocator),
 		}
 	}
+
 	return out
 }
 
@@ -209,24 +232,28 @@ context_items_clone :: proc(items: []Context_Item, allocator: Allocator = contex
 // pixel has alpha 0 (opaque GDI bitmap), and un-premultiplies RGB when alpha is present and every pixel is within
 // premultiplied bounds (standard Vista+ PARGB menu bitmaps).
 context_menu_bgra_to_rgba :: proc(px: []u8) {
-	n := (len(px) / 4) * 4
+	n         := (len(px) / 4) * 4
 	any_alpha := false
 	premultiplied := true
+
 	for i := 0; i < n; i += 4 {
-		b, g, r, a := px[i], px[i + 1], px[i + 2], px[i + 3]
+		b, g, r, a      := px[i], px[i + 1], px[i + 2], px[i + 3]
 		px[i], px[i + 2] = r, b
 		if a != 0 { any_alpha = true }
 		if r > a || g > a || b > a { premultiplied = false }
 	}
+
 	if !any_alpha {
 		for i := 3; i < n; i += 4 { px[i] = 255 }
+
 		return
 	}
-	if !premultiplied { return }
+	if !premultiplied do return
+
 	for i := 0; i < n; i += 4 {
 		a := u32(px[i + 3])
-		if a == 0 || a == 255 { continue }
-		px[i]     = u8(min(u32(255), (u32(px[i])     * 255 + a / 2) / a))
+		if a == 0 || a == 255 do continue
+		px[i]     = u8(min(u32(255), (u32(px[i]) * 255 + a / 2) / a))
 		px[i + 1] = u8(min(u32(255), (u32(px[i + 1]) * 255 + a / 2) / a))
 		px[i + 2] = u8(min(u32(255), (u32(px[i + 2]) * 255 + a / 2) / a))
 	}
@@ -241,25 +268,29 @@ context_menu_strip_mnemonic :: proc(s: string, allocator: Allocator = context.te
 	trimmed := s
 	if tab := strings.index_byte(trimmed, '\t'); tab >= 0 { trimmed = trimmed[:tab] }
 	sb := strings.builder_make(0, allocator)
+
 	for i := 0; i < len(trimmed); i += 1 {
 		if trimmed[i] == '&' {
 			if i + 1 < len(trimmed) && trimmed[i + 1] == '&' {
-				strings.builder_write_byte(&sb, '&')
+				_  = strings.builder_write_byte(&sb, '&')
 				i += 1
 			}
 			continue
 		}
-		strings.builder_write_byte(&sb, trimmed[i])
+		_ = strings.builder_write_byte(&sb, trimmed[i])
 	}
+
 	return strings.trim_space(strings.to_string(&sb))
 }
 
 // True when `verb` matches any entry in `excluded` (ASCII case-insensitive).
 context_menu_verb_excluded :: proc(verb: string, excluded: []string) -> bool {
-	if verb == "" { return false }
+	if verb == "" do return false
+
 	for ex in excluded {
-		if ascii.equal_fold(verb, ex) { return true }
+		if ascii.equal_fold(verb, ex) do return true
 	}
+
 	return false
 }
 
@@ -267,38 +298,41 @@ context_menu_verb_excluded :: proc(verb: string, excluded: []string) -> bool {
 // (allocating the pruned result in `allocator` and freeing nothing from the input).
 context_items_prune :: proc(items: []Context_Item, excluded: []string, allocator: Allocator = context.allocator) -> []Context_Item {
 	out := collections.array_make(Context_Item, len(items), allocator)
+
 	for it in items {
 		if it.separator {
-			if out.count == 0 || out.data[out.count - 1].separator { continue }
-			collections.append(&out, Context_Item{separator = true})
+			if out.count == 0 || out.data[out.count - 1].separator do continue
+			_ = collections.append(&out, Context_Item {separator = true})
 			continue
 		}
-		if context_menu_verb_excluded(it.verb, excluded) { continue }
+		if context_menu_verb_excluded(it.verb, excluded) do continue
 		if len(it.children) > 0 {
 			kids := context_items_prune(it.children, excluded, allocator)
 			if len(kids) == 0 {
 				memory.free(kids, allocator)
 				continue
 			}
-			collections.append(&out, Context_Item{
+			_ = collections.append(&out, Context_Item {
+					label    = clone_or_empty(it.label, allocator),
+					verb     = clone_or_empty(it.verb, allocator),
+					disabled = it.disabled,
+					icon     = clone_file_icon(it.icon, allocator),
+					children = kids,
+				})
+			continue
+		}
+		if it.id == 0 || it.label == "" do continue
+		_ = collections.append(&out, Context_Item {
+				id       = it.id,
 				label    = clone_or_empty(it.label, allocator),
 				verb     = clone_or_empty(it.verb, allocator),
 				disabled = it.disabled,
 				icon     = clone_file_icon(it.icon, allocator),
-				children = kids,
 			})
-			continue
-		}
-		if it.id == 0 || it.label == "" { continue }
-		collections.append(&out, Context_Item{
-			id       = it.id,
-			label    = clone_or_empty(it.label, allocator),
-			verb     = clone_or_empty(it.verb, allocator),
-			disabled = it.disabled,
-			icon     = clone_file_icon(it.icon, allocator),
-		})
 	}
+
 	for out.count > 0 && out.data[out.count - 1].separator { (collections.pop(&out) or_else {}) }
+
 	if out.count == 0 {
 		collections.destroy(&out)
 		return nil
@@ -309,78 +343,106 @@ context_items_prune :: proc(items: []Context_Item, excluded: []string, allocator
 ////////////////////////////////
 // Worker loop
 
+@(private)
+context_menu_start :: proc(data: rawptr) {
+	worker := (^Context_Worker)(data)
+	if intrinsics.atomic_load(&worker.query) == &worker.closed { context_worker_release(worker); return }
+	heap   := os.heap_allocator()
+	context = Context {allocator = heap, temp_allocator = heap}
+	if thread.create_and_start_with_data(data, context_menu_worker, self_cleanup = true) != nil do return
+	if request := context_menu_close(worker); request != nil {
+		request.on_ready(request.user, request.serial, nil)
+		query_req_destroy(request)
+	}
+	context_worker_release(worker)
+}
+
 @(private = "file")
 context_menu_worker :: proc(data: rawptr) {
-	m := (^Context_Menu)(data)
-	context_menu_native_init(&m.native)
-	defer context_menu_native_end(&m.native)
+	worker := (^Context_Worker)(data)
+	defer context_worker_release(worker)
+	scratch := memory.growing_arena_make(os.page_allocator())
+	defer memory.growing_arena_destroy(&scratch)
+	heap   := os.heap_allocator()
+	context = Context {allocator = heap, temp_allocator = memory.growing_arena_allocator(&scratch)}
+	native: Context_Menu_Native
+	context_menu_native_init(&native)
+	defer context_menu_native_end(&native)
+	active: u64
+
 	for {
-		req: Context_Query_Req
-		do_query, do_invoke, do_clear := false, false, false
-		inv_serial: u64
-		inv_id: u32
-		inv_hwnd: rawptr
-
-		sync.mutex_lock(&m.lock)
-		for !m.stopping && !m.has_query && !m.has_invoke && !m.has_clear {
-			sync.cond_wait(&m.wake, &m.lock)
-		}
-		if m.stopping {
-			sync.mutex_unlock(&m.lock)
-			return
-		}
-		// Run invoke before clear/query so a click right before menu close is never lost.
-		if m.has_invoke {
-			do_invoke = true
-			inv_serial, inv_id, inv_hwnd = m.invoke_serial, m.invoke_id, m.invoke_hwnd
-			m.has_invoke = false
-		} else if m.has_clear {
-			do_clear = true
-			m.has_clear = false
-		} else if m.has_query {
-			do_query = true
-			req = m.query
-			m.query = {}
-			m.has_query = false
-		}
-		sync.mutex_unlock(&m.lock)
-
-		if do_invoke {
-			if inv_serial == m.active_serial {
-				if !base.restricted() { _ = context_menu_native_invoke(&m.native, inv_id, inv_hwnd) }
+		request, open := context_menu_exchange(worker, nil)
+		if !open do return
+		revision := intrinsics.atomic_load(&worker.revision)
+		// Observe the revision first so a click published before a close still runs against the active session.
+		invocation := intrinsics.atomic_exchange(&worker.invoke, nil)
+		if invocation != nil {
+			if invocation.serial == active && !base.restricted() {
+				_ = context_menu_native_invoke(&native, invocation.id, invocation.hwnd)
 			}
-		} else if do_clear {
-			context_menu_native_clear(&m.native)
-			m.active_serial = 0
-		} else if do_query {
-			context_menu_native_clear(&m.native)
-			items := context_menu_native_query(&m.native, req, os.heap_allocator())
-			m.active_serial = req.serial
-			if req.on_ready != nil {
-				req.on_ready(req.user, req.serial, items)
-			} else {
-				context_items_destroy(items, os.heap_allocator())
-			}
-			query_req_destroy(&req)
+			memory.free(invocation, heap)
 		}
-		memory.free_all(context.temp_allocator)
+		if active != 0 && active != revision {
+			context_menu_native_clear(&native)
+			active = 0
+		}
+		if request != nil {
+			if context_query_current(worker, request.serial) {
+				items := context_menu_native_query(&native, request^, heap)
+				active = request.serial
+				if context_query_current(worker, request.serial) {
+					request.on_ready(request.user, request.serial, items)
+					request.on_lost = nil
+				} else {
+					context_items_destroy(items, heap)
+				}
+			}
+			query_req_discard(request)
+		}
+		memory.growing_arena_clear(&scratch)
+		if request == nil && invocation == nil { thread.sleep(8 * time.Millisecond) }
 	}
 }
 
 @(private = "file")
+context_query_current :: proc(worker: ^Context_Worker, serial: u64) -> bool {
+	return intrinsics.atomic_load(&worker.revision) == serial && intrinsics.atomic_load(&worker.query) != &worker.closed
+}
+
+@(private = "file")
 clone_strings :: proc(src: []string, allocator: Allocator) -> []string {
-	if len(src) == 0 { return nil }
-	out := (memory.make_slice(string, len(src), allocator) or_else nil)
-	for s, i in src { out[i] = (strings.clone(s, allocator) or_else "") }
+	if len(src) == 0 do return nil
+	out := memory.make_slice(string, len(src), allocator) or { return nil }
+
+	for s, i in src {
+		out[i] = strings.clone(s, allocator) or {
+			for previous in out[:i] { memory.free(previous, allocator) }
+
+			memory.free(out, allocator)
+			return nil
+		}
+	}
+
 	return out
+}
+
+@(private = "file")
+query_req_discard :: proc(req: ^Context_Query_Req) {
+	if req == nil do return
+	if req.on_lost != nil { req.on_lost(req.user) }
+	query_req_destroy(req)
 }
 
 @(private = "file")
 query_req_destroy :: proc(req: ^Context_Query_Req) {
 	a := os.heap_allocator()
+
 	for s in req.paths { memory.free(s, a) }
+
 	memory.free(req.paths, a)
+
 	for s in req.exclude_verbs { memory.free(s, a) }
+
 	memory.free(req.exclude_verbs, a)
-	req^ = {}
+	memory.free(req, a)
 }

@@ -6,7 +6,6 @@
 // (src/md/features/image-decode.md).
 #module gif
 
-#import "base:runtime"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
@@ -24,17 +23,17 @@ FRAMES_BYTES_DEFAULT :: 768 << 20
 @(private = "file") BLOCK_IMAGE :: 0x2C
 @(private = "file") BLOCK_TRAILER :: 0x3B
 @(private = "file") LABEL_GRAPHIC_CONTROL :: 0xF9
-@(private = "file") FLAG_TABLE :: 0x80        // a global or a local colour table follows
-@(private = "file") FLAG_INTERLACED :: 0x40   // in an image descriptor
+@(private = "file") FLAG_TABLE :: 0x80 // a global or a local colour table follows
+@(private = "file") FLAG_INTERLACED :: 0x40 // in an image descriptor
 @(private = "file") DECODE_MAX_BITS :: 12
 @(private = "file") DECODE_MAX_CODES :: 1 << DECODE_MAX_BITS
 
 // What a frame leaves for the next (the graphic control's disposal method).
 Disposal :: enum u8 {
-	None,         // 0: not said: kept
-	Keep,         // 1: the frame stays under the next
-	Background,   // 2: its rectangle cleared to transparent (browsers ignore the background colour)
-	Previous,     // 3: the picture before it put back
+	None, // 0: not said: kept
+	Keep, // 1: the frame stays under the next
+	Background, // 2: its rectangle cleared to transparent (browsers ignore the background colour)
+	Previous, // 3: the picture before it put back
 }
 
 // One picture of an animation: the whole canvas, straight RGBA8, and how long it shows.
@@ -46,33 +45,33 @@ Frame :: struct {
 // Reads a GIF's frames one after the other (decoder_init, next_frame until it says no more, decoder_destroy). Its
 // fields are its own.
 Decoder :: struct {
-	width, height: int,        // the canvas: the logical screen, grown to the first frame when it passes its edge
-	frames:        int,        // the frames given so far
-	r:             Reader,
-	screen:        [2]int,
-	global:        []u8,
-	canvas:        []u8,       // (allocator) what next_frame gives
-	before:        []u8,       // (allocator) the canvas before a frame whose disposal puts it back
-	codes:         collections.Array(u8),
-	indices:       collections.Array(u8),
-	pending:       Disposal,   // what the last frame given leaves
-	rect:          [4]int,     // the last frame's rectangle on the canvas: x, y, w, h
-	failed:        bool,       // damage after a frame: no more frames
-	allocator:     Allocator,
+	width, height: int, // the canvas: the logical screen, grown to the first frame when it passes its edge
+	frames:        int, // the frames given so far
+	r:         Reader,
+	screen:    [2]int,
+	global:    []u8,
+	canvas:    []u8, // (allocator) what next_frame gives
+	before:    []u8, // (allocator) the canvas before a frame whose disposal puts it back
+	codes:     collections.Array(u8),
+	indices:   collections.Array(u8),
+	pending:   Disposal, // what the last frame given leaves
+	rect:      [4]int, // the last frame's rectangle on the canvas: x, y, w, h
+	failed:    bool, // damage after a frame: no more frames
+	allocator: Allocator,
 }
 
 // Reads the header of `data` (kept, not copied: it must outlive the decoder). False for no GIF or a header cut short.
 decoder_init :: proc(d: ^Decoder, data: []u8, allocator: Allocator = context.allocator) -> bool {
-	d^ = {r = {data = data}, allocator = allocator}
-	r := &d.r
+	d^         = {r = {.data}, .allocator}
+	r         := &d.r
 	signature := take(r, 6)
 	if r.failed || (string(signature) != "GIF87a" && string(signature) != "GIF89a") { return false }
 	d.screen = {read_u16(r), read_u16(r)}
-	packed := read_byte(r)
-	_ = read_byte(r)   // (the background colour: browsers clear to transparent, so does this)
-	_ = read_byte(r)   // (the pixel aspect ratio: no decoder applies it)
+	packed  := read_byte(r)
+	_        = read_byte(r) // (the background colour: browsers clear to transparent, so does this)
+	_        = read_byte(r) // (the pixel aspect ratio: no decoder applies it)
 	if packed & FLAG_TABLE != 0 { d.global = take(r, 3 << uint(packed & 7 + 1)) }
-	d.codes = collections.array_make(u8, 0, os.heap_allocator())
+	d.codes   = collections.array_make(u8, 0, os.heap_allocator())
 	d.indices = collections.array_make(u8, 0, os.heap_allocator())
 	return !r.failed
 }
@@ -89,31 +88,33 @@ decoder_destroy :: proc(d: ^Decoder) {
 // and its delay. ok is false at the trailer, at damage, or when the canvas or a frame passes MAX_DECODE_PIXELS. The
 // first frame fails as decode does; a later frame that fails ends the animation with the frames before it.
 next_frame :: proc(d: ^Decoder) -> (pixels: []u8, delay_ms: int, ok: bool) {
-	if d.failed { return }
+	if d.failed do return
 	r := &d.r
 	transparent, delay := -1, 0
 	disposal := Disposal.None
+
 	for !r.failed {
 		switch read_byte(r) {
 		case BLOCK_EXTENSION:
 			if read_byte(r) == LABEL_GRAPHIC_CONTROL {
 				// (the last control before the frame is its own: a file may hold several)
 				if gce := take(r, read_byte(r)); len(gce) >= 4 {
-					disposal = Disposal(min(int(gce[0] >> 2) & 7, 3))
-					transparent = gce[0] & 1 != 0 ? int(gce[3]) : -1
-					delay = (int(gce[1]) | int(gce[2]) << 8) * 10
+					disposal    = Disposal(min(int(gce[0] >> 2) & 7, 3))
+					transparent = gce[0] & 1 != 0 ?int(gce[3]): -1
+					delay       = (int(gce[1]) | int(gce[2]) << 8) * 10
 				}
 			}
 			skip_blocks(r)
 		case BLOCK_IMAGE:
 			if !frame_read(d, transparent, disposal) { d.failed = true; return }
 			d.frames += 1
-			return d.canvas, delay < FAST_DELAY_MS ? SLOW_DELAY_MS : delay, true
+			return d.canvas, delay < FAST_DELAY_MS ?SLOW_DELAY_MS: delay, true
 		case:
-			d.failed = true   // (the trailer, or a byte that starts no block)
+			d.failed = true // (the trailer, or a byte that starts no block)
 			return
 		}
 	}
+
 	d.failed = true
 	return
 }
@@ -128,7 +129,7 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator) -> (rgba: [
 	if !decoder_init(&d, data, allocator) { decoder_destroy(&d); return }
 	if _, _, first := next_frame(&d); !first { decoder_destroy(&d); return }
 	rgba, width, height = d.canvas, d.width, d.height
-	d.canvas = nil   // (the caller's now)
+	d.canvas = nil // (the caller's now)
 	decoder_destroy(&d)
 	return rgba, width, height, true
 }
@@ -139,55 +140,59 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator) -> (rgba: [
 canvas_size :: proc(data: []u8) -> (size: [2]int, ok: bool) {
 	d: Decoder
 	defer decoder_destroy(&d)
-	if !decoder_init(&d, data, os.heap_allocator()) { return }
+	if !decoder_init(&d, data, os.heap_allocator()) do return
 	r := &d.r
+
 	for !r.failed {
 		switch read_byte(r) {
 		case BLOCK_EXTENSION:
-			_ = read_byte(r)   // (its label)
+			_ = read_byte(r) // (its label)
 			skip_blocks(r)
 		case BLOCK_IMAGE:
 			left, top, fw, fh := read_u16(r), read_u16(r), read_u16(r), read_u16(r)
-			if r.failed { return }
+			if r.failed do return
 			size = {max(d.screen.x, left + fw), max(d.screen.y, top + fh)}
 			return size, size.x > 0 && size.y > 0
 		case:
-			return   // (the trailer before any frame, or a byte that starts no block)
+			return // (the trailer before any frame, or a byte that starts no block)
 		}
 	}
+
 	return
 }
 
 // How decode_frames reads an animation.
 Frames_Options :: struct {
-	max_bytes: int,    // the pixels of every frame together: past them, the frames so far (0: FRAMES_BYTES_DEFAULT)
-	first:     bool,   // the first frame alone (a thumbnail: a long animation's every frame for one small picture is a waste)
+	max_bytes: int, // the pixels of every frame together: past them, the frames so far (0: FRAMES_BYTES_DEFAULT)
+	first:     bool, // the first frame alone (a thumbnail: a long animation's every frame for one small picture is a waste)
 }
 
 // Every frame of a GIF file, each the whole canvas (straight RGBA8 in `allocator`, frames_destroy), with its delay.
 // ok: at least one frame. Past `max_bytes`, the frames decoded so far.
-decode_frames :: proc(data: []u8, o: Frames_Options = Frames_Options{}, allocator: Allocator = context.allocator) -> (frames: []Frame, width, height: int, ok: bool) {
+decode_frames :: proc(data: []u8, o: Frames_Options = Frames_Options {}, allocator: Allocator = context.allocator) -> (frames: []Frame, width, height: int, ok: bool) {
 	d: Decoder
 	defer decoder_destroy(&d)
-	if !decoder_init(&d, data, os.heap_allocator()) { return }
-	most := o.max_bytes > 0 ? o.max_bytes : FRAMES_BYTES_DEFAULT
+	if !decoder_init(&d, data, os.heap_allocator()) do return
+	most := o.max_bytes > 0 ?o.max_bytes: FRAMES_BYTES_DEFAULT
 	list := collections.array_make(Frame, 0, allocator)
+
 	for {
-		px, delay, next := next_frame(&d)
-		if !next { break }
-		if list.count > 0 && (list.count + 1) * len(px) > most { break }
+		px, delay := next_frame(&d) or_break
+		if list.count > 0 && (list.count + 1) * len(px) > most do break
 		copied := (memory.make_slice(u8, len(px), allocator) or_else nil)
 		copy(copied, px)
-		collections.append(&list, Frame{copied, delay})
-		if o.first { break }
+		_ = collections.append(&list, Frame {copied, delay})
+		if o.first do break
 	}
+
 	if list.count == 0 { collections.destroy(&list); return }
-	collections.shrink(&list)
+	_ = collections.shrink(&list)
 	return collections.to_slice(&list), d.width, d.height, true
 }
 
 frames_destroy :: proc(frames: []Frame, allocator: Allocator = context.allocator) {
 	for f in frames { memory.free(f.pixels, allocator) }
+
 	memory.free(frames, allocator)
 }
 
@@ -196,18 +201,18 @@ frames_destroy :: proc(frames: []Frame, allocator: Allocator = context.allocator
 frame_read :: proc(d: ^Decoder, transparent: int, disposal: Disposal) -> bool {
 	r := &d.r
 	left, top, fw, fh := read_u16(r), read_u16(r), read_u16(r), read_u16(r)
-	flags := read_byte(r)
+	flags   := read_byte(r)
 	palette := d.global
 	if flags & FLAG_TABLE != 0 { palette = take(r, 3 << uint(flags & 7 + 1)) }
 	min_size := read_byte(r)
-	if r.failed || palette == nil || min_size < 1 || min_size > 8 { return false }
+	if r.failed || palette == nil || min_size < 1 || min_size > 8 do return false
 	// (a frame's own sides are 16 bits each, apart from the screen's: 65535 by 65535 would ask 4 GB of indices for a
 	// file of a hundred bytes)
-	if fw * fh > MAX_DECODE_PIXELS { return false }
+	if fw * fh > MAX_DECODE_PIXELS do return false
 
 	if d.canvas == nil {
 		w, h := max(d.screen.x, left + fw), max(d.screen.y, top + fh)
-		if w == 0 || h == 0 || w * h > MAX_DECODE_PIXELS { return false }
+		if w == 0 || h == 0 || w * h > MAX_DECODE_PIXELS do return false
 		d.width, d.height = w, h
 		d.canvas = (memory.make_slice(u8, int(w * h * 4), d.allocator) or_else nil)
 	} else {
@@ -219,32 +224,35 @@ frame_read :: proc(d: ^Decoder, transparent: int, disposal: Disposal) -> bool {
 
 	// (a frame clipped by the canvas's bottom: its rows past it are not decoded, unless interlaced: those come out of order)
 	interlaced := flags & FLAG_INTERLACED != 0
-	rows := interlaced ? fh : clamp(d.height - top, 0, fh)
-	_ = collections.resize(&d.indices, fw * rows)
+	rows       := interlaced ?fh: clamp(d.height - top, 0, fh)
+	_      = collections.resize(&d.indices, fw * rows)
 	count := lzw_decode(collections.to_slice(&d.codes), min_size, collections.to_slice(&d.indices)) or { return false }
 	// (a file cut after its frame's last code still reads: the end code, the terminator and the trailer are not needed;
 	// cut before, it is damage)
-	if cut && count < d.indices.count { return false }
+	if cut && count < d.indices.count do return false
 
 	if disposal == .Previous {
 		if d.before == nil { d.before = (memory.make_slice(u8, len(d.canvas), d.allocator) or_else nil) }
 		copy(d.before, d.canvas)
 	}
 	d.pending = disposal
-	d.rect = {left, top, fw, fh}
-	for row in 0 ..< (fw > 0 ? (count + fw - 1) / fw : 0) {
-		y := top + (interlaced ? interlaced_row(row, fh) : row)
-		if y >= d.height { continue }
+	d.rect    = {left, top, fw, fh}
+
+	for row in 0..<(fw > 0 ? (count + fw - 1) / fw: 0) {
+		y := top + (interlaced ?interlaced_row(row, fh): row)
+		if y >= d.height do continue
 		line := collections.to_slice(&d.indices)[row * fw:][:min(fw, count - row * fw)]
+
 		for index, x in line {
 			cx := left + x
-			if cx >= d.width { break }
+			if cx >= d.width do break
 			i := int(index)
-			if i == transparent || i * 3 + 2 >= len(palette) { continue }
+			if i == transparent || i * 3 + 2 >= len(palette) do continue
 			o := (y * d.width + cx) * 4
 			d.canvas[o], d.canvas[o + 1], d.canvas[o + 2], d.canvas[o + 3] = palette[i * 3], palette[i * 3 + 1], palette[i * 3 + 2], 255
 		}
 	}
+
 	return true
 }
 
@@ -256,8 +264,9 @@ dispose :: proc(d: ^Decoder) {
 	case .Background:
 		x0, y0 := d.rect[0], d.rect[1]
 		x1, y1 := min(x0 + d.rect[2], d.width), min(y0 + d.rect[3], d.height)
-		for y in y0 ..< y1 {
-			for x in x0 ..< x1 {
+
+		for y in y0..<y1 {
+			for x in x0..<x1 {
 				o := (y * d.width + x) * 4
 				d.canvas[o], d.canvas[o + 1], d.canvas[o + 2], d.canvas[o + 3] = 0, 0, 0, 0
 			}
@@ -290,25 +299,28 @@ lzw_decode :: proc(data: []u8, min_size: int, out: []u8) -> (count: int, ok: boo
 	first: [DECODE_MAX_CODES]u8
 	length: [DECODE_MAX_CODES]u16
 	clear_code := 1 << uint(min_size)
-	end_code := clear_code + 1
-	for c in 0 ..< clear_code { suffix[c], first[c], length[c] = u8(c), u8(c), 1 }
+	end_code   := clear_code + 1
 
-	width := uint(min_size + 1)
-	next := end_code + 1
+	for c in 0..<clear_code { suffix[c], first[c], length[c] = u8(c), u8(c), 1 }
+
+	width    := uint(min_size + 1)
+	next     := end_code + 1
 	previous := -1
 	bits: u32
 	held: uint
 	at := 0
+
 	for count < len(out) {
 		for held < width {
-			if at >= len(data) { return count, true }   // (the terminator before the end code)
+			if at >= len(data) do return count, true // (the terminator before the end code)
 			bits |= u32(data[at]) << held
-			at += 1
+			at   += 1
 			held += 8
 		}
-		code := int(bits & (1 << width - 1))
+
+		code  := int(bits & (1 << width - 1))
 		bits >>= width
-		held -= width
+		held  -= width
 
 		switch {
 		case code == clear_code:
@@ -317,38 +329,41 @@ lzw_decode :: proc(data: []u8, min_size: int, out: []u8) -> (count: int, ok: boo
 		case code == end_code:
 			return count, true
 		case previous < 0:
-			if code > clear_code { return count, false }   // (after a clear, only a single index has a string)
+			if code > clear_code do return count, false // (after a clear, only a single index has a string)
 			out[count] = u8(code)
-			count += 1
-			previous = code
+			count     += 1
+			previous   = code
 			continue
 		case code > next:
 			return count, false
 		}
 
 		// (code == next: the string being defined, the previous one and its own first index)
-		n := code < next ? int(length[code]) : int(length[previous]) + 1
+		n := code < next ?int(length[code]): int(length[previous]) + 1
 		c := code
 		i := n - 1
 		if code == next {
 			if count + i < len(out) { out[count + i] = first[previous] }
-			c = previous
+			c  = previous
 			i -= 1
 		}
-		for ; i >= 0; i -= 1 {
+
+		for; i >= 0; i -= 1 {
 			if count + i < len(out) { out[count + i] = suffix[c] }
 			c = int(prefix[c])
 		}
+
 		count = min(count + n, len(out))
 
 		if next < DECODE_MAX_CODES {
-			start := code < next ? first[code] : first[previous]
+			start := code < next ?first[code]: first[previous]
 			prefix[next], suffix[next], first[next], length[next] = u16(previous), start, first[previous], length[previous] + 1
 			next += 1
 			if next == 1 << width && width < DECODE_MAX_BITS { width += 1 }
 		}
 		previous = code
 	}
+
 	return count, true
 }
 
@@ -356,7 +371,7 @@ lzw_decode :: proc(data: []u8, min_size: int, out: []u8) -> (count: int, ok: boo
 Reader :: struct {
 	data:   []u8,
 	at:     int,
-	failed: bool,   // a read past the end: every later read gives 0 and nil
+	failed: bool, // a read past the end: every later read gives 0 and nil
 }
 
 @(private = "file")
@@ -384,7 +399,7 @@ take :: proc(r: ^Reader, n: int) -> []u8 {
 skip_blocks :: proc(r: ^Reader) {
 	for !r.failed {
 		n := read_byte(r)
-		if n == 0 { return }
+		if n == 0 do return
 		take(r, n)
 	}
 }
@@ -395,8 +410,8 @@ skip_blocks :: proc(r: ^Reader) {
 gather_blocks :: proc(r: ^Reader, out: ^collections.Array(u8)) {
 	for !r.failed {
 		n := read_byte(r)
-		if n == 0 { return }
-		if n > len(r.data) - r.at { collections.append_slice(out, r.data[r.at:]); r.at = len(r.data); r.failed = true; return }
-		collections.append_slice(out, take(r, n))
+		if n == 0 do return
+		if n > len(r.data) - r.at { _ = collections.append_slice(out, r.data[r.at:]); r.at = len(r.data); r.failed = true; return }
+		_ = collections.append_slice(out, take(r, n))
 	}
 }

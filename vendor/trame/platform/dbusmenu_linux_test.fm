@@ -1,0 +1,202 @@
+#+build linux
+#module platform
+
+#import "../dbus"
+#import "std:collections"
+#import "std:testing"
+
+@(private = "file")
+Menu_Expected_Property :: struct {
+	name, signature, text: string,
+	number: i32,
+	keys:   []string,
+}
+
+@(private = "file")
+Menu_Expected_Node :: struct {
+	id:         i32,
+	properties: []Menu_Expected_Property,
+	children:   []Menu_Expected_Node,
+}
+
+@(private = "file")
+menu_expect_entry :: proc(t: ^testing.T, r: ^dbus.Reader, node: Menu_Expected_Node) {
+	dbus.r_align_entry(r)
+	testing.expect_value(t, dbus.r_i32(r), node.id)
+	end := dbus.r_array_begin(r, "{sv}")
+
+	for p in node.properties {
+		dbus.r_align_entry(r)
+		testing.expect_value(t, dbus.r_string(r), p.name)
+		testing.expect_value(t, dbus.r_variant_sig(r), p.signature)
+		switch p.signature {
+		case "s": testing.expect_value(t, dbus.r_string(r), p.text)
+		case "b": testing.expect_value(t, dbus.r_bool(r), p.number != 0)
+		case "i": testing.expect_value(t, dbus.r_i32(r), p.number)
+		case "aas":
+			sequence_end := dbus.r_array_begin(r, "as")
+			keys_end     := dbus.r_array_begin(r, "s")
+
+			for key in p.keys { testing.expect_value(t, dbus.r_string(r), key) }
+
+			testing.expect(t, r.pos == keys_end && keys_end == sequence_end)
+		}
+	}
+
+	testing.expect(t, !r.err && r.pos == end)
+}
+
+@(private = "file")
+menu_expect_layout :: proc(t: ^testing.T, r: ^dbus.Reader, node: Menu_Expected_Node) {
+	menu_expect_entry(t, r, node)
+	end := dbus.r_array_begin(r, "v")
+
+	for child in node.children {
+		testing.expect_value(t, dbus.r_variant_sig(r), "(ia{sv}av)")
+		menu_expect_layout(t, r, child)
+	}
+
+	testing.expect(t, !r.err && r.pos == end)
+}
+
+@(private = "file")
+menu_write_names :: proc(w: ^dbus.Writer, names: []string) {
+	al, ac := dbus.w_array_begin(w, 4)
+
+	for name in names { dbus.w_string(w, name) }
+
+	dbus.w_array_end(w, al, ac)
+}
+
+@(private = "file")
+menu_check_group :: proc(t: ^testing.T, tray: ^Tray, ids: []i32, names: []string, expected: []Menu_Expected_Node) {
+	request := dbus.body_writer()
+	defer dbus.writer_destroy(&request)
+	al, ac := dbus.w_array_begin(&request, 4)
+
+	for id in ids { dbus.w_i32(&request, id) }
+
+	dbus.w_array_end(&request, al, ac)
+	menu_write_names(&request, names)
+	msg := dbus.Message {member = "GetGroupProperties", signature = "aias", body_bytes = collections.to_slice(&request.buf)}
+	out := dbus.body_writer()
+	defer dbus.writer_destroy(&out)
+	signature, problem := dbusmenu_read_reply(tray, &msg, &out)
+	testing.expect_value(t, problem, "")
+	if !testing.expect_value(t, signature, "a(ia{sv})") do return
+	r   := dbus.reader_make(collections.to_slice(&out.buf))
+	end := dbus.r_array_begin(&r, "(ia{sv})")
+
+	for entry in expected { menu_expect_entry(t, &r, entry) }
+
+	testing.expect(t, !r.err && r.pos == end && end == len(r.buf))
+
+	msg.body_bytes = msg.body_bytes[:len(msg.body_bytes) - 1]
+	_, problem     = dbusmenu_read_reply(tray, &msg, &out)
+	testing.expect(t, problem != "")
+}
+
+@(private = "file")
+menu_check_layout :: proc(t: ^testing.T, tray: ^Tray, parent, depth: i32, names: []string, expected: Menu_Expected_Node, valid: bool = true) {
+	request := dbus.body_writer()
+	defer dbus.writer_destroy(&request)
+	dbus.w_i32(&request, parent)
+	dbus.w_i32(&request, depth)
+	menu_write_names(&request, names)
+	msg := dbus.Message {member = "GetLayout", signature = "iias", body_bytes = collections.to_slice(&request.buf)}
+	out := dbus.body_writer()
+	defer dbus.writer_destroy(&out)
+	signature, problem := dbusmenu_read_reply(tray, &msg, &out)
+	if !valid {
+		testing.expect(t, problem != "" && out.buf.count == 0)
+		return
+	}
+	testing.expect_value(t, problem, "")
+	if !testing.expect_value(t, signature, "u(ia{sv}av)") do return
+	r := dbus.reader_make(collections.to_slice(&out.buf))
+	testing.expect_value(t, dbus.r_u32(&r), tray.menu_revision)
+	menu_expect_layout(t, &r, expected)
+	testing.expect(t, !r.err && r.pos == len(r.buf))
+}
+
+@(test)
+dbusmenu_group_and_layout_share_item_ids :: proc(t: ^testing.T) {
+	tray: Tray
+	defer {
+		tray_set_menu(&tray, nil)
+		collections.destroy(&tray.menu)
+		collections.destroy(&tray.menu_index)
+		collections.destroy(&tray.events)
+	}
+	root := Menu_Expected_Node {id = 0, properties = {{name = "children-display", signature = "s", text = "submenu"}}}
+	open := Menu_Expected_Node {id = 1, properties = {
+			{name = "label", signature = "s", text = "Open"},
+			{name = "shortcut", signature = "aas", keys = {"Control", "o"}},
+		}}
+	separator := Menu_Expected_Node {id = 2, properties = {{name = "type", signature = "s", text = "separator"}}}
+	sub := Menu_Expected_Node {id = 3, properties = {
+			{name = "label", signature = "s", text = "Status"},
+			{name = "children-display", signature = "s", text = "submenu"},
+		}}
+	check := Menu_Expected_Node {id = 4, properties = {
+			{name = "label", signature = "s", text = "Muted"},
+			{name = "enabled", signature = "b"},
+			{name = "toggle-type", signature = "s", text = "checkmark"},
+			{name = "toggle-state", signature = "i", number = 1},
+		}}
+	quit := Menu_Expected_Node {id = 5, properties = {{name = "label", signature = "s", text = "Quit"}}}
+
+	menu_check_group(t, &tray, nil, nil, {{id = 0}})
+	menu_check_layout(t, &tray, 0, -1, nil, {id = 0})
+	tray_set_menu(&tray, {
+			{id = 72, text = "Open", shortcut = "Ctrl+O"},
+			{kind = .Separator},
+			{text = "Status", children = {{id = 93, text = "Muted", kind = .Check, disabled = true, checked = true}}},
+			{id = 101, text = "Quit"},
+		})
+	revision := tray.menu_revision
+	// This is the panel's failing request, before any layout read.
+	menu_check_group(t, &tray, {0, 1, 2}, nil, {root, open, separator})
+	menu_check_group(t, &tray, nil, nil, {root, open, separator, sub, check, quit})
+	menu_check_group(t, &tray, {-1, 4, 99, 0, 1}, {"unknown", "toggle-state", "label", "label"}, {
+			{id = 4, properties = {check.properties[0], check.properties[3]}},
+			{id = 0},
+			{id = 1, properties = open.properties[:1]},
+		})
+	menu_check_group(t, &tray, {3}, {"unknown"}, {{id = 3}})
+	menu_check_group(t, &tray, {-1, 99}, nil, nil)
+
+	menu_check_layout(t, &tray, 0, 0, nil, root)
+	menu_check_layout(t, &tray, 3, 0, nil, sub)
+	menu_check_layout(t, &tray, 3, 1, {"toggle-state"}, {
+			id = 3, children = {{id = 4, properties = check.properties[3:]}},
+		})
+	root.children = {open, separator, sub, quit}
+	menu_check_layout(t, &tray, 0, 1, nil, root)
+	root.children[2].children = {check}
+	menu_check_layout(t, &tray, 0, -1, nil, root)
+	menu_check_layout(t, &tray, 1, -2, nil, {}, false)
+	menu_check_layout(t, &tray, 99, -1, nil, {}, false)
+	menu_check_group(t, &tray, {4, 5}, nil, {check, quit})
+	testing.expect_value(t, tray.menu_revision, revision)
+
+	click := dbus.body_writer()
+	defer dbus.writer_destroy(&click)
+	dbus.w_i32(&click, 5)
+	dbus.w_string(&click, "clicked")
+	dbus.arg_variant_i32(&click, 0)
+	dbus.w_u32(&click, 0)
+	event := dbus.Message {iface = DBUSMENU_IFACE, member = "Event", signature = "isvu", body_bytes = collections.to_slice(&click.buf)}
+	testing.expect(t, dbusmenu_handler(&tray, nil, &event))
+	events := tray_poll(&tray)
+	if testing.expect_value(t, len(events), 1) {
+		testing.expect_value(t, events[0].kind, Tray_Event_Kind.Menu_Item)
+		testing.expect_value(t, events[0].item, 101)
+	}
+
+	tray_set_menu(&tray, {{id = 501, text = "Close"}})
+	testing.expect_value(t, tray.menu_revision, revision + 1)
+	menu_check_group(t, &tray, {5, 1}, nil, {{id = 1, properties = {{name = "label", signature = "s", text = "Close"}}}})
+	testing.expect(t, dbusmenu_handler(&tray, nil, &event))
+	testing.expect_value(t, len(tray_poll(&tray)), 0)
+}

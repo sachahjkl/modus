@@ -1,10 +1,9 @@
 #module desktop
 
 #import "std:strings"
-#import "std:os"
 
 // The names of the roots roots_from_env reads, after the identity's prefix.
-ROOT_NAMES :: [13]string{"MENU_DIR", "DESKTOP_DIR", "ENVIRONMENT_ROOT", "INSTALL_DIR", "REGISTRY_ROOT", "APPLICATIONS_DIR", "ICONS_DIR", "BIN_DIR", "AUTOSTART_DIR", "CONFIG_DIR", "THUMBNAILERS_DIR", "MACHINE_ROOT", "MACHINE_REGISTRY_ROOT"}
+ROOT_NAMES :: ["MENU_DIR", "DESKTOP_DIR", "ENVIRONMENT_ROOT", "INSTALL_DIR", "REGISTRY_ROOT", "APPLICATIONS_DIR", "ICONS_DIR", "BIN_DIR", "AUTOSTART_DIR", "CONFIG_DIR", "THUMBNAILERS_DIR", "MACHINE_ROOT", "MACHINE_REGISTRY_ROOT"]
 
 // The roots a test (or a script that wants a dry run in a scratch place) sets in the environment, each named
 // `Identity.env_prefix` + one of ROOT_NAMES. Any of them given also turns the system notification off: nothing outside
@@ -25,12 +24,14 @@ ROOT_NAMES :: [13]string{"MENU_DIR", "DESKTOP_DIR", "ENVIRONMENT_ROOT", "INSTALL
 // An identity without a prefix reads nothing.
 roots_from_env :: proc(o: ^Integration_Options, lookup: proc(name: string) -> string) {
 	prefix := o.identity.env_prefix
-	if prefix == "" { return }
-	dsts := [13]^string{&o.menu_dir, &o.desktop_dir, &o.environment_root, &o.install_dir, &o.registry_root, &o.applications_dir, &o.icons_dir, &o.bin_dir, &o.autostart_dir, &o.config_dir, &o.thumbnailers_dir, &o.machine_root, &o.machine_registry_root}
-	names := ROOT_NAMES
+	if prefix == "" do return
+	dsts    := [13]^string {&o.menu_dir, &o.desktop_dir, &o.environment_root, &o.install_dir, &o.registry_root, &o.applications_dir, &o.icons_dir, &o.bin_dir, &o.autostart_dir, &o.config_dir, &o.thumbnailers_dir, &o.machine_root, &o.machine_registry_root}
+	names   := ROOT_NAMES
 	scratch := false
+
 	for name, i in names {
-		if v := lookup((strings.concatenate([]string{prefix, name}, context.temp_allocator) or_else "")); v != "" { dsts[i]^ = v; scratch = true }
+		if v := lookup((strings.concatenate([]string { prefix, name }, context.temp_allocator) or_else "")); v != "" { dsts[i]^ = v; scratch = true }
 	}
+
 	if scratch { o.notify_system = false }
 }

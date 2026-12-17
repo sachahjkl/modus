@@ -10,17 +10,17 @@
 
 @(private)
 ime_backend_set_enabled :: proc(w: ^Window, on: bool) {
-	if w == nil { return }
+	if w == nil do return
 	switch w.backend {
 	case .Wayland: wl_ime_set_enabled(w, on)
-	case .X11:     // xkbcommon composes inline; nothing to enable
+	case .X11: // xkbcommon composes inline; nothing to enable
 	case .None:
 	}
 }
 
 @(private)
 ime_backend_set_cursor_rect :: proc(w: ^Window, x, y, width, height: int) {
-	if w == nil { return }
+	if w == nil do return
 	switch w.backend {
 	case .Wayland: wl_ime_set_cursor_rect(w, x, y, width, height)
 	case .X11:
@@ -30,10 +30,10 @@ ime_backend_set_cursor_rect :: proc(w: ^Window, x, y, width, height: int) {
 
 @(private)
 ime_backend_preedit :: proc(w: ^Window) -> (text: string, cursor: int) {
-	if w == nil { return "", 0 }
+	if w == nil do return "", 0
 	switch w.backend {
 	case .Wayland: return wl_ime_preedit(w)
-	case .X11:     return "", 0
+	case .X11: return "", 0
 	case .None:
 	}
 	return "", 0
@@ -41,10 +41,10 @@ ime_backend_preedit :: proc(w: ^Window) -> (text: string, cursor: int) {
 
 @(private)
 ime_backend_preedit_changed :: proc(w: ^Window) -> bool {
-	if w == nil { return false }
+	if w == nil do return false
 	switch w.backend {
 	case .Wayland: return wl_ime_preedit_changed(w)
-	case .X11:     return false
+	case .X11: return false
 	case .None:
 	}
 	return false

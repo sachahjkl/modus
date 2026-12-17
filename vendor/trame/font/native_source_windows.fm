@@ -2,22 +2,21 @@
 #module font
 
 #import "std:memory"
-#import "std:os"
 
 // Where the native backend reads a face that DirectWrite opened: its bytes in memory (web fonts, fonts compiled into
 // the exe) or its file on disk (system fonts, font files), its index in a collection and its variation axis values.
 
 @(private)
 Native_Source :: struct {
-	path:  string,           // UTF-8, temp memory; empty for a memory font
-	data:  []byte,           // a memory font's bytes (alive as long as the face)
+	path:  string, // UTF-8, temp memory; empty for a memory font
+	data:  []byte, // a memory font's bytes (alive as long as the face)
 	index: u32,
-	axes:  []DWRITE_FONT_AXIS_VALUE,   // user-space values of a variable instance (temp memory)
+	axes:  []DWRITE_FONT_AXIS_VALUE, // user-space values of a variable instance (temp memory)
 }
 
 @(private)
 native_source :: proc(f: ^Font) -> (src: Native_Source, ok: bool) {
-	if f == nil || f.dw == nil { return }
+	if f == nil || f.dw == nil do return
 	src.index = f.dw.GetIndex(f.dw)
 	if f.dw5 != nil && bool(f.dw5.HasVariations(f.dw5)) {
 		if n := f.dw5.GetFontAxisValueCount(f.dw5); n > 0 && n <= VARIATION_AXES_MAX {
@@ -30,18 +29,18 @@ native_source :: proc(f: ^Font) -> (src: Native_Source, ok: bool) {
 		return src, len(src.data) > 0
 	}
 	n: u32
-	if f.dw.GetFiles(f.dw, &n, nil) < 0 || n != 1 { return }
+	if f.dw.GetFiles(f.dw, &n, nil) < 0 || n != 1 do return
 	files: [1]^IDWriteFontFile
-	if f.dw.GetFiles(f.dw, &n, &files[0]) < 0 || files[0] == nil { return }
+	if f.dw.GetFiles(f.dw, &n, &files[0]) < 0 || files[0] == nil do return
 	defer com_release(files[0])
 	key: rawptr
 	key_size: u32
-	if files[0].GetReferenceKey(files[0], &key, &key_size) < 0 { return }
+	if files[0].GetReferenceKey(files[0], &key, &key_size) < 0 do return
 	loader: ^IDWriteFontFileLoader
-	if files[0].GetLoader(files[0], &loader) < 0 || loader == nil { return }
+	if files[0].GetLoader(files[0], &loader) < 0 || loader == nil do return
 	defer com_release(loader)
 	local := com_query(loader, &IID_IDWriteLocalFontFileLoader, IDWriteLocalFontFileLoader)
-	if local == nil { return }   // a loader of another kind (none this package makes besides the memory one)
+	if local == nil do return // a loader of another kind (none this package makes besides the memory one)
 	defer com_release(local)
 	length: u32
 	if local.GetFilePathLengthFromKey(local, key, key_size, &length) < 0 || length == 0 { return }

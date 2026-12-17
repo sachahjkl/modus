@@ -1,7 +1,6 @@
 #module platform
 
 #import "std:testing"
-#import "std:memory"
 
 // The taskbar's state machine, with no window and no system: a call that changes nothing answers false, so
 // the system is called only for a change.
@@ -18,9 +17,9 @@ a_progress_changes_only_by_a_step :: proc(t: ^testing.T) {
 	testing.expect(t, taskbar_progress_step(&s, .Paused, 2), "past the end")
 	testing.expect_value(t, s.done, TASKBAR_STEPS)
 	testing.expect(t, taskbar_progress_step(&s, .Indeterminate, 0.7))
-	testing.expect_value(t, s.done, 0)   // (no fraction: another one told later is no change)
+	testing.expect_value(t, s.done, 0) // (no fraction: another one told later is no change)
 	testing.expect(t, !taskbar_progress_step(&s, .Indeterminate, 0.2))
-	nan: f32 = 0
+	nan: f32
 	nan = nan / nan
 	testing.expect(t, taskbar_progress_step(&s, .Error, nan))
 	testing.expect_value(t, s.done, 0)
@@ -30,7 +29,6 @@ a_progress_changes_only_by_a_step :: proc(t: ^testing.T) {
 @(test)
 a_badge_changes_by_its_count_words_and_disc :: proc(t: ^testing.T) {
 	s: Taskbar_State
-	defer memory.free(s.words, context.allocator)
 	testing.expect(t, !taskbar_badge_step(&s, 0, "", TASKBAR_BADGE_RED))
 	testing.expect(t, !taskbar_badge_step(&s, -2, "ignored", 0x123456), "a count under 1 is none")
 	testing.expect(t, taskbar_badge_step(&s, 3, "3 sessions are waiting for you", 0x3366FF))

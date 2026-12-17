@@ -8,7 +8,6 @@
 #import "std:sync"
 thread :: #import "std:threads"
 #import "std:memory"
-#import "std:os"
 
 Server :: struct {
 	owner:   Owner,
@@ -16,9 +15,9 @@ Server :: struct {
 	user:    rawptr,
 	thread:  ^thread.Thread,
 	stop:    Atomic(bool), // atomic
-	started: sync.Sema,    // posted once owner_start has run (`ok` says how it went)
+	started: sync.Sema, // posted once owner_start has run (`ok` says how it went)
 	ok:      bool,
-	wake:    Wake,         // what serve_stop rings
+	wake:    Wake, // what serve_stop rings
 }
 
 // Serves `owner` (as acquire gave it, First) on a new thread. nil, the Owner stopped, when it cannot be served.
@@ -46,7 +45,7 @@ serve_start :: proc(owner: Owner, handler: Handler, user: rawptr, allocator: All
 
 // Ends the Owner (the name is free when this returns) and the thread.
 serve_stop :: proc(s: ^Server, allocator: Allocator = context.allocator) {
-	if s == nil { return }
+	if s == nil do return
 	s.stop.store(true, .Release)
 	wake_ring(&s.wake)
 	thread.join(s.thread)
@@ -57,17 +56,19 @@ serve_stop :: proc(s: ^Server, allocator: Allocator = context.allocator) {
 
 @(private = "file")
 serve_main :: proc(data: rawptr) {
-	s := (^Server)(data)
+	s   := (^Server)(data)
 	s.ok = owner_start(&s.owner, s.handler, s.user)
 	sync.sema_post(&s.started)
 	if !s.ok {
 		owner_stop(&s.owner)
 		return
 	}
+
 	for !s.stop.load(.Acquire) {
 		serve_wait(s)
 		pump_messages()
 		memory.free_all(context.temp_allocator)
 	}
+
 	owner_stop(&s.owner)
 }

@@ -13,18 +13,18 @@ vk :: #import "vendor:vulkan"
 
 @(private)
 Vk_Prewarm :: struct {
-	worker:  ^thread.Thread,
-	device:  vk.Device,
-	cache:   vk.PipelineCache,
-	layout:  vk.PipelineLayout,
-	format:  vk.Format,
-	jobs:    [5]Vk_Pipe,   // what to make (key; stages and blending below)
-	slug:    [5]bool,
-	stages:  [5]Vk_Stages,
-	blend:   [5]vk.PipelineColorBlendAttachmentState,
-	n:          int,
+	worker: ^thread.Thread,
+	device: vk.Device,
+	cache:  vk.PipelineCache,
+	layout: vk.PipelineLayout,
+	format: vk.Format,
+	jobs:   [5]Vk_Pipe, // what to make (key; stages and blending below)
+	slug:   [5]bool,
+	stages: [5]Vk_Stages,
+	blend:  [5]vk.PipelineColorBlendAttachmentState,
+	n:      int,
 	validation: Vk_Said, // validation messages captured on the worker thread, merged on join
-	done:       Atomic(bool),    // atomic: the thread has made them all (a failure leaves its pipe 0)
+	done:       Atomic(bool), // atomic: the thread has made them all (a failure leaves its pipe 0)
 }
 
 // Starts the thread when the depth pass of `format` lacks pipelines and none is running. Looks only, else.
@@ -33,25 +33,28 @@ vk_prewarm_depth :: proc(r: ^Renderer, format: vk.Format) {
 	v := &r.vk
 	if v.prewarm != nil || v.prewarm_failed || v.device == nil || v.pl_main == 0 { return }
 	p, _ := memory.new(Vk_Prewarm, context.allocator)
-	p^ = {device = v.device, cache = v.pcache.cache, layout = v.pl_main, format = format}
+	p^    = {device = v.device, cache = v.pcache.cache, layout = v.pl_main, .format}
+
 	for w in VK_DEPTH_WANTS {
-		if w.dual && !v.can_dual { continue }
-		if w.slug && r.slug.failed { continue }
+		if w.dual && !v.can_dual do continue
+		if w.slug && r.slug.failed do continue
 		key, stages, blend := vk_instance_spec(v, format, false, w.slug, w.dual, w.depth)
-		list := w.slug ? collections.to_slice(&v.slug_pipes) : collections.to_slice(&v.pipes)
-		if vk_pipe_find(list, key) != 0 { continue }
+		list := w.slug ?collections.to_slice(&v.slug_pipes): collections.to_slice(&v.pipes)
+		if vk_pipe_find(list, key) != 0 do continue
 		p.jobs[p.n], p.slug[p.n], p.stages[p.n], p.blend[p.n] = key, w.slug, stages, blend
 		p.n += 1
 	}
+
 	if p.n == 0 { memory.free(p, context.allocator); return }
 	v.prewarm = p
 	p.worker = thread.create_and_start_with_poly_data(p, proc(p: ^Vk_Prewarm) {
-		for i in 0 ..< p.n {
-			p.jobs[i].pipe = vk_pipeline_make(p.device, p.cache, p.layout, p.stages[i], p.format, true, p.blend[i], p.jobs[i].depth)
-		}
-		p.validation = vk_validation_take()
-		p.done.store(true, .Release)
-	})
+			for i in 0..<p.n {
+				p.jobs[i].pipe = vk_pipeline_make(p.device, p.cache, p.layout, p.stages[i], p.format, true, p.blend[i], p.jobs[i].depth)
+			}
+
+			p.validation = vk_validation_take()
+			p.done.store(true, .Release)
+		})
 }
 
 // The thread's pipelines, taken into the lists once it is done (never waited for).
@@ -59,7 +62,7 @@ vk_prewarm_depth :: proc(r: ^Renderer, format: vk.Format) {
 vk_prewarm_poll :: proc(r: ^Renderer) {
 	v := &r.vk
 	p := v.prewarm
-	if p == nil || !p.done.load(.Acquire) { return }
+	if p == nil || !p.done.load(.Acquire) do return
 	vk_prewarm_adopt(r)
 }
 
@@ -67,11 +70,13 @@ vk_prewarm_poll :: proc(r: ^Renderer) {
 @(private)
 vk_prewarm_drop :: proc(v: ^Vk_State) {
 	p := v.prewarm
-	if p == nil { return }
+	if p == nil do return
 	thread.join(p.worker)
 	thread.destroy(p.worker)
 	vk_validation_merge(p.validation)
-	for i in 0 ..< p.n { if p.jobs[i].pipe != 0 { vk.DestroyPipeline(v.device, p.jobs[i].pipe, nil) } }
+
+	for i in 0..<p.n { if p.jobs[i].pipe != 0 { vk.DestroyPipeline(v.device, p.jobs[i].pipe, nil) } }
+
 	memory.free(p, context.allocator)
 	v.prewarm = nil
 }
@@ -84,7 +89,8 @@ vk_prewarm_adopt :: proc(r: ^Renderer) {
 	thread.destroy(p.worker)
 	vk_validation_merge(p.validation)
 	added := 0
-	for i in 0 ..< p.n {
+
+	for i in 0..<p.n {
 		key := p.jobs[i]
 		if key.pipe == 0 {
 			// (a pipeline the device refused: not asked again on this device, the window draws without the pass)
@@ -92,15 +98,16 @@ vk_prewarm_adopt :: proc(r: ^Renderer) {
 			v.prewarm_failed = true
 			continue
 		}
-		list := p.slug[i] ? &v.slug_pipes : &v.pipes
+		list := p.slug[i] ? & v.slug_pipes: &v.pipes
 		// Avoid duplicating a pipeline if the main thread compiled the same key while prewarm was running.
 		if vk_pipe_find(collections.to_slice(list), key) != 0 {
 			vk.DestroyPipeline(v.device, key.pipe, nil)
 			continue
 		}
-		_ = collections.append(list, key)
+		_      = collections.append(list, key)
 		added += 1
 	}
+
 	if added > 0 { vk_cache_made(v, added) }
 	memory.free(p, context.allocator)
 	v.prewarm = nil

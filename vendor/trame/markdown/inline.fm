@@ -4,22 +4,74 @@
 #import "../ui"
 #import "std:collections"
 
-// How inline code is shown in a block's runs.
+// How inline code and LaTeX are shown in a block's runs.
 Inline :: struct {
-	code_size:  f32,        // not 0: inline code at that size, when the text around it is at another
-	code_color: ui.Color,   // alpha 0: the colour of the text around it
+	math:       bool, // recognise LaTeX delimiters
+	code_size:  f32, // not 0: inline code at that size, when the text around it is at another
+	code_color: ui.Color, // alpha 0: the colour of the text around it
 }
 
 // The inline Markdown of one block's text as runs of `base`, appended to `out` (the text's own bytes: no copy):
 // **bold** and __bold__, *italic* and _italic_, ~~strike~~, `code`, [text](target), and bare web addresses as links.
+// An image contributes a link whose text is its alt text or file name.
+// If o.math is set, a LaTeX run keeps its source, including its delimiters.
 inline_runs :: proc(text: string, base: ui.Rich_Style, out: ^collections.Array(ui.Rich_Run), o: Inline = {}) {
-	st := base
+	inline_runs_joined(text, base, out, o, nil)
+}
+
+@(private)
+Image_Run :: struct {
+	run: int,
+	alt: string,
+}
+
+@(private)
+inline_runs_joined :: proc(text: string, base: ui.Rich_Style, out: ^collections.Array(ui.Rich_Run), o: Inline, lines: []string, images: ^collections.Array(Image_Run) = nil, scan: ^Custom_Scan = nil) {
+	st       := base
 	i, start := 0, 0
-	flush :: proc(out: ^collections.Array(ui.Rich_Run), s: string, st: ui.Rich_Style) { if s != "" { collections.append(out, ui.Rich_Run{text = s, style = st}) } }
-	for i < len(text) {
+	line, line_at, line_end := 0, 0, len(text)
+	if len(lines) > 1 { line_end = len(joined_line(lines[0])) }
+	seek_line :: proc(lines: []string, at: int, line, line_at, line_end: ^int) {
+		for at > line_end^ && line^ + 1 < len(lines) {
+			line^    += 1
+			line_at^  = line_end^ + 1
+			line_end^ = line_at^ + len(joined_line(lines[line^]))
+		}
+	}
+
+	flush :: proc(out: ^collections.Array(ui.Rich_Run), s: string, st: ui.Rich_Style) { if out != nil && s != "" { _ = collections.append(out, ui.Rich_Run { text = s, style = st }) } }
+
+	for i <= len(text) {
+		if scan != nil {
+			if end := custom_line_end(scan, i); end >= 0 {
+				// Syntax inside the accepted line belongs to the program and cannot open a Markdown span.
+				i, start, st = min(end, len(text)), min(end, len(text)), base
+				continue
+			}
+		}
+		if i == len(text) do break
 		c := text[i]
+		if o.math && !st.code && (c == '$' || c == '\\') {
+			seek_line(lines, i, &line, &line_at, &line_end)
+			if end, kind := math_end(text, i, line_end); end > i {
+				m      := st
+				m.math  = kind
+				source := text[i:end]
+				// Prose uses the joined text, but a display keeps every source byte between its delimiters.
+				if end > line_end && len(lines) > 1 {
+					first := uintptr(raw_data(lines[line])) + uintptr(i - line_at)
+					seek_line(lines, end - 1, &line, &line_at, &line_end)
+					last  := uintptr(raw_data(lines[line])) + uintptr(end - line_at)
+					source = string(([^]u8)(first)[:int(last - first)])
+				}
+				flush(out, text[start:i], st)
+				flush(out, source, m)
+				i, start = end, end
+				continue
+			}
+		}
 		switch {
-		case ui.link_len(text, i) > 0:   // a bare web address or link word: a link (before the emphasis marks: "_" is common in them)
+		case ui.link_len(text, i) > 0: // a bare web address or link word: a link (before the emphasis marks: "_" is common in them)
 			n := ui.link_len(text, i)
 			flush(out, text[start:i], st)
 			l := st
@@ -35,33 +87,167 @@ inline_runs :: proc(text: string, base: ui.Rich_Style, out: ^collections.Array(u
 			if c == '*' && i + 1 < len(text) && text[i + 1] == ' ' && !st.italic { i += 1; continue }
 			flush(out, text[start:i], st); st.italic = !st.italic; i += 1; start = i
 		case c == '`':
-			e := strings.index_byte(text[i + 1:], '`')
-			if e < 0 { i += 1; continue }
-			flush(out, text[start:i], st)
+			open := i
+
+			for i < len(text) && text[i] == '`' { i += 1 }
+
+			width := i - open
+			close := i
+
+			for close < len(text) {
+				run := close
+
+				for close < len(text) && text[close] == '`' { close += 1 }
+
+				if close - run == width { close = run; break }
+				if close == run { close += 1 }
+			}
+
+			if close == len(text) do continue
+			flush(out, text[start:open], st)
 			cs := st
-			cs.code = true
+			cs.code, cs.math = true, .None
 			if o.code_size > 0 { cs.size = o.code_size }
 			if o.code_color.a > 0 { cs.color = o.code_color }
-			if inner := text[i + 1:i + 1 + e]; inner != "" && ui.link_len(inner, 0) == len(inner) {   // `https://...`, `ses_abc`: a link still
+			if inner := text[i:close]; inner != "" && ui.link_len(inner, 0) == len(inner) { // `https://...`, `ses_abc`: a link still
 				cs.link, cs.underline, cs.color = inner, true, {}
 			}
-			flush(out, text[i + 1:i + 1 + e], cs)
-			i += e + 2; start = i
-		case c == '[':
-			close_b := strings.index_string(text[i:], "](")
-			close_p := close_b >= 0 ? strings.index_byte(text[i + close_b:], ')') : -1
-			if close_b < 0 || close_p < 0 { i += 1; continue }
+			flush(out, text[i:close], cs)
+			i = close + width; start = i
+		case c == '[' || (strings.has_prefix(text[i:], "![") && !escaped_at(text, i)):
+			image := c == '!'
+			label_at, label_end, target_end: int
+			if image {
+				label_at  = i + 2
+				label_end = closing_delimiter(text, i + 1, '[', ']')
+				if label_end < 0 || !strings.has_prefix(text[label_end:], "](") { i += 2; continue }
+				target_end = closing_delimiter(text, label_end + 1, '(', ')')
+				if target_end <= label_end + 2 { i += 2; continue }
+			} else {
+				if i >= 2 && text[i - 1] == '\\' && escaped_at(text, i) {
+					bang := i - 1
+
+					for bang > 0 && text[bang] == '\\' { bang -= 1 }
+
+					if text[bang] == '!' { i += 1; continue }
+				}
+				label_at = i + 1
+				close_b := strings.index_string(text[i:], "](")
+				if close_b < 0 { i += 1; continue }
+				label_end = i + close_b
+				close_p  := strings.index_byte(text[label_end:], ')')
+				if close_p < 0 { i += 1; continue }
+				target_end = label_end + close_p
+			}
 			flush(out, text[start:i], st)
-			l := st
-			l.link = text[i + close_b + 2:i + close_b + close_p]
-			l.underline, l.color = true, {}   // (the theme's link colour)
-			flush(out, text[i + 1:i + close_b], l)
-			i += close_b + close_p + 1; start = i
+			l     := st
+			l.link = text[label_end + 2:target_end]
+			l.underline, l.color = true, {} // (the theme's link colour)
+			label := text[label_at:label_end]
+			if image {
+				if images != nil { _ = collections.append(images, { run = out.count, alt = label }) }
+				if strings.trim_space(label) == "" { label = image_file_name(l.link) }
+			}
+			flush(out, label, l)
+			i, start = target_end + 1, target_end + 1
 		case:
 			i += 1
 		}
 	}
+
 	flush(out, text[start:], st)
+}
+
+@(private = "file")
+escaped_at :: proc(text: string, at: int) -> bool {
+	slash := at
+
+	for slash > 0 && text[slash - 1] == '\\' { slash -= 1 }
+
+	return (at - slash) % 2 != 0
+}
+
+@(private = "file")
+closing_delimiter :: proc(text: string, at: int, open, close: u8) -> int {
+	depth := 1
+
+	for i := at + 1; i < len(text); i += 1 {
+		c := text[i]
+		if c == '\\' && i + 1 < len(text) && (text[i + 1] == open || text[i + 1] == close || text[i + 1] == '\\') {
+			i += 1
+			continue
+		}
+		if c == open { depth += 1 }
+		if c != close do continue
+		depth -= 1
+		if depth == 0 do return i
+	}
+
+	return -1
+}
+
+@(private = "file")
+image_file_name :: proc(target: string) -> string {
+	path := target
+	if scheme := strings.index_string(path, "://"); scheme >= 0 {
+		end := strings.index_any(path, "?#")
+		if end >= 0 { path = path[:end] }
+	}
+
+	for i := len(path) - 1; i >= 0; i -= 1 {
+		if path[i] != '/' && path[i] != '\\' do continue
+		if i + 1 < len(path) do return path[i + 1:]
+		break
+	}
+
+	return path
+}
+
+// Return the end and style of a complete LaTeX span. Inline math never crosses a source line.
+@(private = "file")
+math_end :: proc(text: string, at, line_end: int) -> (int, ui.Rich_Math) {
+	open, close := "$", "$"
+	kind        := ui.Rich_Math.Inline
+	dollar      := text[at] == '$'
+	if dollar {
+		if at > 0 && text[at - 1] == '$' do return 0, .None
+		if strings.has_prefix(text[at:], "$$") {
+			open, close, kind = "$$", "$$", .Display
+			if at + 2 < len(text) && text[at + 2] == '$' do return 0, .None
+		}
+	} else if strings.has_prefix(text[at:], "\\(") {
+		open, close = "\\(", "\\)"
+	} else if strings.has_prefix(text[at:], "\\[") {
+		open, close, kind = "\\[", "\\]", .Display
+	} else {
+		return 0, .None
+	}
+
+	if escaped_at(text, at) do return 0, .None
+
+	first := at + len(open)
+	limit := kind == .Inline ?line_end: len(text)
+	space :: proc(c: u8) -> bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+	if first >= limit || (open == "$" && space(text[first])) do return 0, .None
+
+	for i := first; i < limit; i += 1 {
+		c := text[i]
+		if c == '`' || (kind == .Inline && (c == '\n' || c == '\r')) do break
+		if strings.has_prefix(text[i:limit], close) {
+			end := i + len(close)
+			if dollar && ((i > first && text[i - 1] == '$') || (end < limit && text[end] == '$')) { break }
+			// A closing dollar before a digit belongs to a price. Spaces next to dollars also leave them literal.
+			if open == "$" && (space(text[i - 1]) || (end < limit && text[end] >= '0' && text[end] <= '9')) { break }
+			if strings.trim_space(text[first:i]) != "" do return end, kind
+			break
+		}
+		if !dollar && strings.has_prefix(text[i:limit], open) do break
+		if c == '\\' && i + 1 < limit && (text[i + 1] == '\\' || text[i + 1] == '$' || text[i + 1] == '`') {
+			i += 1
+		}
+	}
+
+	return 0, .None
 }
 
 @(private = "file")

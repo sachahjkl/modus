@@ -11,7 +11,6 @@ sha1 :: #import "std:crypto/legacy/sha1"
 fmt :: #import "std:format"
 #import "std:strings"
 #import "std:memory"
-#import "std:os"
 
 GUID :: struct {
 	data1: u32,
@@ -21,15 +20,15 @@ GUID :: struct {
 }
 
 // The generic interfaces of Windows.Foundation, by their own ID (what their instances' IDs are computed from).
-PIID_IAsyncOperation                :: GUID{0x9fc2b0bb, 0xe446, 0x44e2, {0xaa, 0x61, 0x9c, 0xab, 0x8f, 0x63, 0x6a, 0xf2}}
-PIID_AsyncOperationCompletedHandler :: GUID{0xfcdcf02c, 0xe5d8, 0x4478, {0x91, 0x5a, 0x4d, 0x90, 0xb7, 0x4b, 0x83, 0xa5}}
-PIID_EventHandler                   :: GUID{0x9de1c535, 0x6ae1, 0x11e0, {0x84, 0xe1, 0x18, 0xa9, 0x05, 0xbc, 0xc5, 0x3f}}
-PIID_TypedEventHandler              :: GUID{0x9de1c534, 0x6ae1, 0x11e0, {0x84, 0xe1, 0x18, 0xa9, 0x05, 0xbc, 0xc5, 0x3f}}
-PIID_IVectorView                    :: GUID{0xbbe1fa4c, 0xb0e3, 0x4583, {0xba, 0xef, 0x1f, 0x1b, 0x2e, 0x48, 0x3e, 0x56}}
+PIID_IAsyncOperation :: GUID {0x9fc2b0bb, 0xe446, 0x44e2, {0xaa, 0x61, 0x9c, 0xab, 0x8f, 0x63, 0x6a, 0xf2}}
+PIID_AsyncOperationCompletedHandler :: GUID {0xfcdcf02c, 0xe5d8, 0x4478, {0x91, 0x5a, 0x4d, 0x90, 0xb7, 0x4b, 0x83, 0xa5}}
+PIID_EventHandler :: GUID {0x9de1c535, 0x6ae1, 0x11e0, {0x84, 0xe1, 0x18, 0xa9, 0x05, 0xbc, 0xc5, 0x3f}}
+PIID_TypedEventHandler :: GUID {0x9de1c534, 0x6ae1, 0x11e0, {0x84, 0xe1, 0x18, 0xa9, 0x05, 0xbc, 0xc5, 0x3f}}
+PIID_IVectorView :: GUID {0xbbe1fa4c, 0xb0e3, 0x4583, {0xba, 0xef, 0x1f, 0x1b, 0x2e, 0x48, 0x3e, 0x56}}
 
 // The namespace of the IDs of generic instances: 11f47ad5-7b73-42c0-abae-878b1e16adee.
 @(private, rodata)
-PINTERFACE_NAMESPACE := [16]u8{0x11, 0xf4, 0x7a, 0xd5, 0x7b, 0x73, 0x42, 0xc0, 0xab, 0xae, 0x87, 0x8b, 0x1e, 0x16, 0xad, 0xee}
+PINTERFACE_NAMESPACE := [16]u8 {0x11, 0xf4, 0x7a, 0xd5, 0x7b, 0x73, 0x42, 0xc0, 0xab, 0xae, 0x87, 0x8b, 0x1e, 0x16, 0xad, 0xee}
 
 // The text of a GUID as signatures write it: lower case, in braces.
 guid_string :: proc(g: GUID, allocator: Allocator = context.temp_allocator) -> string {
@@ -47,16 +46,18 @@ sig_interface :: proc(iid: GUID, allocator: Allocator = context.temp_allocator) 
 
 // The signature of a generic instance: the generic's ID and its arguments' signatures.
 sig_generic :: proc(piid: GUID, args: ..string, allocator: Allocator = context.temp_allocator) -> string {
-	b := strings.builder_make(0, allocator)
-	fmt.write(&b, "pinterface({}", guid_string(piid))
-	for a in args { fmt.write(&b, ";{}", a) }
-	strings.builder_write_byte(&b, ')')
+	b   := strings.builder_make(0, allocator)
+	_, _ = fmt.write(&b, "pinterface({}", guid_string(piid))
+
+	for a in args { _, _ = fmt.write(&b, ";{}", a) }
+
+	_ = strings.builder_write_byte(&b, ')')
 	return strings.to_string(&b)
 }
 
 // The signatures of the fundamental types this package uses.
 SIG_STRING :: "string"
-SIG_INSPECTABLE :: "cinterface(IInspectable)"   // Object (IInspectable)
+SIG_INSPECTABLE :: "cinterface(IInspectable)" // Object (IInspectable)
 
 // The interface ID of a type by its signature, as Windows computes it: SHA-1 of the namespace and the UTF-8 signature,
 // the first 16 bytes read big-endian, version 5, variant RFC 4122.
@@ -64,13 +65,13 @@ piid_of :: proc(signature: string) -> GUID {
 	ctx: sha1.State
 	ctx = sha1.init()
 	ns := PINTERFACE_NAMESPACE
-	sha1.update(&ctx, ns[:])
-	sha1.update(&ctx, transmute([]u8)signature)
+	sha1.update(&ctx, ns)
+	sha1.update(&ctx, transmute([]u8) signature)
 	sum: [sha1.DIGEST_SIZE]u8
-	_digest_0 := sha1.final(&ctx); _ = memory.bytes_copy(sum[:], _digest_0[:])
+	_digest_0 := sha1.final(&ctx); _ = memory.bytes_copy(sum, _digest_0)
 	sum[6] = (sum[6] & 0x0f) | 0x50
 	sum[8] = (sum[8] & 0x3f) | 0x80
-	return GUID{
+	return GUID {
 		data1 = u32(sum[0]) << 24 | u32(sum[1]) << 16 | u32(sum[2]) << 8 | u32(sum[3]),
 		data2 = u16(sum[4]) << 8 | u16(sum[5]),
 		data3 = u16(sum[6]) << 8 | u16(sum[7]),

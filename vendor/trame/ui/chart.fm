@@ -1,0 +1,171 @@
+#module ui
+
+#import "std:math"
+#import "../draw"
+
+Chart_Sample :: struct {
+	value:   f64,
+	missing: bool,
+}
+
+Chart_Column :: struct {
+	indices: [4]int,
+	count:   int,
+	gap:     bool,
+}
+
+Chart :: struct {
+	samples:   []Chart_Sample,
+	columns:   []Chart_Column,
+	low, high: f64,
+}
+
+Chart_Reading :: struct {
+	index:  int,
+	sample: Chart_Sample,
+}
+
+// The owner publishes both slices together. Only the worker writes the columns.
+chart_prepare :: proc(samples: []Chart_Sample, storage: []Chart_Column) -> Chart {
+	n    := min(len(samples), len(storage))
+	out  := Chart {.samples, columns = storage[:n]}
+	seen := false
+
+	for j in 0..<n {
+		c := &out.columns[j]
+		c^ = {}
+		first, last, low, high := -1, -1, -1, -1
+
+		for i in j * len(samples) / n..<(j + 1) * len(samples) / n {
+			s := samples[i]
+			if s.missing || math.is_nan(s.value) || math.is_inf(s.value) {
+				c.gap = true
+				continue
+			}
+			if first < 0 { first, low, high = i, i, i }
+			last = i
+			if s.value < samples[low].value { low = i }
+			if s.value > samples[high].value { high = i }
+		}
+
+		if first < 0 do continue
+		if !seen { out.low, out.high, seen = samples[low].value, samples[high].value, true }
+		out.low  = min(out.low, samples[low].value)
+		out.high = max(out.high, samples[high].value)
+
+		for index in ([4]int { first, min(low, high), max(low, high), last }) {
+			if c.count > 0 && c.indices[c.count - 1] == index do continue
+			c.indices[c.count] = index
+			c.count += 1
+		}
+	}
+
+	return out
+}
+
+@(private = "file")
+Chart_Draw :: struct {
+	data:       Chart,
+	reading:    Chart_Reading,
+	ink, paper: Color,
+	unit:       f32,
+	focused:    bool,
+}
+
+// The application formats the same reading for the accessible value and its caption.
+chart :: proc(id: string, data: Chart, cursor: ^int, describe: proc(r: Chart_Reading) -> string) -> Chart_Reading {
+	d := frame_new(Chart_Draw)
+	d.data, d.ink, d.paper, d.unit = data, color("text"), color("background"), scale()
+	last := len(data.samples) - 1
+	if last < 0 {
+		custom(id, chart_draw, d)
+		return {index = -1, sample = {missing = true}}
+	}
+	b        := custom(id, chart_draw, d, {.Clickable, .Focusable, .Draw_Focus_Ring})
+	sig      := signal(b)
+	d.focused = sig.focused
+	at       := clamp(cursor^, 0, last)
+	if sig.pointer_pressed || sig.dragging {
+		pad   := 6 * d.unit
+		width := b.rect.max.x - b.rect.min.x - 2 * pad
+		if width > 0 {
+			t := clamp((gs().mouse.x - b.rect.min.x - pad) / width, 0, 1)
+			at = int(math.round(f64(t) * f64(last)))
+		}
+	}
+	if sig.focused {
+		if key_press(.Left) { at -= 1 }
+		if key_press(.Right) { at += 1 }
+		if key_press(.Home) { at = 0 }
+		if key_press(.End) { at = last }
+	}
+	if v, ok := a11y_numeric_request(b.key, f32(at), 1); ok && !math.is_nan(v) {
+		at = int(math.round(clamp(v, 0, f32(last))))
+	}
+	cursor^   = clamp(at, 0, last)
+	d.reading = {cursor^, data.samples[cursor^]}
+	v        := d.reading.sample.value
+	if math.is_nan(v) || math.is_inf(v) { d.reading.sample.missing = true }
+	a11y_default(b, {role = .Slider, name = display_part(id), orientation = .X, numeric = f64(cursor^),
+			min = 0, max = f64(last), step = 1, value = describe(d.reading)})
+	return d.reading
+}
+
+@(private = "file")
+chart_point :: proc(data: Chart, plot: Rect, index: int) -> Vec2 {
+	x     := len(data.samples) == 1 ?0.5: f64(index) / f64(len(data.samples) - 1)
+	y     := 0.5
+	value := data.samples[index].value
+	if data.high > data.low && !data.samples[index].missing && !math.is_nan(value) && !math.is_inf(value) {
+		span := data.high - data.low
+		if math.is_inf(span) {
+			// Opposite finite extremes can overflow their difference.
+			y = (value / 2 - data.low / 2) / (data.high / 2 - data.low / 2)
+		} else {
+			y = (value - data.low) / span
+		}
+	}
+	return {plot.min.x + f32(x) * (plot.max.x - plot.min.x), plot.max.y - f32(y) * (plot.max.y - plot.min.y)}
+}
+
+@(private = "file")
+chart_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Chart_Draw)(user)
+	u := d.unit
+	r := b.rect
+	draw.rect(dc, r, d.paper)
+	if len(d.data.samples) == 0 || r.max.x - r.min.x <= 12 * u || r.max.y - r.min.y <= 18 * u { return }
+	plot       := draw.rect_pad(r, -6 * u)
+	plot.max.y -= 6 * u
+	prev: Vec2
+	join := false
+
+	for c, j in d.data.columns {
+		if c.gap {
+			join = false
+			w   := (plot.max.x - plot.min.x) / f32(len(d.data.columns))
+			x   := plot.min.x + w * f32(j)
+			draw.rect(dc, {{x, r.max.y - 5 * u}, {x + max(u, w), r.max.y - 3 * u}}, d.ink)
+		}
+
+		for index in c.indices[:c.count] {
+			p := chart_point(d.data, plot, index)
+			if join { draw.line(dc, prev, p, 2 * u, d.ink) }
+			else { draw.rect(dc, { { p.x - u, p.y - u }, { p.x + u, p.y + u } }, d.ink) }
+			prev, join = p, !c.gap
+		}
+	}
+
+	p := chart_point(d.data, plot, d.reading.index)
+	if d.focused {
+		draw.rect(dc, r, d.ink, border = 2 * u)
+		draw.rect(dc, {{p.x - u, plot.min.y}, {p.x + u, plot.max.y}}, d.ink)
+	}
+	if d.reading.sample.missing {
+		draw.rect(dc, {{p.x - 3 * u, plot.max.y - 2 * u}, {p.x + 3 * u, plot.max.y}}, d.ink)
+	} else {
+		mark := Rect {{p.x - 4 * u, p.y - 4 * u}, {p.x + 4 * u, p.y + 4 * u}}
+		draw.rect(dc, mark, d.paper)
+		draw.rect(dc, mark, d.ink, border = 2 * u)
+	}
+}

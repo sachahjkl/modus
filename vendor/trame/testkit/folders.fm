@@ -8,20 +8,38 @@ crashsite :: #import "crashsite"
 fsx :: #import "../fsx"
 #import "std:memory"
 
+// The worker's temporary allocator expires at join. Free the result with os.heap_allocator().
+read_fixture :: proc(t: ^testing.T, path: string, loc := #caller_location) -> []u8 {
+	bytes, ok := try_read_fixture(t, path, os.heap_allocator())
+	testing.expectf(t, ok, "cannot read fixture {}", path, loc = loc)
+	return bytes
+}
+
+// Use a worker-safe allocator when a test probes a file that a job has not yet published.
+try_read_fixture :: proc(t: ^testing.T, path: string, allocator: Allocator) -> ([]byte, bool) {
+	Read :: struct { path: string, allocator: Allocator, bytes: []u8, ok: bool }
+	read := Read {.path, .allocator}
+	if !run_worker(t, proc(data: rawptr) {
+			read := (^Read)(data)
+			read.bytes, read.ok = fsx.read_all(read.path, read.allocator)
+		}, &read) do return nil, false
+	return read.bytes, read.ok
+}
+
 // A folder for this test, in the system's temporary folder, gone at its end. `what` shows in its name.
 temp_folder :: proc(t: ^testing.T, what: string = "dir", allocator: Allocator = context.allocator) -> string {
-	crashsite.arm()   // (most tests make a folder: a crash names its place, src/md/infrastructure/test-crash-site.md)
+	crashsite.arm() // (most tests make a folder: a crash names its place, src/md/infrastructure/test-crash-site.md)
 	// (in the system's form, as a program has a path from the system: a test compares what a program would)
 	tmp := fsx.temp_dir(context.temp_allocator)
 	@(static) serial: Atomic(int)
 	dir := fsx.path_join(tmp, fmt.temp("trame-{}-{}-{}-{}", what, os.pid(), i64(time.monotonic_now()), serial.add(1, .Seq_Cst)), allocator = allocator)
-	_ = os.make_directory_all(dir)
+	_    = os.make_directory_all(dir)
 	dir_ptr, _ := memory.new_clone(dir, context.allocator)
 	testing.cleanup(t, proc(p: rawptr) {
-		d := (^string)(p)
-		_ = os.remove_all(d^)
-		memory.free(d^, context.allocator)
-		memory.free(d, context.allocator)
-	}, dir_ptr)
+			d := (^string)(p)
+			_  = os.remove_all(d^)
+			memory.free(d^, context.allocator)
+			memory.free(d, context.allocator)
+		}, dir_ptr)
 	return dir
 }

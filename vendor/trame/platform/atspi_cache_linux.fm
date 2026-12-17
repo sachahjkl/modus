@@ -1,0 +1,102 @@
+#+build linux
+#module platform
+
+#import "../dbus"
+#import "std:collections"
+
+@(private) ATSPI_CACHE :: "org.a11y.atspi.Cache"
+@(private) ATSPI_CACHE_PATH :: "/org/a11y/atspi/cache"
+@(private) ATSPI_CACHE_ITEM :: "((so)(so)(so)iiassusau)"
+
+// Caret, text and geometry updates alone do not change a cache row.
+@(private)
+atspi_cache_changed :: proc(n: ^Atspi_Node, old: A11y_Update) -> bool {
+	if old.nodes.count == 0 do return true
+	before := Atspi_Node {bridge = n.bridge, data = old}
+	a, name, description, children, click := atspi_metadata(&before)
+	b, next_name, next_description, next_children, next_click := atspi_metadata(n)
+	return a.role != b.role || name != next_name || description != next_description ||
+	len(children) != len(next_children) || click != next_click || atspi_states(&before, a) != atspi_states(n, b)
+}
+
+@(private)
+atspi_cache_item :: proc(w: ^dbus.Writer, bus: string, n: ^Atspi_Node) {
+	node, name, description, children, click := atspi_metadata(n)
+	role := A11y_Role(node.role)
+	app  := n == &n.bridge.app
+	dbus.w_struct(w)
+	atspi_ref(w, bus, atspi_path(node.id))
+	atspi_ref(w, bus, ATSPI_ROOT_PATH)
+	if app { atspi_ref(w, ATSPI_REGISTRY, ATSPI_ROOT_PATH) } else { atspi_ref(w, bus, atspi_path(n.parent)) }
+	dbus.w_i32(w, i32(n.index))
+	dbus.w_i32(w, i32(len(children)))
+	atspi_write_interfaces(w, app, click, node)
+	dbus.w_string(w, name)
+	dbus.w_u32(w, atspi_role(role))
+	dbus.w_string(w, description)
+	atspi_write_states(w, n, node)
+}
+
+@(private)
+atspi_cache_items :: proc(w: ^dbus.Writer, bus: string, b: ^A11y_Bridge) {
+	a, z := dbus.w_array_begin(w, 8)
+	atspi_cache_item(w, bus, &b.app)
+	queue := collections.array_make(u64, 0, context.temp_allocator)
+	if b.root != 0 { _ = collections.append(&queue, b.root) }
+
+	for i := 0; i < queue.count; i += 1 {
+		n := collections.get(&b.nodes, queue.data[i]) or { continue }
+		if n.cache.buf.count == 0 do continue
+		dbus.w_struct(w)
+		dbus.w_bytes(w, collections.to_slice(&n.cache.buf))
+		role := A11y_Role(n.data.nodes.data[0].role)
+		if !atspi_has_text(role) && role != .Password_Input {
+			_ = collections.append_slice(&queue, a11y_node_children(&n.data, 0))
+		}
+	}
+
+	dbus.w_array_end(w, a, z)
+}
+
+@(private)
+atspi_cache_handler :: proc(user: rawptr, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
+	b := (^A11y_Bridge)(user)
+	w := dbus.body_writer()
+	if msg.iface == PROPS_IFACE && msg.member == "Get" && msg.signature == "ss" {
+		r := dbus.msg_reader(msg)
+		if dbus.r_string(&r) != ATSPI_CACHE || dbus.r_string(&r) != "version" || r.err { return false }
+		dbus.w_signature(&w, "u")
+		dbus.w_u32(&w, 2)
+		dbus.reply_return(c, msg, "v", collections.to_slice(&w.buf))
+		return true
+	}
+	if msg.iface != ATSPI_CACHE || msg.member != "GetItems" || msg.signature != "" { return false }
+	// Another call in this dispatch batch can have overlapped the publication of a removal.
+	if !atspi_receive(b) {
+		dbus.reply_error(c, msg, "org.freedesktop.DBus.Error.Disconnected", "Window closed")
+		return true
+	}
+	atspi_cache_items(&w, dbus.conn_name(c), b)
+	dbus.reply_return(c, msg, "a" + ATSPI_CACHE_ITEM, collections.to_slice(&w.buf))
+	b.cache_active = true
+	return true
+}
+
+@(private)
+atspi_cache_remove :: proc(b: ^A11y_Bridge, id: u64) {
+	if !b.cache_active do return
+	w := dbus.body_writer()
+	atspi_ref(&w, dbus.conn_name(b.conn), atspi_path(id))
+	dbus.emit_signal(b.conn, ATSPI_CACHE_PATH, ATSPI_CACHE, "RemoveAccessible", "(so)", collections.to_slice(&w.buf))
+}
+
+@(private)
+atspi_cache_add :: proc(n: ^Atspi_Node) {
+	b := n.bridge
+	if A11y_Role(n.data.nodes.data[0].role) == .Text_Run do return
+	collections.clear(&n.cache.buf)
+	atspi_cache_item(&n.cache, dbus.conn_name(b.conn), n)
+	if b.cache_active {
+		dbus.emit_signal(b.conn, ATSPI_CACHE_PATH, ATSPI_CACHE, "AddAccessible", ATSPI_CACHE_ITEM, collections.to_slice(&n.cache.buf))
+	}
+}

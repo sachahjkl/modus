@@ -1,0 +1,425 @@
+#module ui
+
+#import "std:collections"
+#import "std:sync"
+#import "std:memory"
+#import "std:slice"
+#import "std:strings"
+#import "std:temporal"
+#import "std:testing"
+#import "std:threads"
+#import "../font"
+#import "../platform"
+
+@(private = "file")
+Wrap_Fixture :: struct {
+	fonts:   font.State,
+	theme:   Theme,
+	s:       State,
+	ui_font: font.Font_Id,
+}
+
+@(private = "file")
+wrap_fixture_open :: proc(f: ^Wrap_Fixture) -> bool {
+	font.init(&f.fonts)
+	id := font.load_embedded(&f.fonts, font.FALLBACK_UI_DATA) or_return
+	apply_palette(&f.theme, palette_of("Midnight"))
+	init(&f.s, &f.fonts, &f.theme)
+	f.ui_font = id
+	return true
+}
+
+@(private = "file")
+wrap_fixture_close :: proc(f: ^Wrap_Fixture) {
+	destroy(&f.s)
+	theme_destroy(&f.theme)
+	font.destroy(&f.fonts)
+}
+
+@(private = "file")
+Wrap_Editor :: struct {
+	area:  Text_Edit,
+	width: f32,
+	res:   Edit_Result,
+}
+
+@(private = "file")
+wrap_fixture_build :: proc(r: ^Wrap_Editor) {
+	next({width = px(r.width), height = px(40)})
+	r.res = text_edit("###w", &r.area, {wrap = true, auto_height = true})
+}
+
+@(private = "file")
+wrap_fixture_frame :: proc(f: ^Wrap_Fixture, r: ^Wrap_Editor, events: []platform.Event = nil, font_size: f32 = 15) {
+	build_frame(&f.s, {
+			window_size = {800, 600}, .events, dt = 1.0 / 60, animations = false, dpi_scale = 1,
+			base = Style {pref = {.X = text_size(), .Y = px(30)}, font = f.ui_font, .font_size, text_pad = 6},
+		}, r, wrap_fixture_build)
+}
+
+@(private = "file")
+wrap_fixture_settle :: proc(f: ^Wrap_Fixture, r: ^Wrap_Editor, font_size: f32 = 15) -> bool {
+	start := temporal.monotonic_now()
+
+	for temporal.monotonic_since(start) < 2 * temporal.Second {
+		wrap_fixture_frame(f, r, font_size = font_size)
+		if sync.wait_group_count(&f.s.font_jobs) == 0 && f.s.font_epoch == font.word_epoch(&f.fonts) do return true
+		threads.yield()
+	}
+
+	return false
+}
+
+@(private = "file")
+wrap_fixture_key :: proc(k: platform.Key, mods: platform.Modifiers = {}) -> platform.Event { return { kind = .Key_Press, key = k, .mods } }
+
+@(private = "file")
+Wrap_Probe :: struct {
+	backend:      font.Text_Backend,
+	original:     ^font.Text_Backend,
+	shaped_bytes: int,
+}
+
+@(test)
+editor_wrap_bounds_shaping_work :: proc(t: ^testing.T) {
+	f: Wrap_Fixture
+	if !testing.expect(t, wrap_fixture_open(&f), "fonts") do return
+	defer wrap_fixture_close(&f)
+	settings := f.fonts.settings
+	settings.word_cache = 0
+	font.set_settings(&f.fonts, settings)
+	probe := Wrap_Probe {backend = f.fonts.tb^, original = f.fonts.tb}
+	probe.backend.shape = proc(s: ^font.State, req: ^font.Shape_Request, glyphs: ^collections.Array(font.Glyph_Pos), clusters: ^collections.Array(font.Cluster), pen: f32) -> f32 {
+		probe := (^Wrap_Probe)(s.tb)
+		probe.shaped_bytes += len(req.text)
+		return probe.original.shape(s, req, glyphs, clusters, pen)
+	}
+	probe.backend.line_breaks = proc(s: ^font.State, text: string, out: ^collections.Array(font.Break_Opportunity)) -> bool {
+		probe := (^Wrap_Probe)(s.tb)
+		ok    := probe.original.line_breaks(s, text, out)
+		// DirectWrite only returns interior breaks.
+		if out.count > 0 && out.data[out.count - 1].at == len(text) { out.count -= 1 }
+		return ok
+	}
+	f.fonts.tb = &probe.backend
+	defer f.fonts.tb = probe.original
+	SIZE :: 15
+	PROSE_LINES :: 64
+	prose := strings.repeat("aa aa ", PROSE_LINES, context.temp_allocator) or_else ""
+	width := font.measure(&f.fonts, f.ui_font, SIZE, "aa aa")
+	probe.shaped_bytes = 0
+	paragraph         := strings.concatenate([]string {prose, "\n"}, context.temp_allocator) or_else ""
+	lines := text_visual_lines(&f.fonts, f.ui_font, SIZE, paragraph, width)
+	// With the word cache off, every repeated measurement contributes to the byte count.
+	testing.expectf(t, probe.shaped_bytes <= 12 * len(prose), "prose: shaped {} bytes, limit {}", probe.shaped_bytes, 12 * len(prose))
+	testing.expect_value(t, len(lines), PROSE_LINES + 1)
+
+	for line, i in lines[:len(lines) - 1] {
+		end  := (i + 1) * len("aa aa ")
+		soft := i + 1 < PROSE_LINES
+		testing.expect_value(t, line, Visual_Line {
+				start = i * len("aa aa "), .end, next = soft ?end: end + 1, .soft, first = i == 0,
+			})
+	}
+
+	testing.expect_value(t, lines[len(lines) - 1], Visual_Line {
+			start = len(prose) + 1, end = len(prose) + 1, next = len(prose) + 2, para = 1, first = true,
+		})
+
+	CLUSTER :: "e\u0301"
+	WORD_LINES :: 40
+	word := strings.repeat(CLUSTER, 3 * WORD_LINES + 1, context.temp_allocator) or_else ""
+	text := strings.concatenate([]string {word, " a  "}, context.temp_allocator) or_else ""
+	width = font.measure(&f.fonts, f.ui_font, SIZE, CLUSTER + CLUSTER + CLUSTER)
+	probe.shaped_bytes = 0
+	lines = text_visual_lines(&f.fonts, f.ui_font, SIZE, text, width)
+	testing.expectf(t, probe.shaped_bytes <= 12 * len(text), "long word: shaped {} bytes, limit {}", probe.shaped_bytes, 12 * len(text))
+	testing.expect_value(t, len(lines), WORD_LINES + 1)
+
+	for line, i in lines[:len(lines) - 1] {
+		end := (i + 1) * 3 * len(CLUSTER)
+		testing.expect_value(t, line, Visual_Line {
+				start = i * 3 * len(CLUSTER), .end, next = end, soft = true, first = i == 0,
+			})
+	}
+
+	start := len(word) - len(CLUSTER)
+	testing.expect_value(t, lines[len(lines) - 1], Visual_Line {.start, end = len(text), next = len(text) + 1})
+	testing.expect_value(t, visual_line_of(lines, start), WORD_LINES)
+	testing.expect_value(t, visual_line_of(lines, start, true), WORD_LINES - 1)
+}
+
+@(test)
+editor_wrap_forces_an_oversize_final_grapheme :: proc(t: ^testing.T) {
+	f: Wrap_Fixture
+	if !testing.expect(t, wrap_fixture_open(&f), "fonts") do return
+	defer wrap_fixture_close(&f)
+	TEXT :: "e\u0301"
+	lines := text_visual_lines(&f.fonts, f.ui_font, 15, TEXT, 1)
+	testing.expect_value(t, len(lines), 1)
+	testing.expect_value(t, lines[0], Visual_Line {end = len(TEXT), next = len(TEXT) + 1, first = true})
+}
+
+#if #config(TEST, false) {
+	@(test)
+	editor_rewraps_only_changed_paragraphs :: proc(t: ^testing.T) {
+		f: Wrap_Fixture
+		if !testing.expect(t, wrap_fixture_open(&f), "fonts") do return
+		defer wrap_fixture_close(&f)
+		r        := Wrap_Editor {width = 125}
+		measured := &r.area.line_layout.paragraphs_measured
+		defer text_edit_destroy(&r.area)
+		PREFIX :: "The quick brown fox jumps over the lazy dog\n"
+		MIDDLE :: "Some words éclair שָׁלוֹם and some more words\n"
+		SUFFIX :: "At the end there are several words and e\u0301\n"
+		text_edit_set(&r.area, PREFIX + MIDDLE + SUFFIX)
+		wrap_fixture_frame(&f, &r)
+		if !testing.expect(t, wrap_fixture_settle(&f, &r), "initial fallback resolves") do return
+		set_focus(r.res.box.key)
+		wrap_fixture_frame(&f, &r)
+		measured^ = 0
+		wrap_fixture_frame(&f, &r, {wrap_fixture_key(.Left, {.Shift})})
+		testing.expect_value(t, measured^, 0)
+		testing.expect_value(t, r.area.mark, len(PREFIX + MIDDLE + SUFFIX))
+
+		r.area.cursor, r.area.mark = len(PREFIX) + 4, len(PREFIX) + 4
+		measured^ = 0
+		wrap_fixture_frame(&f, &r, {{kind = .Text, text = '界'}, {kind = .Text, text = '面'}})
+		testing.expect_value(t, measured^, 1)
+		testing.expect_value(t, r.area.cursor, len(PREFIX + "Some界面"))
+		testing.expect(t, r.res.changed, "committed text changes the buffer")
+
+		measured^ = 0
+		wrap_fixture_frame(&f, &r, {wrap_fixture_key(.Return)})
+		testing.expect_value(t, measured^, 2)
+
+		// A fresh layout is the oracle for suffix byte offsets, soft-wrap affinity and caret geometry.
+		check_layout :: proc(t: ^testing.T, f: ^Wrap_Fixture, r: ^Wrap_Editor, size: f32) {
+			if !testing.expect(t, wrap_fixture_settle(f, r, size), "the wrap converges after fallback resolves") do return
+			text  := text_edit_string(&r.area)
+			lines := text_visual_lines(&f.fonts, f.ui_font, size, text, r.width - 12 - r.area.bar_room.x, context.allocator)
+			defer memory.free(lines)
+			lh, _ := text_edit_line(&f.fonts, f.ui_font, size)
+			testing.expect_value(t, r.res.box.size.y, f32(len(lines)) * lh + 12)
+			draw := (^Text_Edit_Draw)(r.res.box.custom_user)
+			testing.expect(t, slice.equal(draw.lines, lines), "every line matches a fresh layout")
+
+			for l, i in lines {
+				r.area.cursor, r.area.mark, r.area.upstream = l.end, 0, l.soft
+				if !testing.expect(t, wrap_fixture_settle(f, r, size), "the caret converges after fallback resolves") do return
+				testing.expect_value(t, r.res.caret.min.y, 6 + f32(i) * lh)
+				x := font.x_from_index(&f.fonts, f.ui_font, size, text[l.start:l.end], l.end - l.start)
+				testing.expect_value(t, r.res.caret.min.x, 6 + x)
+				testing.expect_value(t, r.area.mark, 0)
+			}
+		}
+		check_layout(t, &f, &r, 15)
+
+		testing.expect(t, text_edit_undo(&r.area), "undo joins the split paragraphs")
+		wrap_fixture_frame(&f, &r)
+		check_layout(t, &f, &r, 15)
+		testing.expect(t, text_edit_redo(&r.area), "redo splits the paragraph again")
+		wrap_fixture_frame(&f, &r)
+		check_layout(t, &f, &r, 15)
+
+		text_edit_set(&r.area, PREFIX + SUFFIX)
+		measured^ = 0
+		wrap_fixture_frame(&f, &r)
+		testing.expect_value(t, measured^, 0)
+		check_layout(t, &f, &r, 15)
+
+		r.area.buf.data[len(PREFIX)] = 'W'
+		measured^ = 0
+		wrap_fixture_frame(&f, &r)
+		testing.expect_value(t, measured^, 1)
+		check_layout(t, &f, &r, 15)
+
+		r.width = 145
+		wrap_fixture_frame(&f, &r)
+		measured^ = 0
+		wrap_fixture_frame(&f, &r)
+		testing.expect_value(t, measured^, 2)
+		check_layout(t, &f, &r, 15)
+
+		measured^ = 0
+		wrap_fixture_frame(&f, &r, font_size = 19)
+		testing.expect(t, measured^ >= 2, "a new size rewraps both paragraphs")
+		wrap_fixture_frame(&f, &r, font_size = 19)
+		check_layout(t, &f, &r, 19)
+
+		font.clear_word_cache(&f.fonts)
+		measured^ = 0
+		wrap_fixture_frame(&f, &r, font_size = 19)
+		testing.expect_value(t, measured^, 2)
+	}
+}
+
+@(private = "file")
+Wrap_Fallback_Probe :: struct {
+	system: font.System_Fonts,
+	face:   font.Font_Id,
+	build_calls, worker_calls: Atomic(int),
+}
+
+@(private = "file")
+wrap_fallback_probe_install :: proc(f: ^Wrap_Fixture, probe: ^Wrap_Fallback_Probe) {
+	// Returning the primary face leaves the width unchanged. The full batch must still request another frame.
+	probe.face = f.ui_font
+	probe.system.fallback = proc(s: ^font.State, _: font.Font_Id, _: []u16, first, end: int, faces: []font.Font_Id) {
+		probe := (^Wrap_Fallback_Probe)(s.system_fonts)
+		if current_state() != nil {
+			_ = probe.build_calls.add(1, .Relaxed)
+		} else {
+			_ = probe.worker_calls.add(1, .Relaxed)
+		}
+
+		for i in first..<end { faces[i] = probe.face }
+	}
+	f.fonts.system_fonts = &probe.system
+}
+
+@(test)
+editor_wrap_resolves_missing_fonts_off_the_build_thread :: proc(t: ^testing.T) {
+	f: Wrap_Fixture
+	if !testing.expect(t, wrap_fixture_open(&f), "fonts") do return
+	probe: Wrap_Fallback_Probe
+	wrap_fallback_probe_install(&f, &probe)
+	defer wrap_fixture_close(&f)
+	r := Wrap_Editor {width = 125}
+	defer text_edit_destroy(&r.area)
+	paragraphs := TEXT_WIDTH_REQUESTS_PER_BUILD + 1
+	text       := strings.builder_make(paragraphs * 5, context.temp_allocator)
+
+	for i in 0..<paragraphs {
+		bytes: [4]u8
+		count := font.encode_utf8(bytes, 0xD0000 + rune(i))
+		_, _   = strings.builder_write_string(&text, string(bytes[:count]))
+		_, _   = strings.builder_write_string(&text, "\n")
+	}
+
+	text_edit_set(&r.area, strings.to_string(&text))
+
+	wrap_fixture_frame(&f, &r)
+	testing.expect_value(t, probe.build_calls.load(.Relaxed), 0)
+	testing.expect_value(t, f.s.overlay_text_widths.cache.count, TEXT_WIDTH_REQUESTS_PER_BUILD)
+	testing.expect(t, f.s.anim_busy, "a full request batch asks for another frame")
+	if !testing.expect(t, wrap_fixture_settle(&f, &r), "the background fallback resolves") do return
+	testing.expect_value(t, probe.build_calls.load(.Relaxed), 0)
+	testing.expect(t, probe.worker_calls.load(.Relaxed) >= paragraphs, "workers also look up the deferred paragraph")
+}
+
+@(test)
+rich_paragraph_resolves_widths_and_clusters_off_the_build_thread :: proc(t: ^testing.T) {
+	f: Wrap_Fixture
+	if !testing.expect(t, wrap_fixture_open(&f), "fonts") do return
+	probe: Wrap_Fallback_Probe
+	wrap_fallback_probe_install(&f, &probe)
+	defer wrap_fixture_close(&f)
+
+	bytes: [4]u8
+	length     := font.encode_utf8(bytes, 0xD0000)
+	text       := string(bytes[:length])
+	runs       := [1]Rich_Run {{.text, style = {link = "https://example.org"}}}
+	parameters := Build_Params {window_size = {320, 200}, base = {font = f.ui_font, font_size = 15}}
+	draw_text :: proc(runs: []Rich_Run) {
+		s      := gs()
+		_       = rich_paragraph("###link", runs)
+		c      := Rich_Context {fonts = s.fonts, base_font = top_style().font, base_size = 15}
+		layout := rich_layout_cached(runs, c, 200)
+		_       = rich_range_mode(layout, s, s.fonts, runs, 0, len(runs[0].text), context.temp_allocator, true)
+	}
+
+	build_frame(&f.s, parameters, runs[:], draw_text)
+	start := temporal.monotonic_now()
+
+	for sync.wait_group_count(&f.s.font_jobs) != 0 && temporal.monotonic_since(start) < 2 * temporal.Second {
+		_ = drain_posts(&f.s)
+		threads.yield()
+	}
+
+	if !testing.expect(t, sync.wait_group_count(&f.s.font_jobs) == 0, "the prepared results arrive") do return
+
+	draw_bytes: [4]u8
+	draw_length  := font.encode_utf8(draw_bytes, 0xD0001)
+	painted_text := strings.clone(string(draw_bytes[:draw_length]), context.temp_allocator) or_else ""
+	f.s.overlay_text_widths.drawing = true
+	_ = overlay_text_shape(&f.s, f.ui_font, 15, string(draw_bytes[:draw_length]))
+	f.s.overlay_text_widths.drawing = false
+	draw_bytes[0] = 0
+
+	build_frame(&f.s, parameters, runs[:], draw_text)
+	testing.expect_value(t, probe.build_calls.load(.Relaxed), 0)
+	testing.expect(t, probe.worker_calls.load(.Relaxed) >= 2, "workers resolve both the width and the shape")
+
+	for kind in ([]Overlay_Text_Kind { .Width, .Shape }) {
+		key        := Overlay_Text_Key {face = f.ui_font, size = 15, .text, .kind}
+		job, found := collections.get(&f.s.overlay_text_widths.cache, key)
+		testing.expect(t, found && job.delivered, "the next build reuses the prepared result")
+	}
+
+	if font.backend(&f.fonts) == .Dwrite {
+		key        := Overlay_Text_Key {.text, kind = .Breaks}
+		job, found := collections.get(&f.s.overlay_text_widths.cache, key)
+		testing.expect(t, found && job.delivered, "the worker also prepares DirectWrite line breaks")
+	}
+	draw_key := Overlay_Text_Key {face = f.ui_font, size = 15, text = painted_text, kind = .Shape}
+	testing.expect(t, collections.has(&f.s.overlay_text_widths.cache, draw_key), "the queue owns text requested while drawing")
+}
+
+@(private = "file")
+wrap_width_cache_frame :: proc(f: ^Wrap_Fixture, count: int) {
+	build_frame(&f.s, {
+			window_size = {800, 600}, dt = 1.0 / 60, animations = false, dpi_scale = 1,
+			base = Style {font = f.ui_font, font_size = 15},
+		}, count, proc(count: int) {
+			face := top_style().font
+
+			for i in 0..<count {
+				bytes: [4]u8
+				length := font.encode_utf8(bytes, 0xD0000 + rune(i))
+				_       = text_width(face, 15, string(bytes[:length]))
+			}
+		})
+}
+
+@(test)
+text_width_cache_keeps_large_active_sets_and_trims_old_results :: proc(t: ^testing.T) {
+	f: Wrap_Fixture
+	if !testing.expect(t, wrap_fixture_open(&f), "fonts") do return
+	probe: Wrap_Fallback_Probe
+	wrap_fallback_probe_install(&f, &probe)
+	defer wrap_fixture_close(&f)
+	count := TEXT_WIDTH_CACHE_TARGET + TEXT_WIDTH_REQUESTS_PER_BUILD + 1
+	cache := &f.s.overlay_text_widths.cache
+	start := temporal.monotonic_now()
+
+	for temporal.monotonic_since(start) < 2 * temporal.Second {
+		before := cache.count
+		wrap_width_cache_frame(&f, count)
+		testing.expect(t, cache.count >= before, "the current build keeps every earlier request")
+		testing.expect(t, cache.count - before <= TEXT_WIDTH_REQUESTS_PER_BUILD, "each build submits at most one batch")
+		if cache.count == count && sync.wait_group_count(&f.s.font_jobs) == 0 do break
+		threads.yield()
+	}
+
+	testing.expect_value(t, cache.count, count)
+	testing.expect_value(t, sync.wait_group_count(&f.s.font_jobs), 0)
+	testing.expect_value(t, probe.build_calls.load(.Relaxed), 0)
+	testing.expect_value(t, probe.worker_calls.load(.Relaxed), count)
+
+	bytes: [4]u8
+	length      := font.encode_utf8(bytes, 0xD0000)
+	key         := Overlay_Text_Key {face = f.ui_font, size = 15, text = string(bytes[:length])}
+	kept, found := collections.get(cache, key)
+	if !testing.expect(t, found, "the first result survives all request batches") do return
+
+	for _ in 0..<TEXT_WIDTH_CACHE_RETAIN_BUILDS + 3 {
+		before := cache.count
+		wrap_width_cache_frame(&f, 1)
+		testing.expect(t, before - cache.count <= TEXT_WIDTH_REQUESTS_PER_BUILD, "each build evicts at most one batch")
+	}
+
+	testing.expect_value(t, cache.count, TEXT_WIDTH_CACHE_TARGET)
+	current, retained := collections.get(cache, key)
+	testing.expect(t, retained && current == kept, "eviction keeps the oldest result while the build still uses it")
+}

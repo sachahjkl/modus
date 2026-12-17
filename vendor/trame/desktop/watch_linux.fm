@@ -20,7 +20,6 @@
 // same one): it is removed when no place uses it any more. An overflow of the queue is a change (what was lost is read
 // again).
 
-#import "base:runtime"
 #import "std:os"
 filepath :: #import "std:path"
 #import "std:strings"
@@ -33,49 +32,50 @@ WATCH_LINUX_PLACES :: 7
 
 @(private = "file")
 Watch_Place :: struct {
-	path:  string,     // the place (owned; "" = nothing to watch here)
-	on:    string,     // what is watched for it now: the place, or its nearest existing ancestor (owned; "": nothing)
-	wd:    linux.Wd,   // the descriptor of `on` (-1: none)
-	exact: bool,       // `on` is the place itself
+	path:  string, // the place (owned; "" = nothing to watch here)
+	on:    string, // what is watched for it now: the place, or its nearest existing ancestor (owned; "": nothing)
+	wd:    linux.Wd, // the descriptor of `on` (-1: none)
+	exact: bool, // `on` is the place itself
 }
 
 @(private = "file")
 Watch_Linux :: struct {
-	inotify: i32,
-	stop:    i32,   // eventfd, signalled to end the thread
-	places:  [WATCH_LINUX_PLACES]Watch_Place,
-	thread:  ^thread.Thread,
-	wake:    Watch_Proc,
-	user:    rawptr,
-	allocator: Allocator,   // the places' paths: the starter's (the thread moves them; the stopper frees them)
+	inotify:   i32,
+	stop:      i32, // eventfd, signalled to end the thread
+	places:    [WATCH_LINUX_PLACES]Watch_Place,
+	thread:    ^thread.Thread,
+	wake:      Watch_Proc,
+	user:      rawptr,
+	allocator: Allocator, // the places' paths: the starter's (the thread moves them; the stopper frees them)
 }
 
 @(private = "file")
-WATCH_MASK :: linux.Inotify_Event_Mask{.CREATE, .DELETE, .MOVED_FROM, .MOVED_TO, .CLOSE_WRITE, .ATTRIB, .DELETE_SELF, .MOVE_SELF}
+WATCH_MASK :: linux.Inotify_Event_Mask {.CREATE, .DELETE, .MOVED_FROM, .MOVED_TO, .CLOSE_WRITE, .ATTRIB, .DELETE_SELF, .MOVE_SELF}
 
 watch_system_start :: proc(o: ^Integration_Options, wake: Watch_Proc, user: rawptr) -> ^Watcher {
 	ino, ierr := linux.inotify_init1({.NONBLOCK, .CLOEXEC})
-	if ierr != .NONE { return nil }
+	if ierr != .NONE do return nil
 	ev, everr := linux.eventfd(0, {.CLOEXEC})
 	if everr != .NONE { linux.close(ino); return nil }
 
 	st := (memory.new(Watch_Linux, context.allocator) or_else nil)
 	st.inotify, st.stop = ino, ev
-	st.wake, st.user = wake, user
-	st.allocator = context.allocator
+	st.wake, st.user    = wake, user
+	st.allocator        = context.allocator
 
 	// the places of the layout the integration uses; one the options do not set is the XDG default
-	data := platform.user_dir(.Data, "", context.temp_allocator)
+	data   := platform.user_dir(.Data, "", context.temp_allocator)
 	config := platform.user_dir(.Config, "", context.temp_allocator)
-	paths := [WATCH_LINUX_PLACES]string{
-		o.applications_dir != "" ? o.applications_dir : (data == "" ? "" : (strings.concatenate([]string{data, "/applications"}, context.temp_allocator) or_else "")),
-		o.icons_dir != "" ? o.icons_dir : (data == "" ? "" : (strings.concatenate([]string{data, "/icons/hicolor"}, context.temp_allocator) or_else "")),
-		o.bin_dir != "" ? o.bin_dir : xdg_bin_dir(),
-		o.desktop_dir != "" ? o.desktop_dir : platform.known_folder_path(.Desktop, context.temp_allocator),
-		o.autostart_dir != "" ? o.autostart_dir : (config == "" ? "" : (strings.concatenate([]string{config, "/autostart"}, context.temp_allocator) or_else "")),
+	paths := [WATCH_LINUX_PLACES]string {
+		o.applications_dir != "" ?o.applications_dir: (data == "" ?"": (strings.concatenate([]string {data, "/applications"}, context.temp_allocator) or_else "")),
+		o.icons_dir != "" ?o.icons_dir: (data == "" ?"": (strings.concatenate([]string {data, "/icons/hicolor"}, context.temp_allocator) or_else "")),
+		o.bin_dir != "" ?o.bin_dir: xdg_bin_dir(),
+		o.desktop_dir != "" ?o.desktop_dir: platform.known_folder_path(.Desktop, context.temp_allocator),
+		o.autostart_dir != "" ?o.autostart_dir: (config == "" ?"": (strings.concatenate([]string {config, "/autostart"}, context.temp_allocator) or_else "")),
 		install_target(o),
-		o.config_dir != "" ? o.config_dir : config,   // (mimeapps.list: the File_Manager part)
+		o.config_dir != "" ?o.config_dir: config, // (mimeapps.list: the File_Manager part)
 	}
+
 	for p, i in paths {
 		st.places[i] = {path = clone_or_empty(p, st.allocator), wd = linux.Wd(-1)}
 		watch_place_settle(st, &st.places[i])
@@ -98,9 +98,11 @@ watch_system_start :: proc(o: ^Integration_Options, wake: Watch_Proc, user: rawp
 // settles again, one level down (what comes after the watch, the watch sees; what came before it, this finds).
 @(private = "file")
 watch_place_settle :: proc(st: ^Watch_Linux, p: ^Watch_Place) -> bool {
-	if p.path == "" { return false }
-	for _ in 0 ..< WATCH_SETTLE_TRIES {
+	if p.path == "" do return false
+
+	for _ in 0..<WATCH_SETTLE_TRIES {
 		watch_place_release(st, p)
+
 		for dir := p.path; dir != ""; {
 			c := (strings.clone_to_cstring(dir, context.temp_allocator) or_else nil)
 			if wd, err := linux.inotify_add_watch(st.inotify, c, WATCH_MASK); err == .NONE {
@@ -108,13 +110,15 @@ watch_place_settle :: proc(st: ^Watch_Linux, p: ^Watch_Place) -> bool {
 				break
 			}
 			up := filepath.parent(dir)
-			if up == dir || up == "." { break }
+			if up == dir || up == "." do break
 			dir = up
 		}
-		if p.exact || p.on == "" { return p.exact }
-		next := (strings.concatenate([]string{strings.trim_right(p.on, "/"), "/", next_component(p.on, p.path)}, context.temp_allocator) or_else "")
-		if !os.is_dir(next) { return false }
+
+		if p.exact || p.on == "" do return p.exact
+		next := (strings.concatenate([]string {strings.trim_right(p.on, "/"), "/", next_component(p.on, p.path)}, context.temp_allocator) or_else "")
+		if !os.is_dir(next) do return false
 	}
+
 	return p.exact
 }
 
@@ -126,7 +130,9 @@ watch_place_settle :: proc(st: ^Watch_Linux, p: ^Watch_Place) -> bool {
 watch_place_release :: proc(st: ^Watch_Linux, p: ^Watch_Place) {
 	if p.wd >= linux.Wd(0) {
 		shared := false
+
 		for &q in st.places { if &q != p && q.wd == p.wd { shared = true } }
+
 		if !shared { _ = linux.inotify_rm_watch(st.inotify, p.wd) }
 	}
 	memory.free(p.on, st.allocator)
@@ -147,24 +153,27 @@ next_component :: proc(ancestor, path: string) -> string {
 watch_linux_thread :: proc(data: rawptr) {
 	st := (^Watch_Linux)(data)
 	buf: [8192]u8 = ---
+
 	for {
-		memory.free_all(context.temp_allocator)   // (the thread runs as long as the watcher)
-		fds := [2]linux.Poll_Fd{
+		memory.free_all(context.temp_allocator) // (the thread runs as long as the watcher)
+		fds := [2]linux.Poll_Fd {
 			{fd = st.stop, events = {.IN}},
 			{fd = st.inotify, events = {.IN}},
 		}
-		_, perr := linux.poll(fds[:], -1)
-		if perr == .EINTR { continue }
-		if perr != .NONE { return }
-		if .IN in fds[0].revents { return }   // stop was signalled
-		if .IN not_in fds[1].revents { continue }
+		_, perr := linux.poll(fds, -1)
+		if perr == .EINTR do continue
+		if perr != .NONE do return
+		if .IN in fds[0].revents do return // stop was signalled
+		if .IN not_in fds[1].revents do continue
 		changed := false
+
 		for {
-			r, rerr := linux.read(st.inotify, buf[:])
-			if rerr == .EAGAIN || rerr == .EWOULDBLOCK { break }
-			if rerr != .NONE || r <= 0 { break }
+			r, rerr := linux.read(st.inotify, buf)
+			if rerr == .EAGAIN || rerr == .EWOULDBLOCK do break
+			if rerr != .NONE || r <= 0 do break
 			if watch_events(st, buf[:r]) { changed = true }
 		}
+
 		if changed { st.wake(st.user) }
 	}
 }
@@ -176,17 +185,19 @@ watch_events :: proc(st: ^Watch_Linux, data: []u8) -> (changed: bool) {
 	for off := 0; off + size_of(linux.Inotify_Event) <= len(data); {
 		e := (^linux.Inotify_Event)(raw_data(data[off:]))
 		name_bytes := data[off + size_of(linux.Inotify_Event):][:e.len]
-		off += size_of(linux.Inotify_Event) + int(e.len)
-		name := string(cstring(raw_data(name_bytes))) if e.len > 0 else ""
+		off        += size_of(linux.Inotify_Event) + int(e.len)
+		name       := string(cstring(raw_data(name_bytes))) if e.len > 0 else ""
 		if .Q_OVERFLOW in e.mask {
 			// events were lost: every place is looked for again, and the state is read again
 			for &p in st.places { if !p.exact { watch_place_settle(st, &p) } }
+
 			changed = true
 			continue
 		}
 		gone := .DELETE_SELF in e.mask || .MOVE_SELF in e.mask || .IGNORED in e.mask || .UNMOUNT in e.mask
+
 		for &p in st.places {
-			if p.wd != e.wd || p.path == "" { continue }
+			if p.wd != e.wd || p.path == "" do continue
 			switch {
 			case gone:
 				// the watched directory went: the descriptor is dead for every place on it
@@ -202,16 +213,17 @@ watch_events :: proc(st: ^Watch_Linux, data: []u8) -> (changed: bool) {
 			}
 		}
 	}
+
 	return
 }
 
 watch_system_stop :: proc(w: ^Watcher) {
 	st := (^Watch_Linux)(w.impl)
-	if st == nil { return }
+	if st == nil do return
 	if st.stop >= i32(0) {
-		one := u64(1)
+		one   := u64(1)
 		bytes := (^[8]u8)(&one)^
-		_, _ = linux.write(st.stop, bytes[:])
+		_, _   = linux.write(st.stop, bytes)
 	}
 	if st.thread != nil { thread.join(st.thread); thread.destroy(st.thread) }
 	watch_linux_free(st)
@@ -222,6 +234,8 @@ watch_system_stop :: proc(w: ^Watcher) {
 watch_linux_free :: proc(st: ^Watch_Linux) {
 	if st.inotify >= i32(0) { linux.close(st.inotify) }
 	if st.stop >= i32(0) { linux.close(st.stop) }
+
 	for p in st.places { memory.free(p.path, st.allocator); memory.free(p.on, st.allocator) }
+
 	memory.free(st, context.allocator)
 }

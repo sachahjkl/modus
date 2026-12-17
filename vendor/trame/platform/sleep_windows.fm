@@ -17,21 +17,21 @@ thread_timer :: proc() -> win.HANDLE {
 @(private = "file")
 timer_arm :: proc(d: time.Duration) -> (win.HANDLE, bool) {
 	timer := thread_timer()
-	if timer == nil { return nil, false }
-	due := win.LARGE_INTEGER(-(i64(d) / 100))   // relative, in 100 ns units
+	if timer == nil do return nil, false
+	due := win.LARGE_INTEGER(-(i64(d) / 100)) // relative, in 100 ns units
 	return timer, bool(win.SetWaitableTimerEx(timer, &due, 0, nil, nil, nil, 0))
 }
 
 // A wait under the system's tick. Nothing is read meanwhile: with a window, wait_slot.
 precise_sleep :: proc(d: time.Duration) {
-	if d <= 0 { return }
+	if d <= 0 do return
 	timer := timer_arm(d) or { threads.sleep(d); return }
 	win.WaitForSingleObject(timer, win.INFINITE)
 }
 
 // The wait of a frame's slot (see the declaration of the same name in sleep_other for what it does).
 wait_slot :: proc(w: ^Window, d: time.Duration) {
-	if d <= 0 || (w != nil && w.offscreen) { return }
+	if d <= 0 || (w != nil && w.offscreen) do return
 	if w == nil || w.in_poll { precise_sleep(d); return }
 	timer := timer_arm(d) or { precise_sleep(d); return }
 	wait_handle(w, rawptr(timer), int(time.duration_milliseconds(d)) + WAIT_SLOT_MARGIN_MS, until_press = true)

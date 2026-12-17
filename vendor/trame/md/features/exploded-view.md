@@ -50,7 +50,7 @@ registers it at its first use, opens it as the view starts to ease in and closes
 header is the views': the title "Exploded view", the moves, the close cross. A close by the person (the cross, the
 menu) leaves an answer that `exploded_events` reads: the view turns off with its panel.
 
-- It opens as a floating window (`first = .Internal`) at the top right of the content (`View_Options.float_edge =
+- It opens as a floating window (`first = .Internal`) at the top right of the content (`View_Options.floating.edge =
   .Right`, a new option of the views: an internal window of no rect of its own opens against that edge), 16 em wide.
   Its home is a panel docked at the right of the window's frame: Re-attach docks it there. The person moves it, docks
   it or sends it to a window of its own as any view, and the views' memory keeps where.

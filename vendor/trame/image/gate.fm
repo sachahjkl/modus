@@ -17,9 +17,9 @@ GATE_FROM_BYTES :: 4 << 20
 Decode_Gate :: struct {
 	lock:    sync.Mutex,
 	freed:   sync.Cond,
-	budget:  int,   // 0: GATE_BUDGET_DEFAULT
-	held:    int,   // the bytes acquired and not yet released
-	waiting: int,   // decodes waiting for their bytes (a test sees them)
+	budget:  int, // 0: GATE_BUDGET_DEFAULT
+	held:    int, // the bytes acquired and not yet released
+	waiting: int, // decodes waiting for their bytes (a test sees them)
 }
 
 // (the process's: one budget whatever the number of caches and threads that decode; locked inside)
@@ -39,22 +39,24 @@ gate_set_budget :: proc(g: ^Decode_Gate, bytes: int) {
 // Waits until `bytes` fit in the gate's budget, then holds them. Under GATE_FROM_BYTES: at once, nothing held. A
 // worker's call: it blocks.
 gate_acquire :: proc(g: ^Decode_Gate, bytes: int) {
-	if bytes < GATE_FROM_BYTES { return }
+	if bytes < GATE_FROM_BYTES do return
 	sync.mutex_lock(&g.lock)
 	defer sync.mutex_unlock(&g.lock)
-	budget := g.budget > 0 ? g.budget : GATE_BUDGET_DEFAULT
+	budget    := g.budget > 0 ?g.budget: GATE_BUDGET_DEFAULT
 	g.waiting += 1
+
 	for g.held > 0 && g.held + bytes > budget {
 		sync.cond_wait(&g.freed, &g.lock)
-		budget = g.budget > 0 ? g.budget : GATE_BUDGET_DEFAULT
+		budget = g.budget > 0 ?g.budget: GATE_BUDGET_DEFAULT
 	}
+
 	g.waiting -= 1
-	g.held += bytes
+	g.held    += bytes
 }
 
 // Gives back what gate_acquire held (the same `bytes`).
 gate_release :: proc(g: ^Decode_Gate, bytes: int) {
-	if bytes < GATE_FROM_BYTES { return }
+	if bytes < GATE_FROM_BYTES do return
 	sync.mutex_lock(&g.lock)
 	g.held -= bytes
 	sync.cond_broadcast(&g.freed)

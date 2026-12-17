@@ -19,12 +19,12 @@ winrt :: #import "../winrt"
 @(private = "file") HRESULT :: winrt.HRESULT
 @(private = "file") HSTRING :: winrt.HSTRING
 
-@(private = "file") IID_IOcrEngineStatics      :: GUID{0x5bffa85a, 0x3384, 0x3540, {0x99, 0x40, 0x69, 0x91, 0x20, 0xd4, 0x28, 0xa8}}
-@(private = "file") IID_IOcrResult             :: GUID{0x9bd235b2, 0x175b, 0x3d6a, {0x92, 0xe2, 0x38, 0x8c, 0x20, 0x6e, 0x2f, 0x63}}
-@(private = "file") IID_ILanguageFactory       :: GUID{0x9b0252ac, 0x0c27, 0x44f8, {0xb7, 0x92, 0x97, 0x93, 0xfb, 0x66, 0xc6, 0x3e}}
-@(private = "file") IID_ISoftwareBitmapStatics :: GUID{0xdf0385db, 0x672f, 0x4a9d, {0x80, 0x6e, 0xc2, 0x44, 0x2f, 0x34, 0x3e, 0x86}}
-@(private = "file") IID_IBufferFactory         :: GUID{0x71af914d, 0xc10f, 0x484b, {0xbc, 0x50, 0x14, 0xbc, 0x62, 0x3b, 0x3a, 0x27}}
-@(private = "file") IID_IBufferByteAccess      :: GUID{0x905a0fef, 0xbc53, 0x11df, {0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda}}
+@(private = "file") IID_IOcrEngineStatics :: GUID {0x5bffa85a, 0x3384, 0x3540, {0x99, 0x40, 0x69, 0x91, 0x20, 0xd4, 0x28, 0xa8}}
+@(private = "file") IID_IOcrResult :: GUID {0x9bd235b2, 0x175b, 0x3d6a, {0x92, 0xe2, 0x38, 0x8c, 0x20, 0x6e, 0x2f, 0x63}}
+@(private = "file") IID_ILanguageFactory :: GUID {0x9b0252ac, 0x0c27, 0x44f8, {0xb7, 0x92, 0x97, 0x93, 0xfb, 0x66, 0xc6, 0x3e}}
+@(private = "file") IID_ISoftwareBitmapStatics :: GUID {0xdf0385db, 0x672f, 0x4a9d, {0x80, 0x6e, 0xc2, 0x44, 0x2f, 0x34, 0x3e, 0x86}}
+@(private = "file") IID_IBufferFactory :: GUID {0x71af914d, 0xc10f, 0x484b, {0xbc, 0x50, 0x14, 0xbc, 0x62, 0x3b, 0x3a, 0x27}}
+@(private = "file") IID_IBufferByteAccess :: GUID {0x905a0fef, 0xbc53, 0x11df, {0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda}}
 
 // BitmapPixelFormat.Bgra8.
 @(private = "file") BGRA8 :: 87
@@ -33,18 +33,18 @@ winrt :: #import "../winrt"
 
 @(private = "file")
 IOcrEngineStatics_Vtbl :: struct {
-	using base:                        winrt.IInspectable_Vtbl,
-	get_MaxImageDimension:             proc "system" (this: rawptr, value: ^u32) -> HRESULT,
-	get_AvailableRecognizerLanguages:  proc "system" (this: rawptr, vector: ^rawptr) -> HRESULT,
-	IsLanguageSupported:               proc "system" (this: rawptr, language: rawptr, supported: ^bool) -> HRESULT,
-	TryCreateFromLanguage:             proc "system" (this: rawptr, language: rawptr, engine: ^rawptr) -> HRESULT,
+	using base: winrt.IInspectable_Vtbl,
+	get_MaxImageDimension: proc "system" (this: rawptr, value: ^u32) -> HRESULT,
+	get_AvailableRecognizerLanguages: proc "system" (this: rawptr, vector: ^rawptr) -> HRESULT,
+	IsLanguageSupported:   proc "system" (this: rawptr, language: rawptr, supported: ^bool) -> HRESULT,
+	TryCreateFromLanguage: proc "system" (this: rawptr, language: rawptr, engine: ^rawptr) -> HRESULT,
 	TryCreateFromUserProfileLanguages: proc "system" (this: rawptr, engine: ^rawptr) -> HRESULT,
 }
 
 @(private = "file")
 IOcrEngine_Vtbl :: struct {
-	using base:             winrt.IInspectable_Vtbl,
-	RecognizeAsync:         proc "system" (this: rawptr, bitmap: rawptr, operation: ^rawptr) -> HRESULT,
+	using base:     winrt.IInspectable_Vtbl,
+	RecognizeAsync: proc "system" (this: rawptr, bitmap: rawptr, operation: ^rawptr) -> HRESULT,
 	get_RecognizerLanguage: proc "system" (this: rawptr, language: ^rawptr) -> HRESULT,
 }
 
@@ -91,11 +91,11 @@ ILanguageFactory_Vtbl :: struct {
 
 @(private = "file")
 ISoftwareBitmapStatics_Vtbl :: struct {
-	using base:                    winrt.IInspectable_Vtbl,
-	Copy:                          rawptr,
-	Convert:                       rawptr,
-	ConvertWithAlpha:              rawptr,
-	CreateCopyFromBuffer:          proc "system" (this: rawptr, source: rawptr, format: i32, width, height: i32, bitmap: ^rawptr) -> HRESULT,
+	using base: winrt.IInspectable_Vtbl,
+	Copy:       rawptr,
+	Convert:    rawptr,
+	ConvertWithAlpha:     rawptr,
+	CreateCopyFromBuffer: proc "system" (this: rawptr, source: rawptr, format: i32, width, height: i32, bitmap: ^rawptr) -> HRESULT,
 	CreateCopyWithAlphaFromBuffer: rawptr,
 }
 
@@ -127,20 +127,20 @@ IBufferByteAccess_Vtbl :: struct {
 @(private = "file")
 enter :: proc() -> (leave: bool, ok: bool) {
 	hr := winrt.init()
-	if hr == winrt.RPC_E_CHANGED_MODE { return false, true }
+	if hr == winrt.RPC_E_CHANGED_MODE do return false, true
 	return winrt.ok(hr), winrt.ok(hr)
 }
 
 @(private = "file")
 engine_statics :: proc() -> rawptr {
 	statics, hr := winrt.factory("Windows.Media.Ocr.OcrEngine", IID_IOcrEngineStatics)
-	if !winrt.ok(hr) { return nil }
+	if !winrt.ok(hr) do return nil
 	return statics
 }
 
 @(private = "file")
 language_tag :: proc(language: rawptr, allocator: Allocator = context.allocator) -> string {
-	if language == nil { return "" }
+	if language == nil do return ""
 	tag: HSTRING
 	if !winrt.ok(winrt.vtable(language, ILanguage_Vtbl).get_LanguageTag(language, &tag)) { return "" }
 	defer winrt.string_delete(tag)
@@ -152,7 +152,7 @@ system_available :: proc() -> (engine: Engine, ok: bool) {
 	leave := enter() or { return .None, false }
 	defer if leave { winrt.uninit() }
 	statics := engine_statics()
-	if statics == nil { return .None, false }
+	if statics == nil do return .None, false
 	defer winrt.release(statics)
 	vector: rawptr
 	if !winrt.ok(winrt.vtable(statics, IOcrEngineStatics_Vtbl).get_AvailableRecognizerLanguages(statics, &vector)) {
@@ -167,7 +167,7 @@ system_max_side :: proc() -> int {
 	leave := enter() or { return 0 }
 	defer if leave { winrt.uninit() }
 	statics := engine_statics()
-	if statics == nil { return 0 }
+	if statics == nil do return 0
 	defer winrt.release(statics)
 	side: u32
 	if !winrt.ok(winrt.vtable(statics, IOcrEngineStatics_Vtbl).get_MaxImageDimension(statics, &side)) { return 0 }
@@ -179,18 +179,20 @@ system_languages :: proc(allocator: Allocator = context.allocator) -> []string {
 	leave := enter() or { return nil }
 	defer if leave { winrt.uninit() }
 	statics := engine_statics()
-	if statics == nil { return nil }
+	if statics == nil do return nil
 	defer winrt.release(statics)
 	vector: rawptr
 	if !winrt.ok(winrt.vtable(statics, IOcrEngineStatics_Vtbl).get_AvailableRecognizerLanguages(statics, &vector)) { return nil }
 	defer winrt.release(vector)
 	out := collections.array_make(string, 0, allocator)
-	for i in 0 ..< winrt.vector_size(vector) {
+
+	for i in 0..<winrt.vector_size(vector) {
 		language: rawptr
-		if !winrt.ok(winrt.vector_at(vector, i, &language)) { continue }
-		if tag := language_tag(language, allocator); tag != "" { collections.append(&out, tag) }
+		if !winrt.ok(winrt.vector_at(vector, i, &language)) do continue
+		if tag := language_tag(language, allocator); tag != "" { _ = collections.append(&out, tag) }
 		winrt.release(language)
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -204,45 +206,49 @@ engine_for :: proc(statics: rawptr, asked: []string) -> rawptr {
 		return engine
 	}
 	languages, hr := winrt.factory("Windows.Globalization.Language", IID_ILanguageFactory)
-	if !winrt.ok(hr) { return nil }
+	if !winrt.ok(hr) do return nil
 	defer winrt.release(languages)
+
 	for tag in asked {
 		h := winrt.string_make(tag)
 		language: rawptr
 		created := winrt.ok(winrt.vtable(languages, ILanguageFactory_Vtbl).CreateLanguage(languages, h, &language))
 		winrt.string_delete(h)
-		if !created { continue }   // (not a BCP-47 tag)
+		if !created do continue // (not a BCP-47 tag)
 		supported: bool
 		if winrt.ok(s.IsLanguageSupported(statics, language, &supported)) && supported {
 			s.TryCreateFromLanguage(statics, language, &engine)
 		}
 		winrt.release(language)
-		if engine != nil { return engine }
+		if engine != nil do return engine
 	}
+
 	return nil
 }
 
 // The prepared picture as a SoftwareBitmap in Bgra8 (owned), nil on a failure.
 @(private = "file")
 bitmap_of :: proc(p: Prepared) -> rawptr {
-	size := p.width * p.height * 4
+	size        := p.width * p.height * 4
 	buffers, hr := winrt.factory("Windows.Storage.Streams.Buffer", IID_IBufferFactory)
-	if !winrt.ok(hr) { return nil }
+	if !winrt.ok(hr) do return nil
 	defer winrt.release(buffers)
 	buffer: rawptr
 	if !winrt.ok(winrt.vtable(buffers, IBufferFactory_Vtbl).Create(buffers, u32(size), &buffer)) { return nil }
 	defer winrt.release(buffer)
 	access := winrt.query(buffer, IID_IBufferByteAccess)
-	if access == nil { return nil }
+	if access == nil do return nil
 	bytes: [^]u8
 	got := winrt.ok(winrt.vtable(access, IBufferByteAccess_Vtbl).Buffer(access, &bytes))
 	winrt.release(access)
-	if !got || bytes == nil { return nil }
+	if !got || bytes == nil do return nil
+
 	for v, i in p.gray { bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2], bytes[i * 4 + 3] = v, v, v, 255 }
+
 	if !winrt.ok(winrt.vtable(buffer, IBuffer_Vtbl).put_Length(buffer, u32(size))) { return nil }
 	bitmaps: rawptr
 	bitmaps, hr = winrt.factory("Windows.Graphics.Imaging.SoftwareBitmap", IID_ISoftwareBitmapStatics)
-	if !winrt.ok(hr) { return nil }
+	if !winrt.ok(hr) do return nil
 	defer winrt.release(bitmaps)
 	bitmap: rawptr
 	if !winrt.ok(winrt.vtable(bitmaps, ISoftwareBitmapStatics_Vtbl).CreateCopyFromBuffer(bitmaps, buffer, BGRA8, i32(p.width), i32(p.height), &bitmap)) {
@@ -256,11 +262,11 @@ system_recognize :: proc(p: Prepared, o: Recognize_Options, lines: ^collections.
 	leave := enter() or { return .None, "", .No_Engine }
 	defer if leave { winrt.uninit() }
 	statics := engine_statics()
-	if statics == nil { return .None, "", .No_Engine }
+	if statics == nil do return .None, "", .No_Engine
 	defer winrt.release(statics)
 
 	ocr := engine_for(statics, o.languages)
-	if ocr == nil { return .Windows, "", .No_Language }
+	if ocr == nil do return .Windows, "", .No_Language
 	defer winrt.release(ocr)
 	e := winrt.vtable(ocr, IOcrEngine_Vtbl)
 	recognizer: rawptr
@@ -270,7 +276,7 @@ system_recognize :: proc(p: Prepared, o: Recognize_Options, lines: ^collections.
 	}
 
 	bitmap := bitmap_of(p)
-	if bitmap == nil { return .Windows, language, .Failed }
+	if bitmap == nil do return .Windows, language, .Failed
 	defer winrt.release(bitmap)
 	operation: rawptr
 	if !winrt.ok(e.RecognizeAsync(ocr, bitmap, &operation)) { return .Windows, language, .Failed }
@@ -282,12 +288,14 @@ system_recognize :: proc(p: Prepared, o: Recognize_Options, lines: ^collections.
 	vector: rawptr
 	if !winrt.ok(winrt.vtable(result, IOcrResult_Vtbl).get_Lines(result, &vector)) { return .Windows, language, .Failed }
 	defer winrt.release(vector)
-	for i in 0 ..< winrt.vector_size(vector) {
+
+	for i in 0..<winrt.vector_size(vector) {
 		line: rawptr
-		if !winrt.ok(winrt.vector_at(vector, i, &line)) { continue }
-		if l, ok := read_line(line, allocator); ok { collections.append(lines, l) }
+		if !winrt.ok(winrt.vector_at(vector, i, &line)) do continue
+		if l, ok := read_line(line, allocator); ok { _ = collections.append(lines, l) }
 		winrt.release(line)
 	}
+
 	return .Windows, language, .None
 }
 
@@ -304,9 +312,9 @@ read_line :: proc(line: rawptr, allocator: Allocator = context.allocator) -> (l:
 	words := collections.array_make(Word, 0, allocator)
 	vector: rawptr
 	if winrt.ok(v.get_Words(line, &vector)) {
-		for i in 0 ..< winrt.vector_size(vector) {
+		for i in 0..<winrt.vector_size(vector) {
 			word: rawptr
-			if !winrt.ok(winrt.vector_at(vector, i, &word)) { continue }
+			if !winrt.ok(winrt.vector_at(vector, i, &word)) do continue
 			wv := winrt.vtable(word, IOcrWord_Vtbl)
 			w: Word
 			box: Foundation_Rect
@@ -319,9 +327,10 @@ read_line :: proc(line: rawptr, allocator: Allocator = context.allocator) -> (l:
 				winrt.string_delete(wt)
 			}
 			winrt.release(word)
-			if w.text == "" { continue }
-			collections.append(&words, w)
+			if w.text == "" do continue
+			_ = collections.append(&words, w)
 		}
+
 		winrt.release(vector)
 	}
 	if l.text == "" && words.count == 0 {
@@ -333,10 +342,12 @@ read_line :: proc(line: rawptr, allocator: Allocator = context.allocator) -> (l:
 	if words.count > 0 {
 		x0, y0 := words.data[0].rect.x, words.data[0].rect.y
 		x1, y1 := x0 + words.data[0].rect.width, y0 + words.data[0].rect.height
+
 		for w in collections.to_slice(&words)[1:] {
 			x0, y0 = min(x0, w.rect.x), min(y0, w.rect.y)
 			x1, y1 = max(x1, w.rect.x + w.rect.width), max(y1, w.rect.y + w.rect.height)
 		}
+
 		l.rect = {x0, y0, x1 - x0, y1 - y0}
 	}
 	return l, true

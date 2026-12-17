@@ -5,7 +5,6 @@ fmt :: #import "std:format"
 #import "std:sync"
 #import "std:testing"
 time :: #import "std:temporal"
-#import "std:os"
 
 @(private = "file")
 Got :: struct {
@@ -19,17 +18,17 @@ Got :: struct {
 @(test)
 a_server_takes_messages_on_its_thread :: proc(t: ^testing.T) {
 	name := fmt.temp("tk.instance.serve.{}", i64(time.instant_to_unix_nanoseconds(time.instant_now())))
-	outcome, owner := acquire({name = name, wait_ms = 1000}, nil)
+	outcome, owner := acquire({.name, wait_ms = 1000}, nil)
 	testing.expect_value(t, outcome, Outcome.First)
 	got: Got
 	s := serve_start(owner, proc(user: rawptr, message: []byte) {
-		g := (^Got)(user)
-		sync.mutex_lock(&g.mutex); defer sync.mutex_unlock(&g.mutex)
-		g.n = copy(g.text[:], message)
-		g.count += 1
-	}, &got)
+			g := (^Got)(user)
+			sync.mutex_lock(&g.mutex); defer sync.mutex_unlock(&g.mutex)
+			g.n      = copy(g.text[:], message)
+			g.count += 1
+		}, &got)
 	testing.expect(t, s != nil, "served")
-	testing.expect_value(t, send({name = name, wait_ms = 2000}, transmute([]u8)string("open /tmp")), Outcome.Forwarded)
+	testing.expect_value(t, send({.name, wait_ms = 2000}, transmute([]u8) string("open /tmp")), Outcome.Forwarded)
 	; {
 		sync.mutex_lock(&got.mutex); defer sync.mutex_unlock(&got.mutex)
 		testing.expect_value(t, got.count, 1)
@@ -37,7 +36,7 @@ a_server_takes_messages_on_its_thread :: proc(t: ^testing.T) {
 	}
 	serve_stop(s)
 	// the name is free again: a new start owns it
-	again, o2 := acquire({name = name, wait_ms = 1000}, nil)
+	again, o2 := acquire({.name, wait_ms = 1000}, nil)
 	testing.expect_value(t, again, Outcome.First)
 	owner_stop(&o2)
 }

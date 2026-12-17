@@ -44,7 +44,7 @@ Row_Joins :: struct { above, below: bool }
 // The face's rect in row rect `r`: `inset` in from each side, `gap` in from the top and the bottom where it is not
 // joined. Never inside out (a row narrower than its insets: a line at its middle).
 row_face_rect :: proc(r: Rect, inset, gap: f32, joins: Row_Joins = {}) -> Rect {
-	f := Rect{{r.min.x + inset, r.min.y + (joins.above ? 0 : gap)}, {r.max.x - inset, r.max.y - (joins.below ? 0 : gap)}}
+	f := Rect {{r.min.x + inset, r.min.y + (joins.above ?0: gap)}, {r.max.x - inset, r.max.y - (joins.below ?0: gap)}}
 	if f.max.x < f.min.x { f.min.x = (r.min.x + r.max.x) * 0.5; f.max.x = f.min.x }
 	if f.max.y < f.min.y { f.min.y = (r.min.y + r.max.y) * 0.5; f.max.y = f.min.y }
 	return f
@@ -53,9 +53,9 @@ row_face_rect :: proc(r: Rect, inset, gap: f32, joins: Row_Joins = {}) -> Rect {
 // The radii of face `face` (draw.rect_corners' order) for `radius` (as drawn: box_drawn_radius): at most half its height
 // and its width (a pill, not a blob), square where it joins a selected row.
 row_face_radii :: proc(face: Rect, radius: f32, joins: Row_Joins = {}) -> [4]f32 {
-	r := max(0, min(radius, (face.max.y - face.min.y) * 0.5, (face.max.x - face.min.x) * 0.5))
-	top: f32 = joins.above ? 0 : r
-	bottom: f32 = joins.below ? 0 : r
+	r       := max(0, min(radius, (face.max.y - face.min.y) * 0.5, (face.max.x - face.min.x) * 0.5))
+	top: f32 = joins.above ?0: r
+	bottom: f32 = joins.below ?0: r
 	return {top, bottom, top, bottom}
 }
 
@@ -74,28 +74,30 @@ row_chosen :: proc(b: ^Box) -> bool {
 // (`run`, `run_radii`; else the same as its own). The block is looked for among its siblings while they are in their
 // parent's view (a list's rows out of view are not walked: the cost is the rows shown).
 row_face_of :: proc(s: ^State, b: ^Box) -> (face: Rect, radii: [4]f32, run: Rect, run_radii: [4]f32, joins: Row_Joins) {
-	r := b.rect
-	em := b.font_size > 0 ? b.font_size : font_size()
-	inset := math.round(em * ROW_FACE_INSET_EM)
-	gap := ROW_FACE_GAP_PX * max(1, math.round(s.scale))
+	r      := b.rect
+	em     := b.font_size > 0 ?b.font_size: font_size()
+	inset  := math.round(em * ROW_FACE_INSET_EM)
+	gap    := ROW_FACE_GAP_PX * max(1, math.round(s.scale))
 	radius := box_drawn_radius(s, b)
 	top, bottom := r.min.y, r.max.y
 	if row_chosen(b) {
-		view := b.parent != nil ? b.parent.rect : r
-		for p := b.prev; row_chosen(p) && row_joins_to(p.rect, {{r.min.x, top}, {r.max.x, top}}); p = p.prev {
+		view := b.parent != nil ?b.parent.rect: r
+
+		for p := b.prev; row_chosen(p) && row_joins_to(p.rect, { { r.min.x, top }, { r.max.x, top } }); p = p.prev {
 			joins.above = true
-			top = p.rect.min.y
-			if top < view.min.y { break }
+			top         = p.rect.min.y
+			if top < view.min.y do break
 		}
-		for n := b.next; row_chosen(n) && row_joins_to({{r.min.x, bottom}, {r.max.x, bottom}}, n.rect); n = n.next {
+
+		for n := b.next; row_chosen(n) && row_joins_to({ { r.min.x, bottom }, { r.max.x, bottom } }, n.rect); n = n.next {
 			joins.below = true
-			bottom = n.rect.max.y
-			if bottom > view.max.y { break }
+			bottom      = n.rect.max.y
+			if bottom > view.max.y do break
 		}
 	}
-	face = row_face_rect(r, inset, gap, joins)
-	radii = row_face_radii(face, radius, joins)
-	run = row_face_rect({{r.min.x, top}, {r.max.x, bottom}}, inset, gap)
+	face      = row_face_rect(r, inset, gap, joins)
+	radii     = row_face_radii(face, radius, joins)
+	run       = row_face_rect({{r.min.x, top}, {r.max.x, bottom}}, inset, gap)
 	run_radii = row_face_radii(run, radius)
 	return
 }
@@ -104,10 +106,10 @@ row_face_of :: proc(s: ^State, b: ^Box) -> (face: Rect, radii: [4]f32, run: Rect
 // steps), over its ground and what is under it.
 row_face :: proc(s: ^State, b: ^Box) -> Face {
 	chosen := row_chosen(b)
-	rest := chosen ? b.bg : Color{}
-	under := b.parent != nil ? box_under(b.parent) : s.backdrop
+	rest   := chosen ?b.bg: Color {}
+	under  := b.parent != nil ?box_under(b.parent): s.backdrop
 	if !chosen && .Draw_Background in b.flags && b.bg.a > ROW_EPS { under = face_over(b.bg, under, s.space) }
-	if .Draw_Hot_Effects not_in b.flags { return {color = rest} }
+	if .Draw_Hot_Effects not_in b.flags do return { color = rest }
 	hover := color_from_tags(s, b.tags_key, "hover_fill")
 	press := color_from_tags(s, b.tags_key, "press_fill")
 	return face_of(rest, under, {hover.r, hover.g, hover.b, 1}, face_state(b), hover.a, press.a, 0, s.space)
@@ -117,18 +119,18 @@ row_face :: proc(s: ^State, b: ^Box) -> Face {
 // and its face, in the finish; a navigation's selected row its accent's bar.
 @(private)
 row_draw :: proc(s: ^State, dc: ^draw.Context, b: ^Box) {
-	r := b.rect
+	r      := b.rect
 	chosen := row_chosen(b)
 	if !chosen && .Draw_Background in b.flags && b.bg.a > ROW_EPS { draw.rect(dc, r, b.bg) }
 	f := row_face(s, b)
-	if f.color.a <= ROW_EPS { return }
+	if f.color.a <= ROW_EPS do return
 	_, _, run, run_radii, joins := row_face_of(s, b)
 	// (a piece of a block paints the block clipped to its own rect: the finish's light runs over the block once)
 	joined := joins.above || joins.below
 	if joined { draw.push_clip(dc, r) }
 	defer if joined { draw.pop_clip(dc) }
 	// a selected face is a plate, one under the pointer alone a hint of it
-	k: f32 = chosen ? 1 : ROW_HOVER_SHARE
+	k: f32 = chosen ?1: ROW_HOVER_SHARE
 	row_face_paint(dc, run, run_radii, f.color, k, f.sunk)
 	if chosen {
 		if mark := color_from_tags(s, b.tags_key, "row_mark"); mark.a > ROW_EPS {
@@ -142,9 +144,9 @@ row_draw :: proc(s: ^State, dc: ^draw.Context, b: ^Box) {
 // Paints a row's face `c` on `r` in the relief shown (its Row_Paint): `k` its strength (1 selected, less under the pointer alone),
 // `sunk` pressed in.
 row_face_paint :: proc(dc: ^draw.Context, r: Rect, radii: [4]f32, c: Color, k, sunk: f32) {
-	s := gs()
-	paint := s.theme != nil ? s.theme.relief.row : .Plain
-	if r.max.y - r.min.y < 2 || c.a <= ROW_EPS { return }
+	s     := gs()
+	paint := s.theme != nil ?s.theme.relief.row: .Plain
+	if r.max.y - r.min.y < 2 || c.a <= ROW_EPS do return
 	p := max(1, math.round(s.scale))
 	switch paint {
 	case .Plain:
@@ -156,16 +158,16 @@ row_face_paint :: proc(dc: ^draw.Context, r: Rect, radii: [4]f32, c: Color, k, s
 		bot := relief_darken(c, ROW_PLATE_BOTTOM_BLACK * k)
 		if sunk > ROW_EPS { top, bot = draw.mix(top, bot, sunk), draw.mix(bot, top, sunk * 0.5) }
 		draw.rect_corners(dc, r, {top, bot, top, bot}, radii)
-		if r.max.y - r.min.y < 4 { return }
+		if r.max.y - r.min.y < 4 do return
 		// a lit line along its top, off the corners: a low plate, not a key. (A rim down its sides, and a dark edge round
 		// a face under the pointer, outlined it as a field.) Selected, a faint edge of the relief's dark sets the block
 		// off the surface.
-		rim := relief_shine(ROW_PLATE_RIM_ALPHA * k * (1 - sunk))
+		rim   := relief_shine(ROW_PLATE_RIM_ALPHA * k * (1 - sunk))
 		rim.a *= c.a
 		inset := max(p, max(radii[0], radii[2]) * 0.8)
-		if row_rim_reads(r, inset) { draw.rect(dc, {{r.min.x + inset, r.min.y + p}, {r.max.x - inset, r.min.y + 2 * p}}, rim) }
+		if row_rim_reads(r, inset) { draw.rect(dc, { { r.min.x + inset, r.min.y + p }, { r.max.x - inset, r.min.y + 2 * p } }, rim) }
 		if k >= 1 {
-			e := relief_shade(ROW_PLATE_EDGE_ALPHA)
+			e   := relief_shade(ROW_PLATE_EDGE_ALPHA)
 			e.a *= c.a
 			draw.rect_corners(dc, r, colors4(e), radii, p)
 		}
@@ -174,16 +176,16 @@ row_face_paint :: proc(dc: ^draw.Context, r: Rect, radii: [4]f32, c: Color, k, s
 		bot := relief_darken(c, ROW_PLATE_BOTTOM_BLACK * k)
 		if sunk > ROW_EPS { top, bot = draw.mix(top, bot, sunk), draw.mix(bot, top, sunk * 0.5) }
 		draw.rect_corners(dc, r, {top, bot, top, bot}, radii)
-		if r.max.y - r.min.y < 4 { return }
+		if r.max.y - r.min.y < 4 do return
 		// crisp: a lit hairline along its top, a shade line along its bottom (the turn over when pressed)
 		hi, lo := relief_shine(ROW_EDGED_RIM_ALPHA * k), relief_shade(ROW_EDGED_SHADE_ALPHA * k)
-		if sunk >= 0.5 { hi, lo = relief_shade(ROW_EDGED_SHADE_ALPHA * k), Color{} }
-		hi.a *= c.a
-		lo.a *= c.a
+		if sunk >= 0.5 { hi, lo = relief_shade(ROW_EDGED_SHADE_ALPHA * k), Color {} }
+		hi.a  *= c.a
+		lo.a  *= c.a
 		inset := max(p, radii[0] * 0.6)
 		if row_rim_reads(r, inset) {
 			draw.rect(dc, {{r.min.x + inset, r.min.y}, {r.max.x - inset, r.min.y + p}}, hi)
-			if lo.a > 0 { draw.rect(dc, {{r.min.x + inset, r.max.y - p}, {r.max.x - inset, r.max.y}}, lo) }
+			if lo.a > 0 { draw.rect(dc, { { r.min.x + inset, r.max.y - p }, { r.max.x - inset, r.max.y } }, lo) }
 		}
 	}
 }
@@ -201,9 +203,9 @@ row_rim_reads :: proc(r: Rect, inset: f32) -> bool {
 // it read as a part of the face sticking out of it), centred on its height.
 @(private = "file")
 row_mark_paint :: proc(dc: ^draw.Context, face: Rect, c: Color) {
-	p := max(1, math.round(gs().scale))
-	w := math.round(ROW_MARK_PX * max(1, gs().scale))
-	h := math.round(min(face.max.y - face.min.y, gs().scale * ROW_MARK_TALLEST_PX) * ROW_MARK_HEIGHT)
+	p  := max(1, math.round(gs().scale))
+	w  := math.round(ROW_MARK_PX * max(1, gs().scale))
+	h  := math.round(min(face.max.y - face.min.y, gs().scale * ROW_MARK_TALLEST_PX) * ROW_MARK_HEIGHT)
 	cy := (face.min.y + face.max.y) * 0.5
 	y0 := math.round(cy - h * 0.5)
 	x0 := face.min.x + ROW_MARK_INSET_PX * p

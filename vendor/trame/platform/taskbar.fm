@@ -1,9 +1,9 @@
 #module platform
 
+#import "base:target"
+
 // A window's taskbar button (src/md/features/taskbar.md): a progress, a count and attention, one call per part. Each call
-// sets one part of Window.taskbar; a call that changes nothing does nothing and answers false. The backends read the whole
-// state when they apply it, so the state is never kept
-// twice.
+// sets one part of Window.taskbar. A call that changes nothing does nothing and answers false.
 //
 //   platform.taskbar_progress(w, .Normal, 0.4)
 //   ui.taskbar_badge(w, 3, "3 sessions are waiting for you")
@@ -17,7 +17,7 @@ fmt :: #import "std:format"
 i18n :: #import "../i18n"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
+@(require) #import "std:os"
 
 // The state of a progress on the button. Windows draws each one (normal green, paused yellow, error red, indeterminate
 // a moving band); Linux docks show Normal, Paused and Error as one bar and Indeterminate not at all.
@@ -33,44 +33,92 @@ TASKBAR_BADGE_RED :: u32(0xC42B1C)
 // What a window shows on its button (Window.taskbar; taskbar_state).
 Taskbar_State :: struct {
 	progress:  Taskbar_Progress,
-	done:      int,      // the fraction in TASKBAR_STEPS; 0 unless the progress is Normal, Paused or Error
-	count:     int,      // 0: no count
-	words:     string,   // what a screen reader says of the count (owned); "" until a count is given
-	accent:    u32,      // the count's disc, 0xRRGGBB
+	done:      int, // the fraction in TASKBAR_STEPS; 0 unless the progress is Normal, Paused or Error
+	count:     int, // 0: no count
+	words:     string, // what a screen reader says of the count (owned); "" until a count is given
+	accent:    u32, // the count's disc, 0xRRGGBB
 	attention: bool,
-	flashes:   int,      // Windows: how many flashes the attention asked (0: until the window is active)
+	flashes:   int, // Windows: how many flashes the attention asked (0: until the window is active)
 }
 
 // The parts of the state a backend applies.
 @(private) Taskbar_Part :: enum u8 { Progress, Badge, Attention }
 @(private) Taskbar_Parts :: bit_set[Taskbar_Part; u8]
 
-// Shows a progress on the window's button. `fraction` (0 to 1) counts for Normal, Paused and Error. False when the button
-// already showed it: nothing was asked of the system.
+@(private)
+Taskbar_Update :: struct {
+	state:    Taskbar_State,
+	parts:    Taskbar_Parts,
+	sequence: u64, // Linux: preserve the latest launcher entry across window pumps
+}
+
+#if target.OS == .Linux || target.OS == .Windows {
+	@(private = "file", nonblocking)
+	taskbar_queue :: proc(w: ^Window, state: Taskbar_State, parts: Taskbar_Parts) -> bool {
+		update := Taskbar_Update {.state, .parts}
+		update.state.words = ""
+		#if target.OS == .Linux {
+			if w.offscreen && !w.taskbar_offscreen_entry do return true
+			session.launcher_next += 1
+			update.sequence        = session.launcher_next
+		} else {
+			if w.offscreen do return true
+			if .Badge in parts {
+				update.state.words = strings.clone(state.words, os.heap_allocator()) or { return false }
+			}
+		}
+		if window_command_queue(w, .Taskbar, update) do return true
+		memory.free(update.state.words, os.heap_allocator())
+		return false
+	}
+}
+
+// Sets the progress on the window's button. `fraction` (0 to 1) counts for Normal, Paused and Error.
+// True when the window accepts a change.
+@(nonblocking)
 taskbar_progress :: proc(w: ^Window, state: Taskbar_Progress, fraction: f32 = 0) -> (changed: bool) {
-	if w == nil { return false }
-	taskbar_progress_step(&w.taskbar, state, fraction) or_return
-	taskbar_apply(w, {.Progress})
+	if w == nil do return false
+	next := w.taskbar
+	taskbar_progress_step(&next, state, fraction) or_return
+	#if target.OS == .Linux || target.OS == .Windows {
+		taskbar_queue(w, next, {.Progress}) or_return
+	}
+	w.taskbar = next
 	return true
 }
 
 // Shows `count` on the window's button (0 takes it away). `words` is what a screen reader says of it ("3 sessions are
 // waiting for you"; "": the toolkit's "3 waiting"). `accent`: the disc's colour where the toolkit draws it (Windows);
-// ui.taskbar_badge gives the theme's. False when the button already showed it.
+// ui.taskbar_badge gives the theme's. True when the window accepts a change.
+@(nonblocking)
 taskbar_badge :: proc(w: ^Window, count: int, words: string = "", accent := TASKBAR_BADGE_RED) -> (changed: bool) {
-	if w == nil { return false }
-	taskbar_badge_step(&w.taskbar, count, words, accent) or_return
-	taskbar_apply(w, {.Badge})
+	if w == nil do return false
+	next := w.taskbar
+	taskbar_badge_step(&next, count, words, accent) or_return
+	next.words = strings.clone(next.words, context.allocator) or { return false }
+	#if target.OS == .Linux || target.OS == .Windows {
+		if !taskbar_queue(w, next, { .Badge }) {
+			memory.free(next.words, context.allocator)
+			return false
+		}
+	}
+	memory.free(w.taskbar.words, context.allocator)
+	w.taskbar = next
 	return true
 }
 
 // Asks the person to look at the window (on), or stops asking (off). It ends by itself when the window becomes active.
 // `flashes` (Windows): flash that many times, then keep the button lit; 0 flashes until the window is active. False when
 // nothing changed, or when the window is active already: there is nothing to draw the eyes to.
+@(nonblocking)
 taskbar_attention :: proc(w: ^Window, on: bool, flashes: int = 0) -> (changed: bool) {
-	if w == nil { return false }
-	taskbar_attention_step(&w.taskbar, on, flashes, w.active) or_return
-	taskbar_apply(w, {.Attention})
+	if w == nil do return false
+	next := w.taskbar
+	taskbar_attention_step(&next, on, flashes, w.active) or_return
+	#if target.OS == .Linux || target.OS == .Windows {
+		taskbar_queue(w, next, {.Attention}) or_return
+	}
+	w.taskbar = next
 	return true
 }
 
@@ -83,13 +131,13 @@ taskbar_offscreen_entry :: proc(w: ^Window, on: bool) {
 
 // What the window's button shows (its words valid until the next change).
 taskbar_state :: proc(w: ^Window) -> Taskbar_State {
-	return w == nil ? {} : w.taskbar
+	return w == nil ? {}: w.taskbar
 }
 
 // The words a screen reader says of a count: the program's, else the toolkit's (temp memory).
 taskbar_badge_words :: proc(s: Taskbar_State) -> string {
-	if s.count <= 0 { return "" }
-	if s.words != "" { return s.words }
+	if s.count <= 0 do return ""
+	if s.words != "" do return s.words
 	return fmt.temp(i18n.tr(s.count, "{} waiting", "{} waiting"), s.count)
 }
 
@@ -98,30 +146,29 @@ taskbar_progress_step :: proc(s: ^Taskbar_State, state: Taskbar_Progress, fracti
 	done := 0
 	#partial switch state {
 	case .Normal, .Paused, .Error:
-		f := math.is_nan(fraction) ? 0 : clamp(fraction, 0, 1)
+		f   := math.is_nan(fraction) ?0: clamp(fraction, 0, 1)
 		done = int(math.round(f * TASKBAR_STEPS))
 	}
-	if s.progress == state && s.done == done { return false }
+	if s.progress == state && s.done == done do return false
 	s.progress, s.done = state, done
 	return true
 }
 
 @(private)
 taskbar_badge_step :: proc(s: ^Taskbar_State, count: int, words: string, accent: u32) -> (changed: bool) {
-	n := max(count, 0)
-	said := n > 0 ? words : ""
+	n    := max(count, 0)
+	said := n > 0 ?words: ""
 	disc := accent & 0xFFFFFF
 	if s.count == n && s.words == said && (n == 0 || s.accent == disc) { return false }
-	memory.free(s.words, context.allocator)
-	s.count, s.words, s.accent = n, (strings.clone(said, context.allocator) or_else ""), disc
+	s.count, s.words, s.accent = n, said, disc
 	return true
 }
 
 @(private)
 taskbar_attention_step :: proc(s: ^Taskbar_State, on: bool, flashes: int, active: bool) -> (changed: bool) {
-	if on && active { return false }
-	times := on ? max(flashes, 0) : 0
-	if s.attention == on && s.flashes == times { return false }
+	if on && active do return false
+	times := on ?max(flashes, 0): 0
+	if s.attention == on && s.flashes == times do return false
 	s.attention, s.flashes = on, times
 	return true
 }
@@ -129,17 +176,21 @@ taskbar_attention_step :: proc(s: ^Taskbar_State, on: bool, flashes: int, active
 // The window became active: its attention is over (the backends' focus calls it).
 @(private)
 taskbar_focused :: proc(w: ^Window) {
-	if !w.taskbar.attention { return }
+	if !w.taskbar.attention do return
 	w.taskbar.attention, w.taskbar.flashes = false, 0
-	taskbar_apply(w, {.Attention})
+	#if target.OS == .Linux || target.OS == .Windows {
+		_ = taskbar_queue(w, w.taskbar, {.Attention})
+	}
 }
 
-// The window is going: what it showed is taken away, its words freed.
-@(private)
-taskbar_end :: proc(w: ^Window) {
-	taskbar_detach(w)
-	memory.free(w.taskbar.words, context.allocator)
-	w.taskbar = {}
+#if target.OS != .Modus {
+	// The window is going: what it showed is taken away, its words freed.
+	@(private)
+	taskbar_end :: proc(w: ^Window) {
+		taskbar_detach(w)
+		memory.free(w.taskbar.words, context.allocator)
+		w.taskbar = {}
+	}
 }
 
 ////////////////////////////////
@@ -149,56 +200,62 @@ taskbar_end :: proc(w: ^Window) {
 // white or black, the one with the higher contrast on it. 1 to 99 are written, 100 and more are a plus sign. nil for 0.
 // Pure: the backends and the tests call it.
 taskbar_badge_pixels :: proc(count: int, size: int, accent: u32, allocator: Allocator = context.allocator) -> []u8 {
-	if count <= 0 || size <= 0 { return nil }
+	if count <= 0 || size <= 0 do return nil
 	out, _ := memory.make_slice(u8, size * size * 4, allocator)
-	disc := [3]f32{f32(accent >> 16 & 0xFF), f32(accent >> 8 & 0xFF), f32(accent & 0xFF)}
-	ink := taskbar_badge_ink(accent)
-	inkf := [3]f32{f32(ink >> 16 & 0xFF), f32(ink >> 8 & 0xFF), f32(ink & 0xFF)}
+	disc   := [3]f32 {f32(accent >> 16 & 0xFF), f32(accent >> 8 & 0xFF), f32(accent & 0xFF)}
+	ink    := taskbar_badge_ink(accent)
+	inkf   := [3]f32 {f32(ink >> 16 & 0xFF), f32(ink >> 8 & 0xFF), f32(ink & 0xFF)}
 
 	// the glyphs: their strokes in a box of 1 by 1, laid side by side and centred
 	glyphs: [2]int
 	n := 0
 	switch {
-	case count < 10:  glyphs[0], n = count, 1
+	case count < 10: glyphs[0], n = count, 1
 	case count < 100: glyphs[0], glyphs[1], n = count / 10, count % 10, 2
-	case:             glyphs[0], n = BADGE_PLUS, 1
+	case: glyphs[0], n = BADGE_PLUS, 1
 	}
-	s := f32(size)
-	gh := s * (n == 1 ? BADGE_GLYPH_HEIGHT_ONE : BADGE_GLYPH_HEIGHT_TWO)
+	s  := f32(size)
+	gh := s * (n == 1 ?BADGE_GLYPH_HEIGHT_ONE: BADGE_GLYPH_HEIGHT_TWO)
 	gw := gh * BADGE_GLYPH_ASPECT
 	if glyphs[0] == BADGE_PLUS { gw = gh }
-	gap := gh * BADGE_GLYPH_GAP
+	gap    := gh * BADGE_GLYPH_GAP
 	stroke := max(s * BADGE_STROKE, BADGE_STROKE_MIN_PX)
-	total := f32(n) * gw + f32(n - 1) * gap
+	total  := f32(n) * gw + f32(n - 1) * gap
 	x0, y0 := (s - total) / 2, (s - gh) / 2
 
 	segments := collections.array_make([2][2]f32, 16, context.temp_allocator)
+
 	for g, i in glyphs[:n] {
 		left := x0 + f32(i) * (gw + gap)
+
 		for path in badge_glyphs[g] {
-			for k in 0 ..< path.n - 1 {
-				a := [2]f32{left + path.p[k].x * gw, y0 + path.p[k].y * gh}
-				b := [2]f32{left + path.p[k + 1].x * gw, y0 + path.p[k + 1].y * gh}
-				collections.append(&segments, [2][2]f32{a, b})
+			for k in 0..<path.n - 1 {
+				a := [2]f32 {left + path.p[k].x * gw, y0 + path.p[k].y * gh}
+				b := [2]f32 {left + path.p[k + 1].x * gw, y0 + path.p[k + 1].y * gh}
+				_  = collections.append(&segments, [2][2]f32 {a, b})
 			}
 		}
 	}
 
 	r := s / 2
-	for y in 0 ..< size {
-		for x in 0 ..< size {
-			p := [2]f32{f32(x) + 0.5, f32(y) + 0.5}
-			d := p - [2]f32{r, r}
+
+	for y in 0..<size {
+		for x in 0..<size {
+			p     := [2]f32 {f32(x) + 0.5, f32(y) + 0.5}
+			d     := p - [2]f32 {r, r}
 			cover := clamp(r - math.sqrt(d.x * d.x + d.y * d.y) + 0.5, 0, 1)
-			if cover <= 0 { continue }
-			on: f32 = 0
+			if cover <= 0 do continue
+			on: f32
+
 			for seg in collections.to_slice(&segments) { on = max(on, clamp(stroke / 2 - segment_distance(p, seg[0], seg[1]) + 0.5, 0, 1)) }
-			c := disc + (inkf - disc) * on
+
+			c  := disc + (inkf - disc) * on
 			at := (y * size + x) * 4
 			out[at], out[at + 1], out[at + 2] = u8(math.round(c.r)), u8(math.round(c.g)), u8(math.round(c.b))
 			out[at + 3] = u8(math.round(cover * 255))
 		}
 	}
+
 	return out
 }
 
@@ -206,21 +263,21 @@ taskbar_badge_pixels :: proc(count: int, size: int, accent: u32, allocator: Allo
 taskbar_badge_ink :: proc(accent: u32) -> u32 {
 	lin :: proc(c: u32) -> f32 {
 		v := f32(c) / 255
-		return v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4)
+		return v <= 0.04045 ?v / 12.92: math.pow((v + 0.055) / 1.055, 2.4)
 	}
-	l := 0.2126 * lin(accent >> 16 & 0xFF) + 0.7152 * lin(accent >> 8 & 0xFF) + 0.0722 * lin(accent & 0xFF)
+	l        := 0.2126 * lin(accent >> 16 & 0xFF) + 0.7152 * lin(accent >> 8 & 0xFF) + 0.0722 * lin(accent & 0xFF)
 	on_white := 1.05 / (l + 0.05)
 	on_black := (l + 0.05) / 0.05
-	return on_white >= on_black ? 0xFFFFFF : 0x000000
+	return on_white >= on_black ?0xFFFFFF: 0x000000
 }
 
 @(private = "file") BADGE_PLUS :: 10
-@(private = "file") BADGE_GLYPH_HEIGHT_ONE :: 0.5    // of the picture: one digit
-@(private = "file") BADGE_GLYPH_HEIGHT_TWO :: 0.42   // two digits, narrower so both fit in the disc
+@(private = "file") BADGE_GLYPH_HEIGHT_ONE :: 0.5 // of the picture: one digit
+@(private = "file") BADGE_GLYPH_HEIGHT_TWO :: 0.42 // two digits, narrower so both fit in the disc
 @(private = "file") BADGE_GLYPH_ASPECT :: 0.58
-@(private = "file") BADGE_GLYPH_GAP :: 0.22          // of a glyph's height
-@(private = "file") BADGE_STROKE :: 0.11             // of the picture
-@(private = "file") BADGE_STROKE_MIN_PX :: 1.4       // a thinner stroke fades at 16 pixels
+@(private = "file") BADGE_GLYPH_GAP :: 0.22 // of a glyph's height
+@(private = "file") BADGE_STROKE :: 0.11 // of the picture
+@(private = "file") BADGE_STROKE_MIN_PX :: 1.4 // a thinner stroke fades at 16 pixels
 
 // A glyph's strokes in a box of 1 by 1 (y down): up to two polylines of up to six points. Rounded caps make the corners.
 @(private = "file") Badge_Path :: struct { n: int, p: [6][2]f32 }
@@ -228,7 +285,7 @@ taskbar_badge_ink :: proc(accent: u32) -> u32 {
 
 // The digits 0 to 9, then the plus sign (BADGE_PLUS).
 @(private = "file", rodata)
-badge_glyphs := [11]Badge_Glyph{
+badge_glyphs := [11]Badge_Glyph {
 	{{5, {{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}, {}}}, {}},
 	{{3, {{0.15, 0.22}, {0.55, 0}, {0.55, 1}, {}, {}, {}}}, {}},
 	{{6, {{0, 0}, {1, 0}, {1, 0.5}, {0, 0.5}, {0, 1}, {1, 1}}}, {}},
@@ -245,9 +302,9 @@ badge_glyphs := [11]Badge_Glyph{
 @(private = "file")
 segment_distance :: proc(p, a, b: [2]f32) -> f32 {
 	ab, ap := b - a, p - a
-	len2 := ab.x * ab.x + ab.y * ab.y
-	t := len2 > 0 ? clamp((ap.x * ab.x + ap.y * ab.y) / len2, 0, 1) : 0
-	d := ap - ab * t
+	len2   := ab.x * ab.x + ab.y * ab.y
+	t      := len2 > 0 ?clamp((ap.x * ab.x + ap.y * ab.y) / len2, 0, 1): 0
+	d      := ap - ab * t
 	return math.sqrt(d.x * d.x + d.y * d.y)
 }
 
@@ -259,9 +316,11 @@ segment_distance :: proc(p, a, b: [2]f32) -> f32 {
 // focus from the window the person types in, which is worse than no mark: no token is asked. Pure: tests.
 wayland_attention_marks :: proc(current_desktop: string) -> bool {
 	rest := current_desktop
+
 	for name in strings.split_iterator(&rest, ":") {
 		if ascii.equal_fold(name, "KDE") || ascii.equal_fold(name, "GNOME") || ascii.equal_fold(name, "sway") { return true }
 	}
+
 	return false
 }
 
@@ -273,13 +332,15 @@ LAUNCHER_ENTRY_SIGNATURE :: "sa{sv}"
 
 // The program's URI in the entry: its desktop file (application://<id>.desktop), temp memory.
 launcher_entry_uri :: proc(app_id: string) -> string {
-	return (strings.concatenate([]string{"application://", app_id, ".desktop"}, context.temp_allocator) or_else "")
+	return (strings.concatenate([]string {"application://", app_id, ".desktop"}, context.temp_allocator) or_else "")
 }
 
 // The object path the entry's signal comes from: libunity's, a hash of the URI (docks match the interface, not the path).
 launcher_entry_path :: proc(uri: string) -> string {
 	h: u32 = 5381
-	for c in transmute([]u8)uri { h = h * 33 + u32(c) }
+
+	for c in transmute([]u8) uri { h = h * 33 + u32(c) }
+
 	return fmt.temp("/com/canonical/unity/launcherentry/{}", h)
 }
 
@@ -297,7 +358,7 @@ launcher_entry_body :: proc(uri: string, s: Taskbar_State, allocator: Allocator 
 	shown := s.progress == .Normal || s.progress == .Paused || s.progress == .Error
 	dbus.arg_dict_entry(&w, "progress")
 	dbus.w_signature(&w, "d")
-	dbus.w_f64(&w, shown ? f64(s.done) / TASKBAR_STEPS : 0)
+	dbus.w_f64(&w, shown ?f64(s.done) / TASKBAR_STEPS: 0)
 	dbus.arg_dict_entry(&w, "progress-visible")
 	dbus.arg_variant_bool(&w, shown)
 	dbus.arg_dict_entry(&w, "urgent")

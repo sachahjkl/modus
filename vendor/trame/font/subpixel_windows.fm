@@ -16,5 +16,5 @@ system_subpixel_text :: proc() -> Subpixel_Text {
 	if !win.SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &on, 0) || !on { return .Off }
 	if !win.SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, &kind, 0) || kind != FE_FONTSMOOTHINGCLEARTYPE { return .Off }
 	if !win.SystemParametersInfoW(SPI_GETFONTSMOOTHINGORIENTATION, 0, &order, 0) { return .Rgb }
-	return order == FE_FONTSMOOTHINGORIENTATIONBGR ? .Bgr : .Rgb
+	return order == FE_FONTSMOOTHINGORIENTATIONBGR ? .Bgr: .Rgb
 }

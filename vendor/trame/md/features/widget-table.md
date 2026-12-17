@@ -21,7 +21,7 @@ hotkey_field.fm, split.fm). "gen." is the rule every box has: a tooltip is the p
 | `tabs` | its strip | Space, Left, Right, Home, End | the chosen one | tab list | program's | gen. | gen. | — | — | — |
 | `dropdown` | a step (D1) | Down, Alt+Down, F4 open | yes | combo box | program's | gen. | gen. | — | — | — |
 | `font_picker` | a step (D1) | Down, Alt+Down, F4 open | yes | combo box | program's | gen. | gen. | — | — | — |
-| `slider` | a step | arrows, Home, End, Page | yes | slider | program's | gen. | gen. | yes | — (D2) | `default`: double click |
+| `slider` | a step | arrows, Home, End, Page | yes | slider | program's | gen. | gen., or a tick index | yes | — (D2) | `default`: double click |
 | `range_slider` | a step, active thumb | arrows, Home, End, Page | yes, each thumb | two sliders | program's | gen. | gen. | yes | — (D2) | `default`: double click, both ends |
 | `number` | a step | Up, Down, Page; Ctrl, Alt | the field | spin button | Reset (with `default`) | `disabled`, gen. | gen. | yes | yes | `default`: menu, track |
 | `drag_number`, `drag_vector` | a step, even in a view that scrolls (debug-panel.md) | Up, Down, Page; Ctrl, Alt; Enter types | the field | spin button | — | `o.disabled`, gen. | gen. | yes (drag: slower) | double click, Ctrl+click, Enter | — |
@@ -68,6 +68,12 @@ hotkey_field.fm, split.fm). "gen." is the rule every box has: a tooltip is the p
   wrapped text never sits flush against the pill's top and bottom edges.
 - **D2, a slider types no value.** A slider is the track alone, the lowest widget; `number` with `slider = true` is
   the track with a typed field. One widget types a number, not two.
+- **Slider ticks follow the thumb's centers.** Interior ticks follow the existing step grid, which is anchored at zero.
+  The bounds are stops even off that grid. Tick indices count from the lower bound. Keep both bounds when interior ticks
+  cannot fit. Omit interior ticks too close to a bound without renumbering the other ticks.
+  A hover reads the same positions and excludes the value text. The program supplies tooltip text and can read the
+  index without drawing the ticks. A hover does not move the thumb. Sliders without either option keep their rounding.
+  Keys and the wheel count stops in order, even when the gap at a bound is shorter than one step.
 - **The context menu of a value is the program's** (from `prev_box`'s signal), but for the text fields, whose edit
   menu (Undo, Cut, Copy, Paste) is the toolkit's: a value widget has no act that every program shares, until G2's
   Reset.

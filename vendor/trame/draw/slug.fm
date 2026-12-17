@@ -14,8 +14,8 @@
 // each page it uploaded.
 Slug_GPU :: struct {
 	curves, bands: render.Texture,
-	rows:          int,
-	versions:      collections.Array(u64),
+	rows:     int,
+	versions: collections.Array(u64),
 }
 
 SLUG_MIN_ROWS :: 16
@@ -41,27 +41,31 @@ slug_gpu_device_reset :: proc(c: ^Context) {
 // rows). Called by end_frame.
 @(private)
 slug_upload :: proc(c: ^Context) {
-	if c.fonts == nil { return }
+	if c.fonts == nil do return
 	n := font.slug_page_count(c.fonts)
-	if n == 0 { return }
+	if n == 0 do return
 	g := &c.slug
 	if n > g.rows {
 		rows := SLUG_MIN_ROWS
+
 		for rows < n { rows *= 2 }
+
 		rows = min(rows, render.max_texture_size(c.renderer))
-		if rows < n { return }   // (font.SLUG_MAX_PAGES is under what a device gives: not reached)
+		if rows < n do return // (font.SLUG_MAX_PAGES is under what a device gives: not reached)
 		if g.curves != 0 { render.destroy_texture(c.renderer, g.curves) }
 		if g.bands != 0 { render.destroy_texture(c.renderer, g.bands) }
 		g.curves, g.bands = render.create_slug_textures(c.renderer, rows)
-		g.rows = g.curves != 0 ? rows : 0
-		collections.clear(&g.versions)   // empty textures: every page uploads again
+		g.rows = g.curves != 0 ?rows: 0
+		collections.clear(&g.versions) // empty textures: every page uploads again
 	}
-	if g.curves == 0 { return }
-	for g.versions.count < n { collections.append(&g.versions, 0) }
-	for i in 0 ..< n {
-		g.versions.data[i] = font.slug_sync_page(c.fonts, i, g.versions.data[i], proc[c](page: int, curves: [][4]math.Float16, bands: [][2]u16) {
-			render.update_slug_page(c.renderer, c.slug.curves, c.slug.bands, page, curves, bands)
-		})
+	if g.curves == 0 do return
+
+	for g.versions.count < n { _ = collections.append(&g.versions, 0) }
+
+	for i in 0..<n {
+		g.versions.data[i] = font.slug_sync_page(c.fonts, i, g.versions.data[i], proc [c](page: int, curves: [][4]math.Float16, bands: [][2]u16) {
+				render.update_slug_page(c.renderer, c.slug.curves, c.slug.bands, page, curves, bands)
+			})
 	}
 }
 
@@ -72,7 +76,7 @@ slug_note_run :: proc(c: ^Context) {
 	if k := c.slug_runs.count; k > 0 && c.slug_runs.data[k - 1][0] + c.slug_runs.data[k - 1][1] == i {
 		c.slug_runs.data[k - 1][1] += 1
 	} else {
-		collections.append(&c.slug_runs, [2]int{i, 1})
+		_ = collections.append(&c.slug_runs, [2]int {i, 1})
 	}
 }
 
@@ -80,12 +84,14 @@ slug_note_run :: proc(c: ^Context) {
 @(private)
 picture_note_slug :: proc(pic: ^Picture, g: font.Slug_Glyph) {
 	pic.text = true
+
 	for r in collections.to_slice(&pic.slug_pages) {
-		if r.page != g.page { continue }
-		if r.epoch != g.epoch { pic.pages_broken = true }   // the page was reused under the recording
+		if r.page != g.page do continue
+		if r.epoch != g.epoch { pic.pages_broken = true } // the page was reused under the recording
 		return
 	}
-	collections.append(&pic.slug_pages, font.Page_Ref{page = g.page, epoch = g.epoch})
+
+	_ = collections.append(&pic.slug_pages, font.Page_Ref {page = g.page, epoch = g.epoch})
 }
 
 // Appends the instance of one glyph. (ox, oy): the pen on the baseline, size: pixels per em, in the units of the
@@ -93,10 +99,10 @@ picture_note_slug :: proc(pic: ^Picture, g: font.Slug_Glyph) {
 @(private)
 slug_inst :: proc(c: ^Context, g: font.Slug_Glyph, ox, oy, size: f32, col: Color, xform, shape: u32, screen_px: f32 = 0, stripes: f32 = 0) {
 	b := g.bbox
-	inst := render.Rect_Inst{
+	inst := render.Rect_Inst {
 		dst = {ox + b[0] * size, oy - b[3] * size, ox + b[2] * size, oy - b[1] * size}, src = b,
 		colors = {col, col, col, col}, radii = g.transform, soft = 1, use_tex = render.KIND_SLUG, tex_size = 1,
-		xform = xform, clip = shape,
+		.xform, clip = shape,
 		flags = u32(g.band_max.x) | u32(g.band_max.y) << 8, aux = u32(g.loc.x) | u32(g.loc.y) << 16,
 	}
 	// small text (font.Settings): colors[1].x the stem darkening in pixels, signed by the glyph's winding; .y 1 for four
@@ -104,14 +110,14 @@ slug_inst :: proc(c: ^Context, g: font.Slug_Glyph, ox, oy, size: f32, col: Color
 	// text, across only (pixels, signed as .x). The size on the screen is
 	// the instance's under a scale (pixels per em).
 	st := c.fonts.settings
-	inst.colors[1] = {}   // (the shader reads it: not the color here)
+	inst.colors[1]   = {} // (the shader reads it: not the color here)
 	inst.colors[1].z = stripes
-	px := screen_px > 0 ? screen_px : size
+	px := screen_px > 0 ?screen_px: size
 	if st.slug_darken > 0 {
 		inst.colors[1].x = st.slug_darken * clamp((SLUG_DARKEN_NONE_PPEM - px) / (SLUG_DARKEN_NONE_PPEM - SLUG_DARKEN_FULL_PPEM), 0, 1) * f32(g.orient)
 	}
-	if stripes != 0 { inst.colors[1].w = st.slug_stripe_weight * f32(g.orient) }   // (stripes: a touch bolder across, at any size)
+	if stripes != 0 { inst.colors[1].w = st.slug_stripe_weight * f32(g.orient) } // (stripes: a touch bolder across, at any size)
 	if st.slug_supersample_ppem > 0 && px <= st.slug_supersample_ppem { inst.colors[1].y = 1 }
-	collections.append(&c.insts, inst)
+	_ = collections.append(&c.insts, inst)
 	slug_note_run(c)
 }

@@ -1,0 +1,331 @@
+#module svg
+
+#import "std:collections"
+#import "std:math"
+#import "std:os"
+mem :: #import "std:memory"
+font :: #import "../font"
+image :: #import "../image"
+paint :: #import "../paint"
+
+@(private = "file") LAYER_PIXELS :: 8 * 1024 * 1024
+@(private = "file") EFFECT_PIXELS :: 64 * 1024 * 1024
+@(private = "file") HALO_LIMIT :: 512
+
+@(private = "file")
+Raster_State :: struct {
+	items:    []Item,
+	groups:   []Raster_Group,
+	sizes:    []Layer_Size,
+	view:     [4]f32,
+	scale:    f32,
+	fonts:    ^font.State,
+	options:  Draw_Options,
+	scratch:  ^mem.Growing_Arena,
+	viewport: Pixel_Box,
+	live_pixels, work, raster_work: int,
+}
+
+@(private = "file")
+Layer_Size :: struct {
+	source, extent: Bounds,
+	geometry:       Bounds,
+	region:         Bounds,
+	clip_matrix:    paint.Matrix,
+	sigma, offset:  Vec2,
+	filter:         bool,
+}
+
+@(private = "file")
+Pixel_Box :: struct { left, top, right, bottom: int }
+
+@(private = "file")
+Surface :: struct { canvas: ^paint.Canvas, box: Pixel_Box }
+
+@(private)
+raster_groups :: proc(doc: ^Document, c: ^paint.Canvas, scale: f32, fonts: ^font.State, options: Draw_Options, scratch: ^mem.Growing_Arena) {
+	sizes, _ := mem.make_slice(Layer_Size, doc.layers.count, os.page_allocator())
+	if sizes == nil do return
+	defer mem.free(sizes, os.page_allocator())
+	state := Raster_State {
+		items = collections.to_slice(&doc.items), groups = collections.to_slice(&doc.layers), .sizes,
+		view = doc.view, .scale, .fonts, .options, .scratch,
+		viewport = {0, 0, c.width, c.height}, raster_work = RASTER_WORK,
+	}
+	_ = measure_range(&state, 0, len(state.items), 0, len(state.groups))
+	draw_range(&state, {c, state.viewport}, 0, len(state.items), 0, len(state.groups), 1)
+}
+
+@(private = "file")
+measure_range :: proc(s: ^Raster_State, start, end, first, last: int) -> Bounds {
+	out: Bounds
+	i, g := start, first
+
+	for i < end {
+		if g < last && i == s.groups[g].start {
+			group       := s.groups[g]
+			layer       := &s.sizes[g]
+			layer.source = measure_range(s, i, group.end, g + 1, group.next)
+			layer.extent = layer.source
+			if group.clip != nil || group.shadow != nil { prepare_effects(s, group, layer) }
+			if group.opacity > 0 { union_bounds(&out, layer.extent) }
+			i, g = group.end, group.next
+		} else {
+			union_bounds(&out, item_bounds(s, s.items[i]))
+			i += 1
+		}
+	}
+
+	return out
+}
+
+@(private = "file")
+item_bounds :: proc(s: ^Raster_State, item: Item) -> Bounds {
+	switch it in item {
+	case Shape:
+		b       := path_bounds(it.segs)
+		pad: f32 = 1 / s.scale
+		if it.stroke != nil && it.stroke_width > 0 {
+			pad += paint.MITER_LIMIT * max(it.stroke_width, MIN_STROKE_PX / s.scale) / 2
+		}
+		b.lo -= Vec2 {pad, pad}
+		b.hi += Vec2 {pad, pad}
+		return b
+	case Text:
+		if s.fonts != nil && (s.options.regular != 0 || s.options.bold != 0) {
+			return {{s.view[0], s.view[1]}, {s.view[0] + s.view[2], s.view[1] + s.view[3]}, true}
+		}
+	}
+	return {}
+}
+
+@(private = "file")
+prepare_effects :: proc(s: ^Raster_State, group: Raster_Group, layer: ^Layer_Size) {
+	if !layer.source.valid do return
+	m       := matrix(group.transform)
+	inverse := paint.invert(m)
+	if group.shadow != nil || (group.clip != nil && group.clip.object_box) {
+		for item in s.items[group.start:group.end] {
+			switch it in item {
+			case Shape:
+				union_bounds(&layer.geometry, path_bounds_in(it.segs, inverse))
+			case Text:
+				union_bounds(&layer.geometry, map_bounds(item_bounds(s, item), inverse))
+			}
+		}
+	}
+	layer.clip_matrix = m
+	if group.clip != nil && group.clip.object_box { layer.clip_matrix = paint.multiply(box_matrix(layer.geometry), m) }
+	shadow := group.shadow
+	if shadow == nil || !layer.geometry.valid do return
+
+	x, y := shadow.sigma.x, shadow.sigma.y
+	layer.sigma = {
+		math.sqrt((m.xx * x) * (m.xx * x) + (m.xy * y) * (m.xy * y)) * s.scale,
+		math.sqrt((m.yx * x) * (m.yx * x) + (m.yy * y) * (m.yy * y)) * s.scale,
+	}
+	layer.offset = (paint.apply(m, shadow.offset) - Vec2 {m.x, m.y}) * s.scale
+	if !(layer.sigma.x <= 128 && layer.sigma.y <= 128 && abs(layer.offset.x) <= HALO_LIMIT && abs(layer.offset.y) <= HALO_LIMIT) { return }
+	layer.filter = true
+	extent      := layer.geometry.hi - layer.geometry.lo
+	region: [4]f32
+
+	for v, i in shadow.region {
+		axis := i & 1
+		if shadow.object_box {
+			region[i] = v.value * extent[axis] + (i < 2 ?layer.geometry.lo[axis]: 0)
+		} else if v.percent {
+			region[i] = v.value * s.view[axis + 2] + (i < 2 ?s.view[axis]: 0)
+		} else {
+			region[i] = v.value
+		}
+	}
+
+	if region[2] <= 0 || region[3] <= 0 {
+		layer.extent = {}
+		return
+	}
+	layer.region = map_bounds({{region[0], region[1]}, {region[0] + region[2], region[1] + region[3]}, true}, m)
+	margin      := (layer.sigma * 3 + Vec2 {2, 2}) / s.scale
+	offset      := layer.offset / s.scale
+	union_bounds(&layer.extent, {layer.source.lo + offset - margin, layer.source.hi + offset + margin, true})
+}
+
+@(private = "file")
+union_bounds :: proc(dst: ^Bounds, add: Bounds) {
+	if !add.valid do return
+	include(dst, add.lo)
+	include(dst, add.hi)
+}
+
+@(private = "file")
+map_bounds :: proc(b: Bounds, m: paint.Matrix) -> Bounds {
+	if !b.valid do return {}
+	out: Bounds
+	include(&out, paint.apply(m, b.lo))
+	include(&out, paint.apply(m, {b.lo.x, b.hi.y}))
+	include(&out, paint.apply(m, {b.hi.x, b.lo.y}))
+	include(&out, paint.apply(m, b.hi))
+	return out
+}
+
+@(private = "file")
+to_box :: proc(s: ^Raster_State, b: Bounds, limit: Pixel_Box) -> Pixel_Box {
+	if !b.valid do return {}
+	origin := Vec2 {s.view[0], s.view[1]}
+	a, z   := (b.lo - origin) * s.scale, (b.hi - origin) * s.scale
+	// Clamp before converting so even very large coordinates cannot overflow the pixel box.
+	if math.is_nan(a.x) || math.is_nan(a.y) || math.is_nan(z.x) || math.is_nan(z.y) { return {} }
+	return {
+		int(math.floor(clamp(a.x, f32(limit.left), f32(limit.right)))),
+		int(math.floor(clamp(a.y, f32(limit.top), f32(limit.bottom)))),
+		int(math.ceiling(clamp(z.x, f32(limit.left), f32(limit.right)))),
+		int(math.ceiling(clamp(z.y, f32(limit.top), f32(limit.bottom)))),
+	}
+}
+
+@(private = "file")
+surface_origin :: proc(s: ^Raster_State, box: Pixel_Box) -> Vec2 {
+	return Vec2 {s.view[0], s.view[1]} + Vec2 {f32(box.left), f32(box.top)} / s.scale
+}
+
+@(private = "file")
+intersect :: proc(a, b: Pixel_Box) -> Pixel_Box {
+	return {max(a.left, b.left), max(a.top, b.top), min(a.right, b.right), min(a.bottom, b.bottom)}
+}
+
+@(private = "file")
+draw_range :: proc(s: ^Raster_State, dst: Surface, start, end, first, last: int, isolated_opacity: f32) {
+	i, g   := start, first
+	origin := surface_origin(s, dst.box)
+
+	for i < end {
+		if g < last && i == s.groups[g].start {
+			group := s.groups[g]
+			draw_group(s, dst, g, isolated_opacity)
+			i, g = group.end, group.next
+		} else {
+			raster_item(dst.canvas, s.items[i], origin, s.scale, s.fonts, s.options, 1 / isolated_opacity, &s.raster_work)
+			mem.growing_arena_clear(s.scratch)
+			i += 1
+		}
+	}
+}
+
+@(private = "file")
+draw_group :: proc(s: ^Raster_State, dst: Surface, index: int, isolated_opacity: f32) {
+	group   := s.groups[index]
+	size    := s.sizes[index]
+	opacity := group.opacity * isolated_opacity
+	if opacity < 1e-7 || !size.extent.valid do return
+	if !size.filter && group.clip == nil && group.opacity == 1 {
+		draw_range(s, dst, group.start, group.end, index + 1, group.next, isolated_opacity)
+		return
+	}
+	padding := 0
+	if size.filter { padding = min(HALO_LIMIT, int(math.ceiling(max(size.sigma.x * 3 + abs(size.offset.x), size.sigma.y * 3 + abs(size.offset.y)))) + 2) }
+	box := to_box(s, size.extent, {
+			dst.box.left - padding, dst.box.top - padding, dst.box.right + padding, dst.box.bottom + padding,
+		})
+	w, h := box.right - box.left, box.bottom - box.top
+	if w <= 0 || h <= 0 do return
+	pixels := w * h
+	live   := pixels * (group.clip != nil ?2: 1)
+	work   := pixels * (1 + (size.filter ?8: 0) + (group.clip != nil ?len(group.clip.shapes): 0))
+	if live > LAYER_PIXELS - s.live_pixels || work > EFFECT_PIXELS - s.work {
+		draw_range(s, dst, group.start, group.end, index + 1, group.next, isolated_opacity)
+		return
+	}
+	layer := paint.canvas_make(w, h, os.page_allocator())
+	if layer.pixels == nil {
+		draw_range(s, dst, group.start, group.end, index + 1, group.next, isolated_opacity)
+		return
+	}
+	defer paint.canvas_destroy(&layer)
+	s.live_pixels += live
+	defer s.live_pixels -= live
+	s.work += work
+	draw_range(s, {&layer, box}, group.start, group.end, index + 1, group.next, opacity)
+	if size.filter {
+		apply_shadow(&layer, size, group.shadow.slope)
+		mem.growing_arena_clear(s.scratch)
+	}
+	mask: paint.Canvas
+	if group.clip != nil {
+		mask = paint.canvas_make(w, h, os.page_allocator())
+		if mask.pixels != nil { paint_clip(&mask, group.clip, size.clip_matrix, surface_origin(s, box), s.scale, s.scratch, &s.raster_work) }
+	}
+	defer paint.canvas_destroy(&mask)
+	area := intersect(box, dst.box)
+	if size.filter { area = intersect(area, to_box(s, size.region, area)) }
+
+	for y in area.top..<area.bottom {
+		for x in area.left..<area.right {
+			at    := (y - box.top) * w + x - box.left
+			color := layer.pixels[at] * group.opacity
+			if mask.pixels != nil { color *= mask.pixels[at].a }
+			to := (y - dst.box.top) * dst.canvas.width + x - dst.box.left
+			dst.canvas.pixels[to] = color + dst.canvas.pixels[to] * (1 - color.a)
+		}
+	}
+}
+
+@(private = "file")
+paint_clip :: proc(dst: ^paint.Canvas, clip: ^Clip, m: paint.Matrix, origin: Vec2, scale: f32, scratch: ^mem.Growing_Arena, work: ^int) {
+	for shape in clip.shapes {
+		if !charge_path(work, shape.segs, dst, origin, scale, 0, false, m) do continue
+		path := raster_path()
+
+		for s in shape.segs {
+			q := (paint.apply(m, s.p) - origin) * scale
+			switch s.kind {
+			case .Move: paint.move_to(&path, q.x, q.y)
+			case .Line: paint.line_to(&path, q.x, q.y)
+			case .Quad:
+				c := (paint.apply(m, s.c1) - origin) * scale
+				paint.quad_to(&path, c.x, c.y, q.x, q.y)
+			case .Cubic:
+				a := (paint.apply(m, s.c1) - origin) * scale
+				b := (paint.apply(m, s.c2) - origin) * scale
+				paint.cubic_to(&path, a.x, a.y, b.x, b.y, q.x, q.y)
+			case .Close: paint.close(&path)
+			}
+		}
+
+		paint.fill(dst, path, paint.solid({0, 0, 0, 1}), shape.evenodd ? .Even_Odd: .Non_Zero)
+		mem.growing_arena_clear(scratch)
+	}
+}
+
+@(private = "file")
+apply_shadow :: proc(layer: ^paint.Canvas, size: Layer_Size, slope: f32) {
+	if slope == 0 do return
+	alpha, _ := mem.make_slice([1]u16, len(layer.pixels), os.page_allocator())
+	if alpha == nil do return
+	defer mem.free(alpha, os.page_allocator())
+
+	for col, i in layer.pixels { alpha[i][0] = u16(clamp(col.a, 0, 1) * 65535 + 0.5) }
+
+	w, h := layer.width, layer.height
+	image.gaussian_alpha(alpha, w, h, size.sigma)
+	dx, dy := int(math.floor(size.offset.x)), int(math.floor(size.offset.y))
+	fx, fy := size.offset.x - f32(dx), size.offset.y - f32(dy)
+
+	for y in 0..<h {
+		for x in 0..<w {
+			at := y * w + x
+			if layer.pixels[at].a >= 1 do continue
+			xx, yy := x - dx, y - dy
+			above  := sample_alpha(alpha, w, h, xx, yy) * (1 - fx) + sample_alpha(alpha, w, h, xx - 1, yy) * fx
+			below  := sample_alpha(alpha, w, h, xx, yy - 1) * (1 - fx) + sample_alpha(alpha, w, h, xx - 1, yy - 1) * fx
+			a      := min(1, (above * (1 - fy) + below * fy) * slope)
+			layer.pixels[at].a += a * (1 - layer.pixels[at].a)
+		}
+	}
+}
+
+@(private = "file")
+sample_alpha :: proc(alpha: [][1]u16, w, h, x, y: int) -> f32 {
+	if x < 0 || x >= w || y < 0 || y >= h do return 0
+	return f32(alpha[y * w + x][0]) / 65535
+}

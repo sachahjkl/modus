@@ -8,6 +8,6 @@ base :: #import "../base"
 
 // Opens a terminal in `dir`. False when none can start.
 open_terminal :: proc(dir: string) -> bool {
-	if base.restricted() { return false }   // (an administrator's terminal from a click: never; base.restricted)
+	if base.restricted() do return false // (an administrator's terminal from a click: never; base.restricted)
 	return open_terminal_native(dir)
 }

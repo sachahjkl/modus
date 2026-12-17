@@ -14,7 +14,6 @@ lucide :: #import "../lucide"
 #import "../platform"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // What a cut text ends with.
 TRUNC_ELLIPSIS :: "..."
@@ -27,9 +26,9 @@ REVEAL_PAD_EM :: 0.2
 // Between the ellipsis and the bubble, in ems.
 @(private = "file") REVEAL_GAP_EM :: 0.3
 // Minimum horizontal and vertical padding inside the bubble, in ems, so text_pad = 0 labels and tabs are never flush.
-@(private = "file") REVEAL_MIN_PAD_X_EM       :: 0.45
+@(private = "file") REVEAL_MIN_PAD_X_EM :: 0.45
 @(private = "file") REVEAL_MIN_PAD_X_DENSE_EM :: 0.35
-@(private = "file") REVEAL_MIN_PAD_Y_EM       :: 0.32
+@(private = "file") REVEAL_MIN_PAD_Y_EM :: 0.32
 @(private = "file") REVEAL_MIN_PAD_Y_DENSE_EM :: 0.25
 @(private = "file") REVEAL_SALT :: 0x7e7e_a1ee_5ca1_ab1e
 
@@ -64,7 +63,7 @@ text_reveal_close :: proc(s: ^State) {
 @(private = "file")
 text_reveal_open :: proc(s: ^State, b: ^Box) {
 	text_reveal_close(s)
-	s.reveal = {open = true, text = (strings.clone(b.text, context.allocator) or_else ""), at = b.ellipsis, font = b.font, size = b.font_size, pad = b.text_pad, dense = b.dense}
+	s.reveal    = {open = true, text = (strings.clone(b.text, context.allocator) or_else ""), at = b.ellipsis, font = b.font, size = b.font_size, pad = b.text_pad, dense = b.dense}
 	s.anim_busy = true
 }
 
@@ -77,10 +76,10 @@ text_reveal_build :: proc(s: ^State) {
 	if _, on := collections.get(&s.reveal_owner, s.hot_key); on && s.hot_key != 0 { s.cursor_request = .Hand }
 	if r.open {
 		// (a press outside it closes it; the press on an ellipsis is the click that opens one, below)
-		for btn in ([]platform.Mouse_Button{.Left, .Right}) {
-			if !s.pressed_any[btn] { continue }
+		for btn in ([]platform.Mouse_Button { .Left, .Right }) {
+			if !s.pressed_any[btn] do continue
 			_, on_ellipsis := collections.get(&s.reveal_owner, s.pressed_key[btn])
-			bubble := collections.get(&s.boxes, bubble_key) or_else nil
+			bubble         := collections.get(&s.boxes, bubble_key) or_else nil
 			if !on_ellipsis && (bubble == nil || !draw.rect_contains(bubble.rect, s.press_pos[btn])) { text_reveal_close(s); break }
 		}
 	}
@@ -92,7 +91,7 @@ text_reveal_build :: proc(s: ^State) {
 	if key_press(.Escape) { text_reveal_close(s); return }
 	copy := false
 	// (Ctrl+C: the selection's, when there is one; the whole text otherwise)
-	if !has_selection(s) && (key_press(.C, {.Ctrl}) || key_press(.Insert, {.Ctrl})) { copy = true }
+	if !has_selection(s) && (key_press(.C, { .Ctrl }) || key_press(.Insert, { .Ctrl })) { copy = true }
 
 	push_parent(s.root)
 	push_tags_isolated("floating")
@@ -101,21 +100,21 @@ text_reveal_build :: proc(s: ^State) {
 	// (the text at its own face and size; floor the bubble's X and Y padding so text_pad = 0 labels and tabs are never flush)
 	st := top_style()
 	if r.size > 0 { st.font, st.font_size = r.font, r.size }
-	em := st.font_size
-	min_pad_x := max(math.round(em * (r.dense ? REVEAL_MIN_PAD_X_DENSE_EM : REVEAL_MIN_PAD_X_EM)), 1)
-	min_pad_y := max(math.round(em * (r.dense ? REVEAL_MIN_PAD_Y_DENSE_EM : REVEAL_MIN_PAD_Y_EM)), 1)
-	pad_x := max(r.pad, min_pad_x)
-	pad_y := max(math.round(r.pad * 0.5), min_pad_y)
+	em         := st.font_size
+	min_pad_x  := max(math.round(em * (r.dense ?REVEAL_MIN_PAD_X_DENSE_EM: REVEAL_MIN_PAD_X_EM)), 1)
+	min_pad_y  := max(math.round(em * (r.dense ?REVEAL_MIN_PAD_Y_DENSE_EM: REVEAL_MIN_PAD_Y_EM)), 1)
+	pad_x      := max(r.pad, min_pad_x)
+	pad_y      := max(math.round(r.pad * 0.5), min_pad_y)
 	st.text_pad = pad_x
 	// (under the ellipsis, its right edge on it; above it when there is no room under; inside the window)
 	prev := collections.get(&s.boxes, bubble_key) or_else nil
-	size := prev != nil ? prev.size : Vec2{em * REVEAL_MAX_WIDTH_EM * 0.5, em * 4}
-	gap := em * REVEAL_GAP_EM
-	pos := Vec2{r.at.max.x - size.x, r.at.max.y + gap}
+	size := prev != nil ?prev.size: Vec2 {em * REVEAL_MAX_WIDTH_EM * 0.5, em * 4}
+	gap  := em * REVEAL_GAP_EM
+	pos  := Vec2 {r.at.max.x - size.x, r.at.max.y + gap}
 	if pos.y + size.y > s.window_size.y && r.at.min.y - gap - size.y >= 0 { pos.y = r.at.min.y - gap - size.y }
 	pos = clamp_popup(pos, size, s.window_size)
-	next({fixed_x = pos.x, fixed_y = pos.y, width = children_sum(), height = children_sum(), axis = .Y, radius = r.dense ? 0 : em * shape_of(.Tooltip)})
-	if prev == nil || prev.last_build + 1 != s.build_index { s.next_mod.transparency = 1; s.anim_busy = true }   // (measured on this frame, placed on the next)
+	next({fixed_x = pos.x, fixed_y = pos.y, width = children_sum(), height = children_sum(), axis = .Y, radius = r.dense ?0: em * shape_of(.Tooltip)})
+	if prev == nil || prev.last_build + 1 != s.build_index { s.next_mod.transparency = 1; s.anim_busy = true } // (measured on this frame, placed on the next)
 	// (Clickable: a press on its edges is a press on it, not on what is under it)
 	p := build_box({.Draw_Background, .Draw_Border, .Draw_Shadow, .Plate, .Clickable}, "###text_reveal")
 	a11y_default(p, {role = .Dialog, name = r.text})
@@ -123,13 +122,13 @@ text_reveal_build :: proc(s: ^State) {
 	defer pop_parent()
 	// (one row padded on all four sides: the text, then Copy and the cross after it, at its first line's height.
 	// Wraps past REVEAL_MAX_WIDTH_EM between words only: a word wider than that widens the bubble, up to the window)
-	side := math.round(em * REVEAL_BUTTON_EM)
-	gap_x := max(math.round(pad_x * 0.5), 2)
+	side    := math.round(em * REVEAL_BUTTON_EM)
+	gap_x   := max(math.round(pad_x * 0.5), 2)
 	buttons := 2 * side + gap_x
-	room := max(s.window_size.x - buttons - 2 * pad_x - 1, em)
-	w := text_width(st.font, st.font_size, r.text)
-	widest := widest_word_cached(st.font, st.font_size, r.text)
-	width := min(min(w, max(em * REVEAL_MAX_WIDTH_EM, widest)), room)
+	room    := max(s.window_size.x - buttons - 2 * pad_x - 1, em)
+	w       := text_width(st.font, st.font_size, r.text)
+	widest  := widest_word_cached(st.font, st.font_size, r.text)
+	width   := min(min(w, max(em * REVEAL_MAX_WIDTH_EM, widest)), room)
 	spacer(px(pad_y))
 	next({width = children_sum(), height = children_sum(), axis = .X})
 	if row(id = "###reveal_row") {
@@ -138,10 +137,11 @@ text_reveal_build :: proc(s: ^State) {
 		paragraph(fmt.temp("{}###reveal_text", text_shown(r.text)))
 		spacer(px(gap_x))
 		// (two small glyphs after the text, no words: the bubble is the text's, not its buttons')
+		icons := lucide_icons()
 		next({width = px(side), height = px(side)})
-		if button("###reveal_copy", icon = lucide.COPY, o = {icon_font = lucide_icons(), tip = i18n.tr("Copy")}).clicked { copy = true }
+		if button("###reveal_copy", icon = icons != 0 ?lucide.COPY: "", o = { face = .Ghost, icon_font = icons, tip = i18n.tr("Copy") }).clicked { copy = true }
 		next({width = px(side), height = px(side)})
-		if button("###reveal_close", icon = lucide.X, o = {icon_font = lucide_icons(), tip = i18n.tr("Close")}).clicked { text_reveal_close(s) }
+		if button("###reveal_close", icon = icons != 0 ?lucide.X: "", o = { face = .Ghost, icon_font = icons, tip = i18n.tr("Close") }).clicked { text_reveal_close(s) }
 		spacer(px(pad_x))
 	}
 	spacer(px(pad_y))

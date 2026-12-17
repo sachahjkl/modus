@@ -13,9 +13,11 @@
 //
 // Each face then draws with the OpenType features the person chose for it (use_text_features), else its family's
 // defaults (font.default_features: Paper Mono's modern set). The featured face is made again only when the face or the
-// list changes.
+// list changes. The worker publishes the result before the next build uses it.
 
-#import "base:runtime"
+#import "base:target"
+#import "std:sync"
+#import "std:collections"
 #import "std:log"
 #import "std:slice"
 #import "std:strings"
@@ -31,12 +33,13 @@ Text_Faces :: [Text_Face]font.Font_Id
 // A face of a family named by the person, loaded on a chore. The caller's (the State's for the text faces), kept as long
 // as the State it is loaded in: the chore's answer comes in that State's builds. family_face_destroy frees it.
 Family_Face :: struct {
-	family:  string,         // the family asked ("": none; heap)
-	face:    font.Font_Id,   // its face once loaded (0: none asked, not loaded yet, or missing)
-	loading: bool,           // a chore loads `family`
-	missing: bool,           // the source has no face for `family`
-	serial:  u64,            // counts the changes of `face`
-	asked:   u64,            // counts the asks: an answer to an older one is dropped
+	family:   string, // the family asked ("": none; heap)
+	face:     font.Font_Id, // its face once loaded (0: none asked, not loaded yet, or missing)
+	variants: [4]font.Font_Id, // regular, bold, italic and bold italic
+	loading:  bool, // a chore loads `family`
+	missing:  bool, // the source has no face for `family`
+	serial:   u64, // counts the changes of `face`
+	asked:    u64, // counts the asks: an answer to an older one is dropped
 }
 
 family_face_destroy :: proc(ff: ^Family_Face) {
@@ -48,38 +51,40 @@ family_face_destroy :: proc(ff: ^Family_Face) {
 // Asks for the face of `family` in `s`'s builds ("": none, at once). The same family asked again (by ASCII fold) changes
 // nothing. The face is loaded by `source.face` on a chore (zero source: the system's, font_system_source), with its bold
 // and italic faces when they come from the system: a bold word drawn then reads them from trame:font's cache, not the disk.
-family_face_set :: proc(s: ^State, ff: ^Family_Face, family: string, source: Font_Source = Font_Source{}) {
+family_face_set :: proc(s: ^State, ff: ^Family_Face, family: string, source: Font_Source = Font_Source {}) {
 	a := os.heap_allocator()
 	if ascii.equal_fold(family, ff.family) && (family == "" || ff.face != 0 || ff.loading || ff.missing) { return }
 	ff.asked += 1
 	memory.free(ff.family, a)
-	ff.family = (strings.clone(family, a) or_else "")
+	ff.family  = (strings.clone(family, a) or_else "")
 	ff.missing = false
 	if family == "" {
 		ff.loading = false
 		if ff.face != 0 { ff.face = 0; ff.serial += 1 }
-		s.anim_busy = true   // (the next build draws in the program's face)
+		ff.variants = {}
+		s.anim_busy = true // (the next build draws in the program's face)
 		return
 	}
 	src := source
 	if src.face == nil { src = font_system_source(s.fonts) }
 	ff.loading = true
-	job := (memory.new(Family_Face_Job, a) or_else nil)
-	job^ = {ff = ff, s = s, source = src, fonts = s.fonts, family = (strings.clone(family, a) or_else ""), asked = ff.asked}
-	_ = s.font_jobs.add(1, .Seq_Cst)
+	job       := (memory.new(Family_Face_Job, a) or_else nil)
+	job^       = {.ff, .s, source = src, fonts = s.fonts, family = (strings.clone(family, a) or_else ""), asked = ff.asked}
+	sync.wait_group_add(&s.font_jobs, 1)
 	task(s, family_face_work, family_face_done, job, family_face_lost)
 }
 
 @(private = "file")
 Family_Face_Job :: struct {
-	ff:     ^Family_Face,
-	s:      ^State,
-	source: Font_Source,
-	fonts:  ^font.State,
-	family: string,   // (the job's: the Family_Face may ask another meanwhile)
-	asked:  u64,
-	id:     font.Font_Id,
-	worked: bool,   // its work ran (and counted itself out of State.font_jobs)
+	ff:       ^Family_Face,
+	s:        ^State,
+	source:   Font_Source,
+	fonts:    ^font.State,
+	family:   string, // (the job's: the Family_Face may ask another meanwhile)
+	asked:    u64,
+	id:       font.Font_Id,
+	variants: [4]font.Font_Id,
+	worked:   bool, // its work ran (and counted itself out of State.font_jobs)
 }
 
 @(private = "file")
@@ -87,13 +92,11 @@ family_face_work :: proc(d: rawptr) {
 	job := (^Family_Face_Job)(d)
 	// (the last read of fonts and of the State's counter: once it drops, destroy may return and the owner free both)
 	job.worked = true
-	defer _ = job.s.font_jobs.sub(1, .Seq_Cst)
+	defer sync.wait_group_done(&job.s.font_jobs)
 	job.id = job.source.face(job.source.user, job.family)
-	if job.id == 0 || job.fonts == nil { return }
+	if job.id == 0 || job.fonts == nil do return
 	// (warmed here, off the interface's thread: font.styled_face loads a system face's bold from the disk)
-	_ = font.styled_face(job.fonts, job.id, true, false)
-	_ = font.styled_face(job.fonts, job.id, false, true)
-	_ = font.styled_face(job.fonts, job.id, true, true)
+	job.variants = prepare_style_faces(job.fonts, job.id)
 }
 
 @(private = "file")
@@ -101,20 +104,21 @@ family_face_done :: proc(d: rawptr, _: u64) {
 	job := (^Family_Face_Job)(d)
 	defer family_face_lost(d)
 	ff := job.ff
-	if ff.asked != job.asked { return }
+	if ff.asked != job.asked do return
 	ff.loading = false
 	ff.missing = job.id == 0
 	if ff.missing { log.warn(fmt.to_string("no font {:q} on this system: the program's own face stays", job.family, allocator = context.allocator)) }
 	if ff.face != job.id { ff.face = job.id; ff.serial += 1 }
-	job.s.anim_busy = true   // (its views' windows follow at their next build)
+	ff.variants     = job.variants
+	job.s.anim_busy = true // (its views' windows follow at their next build)
 }
 
 @(private = "file")
 family_face_lost :: proc(d: rawptr) {
-	a := os.heap_allocator()
+	a   := os.heap_allocator()
 	job := (^Family_Face_Job)(d)
 	// (refused before it ran: its work never counted itself out)
-	if !job.worked { _ = job.s.font_jobs.sub(1, .Seq_Cst) }
+	if !job.worked { sync.wait_group_done(&job.s.font_jobs) }
 	memory.free(job.family, a)
 	memory.free(job, a)
 }
@@ -126,7 +130,7 @@ family_face_lost :: proc(d: rawptr) {
 // one the interface's), and where the chosen families' faces come from (zero: the system's). Once, at the start
 // (prefs_page.standard_watch does it with its Standard_Targets). begin_build puts the interface face in use in the place
 // of Build_Params.base.font, which must then stay the program's own face when `own` gives no interface face.
-set_text_faces :: proc(s: ^State, own: Text_Faces, source: Font_Source = Font_Source{}) {
+set_text_faces :: proc(s: ^State, own: Text_Faces, source: Font_Source = Font_Source {}) {
 	if s.text_own != own { s.text_own = own; s.text_serial += 1 }
 	s.text_source = source
 }
@@ -146,27 +150,29 @@ text_font_source :: proc(s: ^State) -> Font_Source {
 
 // The OpenType features the person chose for a text face, and the face they made from the face in use.
 Text_Features :: struct {
-	chosen: []font.Feature,   // (heap) the list chosen, when `set`
-	set:    bool,             // false: the family's defaults (font.default_features)
-	serial: u64,              // counts the changes of the list
-	base:   font.Font_Id,     // the face `face` was made from, at the list's serial `made`
-	made:   u64,
-	face:   font.Font_Id,
+	chosen:   []font.Feature, // (heap) the list chosen, when `set`
+	set:      bool, // false: the family's defaults (font.default_features)
+	serial:   u64, // counts the changes of the list
+	base:     font.Font_Id, // the face `face` was made from, at the list's serial `made`
+	made:     u64,
+	face:     font.Font_Id,
+	variants: [4]font.Font_Id,
+	pending:  Atomic(bool),
 }
 
 // The OpenType features of the face `which`, as a preference stores them (font.features_parse: "cv01,zero,-ss01"); "":
-// its family's defaults. Applied to whichever family the face is, at the next build of every window.
+// its family's defaults. Applied to whichever family the face is, as soon as its featured face is ready.
 use_text_features :: proc(s: ^State, which: Text_Face, spec: string) {
-	tf := &s.text_features[which]
-	a := os.heap_allocator()
+	tf      := &s.text_features[which]
+	a       := os.heap_allocator()
 	trimmed := strings.trim_space(spec)
-	list := font.features_parse(trimmed, context.temp_allocator)
-	set := trimmed != ""
-	if set == tf.set && slice.equal(list, tf.chosen) { return }
+	list    := font.features_parse(trimmed, context.temp_allocator)
+	set     := trimmed != ""
+	if set == tf.set && slice.equal(list, tf.chosen) do return
 	memory.free(tf.chosen, a)
-	tf.chosen = set ? (slice.clone(list, a) or_else nil) : nil
-	tf.set = set
-	tf.serial += 1
+	tf.chosen   = set ? (slice.clone(list, a) or_else nil): nil
+	tf.set      = set
+	tf.serial  += 1
 	s.anim_busy = true
 }
 
@@ -178,26 +184,93 @@ text_features :: proc(s: ^State, which: Text_Face) -> (spec: string, chosen: boo
 
 // The face `which` of `s` draws in: the chosen family's once loaded, else the program's own (0: none of its own: the
 // reading face then follows the interface's, which the caller takes), with its features.
+@(nonblocking)
 state_text_face :: proc(s: ^State, which: Text_Face) -> font.Font_Id {
 	r := style_root(s)
 	return text_featured(r, which, text_face_plain(r, which))
 }
 
-// The face `base` with the features of `which`: made when the face or the list changes, kept.
+// Keep the last featured face for this family while its new features are prepared.
 @(private = "file")
 text_featured :: proc(r: ^State, which: Text_Face, base: font.Font_Id) -> font.Font_Id {
 	tf := &r.text_features[which]
-	if base == 0 || r.fonts == nil { return base }
-	if tf.face != 0 && tf.base == base && tf.made == tf.serial { return tf.face }
-	plain := font.features_base(r.fonts, base)
-	face := base
-	if tf.set {
-		face = font.with_features(r.fonts, plain, tf.chosen)
-	} else if defaults := font.default_features(r.fonts, plain); defaults != nil {
-		face = font.with_features(r.fonts, plain, defaults)
+	if base == 0 || r.fonts == nil do return base
+	if tf.face != 0 && tf.base == base && tf.made == tf.serial do return tf.face
+	plain    := font.features_base(r.fonts, base)
+	features := tf.chosen
+	if !tf.set {
+		if base == r.paper_mono && r.paper_mono_default != 0 {
+			tf.base, tf.made, tf.face, tf.variants = base, tf.serial, r.paper_mono_default, {}
+			return tf.face
+		}
+		features = font.default_features(r.fonts, plain)
+		if features == nil {
+			tf.base, tf.made, tf.face, tf.variants = base, tf.serial, base, {}
+			return base
+		}
 	}
-	tf.base, tf.made, tf.face = base, tf.serial, face
-	return face
+	#if target.OS != .Modus {
+		if !tf.pending.load(.Acquire) { text_features_prepare(r, which, base, plain, features) }
+	}
+	if tf.face != 0 && tf.base == base do return tf.face
+	return base
+}
+
+@(private = "file")
+Text_Feature_Job :: struct {
+	state:    ^State,
+	fonts:    ^font.State,
+	which:    Text_Face,
+	base:     font.Font_Id,
+	plain:    font.Font_Id,
+	serial:   u64,
+	features: []font.Feature,
+	face:     font.Font_Id,
+	variants: [4]font.Font_Id,
+}
+
+@(private = "file")
+text_features_prepare :: proc(s: ^State, which: Text_Face, base, plain: font.Font_Id, features: []font.Feature) {
+	allocator := os.heap_allocator()
+	job       := memory.new(Text_Feature_Job, allocator) or_else nil
+	if job == nil do return
+	chosen := slice.clone(features, allocator) or { memory.free(job, allocator); return }
+	tf     := &s.text_features[which]
+	job^    = {state = s, fonts = s.fonts, .which, .base, .plain, serial = tf.serial, features = chosen}
+	tf.pending.store(true, .Release)
+	sync.wait_group_add(&s.font_jobs, 1)
+	if !task_submit(s, text_features_work, text_features_done, job, text_features_finish, nil, false) {
+		s.anim_busy = true
+	}
+}
+
+@(private = "file")
+text_features_work :: proc(data: rawptr) {
+	job         := (^Text_Feature_Job)(data)
+	job.face     = font.with_features(job.fonts, job.plain, job.features)
+	job.variants = prepare_style_faces(job.fonts, job.face)
+}
+
+@(private = "file")
+text_features_done :: proc(data: rawptr, _: u64) {
+	job := (^Text_Feature_Job)(data)
+	defer text_features_finish(data)
+	s  := job.state
+	tf := &s.text_features[job.which]
+	s.anim_busy = true
+	if s.fonts != job.fonts || tf.serial != job.serial || text_face_plain(s, job.which) != job.base do return
+	tf.base, tf.made, tf.face, tf.variants = job.base, job.serial, job.face, job.variants
+	s.text_serial += 1
+}
+
+@(private = "file")
+text_features_finish :: proc(data: rawptr) {
+	job := (^Text_Feature_Job)(data)
+	s   := job.state
+	s.text_features[job.which].pending.store(false, .Release)
+	sync.wait_group_done(&s.font_jobs)
+	memory.free(job.features, os.heap_allocator())
+	memory.free(job, os.heap_allocator())
 }
 
 // The face `which` draws in before its features.
@@ -216,8 +289,8 @@ text_face_plain :: proc(r: ^State, which: Text_Face) -> font.Font_Id {
 // it. A view's window reads its owner's (style_root), so only the owner asks.
 @(private)
 text_theme_follow :: proc(s: ^State) {
-	if style_root(s) != s { return }
-	family := s.theme != nil ? s.theme.look.font.family : ""
+	if style_root(s) != s do return
+	family := s.theme != nil ?s.theme.look.font.family: ""
 	family_face_set(s, &s.text_themed, family, s.text_source)
 }
 
@@ -241,8 +314,11 @@ text_family :: proc(s: ^State, which: Text_Face) -> (family: string, loading: bo
 text_faces_serial :: proc(s: ^State) -> u64 {
 	r := style_root(s)
 	n := r.text_serial + r.text_themed.serial
+
 	for ff in r.text_chosen { n += ff.serial }
+
 	for tf in r.text_features { n += tf.serial }
+
 	return n
 }
 
@@ -259,18 +335,20 @@ text_own_face :: proc(r: ^State, which: Text_Face) -> font.Font_Id {
 	switch which {
 	case .Interface: return r.base_style.font
 	case .Mono:
-		if r.mono_font != 0 { return r.mono_font }
-		// (no face of the program's own: the embedded Paper Mono, as a widget's marks, loaded when first needed)
-		if r.paper_mono == 0 && r.fonts != nil && len(font.FALLBACK_MONO_DATA) > 0 { r.paper_mono, _ = font.load_embedded(r.fonts, font.FALLBACK_MONO_DATA) }
+		if r.mono_font != 0 do return r.mono_font
 		return r.paper_mono
-	case .Prose:     return 0
+	case .Prose: return 0
 	}
 	return 0
 }
 
 @(private)
 text_faces_destroy :: proc(s: ^State) {
+	collections.destroy(&s.style_faces_cache)
+
 	for &ff in s.text_chosen { family_face_destroy(&ff) }
+
 	for &tf in s.text_features { memory.free(tf.chosen, os.heap_allocator()); tf = {} }
+
 	family_face_destroy(&s.text_themed)
 }

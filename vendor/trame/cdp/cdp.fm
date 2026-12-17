@@ -12,12 +12,11 @@ time :: #import "std:temporal"
 http :: #import "../http"
 #import "std:collections"
 #import "std:memory"
-#import "base:target"
 #import "std:threads"
 
 // (above what any wait asks of a window: it answers at its own timeout)
 READ_LIMIT :: 75 * time.Second
-@(private) ACK_ID :: -1   // a call no one waits for: its answer is dropped
+@(private) ACK_ID :: -1 // a call no one waits for: its answer is dropped
 // The handshake's limit: the servers are on this machine.
 @(private) CONNECT_LIMIT :: 10 * time.Second
 
@@ -26,17 +25,17 @@ Client :: struct {
 	socket:     ^http.Socket,
 	port:       int,
 	next_id:    int,
-	read_limit: time.Duration,   // how long a read waits before the call fails (READ_LIMIT unless told)
-	session:    string,   // a browser: the page the calls go to ("": the connection's own target)
-	screencast: ^Screencast,   // a screencast in progress: where its frames go
-	failure:    string,   // what the last call that failed said
-	quiet:      bool,     // a failure is not printed (the caller says it)
+	read_limit: time.Duration, // how long a read waits before the call fails (READ_LIMIT unless told)
+	session:    string, // a browser: the page the calls go to ("": the connection's own target)
+	screencast: ^Screencast, // a screencast in progress: where its frames go
+	failure:    string, // what the last call that failed said
+	quiet:      bool, // a failure is not printed (the caller says it)
 }
 
 integer :: proc(v: json.Value) -> (int, bool) {
 	#partial switch n in v {
 	case json.Integer: return int(n), true
-	case json.Float:   return int(n), true
+	case json.Float: return int(n), true
 	}
 	return 0, false
 }
@@ -44,7 +43,7 @@ integer :: proc(v: json.Value) -> (int, bool) {
 number :: proc(v: json.Value) -> f64 {
 	#partial switch n in v {
 	case json.Integer: return f64(n)
-	case json.Float:   return f64(n)
+	case json.Float: return n
 	}
 	return 0
 }
@@ -65,41 +64,48 @@ stringify :: proc(v: json.Value, indent: int = 0) -> string {
 @(private)
 write_value :: proc(b: ^strings.Builder, v: json.Value, indent, depth: int) {
 	newline :: proc(b: ^strings.Builder, indent, depth: int) {
-		if indent == 0 { return }
-		strings.builder_write_byte(b, '\n')
-		for _ in 0 ..< indent * depth { strings.builder_write_byte(b, ' ') }
+		if indent == 0 do return
+		_ = strings.builder_write_byte(b, '\n')
+
+		for _ in 0..<indent * depth { _ = strings.builder_write_byte(b, ' ') }
 	}
 	switch x in v {
-	case nil, json.Null:         strings.builder_write_string(b, "null")
-	case json.Boolean:           strings.builder_write_string(b, x ? "true" : "false")
-	case json.Integer:           fmt.write(b, "{}", x)
-	case json.Float:             strings.builder_write_string(b, json_number(x))
-	case json.String:            strings.builder_write_string(b, (json.quote(x, context.temp_allocator) or_else `""`))
+	case nil, json.Null: _, _ = strings.builder_write_string(b, "null")
+	case json.Boolean: _, _ = strings.builder_write_string(b, x ?"true": "false")
+	case json.Integer: _, _ = fmt.write(b, "{}", x)
+	case json.Float: _, _ = strings.builder_write_string(b, json_number(x))
+	case json.String: _, _ = strings.builder_write_string(b, (json.quote(x, context.temp_allocator) or_else `""`))
 	case json.Array:
-		if json.array_len(&x) == 0 { strings.builder_write_string(b, "[]"); return }
-		strings.builder_write_byte(b, '[')
+		if json.array_len(&x) == 0 { _, _ = strings.builder_write_string(b, "[]"); return }
+		_ = strings.builder_write_byte(b, '[')
+
 		for item, i in json.array_slice(&x) {
-			if i > 0 { strings.builder_write_byte(b, ',') }
+			if i > 0 { _ = strings.builder_write_byte(b, ',') }
 			newline(b, indent, depth + 1)
 			write_value(b, item, indent, depth + 1)
 		}
+
 		newline(b, indent, depth)
-		strings.builder_write_byte(b, ']')
+		_ = strings.builder_write_byte(b, ']')
 	case json.Object:
-		if json.object_len(&x) == 0 { strings.builder_write_string(b, "{}"); return }
+		if json.object_len(&x) == 0 { _, _ = strings.builder_write_string(b, "{}"); return }
 		keys := collections.array_make(string, json.object_len(&x), context.temp_allocator)
-		for _me0 in json.object_entries(&x) { if _me0.state != .Occupied do continue; k := _me0.key; collections.append(&keys, k) }
+
+		for _me0 in json.object_entries(&x) { if _me0.state != .Occupied do continue; k := _me0.key; _ = collections.append(&keys, k) }
+
 		slice.sort(collections.to_slice(&keys))
-		strings.builder_write_byte(b, '{')
+		_ = strings.builder_write_byte(b, '{')
+
 		for k, i in collections.to_slice(&keys) {
-			if i > 0 { strings.builder_write_byte(b, ',') }
+			if i > 0 { _ = strings.builder_write_byte(b, ',') }
 			newline(b, indent, depth + 1)
-			strings.builder_write_string(b, (json.quote(k, context.temp_allocator) or_else `""`))
-			strings.builder_write_string(b, indent > 0 ? ": " : ":")
+			_, _ = strings.builder_write_string(b, (json.quote(k, context.temp_allocator) or_else `""`))
+			_, _ = strings.builder_write_string(b, indent > 0 ?": ": ":")
 			write_value(b, (json.object_get(&x, k) or_else nil), indent, depth + 1)
 		}
+
 		newline(b, indent, depth)
-		strings.builder_write_byte(b, '}')
+		_ = strings.builder_write_byte(b, '}')
 	}
 }
 
@@ -112,15 +118,15 @@ request :: proc(id: int, method, params, session: string) -> string {
 // Is `text` the answer to the call `id`? Its result, or its error's message.
 answer :: proc(raw: string, id: int, allocator: Allocator = context.temp_allocator) -> (result: json.Value, failure: string, mine: bool) {
 	v, err := json.parse(transmute([]u8)(raw), {}, allocator)
-	if err.kind != .None { return nil, "", false }
-	o := v.(json.Object) or { return nil, "", false }
+	if err.kind != .None do return nil, "", false
+	o         := v.(json.Object) or { return nil, "", false }
 	n, has_id := integer((json.object_get(&o, "id") or_else nil))
-	if !has_id || n != id { return nil, "", false }
+	if !has_id || n != id do return nil, "", false
 	if e, failed := (json.object_get(&o, "error") or_else nil).(json.Object); failed {
-		message := str((json.object_get(&e, "message") or_else nil))
+		message        := str((json.object_get(&e, "message") or_else nil))
 		code, has_code := integer((json.object_get(&e, "code") or_else nil))
 		if message == "" { message = "an error" }
-		return nil, has_code ? fmt.to_string("{} ({})", message, code, allocator = allocator) : message, true
+		return nil, has_code ?fmt.to_string("{} ({})", message, code, allocator = allocator): message, true
 	}
 	return (json.object_get(&o, "result") or_else nil), "", true
 }
@@ -132,30 +138,32 @@ Target :: struct {
 // What `port` of this machine lists (/json/list): a window has one target, a browser its pages.
 targets :: proc(port: int) -> (list: []Target, ok: bool) {
 	status, body, got := http_get(port, "/json/list")
-	if !got || status != 200 { return }
+	if !got || status != 200 do return
 	Listed :: struct {
 		webSocketDebuggerUrl, devtoolsFrontendUrl: string,
 	}
 	listed: []Listed
-	if (proc(_data: []u8, _dst: ^[]Listed, _alloc: Allocator) -> json.Parse_Error { _root, _err := json.parse(_data, {}, _alloc); if _err.kind != .None do return _err; _arr := _root.(json.Array) or { return json.Parse_Error{kind = .Unexpected_Character} }; _items := json.array_slice(&_arr); _out := (memory.make_slice(Listed, len(_items), _alloc) or_else nil); for _elem, _idx in _items { if _obj, _is_obj := _elem.(json.Object); _is_obj { if _v, _ok := json.object_get(&_obj, "devtoolsFrontendUrl"); _ok { if _s, _is_s := _v.(string); _is_s { _out[_idx].devtoolsFrontendUrl = _s } }; if _v, _ok := json.object_get(&_obj, "webSocketDebuggerUrl"); _ok { if _s, _is_s := _v.(string); _is_s { _out[_idx].webSocketDebuggerUrl = _s } }; } }; _dst^ = _out; return json.Parse_Error{} })(transmute([]byte)body, &listed, context.temp_allocator).kind != .None { return }
+	if (proc(_data: []u8, _dst: ^[]Listed, _alloc: Allocator) -> json.Parse_Error { _root, _err := json.parse(_data, {}, _alloc); if _err.kind != .None do return _err; _arr := _root.(json.Array) or { return json.Parse_Error { kind = .Unexpected_Character } }; _items := json.array_slice(&_arr); _out := (memory.make_slice(Listed, len(_items), _alloc) or_else nil); for _elem, _idx in _items { if _obj, _is_obj := _elem.(json.Object); _is_obj { if _v, _ok := json.object_get(&_obj, "devtoolsFrontendUrl"); _ok { if _s, _is_s := _v.(string); _is_s { _out[_idx].devtoolsFrontendUrl = _s } }; if _v, _ok := json.object_get(&_obj, "webSocketDebuggerUrl"); _ok { if _s, _is_s := _v.(string); _is_s { _out[_idx].webSocketDebuggerUrl = _s } }; } }; _dst^ = _out; return json.Parse_Error {} })(transmute([]byte) body, &listed, context.temp_allocator).kind != .None { return }
 	out := (memory.make_slice(Target, len(listed), context.temp_allocator) or_else nil)
-	for l, i in listed { out[i] = {l.webSocketDebuggerUrl, l.devtoolsFrontendUrl} }
+
+	for l, i in listed { out[i] = { l.webSocketDebuggerUrl, l.devtoolsFrontendUrl } }
+
 	return out, true
 }
 
 // The path of a ws:// address ("ws://127.0.0.1:9222/devtools/page/1" -> "/devtools/page/1"). "": not one.
 socket_path :: proc(url: string) -> string {
-	if !strings.has_prefix(url, "ws://") { return "" }
+	if !strings.has_prefix(url, "ws://") do return ""
 	slash := strings.index_byte(url[len("ws://"):], '/')
-	return slash < 0 ? "" : url[len("ws://") + slash:]
+	return slash < 0 ?"": url[len("ws://") + slash:]
 }
 
 // The first target of `port`: a toolkit window. !ok: nothing answers there yet.
 connect :: proc(port: int) -> (c: Client, ok: bool) {
 	list, listed := targets(port)
-	if !listed || len(list) == 0 { return }
+	if !listed || len(list) == 0 do return
 	path := socket_path(list[0].web_socket_url)
-	if path == "" { return }
+	if path == "" do return
 	return open(port, path)
 }
 
@@ -169,20 +177,21 @@ CONNECT_POLL :: 50 * time.Millisecond
 // tries; a tool that measures a program's first screen takes a finer one, as the wait adds up to a step to what it reads.
 connect_wait :: proc(port: int, limit: time.Duration, program: Maybe(os.Process) = nil, step := CONNECT_POLL) -> (c: Client, ok: bool, ended: os.Process_State) {
 	deadline := time.monotonic_advance(time.monotonic_now(), limit)
+
 	for {
 		if c, ok = connect(port); ok { return }
 		if p, started := program.?; started {
 			// (a wait of 0 answers for a program still running too: its state says whether it ended)
 			if state, _ := os.process_wait(&p, 0); state.exited { return c, false, state }
 		}
-		if time.monotonic_diff(time.monotonic_now(), deadline) <= 0 { return }
+		if time.monotonic_diff(time.monotonic_now(), deadline) <= 0 do return
 		threads.sleep(max(step, time.Millisecond))
 	}
 }
 
 // The WebSocket at `path` of this machine's `port` (a browser's own, whose pages are sessions of one connection, or a window's).
 open :: proc(port: int, path: string) -> (c: Client, ok: bool) {
-	s := http.ws_connect(fmt.temp("ws://127.0.0.1:{}{}", port, path), {timeout = CONNECT_LIMIT}) or { return }
+	s := http.ws_connect(fmt.temp("ws://127.0.0.1:{}{}", port, path), { timeout = CONNECT_LIMIT }) or { return }
 	c.socket, c.port, c.read_limit = s, port, READ_LIMIT
 	return c, true
 }
@@ -197,16 +206,16 @@ set_read_limit :: proc(c: ^Client, limit: time.Duration) { c.read_limit = limit 
 
 @(private)
 write_text :: proc(c: ^Client, text: string) -> bool {
-	return c.socket != nil && http.ws_send(c.socket, transmute([]byte)text, .Text) == .None
+	return c.socket != nil && http.ws_send(c.socket, transmute([]byte) text, .Text) == .None
 }
 
 // The next whole message within `wait`, in the temporary allocator. timed_out: nothing came, the connection stays.
 @(private)
 next_message :: proc(c: ^Client, wait: time.Duration) -> (message: string, ok: bool, timed_out: bool) {
-	if c.socket == nil { return }
+	if c.socket == nil do return
 	m, err := http.ws_recv(c.socket, wait)
-	if err == .Timed_Out { return "", false, true }
-	if err != .None || m.kind == .Close { return }
+	if err == .Timed_Out do return "", false, true
+	if err != .None || m.kind == .Close do return
 	return (strings.clone(string(m.data), context.temp_allocator) or_else ""), true, false
 }
 
@@ -219,15 +228,16 @@ send :: proc(c: ^Client, method: string, params: string = "{}") -> bool {
 // `failure`.
 call :: proc(c: ^Client, method: string, params: string = "{}") -> (result: json.Value, ok: bool) {
 	c.next_id += 1
-	c.failure = ""
+	c.failure  = ""
 	if !write_text(c, request(c.next_id, method, params, c.session)) { return fail(c, method, "the connection is gone") }
+
 	for {
 		message, got, timed_out := next_message(c, c.read_limit)
 		if timed_out { return fail(c, method, "no answer in time") }
 		if !got { return fail(c, method, "the connection ended") }
 		r, failure, mine := answer(message, c.next_id)
 		if !mine { event(c, message); continue }
-		if failure != "" { return fail(c, method, failure) }
+		if failure != "" do return fail(c, method, failure)
 		return r, true
 	}
 }

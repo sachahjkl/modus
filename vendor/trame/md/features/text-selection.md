@@ -16,6 +16,18 @@ The line between the two is what the text is for, not how it is drawn.
   moves, a row is picked), and a person who wants a field's name copies it from the documentation, not from the field.
 - **Transient text** is not: a tooltip or a toast goes when the pointer moves, so no drag can reach its end.
 
+Rich paragraphs use prepared widths and clusters for wrapping, hit testing, selection and accessible link bounds.
+A worker resolves missing faces. A width result refreshes a layout only if the layout used a provisional width.
+DirectWrite also runs shaping and line-break analysis on a worker. Until its result arrives, use estimated advances
+and preserve grapheme boundaries for carets. A line-break result invalidates provisional wrapping.
+
+The frame pacing example samples its counters on input. A counter that changes on every build asks for another
+text measurement. The result requests another build, so the example can keep itself busy after input stops.
+
+Width and cluster jobs resolve independently. If the font source changes during shaping, retry the exact
+width before publishing it. A completed job for unrelated text changes only the layout epoch and must not
+trigger a retry. The ready path must never wait for a shard lock or cache a provisional width.
+
 ## Defaults
 
 The widgets follow the line, so a program gets it without a flag:
@@ -53,6 +65,9 @@ Refused: the selection takes Ctrl+C whenever it shows. A person who selected wor
 files in the list, copied the words.
 
 ## Rows built only in view
+
+When a program selects a box, record its endpoint rows immediately. A jump before the next layout can
+otherwise remove the selected box before the selection pass first records its row.
 
 A container that builds only the rows near the view (`trame:diff`'s view, a lazy column) loses the boxes of a selection
 whose ends scroll out, and a selection whose box is gone ends. A drag that autoscrolls past a screen took its first row

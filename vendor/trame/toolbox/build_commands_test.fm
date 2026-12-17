@@ -1,13 +1,12 @@
 #module toolbox
 
-#import "base:runtime"
 fmt :: #import "std:format"
+#import "std:collections"
 #import "std:os"
 #import "std:slice"
 #import "std:strings"
 #import "std:testing"
 testkit :: #import "../testkit"
-#import "std:collections"
 #import "std:memory"
 fm_target :: #import "base:target"
 
@@ -20,12 +19,12 @@ sample_options :: proc() -> Build_Options {
 // five copies had (no macOS, no launcher) cannot come back through options.
 @(test)
 check_steps_have_every_system :: proc(t: ^testing.T) {
-	o := sample_options()
-	always := Check_Steps{.Changelog, .Scopes, .Flake_Toolkit, .Formula_Check, .Tool, .Tests, .Release_Build}
-	linux := check_steps(o, .Linux)
-	testing.expect_value(t, linux, always + Check_Steps{.Check_Windows, .Check_Darwin})
-	testing.expect_value(t, check_steps(o, .Darwin), always + Check_Steps{.Check_Windows})
-	testing.expect_value(t, check_steps(o, .Windows), always + Check_Steps{.Launcher})
+	o      := sample_options()
+	always := Check_Steps {.Changelog, .Scopes, .Flake_Toolkit, .Formula_Check, .Tool, .Tests, .Release_Build}
+	linux  := check_steps(o, .Linux)
+	testing.expect_value(t, linux, always + Check_Steps {.Check_Windows, .Check_Darwin})
+	testing.expect_value(t, check_steps(o, .Darwin), always + Check_Steps {.Check_Windows})
+	testing.expect_value(t, check_steps(o, .Windows), always + Check_Steps {.Launcher})
 }
 
 // Project.systems: another system is checked only when the program is built for it; empty is every system of before.
@@ -37,11 +36,11 @@ check_steps_follow_the_systems :: proc(t: ^testing.T) {
 	testing.expect(t, .Check_Windows in check_steps(o, .Linux) && .Check_Darwin not_in check_steps(o, .Linux), "no macOS: no check of it")
 	testing.expect(t, .Launcher in check_steps(o, .Windows) && .Check_Windows not_in check_steps(o, .Windows))
 	o.systems = {.Linux}
-	others := Check_Steps{.Check_Windows, .Check_Darwin}
-	testing.expect(t, check_steps(o, .Linux) & others == Check_Steps{}, "Linux alone: no other system")
+	others   := Check_Steps {.Check_Windows, .Check_Darwin}
+	testing.expect(t, check_steps(o, .Linux) & others == Check_Steps {}, "Linux alone: no other system")
 	o.systems = {.Linux, .Darwin}
 	testing.expect(t, .Check_Darwin in check_steps(o, .Linux) && .Check_Windows not_in check_steps(o, .Linux))
-	testing.expect(t, check_steps(o, .Darwin) & others == Check_Steps{}, "from macOS: itself is Formula_Check")
+	testing.expect(t, check_steps(o, .Darwin) & others == Check_Steps {}, "from macOS: itself is Formula_Check")
 }
 
 // The parts of the toolkit's native library for each system and each feature; none when the program's own library
@@ -49,43 +48,47 @@ check_steps_follow_the_systems :: proc(t: ^testing.T) {
 @(test)
 native_parts_per_option :: proc(t: ^testing.T) {
 	p := sample_options().project
-	testing.expect(t, slice.equal(native_parts(p, .Linux), []string{"text"}), "Linux: the text backend always")
-	testing.expect(t, slice.equal(native_parts(p, .Darwin), []string{"text"}))
+	testing.expect(t, slice.equal(native_parts(p, .Linux), []string {"text"}), "Linux: the text backend always")
+	testing.expect(t, slice.equal(native_parts(p, .Darwin), []string {"text"}))
 	testing.expect_value(t, len(native_parts(p, .Windows)), 0)
 
 	p.features = {.Native_Text, .Accessibility, .Mermaid, .Webp, .Pdf, .Filesearch, .Jpeg, .Lucide_Subset}
-	testing.expect(t, slice.equal(native_parts(p, .Windows), []string{"text", "a11y", "mermaid", "webp", "pdf", "filesearch", "jpeg"}))
-	testing.expect(t, slice.equal(native_parts(p, .Linux), []string{"text", "mermaid", "webp", "pdf", "filesearch", "jpeg"}), "no AccessKit off Windows")
+	testing.expect(t, slice.equal(native_parts(p, .Windows), []string {"text", "a11y", "mermaid", "webp", "pdf", "filesearch", "jpeg"}))
+	testing.expect(t, slice.equal(native_parts(p, .Linux), []string {"text", "mermaid", "webp", "pdf", "filesearch", "jpeg"}), "no AccessKit off Windows")
 
 	// (opencode native: ocn_native links text and Mermaid itself)
-	p.features = {.Mermaid, .Devtools, .Lucide_Subset}
+	p.features       = {.Mermaid, .Devtools, .Lucide_Subset}
 	p.native_carried = true
-	for target in ([]fm_target.Os{.Windows, .Linux, .Darwin}) {
+
+	for target in ([]fm_target.Os { .Windows, .Linux, .Darwin }) {
 		testing.expectf(t, len(native_parts(p, target)) == 0, "{}: nothing of the toolkit's library", int(target))
 	}
+
 	// (the defines stay the program's: the features give theirs as before)
-	testing.expect(t, slice.equal(feature_defines(p.features, .Linux, ""), []string{"-define:TRAME_DEVTOOLS=true"}))
+	testing.expect(t, slice.equal(feature_defines(p.features, .Linux, ""), []string {"-define:TRAME_DEVTOOLS=true"}))
 	// (libghostty-vt is Zig's: no program's Rust library carries it)
 	p.features += {.Vt}
-	for target in ([]fm_target.Os{.Windows, .Linux, .Darwin}) {
-		testing.expectf(t, slice.equal(native_parts(p, target), []string{"vt"}), "{}: vt", int(target))
+
+	for target in ([]fm_target.Os { .Windows, .Linux, .Darwin }) {
+		testing.expectf(t, slice.equal(native_parts(p, target), []string {"vt"}), "{}: vt", int(target))
 	}
+
 	p.native_carried = false
-	testing.expect(t, slice.equal(native_parts(p, .Linux), []string{"text", "mermaid", "vt"}))
-	testing.expect(t, slice.equal(feature_defines(p.features, .Windows, ""), []string{"-define:TRAME_DEVTOOLS=true", "-define:TRAME_VT=true"}))
+	testing.expect(t, slice.equal(native_parts(p, .Linux), []string {"text", "mermaid", "vt"}))
+	testing.expect(t, slice.equal(feature_defines(p.features, .Windows, ""), []string {"-define:TRAME_DEVTOOLS=true", "-define:TRAME_VT=true"}))
 }
 
 // The options add their steps, and only theirs.
 @(test)
 check_steps_follow_the_options :: proc(t: ^testing.T) {
-	o := sample_options()
+	o        := sample_options()
 	o.notices = true
 	o.catalogues = {folder = "i18n"}
-	checks, _ := memory.make_slice(Build_Check, 1, context.temp_allocator)
-	checks[0] = proc(p: Project) -> bool { return true }
-	o.checks = checks
-	steps := check_steps(o, .Linux)
-	testing.expect(t, Check_Steps{.Notices, .Catalogues, .Checks} <= steps, "the notices, the catalogues and the program's checks")
+	checks, _   := memory.make_slice(Build_Check, 1, context.temp_allocator)
+	checks[0]    = proc(p: Project) -> bool { return true }
+	o.checks     = checks
+	steps       := check_steps(o, .Linux)
+	testing.expect(t, Check_Steps {.Notices, .Catalogues, .Checks} <= steps, "the notices, the catalogues and the program's checks")
 	// (the order is the enum's: the cheap checks before the compiler check, the release build before the launcher)
 	testing.expect(t, Check_Step.Changelog < .Formula_Check && Check_Step.Tests < .Release_Build && Check_Step.Release_Build < .Launcher)
 }
@@ -99,9 +102,11 @@ build_line_by_mode :: proc(t: ^testing.T) {
 	testing.expect(t, slice.contains(debug, "-debug") && slice.contains(debug, "-o:none") && !slice.contains(debug, "-o:speed"))
 	testing.expect(t, slice.contains(dev, "-o:minimal") && !slice.contains(dev, "-debug") && !slice.contains(dev, "-o:none"))
 	testing.expect(t, slice.contains(release, "-o:speed") && !slice.contains(release, "-debug"))
-	for line in ([][]string{debug, dev, release}) {
+
+	for line in ([][]string { debug, dev, release }) {
 		testing.expect(t, slice.contains(line, "-out:build/sample") && line[1] == "build" && line[2] == "src")
 	}
+
 	#if fm_target.OS == .Windows {
 		testing.expect(t, slice.contains(release, "-subsystem:windows") && slice.contains(dev, "-subsystem:windows"))
 		testing.expect(t, !slice.contains(debug, "-subsystem:windows"))
@@ -121,9 +126,9 @@ build_iterate_is_the_default :: proc(t: ^testing.T) {
 // A fresh build goes beside the program, under its name and -new, with the system's suffix; the old one waits as -old.
 @(test)
 build_line_fresh :: proc(t: ^testing.T) {
-	o := sample_options()
+	o      := sample_options()
 	o.fresh = true
-	line := build_line(o, .Release)
+	line   := build_line(o, .Release)
 	testing.expect(t, slice.contains(line, "-out:build/sample-new" + EXE_SUFFIX) && !slice.contains(line, "-out:build/sample"))
 	fresh, old := fresh_paths(o.project)
 	testing.expect_value(t, fresh, "build/sample-new" + EXE_SUFFIX)
@@ -133,12 +138,14 @@ build_line_fresh :: proc(t: ^testing.T) {
 // The project's defines reach every command of the program, on every system: build, test and check.
 @(test)
 defines_on_every_command :: proc(t: ^testing.T) {
-	o := sample_options()
-	defines := [1]string{"-define:IMAGE_WEBP_NATIVE_LINK=false"}
+	o        := sample_options()
+	defines  := ["-define:IMAGE_WEBP_NATIVE_LINK=false"]
 	o.defines = defines[:]
 	testing.expect(t, slice.contains(build_line(o, .Dev), defines[0]))
 	testing.expect(t, slice.contains(formula_command(o.project, "check"), defines[0]))
+
 	for line in test_lines(o) { testing.expect(t, slice.contains(line, defines[0])) }
+
 	testing.expect(t, slice.contains(test_lines(o, "sample.test_a")[0], defines[0]))
 }
 
@@ -165,7 +172,7 @@ linker_flag_per_system :: proc(t: ^testing.T) {
 	p.link.force_multiple = true
 	testing.expect_value(t, linker_flag(p, .Windows, "build", true), "-extra-linker-flags:" + WINDOWS_LOAD_SYSTEM32 + " " + WINDOWS_STATIC_VCRUNTIME + " " + WINDOWS_FORCE_MULTIPLE)
 	testing.expect_value(t, linker_flag(p, .Windows, "test", true), "-extra-linker-flags:" + WINDOWS_STATIC_VCRUNTIME + " " + WINDOWS_FORCE_MULTIPLE)
-	testing.expect_value(t, linker_flag(p, .Linux, "build", false), LINUX_LINK_FLAG)   // (Linux allows them already)
+	testing.expect_value(t, linker_flag(p, .Linux, "build", false), LINUX_LINK_FLAG) // (Linux allows them already)
 	p.link.force_multiple = false
 	// (libghostty-vt's builtins, weak in COFF, are taken out of the Rust library by vt_dedup: no /FORCE:MULTIPLE for them)
 	p.features += {.Vt}
@@ -173,13 +180,15 @@ linker_flag_per_system :: proc(t: ^testing.T) {
 	p.features -= {.Vt}
 
 	// (on this system, the build's line has that one flag and no other)
-	o := sample_options()
+	o     := sample_options()
 	o.link = p.link
 	count := 0
+
 	for arg in build_line(o, .Release) {
 		if strings.has_prefix(arg, "-extra-linker-flags:") { count += 1; testing.expect_value(t, arg, linker_flag(p, fm_target.OS, "build", true)) }
 	}
-	testing.expect_value(t, count, fm_target.OS == .Linux || fm_target.OS == .Windows ? 1 : 0)
+
+	testing.expect_value(t, count, fm_target.OS == .Linux || fm_target.OS == .Windows ?1: 0)
 }
 
 // The found Formula version holds the pinned one, its line end aside; else the reason names both and the way out.
@@ -195,8 +204,8 @@ formula_pin :: proc(t: ^testing.T) {
 // The mode file says the mode it was written with; a missing or foreign text is not known.
 @(test)
 build_mode_file :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "mode")
-	program := fmt.temp("{}/sample", dir)
+	dir      := testkit.temp_folder(t, "mode")
+	program  := fmt.temp("{}/sample", dir)
 	_, known := build_mode_of(program)
 	testing.expect(t, !known, "no mode file: not known")
 	mode_file := fmt.temp("{}{}", program, MODE_SUFFIX)
@@ -227,14 +236,14 @@ swap_in_replaces :: proc(t: ^testing.T) {
 // One test line per package; one_thread gives its defines; the tool is tested as a tool; names test the program alone.
 @(test)
 test_lines_per_package :: proc(t: ^testing.T) {
-	o := sample_options()
+	o    := sample_options()
 	only := test_lines(o)
 	testing.expect_value(t, len(only), 1)
 	testing.expect(t, only[0][2] == "src" && slice.contains(only[0], "-out:build/test_src" + EXE_SUFFIX))
 
-	tests := [3]Test_Package{{path = "src", one_thread = true}, {path = "src/fs"}, {path = "tools/sampletool"}}
+	tests  := [3]Test_Package {{path = "src", one_thread = true}, {path = "src/fs"}, {path = "tools/sampletool"}}
 	o.tests = tests[:]
-	lines := test_lines(o)
+	lines  := test_lines(o)
 	testing.expect_value(t, len(lines), 3)
 	testing.expect(t, slice.contains(lines[0], "-define:TRAME_TEST_THREADS=1"), "one_thread: one thread")
 	testing.expect(t, !slice.contains(lines[1], "-define:TRAME_TEST_THREADS=1") && slice.contains(lines[1], "-out:build/test_src_fs" + EXE_SUFFIX))
@@ -253,7 +262,7 @@ test_lines_per_package :: proc(t: ^testing.T) {
 @(test)
 thumbnailer_build_and_define :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "thumbnailer")
-	p := Project{name = "sample", program = fmt.temp("{}/sample{}", dir, EXE_SUFFIX), thumbnailer = "src/thumbnailer", features = {.Pdf}}
+	p   := Project {name = "sample", program = fmt.temp("{}/sample{}", dir, EXE_SUFFIX), thumbnailer = "src/thumbnailer", features = {.Pdf}}
 	testing.expect_value(t, thumbnailer_path(p), fmt.temp("{}/sample_thumbnails.dll", dir))
 	debug, release := thumbnailer_command(p, false), thumbnailer_command(p, true)
 	testing.expect(t, debug[1] == "build" && debug[2] == "src/thumbnailer", "its package, built")
@@ -263,7 +272,8 @@ thumbnailer_build_and_define :: proc(t: ^testing.T) {
 	testing.expect(t, !strings.contains((strings.join(debug, " ", context.temp_allocator) or_else ""), "TRAME_THUMBNAIL_DLL"), "the DLL embeds nothing")
 
 	has_define :: proc(p: Project) -> bool {
-		for f in windows_flags(p, false) { if strings.has_prefix(f, "-define:TRAME_THUMBNAIL_DLL=") { return true } }
+		for f in windows_flags(p, false) { if strings.has_prefix(f, "-define:TRAME_THUMBNAIL_DLL=") do return true }
+
 		return false
 	}
 	testing.expect(t, !has_define(p), "not built yet: no define")
@@ -286,7 +296,7 @@ tool_package_default :: proc(t: ^testing.T) {
 // system's line end.
 @(test)
 write_if_changed_writes_once :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "write")
+	dir  := testkit.temp_folder(t, "write")
 	path := fmt.temp("{}/deep/file.txt", dir)
 	testing.expect(t, write_if_changed(path, "one"), "written, its folder made")
 	testing.expect(t, write_if_changed(path, "one"), "the same text: nothing to write")
@@ -304,7 +314,9 @@ write_if_changed_writes_once :: proc(t: ^testing.T) {
 build_commands_names :: proc(t: ^testing.T) {
 	c := build_commands(sample_options())
 	testing.expect(t, c[0].name == "build" && c[1].name == "test" && c[2].name == "check")
+
 	for x in c { testing.expect(t, x.run_with != nil && x.user != nil && x.checked) }
+
 	testing.expect_value(t, (^Build_Options)(c[2].user).name, "sample")
 	memory.free((^Build_Options)(c[0].user), context.allocator)
 	memory.free(c[0].usage, context.allocator)
@@ -315,7 +327,7 @@ build_commands_names :: proc(t: ^testing.T) {
 a_release_refuses_the_unrestricted_define :: proc(t: ^testing.T) {
 	o := sample_options()
 	testing.expect_value(t, release_line_refused(build_line(o, .Release)), "")
-	defines := [1]string{"-define:TRAME_ELEVATED_UNRESTRICTED=true"}
+	defines  := ["-define:TRAME_ELEVATED_UNRESTRICTED=true"]
 	o.defines = defines[:]
 	testing.expect(t, release_line_refused(build_line(o, .Release)) != "", "the project's define")
 	testing.expect(t, release_line_refused({"formula", "build", "src", "-define:TRAME_ELEVATED_UNRESTRICTED=true"}) != "", "a define on the line")
@@ -325,14 +337,27 @@ a_release_refuses_the_unrestricted_define :: proc(t: ^testing.T) {
 // define out, and the whole font went into the program.
 @(test)
 a_build_refuses_a_line_without_the_lucide_subset :: proc(t: ^testing.T) {
-	o := sample_options()
+	o         := sample_options()
 	o.features = {.Lucide_Subset}
+
 	for mode in Build_Mode {
 		testing.expectf(t, build_line_refused(o, {"formula", "build", "src"}, mode) != "", "{}: the subset is missing", mode)
 		testing.expectf(t, build_line_refused(o, {"formula", "build", "src", "-define:LUCIDE_SUBSET=/x/lucide_subset.ttf"}, mode) == "", "{}: named", mode)
 	}
+
 	plain := sample_options()
 	testing.expect_value(t, build_line_refused(plain, {"formula", "build", "src"}, .Release), "")
+}
+
+@(test)
+toolkit_sources_do_not_select_the_native_output_directory :: proc(t: ^testing.T) {
+	for target in ([]string { "linux", "windows" }) {
+		plan := formula_build_plan({pkg = "src", out = "build/demo", root = "immutable", .target, link_native = true})
+		testing.expect(t, slice.contains(plan.compile_cmd, "trame=immutable/src"))
+		testing.expect(t, slice.contains(plan.compile_cmd, "vendor=immutable/vendor"))
+
+		for arg in plan.link_cmd { testing.expect(t, !strings.contains(arg, "immutable/build")) }
+	}
 }
 
 // Windows --test builds pass /STACK:8388608 by default so large test packages do not overflow Windows' 1 MiB stack;
@@ -348,8 +373,49 @@ formula_build_plan_windows_test_stack :: proc(t: ^testing.T) {
 	linux_test := formula_build_plan({pkg = "tests/fsx", out = "build/test_fsx", target = "linux", test = true})
 	testing.expect(t, !slice.contains(linux_test.link_cmd, WINDOWS_TEST_STACK), "Linux --test omits Windows stack flag")
 
-	override := [1]string{"/STACK:67108864"}
+	override     := ["/STACK:67108864"]
 	win_override := formula_build_plan({pkg = "tests/fsx", out = "build/test_fsx.exe", target = "windows", test = true, extra_link_flags = override[:]})
 	testing.expect(t, slice.contains(win_override.link_cmd, "/STACK:67108864"), "explicit /STACK override is kept")
 	testing.expect(t, !slice.contains(win_override.link_cmd, WINDOWS_TEST_STACK), "explicit /STACK override suppresses default")
+}
+
+// The compiler commands of the tests, one per test package (names given: one, of the program's package).
+@(private)
+test_lines :: proc(o: Build_Options, names: string = "") -> [][]string {
+	lines := collections.array_make([]string, 0, context.temp_allocator)
+	if names != "" {
+		extra := collections.array_make(string, 0, context.temp_allocator)
+		_      = collections.append_slice(&extra, []string {fmt.temp("-out:{}/test_some{}", BUILD_DIR, EXE_SUFFIX), fmt.temp("-define:TRAME_TEST_NAMES={}", names)})
+		one_thread_defines(&extra)
+		_ = collections.append(&lines, formula_command(o.project, "test", "", collections.to_slice(&extra)))
+		return collections.to_slice(&lines)
+	}
+	packages := o.tests
+	if len(packages) == 0 { packages = []Test_Package { { path = project_src(o.project) } } }
+
+	for t in packages {
+		name, _ := strings.replace_all(t.path, "/", "_", context.temp_allocator)
+		extra   := collections.array_make(string, 0, context.temp_allocator)
+		_        = collections.append(&extra, fmt.temp("-out:{}/test_{}{}", BUILD_DIR, name, EXE_SUFFIX))
+		if t.one_thread { one_thread_defines(&extra) }
+		_ = collections.append(&lines, t.path == tool_package(o) ?tool_command(o, "test", collections.to_slice(&extra)): formula_command(o.project, "test", t.path, collections.to_slice(&extra)))
+	}
+
+	return collections.to_slice(&lines)
+}
+
+@(private = "file")
+one_thread_defines :: proc(extra: ^collections.Array(string)) {
+	_ = collections.append_slice(extra, []string {"-define:TRAME_TEST_THREADS=1", "-define:TRAME_TEST_LOG_STATE_CHANGES=true"})
+}
+
+// A compiler command of the tool: the collections alone (it links no native library, takes no define of the
+// program's).
+@(private)
+tool_command :: proc(o: Build_Options, verb: string, extra: []string = nil) -> []string {
+	cmd := collections.array_make(string, 0, context.temp_allocator)
+	_    = collections.append_slice(&cmd, []string {formula_bin(), verb, tool_package(o)})
+	collection_flags(o.project, &cmd)
+	_ = collections.append_slice(&cmd, extra)
+	return collections.to_slice(&cmd)
 }

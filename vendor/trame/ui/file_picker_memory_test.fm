@@ -1,0 +1,41 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "../fsx"
+
+@(test)
+file_dialog_memory_keeps_ordered_updates_before_the_first_read :: proc(t: ^testing.T) {
+	root := fmt.temp("{}/trame_file_memory_{}", fsx.temp_dir(context.temp_allocator), os.pid())
+	fs   := fsx.make_dirs(root)
+	if !testing.expect(t, fs, "make a test directory") do return
+	defer fsx.remove_tree(root)
+	path    := fmt.temp("{}/dialogs.txt", root)
+	initial := FILE_MEMORY_HEADER + "\nuntouched\t/kept\t10\t10\t0\t0\t0\t0\t\n"
+	if !testing.expect(t, fsx.write_atomic(path, transmute([]byte) initial), "write earlier memory") do return
+
+	state: State
+	init(&state, nil, nil)
+	file_dialog_memory(&state, path)
+	picker := File_Picker {state = &state, d = {remember_id = "open"}, size = {10, 10}, folder = "/first"}
+	file_memory_remember(&picker, picker.folder)
+	picker.folder = "/second"
+	file_memory_remember(&picker, picker.folder)
+	if entry := file_picker_memory(&picker); testing.expect(t, entry != nil, "the current entry is available immediately") {
+		testing.expect_value(t, entry.folder, "/second")
+	}
+	picker.switchable, picker.result_source, picker.folder = true, .Remote, "/remote"
+	file_memory_remember(&picker, picker.folder)
+	// No frame drains the read reply. Destruction must still save the last update and preserve disk entries.
+	destroy(&state)
+
+	data, found := fsx.read_all(path, context.temp_allocator)
+	if !testing.expect(t, found, "the writer flushed on close") do return
+	text := string(data)
+	testing.expect(t, strings.contains(text, "untouched\t/kept\t"), "the previous file's entry survives")
+	testing.expect(t, strings.contains(text, "open\t/second\t"), "the last local update wins")
+	testing.expect(t, !strings.contains(text, "open\t/first\t"), "the first local update was replaced")
+	testing.expect(t, strings.contains(text, "open\t/remote\t") && strings.contains(text, "\tremote\n"), "the remote entry stays separate")
+}

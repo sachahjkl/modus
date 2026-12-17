@@ -1,0 +1,73 @@
+#+build linux
+#module platform
+
+#import "../dbus"
+#import "std:os"
+#import "std:strings"
+#import "std:text/utf8"
+
+@(private) ATSPI_EDITABLE :: "org.a11y.atspi.EditableText"
+
+@(private)
+atspi_has_editable :: proc(node: A11y_Node) -> bool {
+	role := A11y_Role(node.role)
+	return (role == .Text_Input || role == .Search_Input || role == .Multiline_Text_Input) &&
+	.Disabled not_in node.flags && .Read_Only not_in node.flags && .Hidden not_in node.flags &&
+	.Set_Value in node.actions && .Replace_Selected_Text in node.actions && .Set_Text_Selection in node.actions
+}
+
+@(private)
+atspi_editable :: proc(n: ^Atspi_Node, msg: ^dbus.Message, w: ^dbus.Writer) -> string {
+	node := n.data.nodes.data[0]
+	if !atspi_has_editable(node) do return ""
+	r   := dbus.msg_reader(msg)
+	req := A11y_Request {target = node.id, action = .Replace_Selected_Text, data = .Text_Edit}
+	start, end := 0, 0
+	valid      := true
+	switch msg.member {
+	case "SetTextContents":
+		if msg.signature != "s" do return ""
+		req.action = .Set_Value
+		req.value  = dbus.r_string(&r)
+	case "InsertText":
+		if msg.signature != "isi" do return ""
+		start     = int(dbus.r_i32(&r))
+		end       = start
+		req.value = dbus.r_string(&r)
+		// AT-SPI specifies bytes for length, but Unicode scalars for position.
+		size := int(dbus.r_i32(&r))
+		if size < -1 { valid = false }
+		if size >= 0 && size < len(req.value) { req.value = req.value[:size] }
+	case "CopyText", "CutText", "DeleteText":
+		if msg.signature != "ii" do return ""
+		start = int(dbus.r_i32(&r))
+		end   = int(dbus.r_i32(&r))
+		valid = end > start
+		if msg.member == "CopyText" { req.edit = .Copy }
+		if msg.member == "CutText" { req.edit = .Cut }
+	case "PasteText":
+		if msg.signature != "i" do return ""
+		start    = int(dbus.r_i32(&r))
+		end      = start
+		req.edit = .Paste
+	case: return ""
+	}
+	if r.err || r.pos != len(r.buf) do return ""
+	if req.action != .Set_Value {
+		_, an, ai, first := atspi_position(n, start, 0, 0)
+		_, fn, fi, last  := atspi_position(n, end, 0, 0)
+		valid   = valid && start >= 0 && first && last
+		req.sel = {an, ai, fn, fi}
+	}
+	if valid && req.value != "" {
+		valid = utf8.validate_prefix(req.value) == len(req.value) && strings.index_byte(req.value, 0) < 0
+		if valid {
+			req.value = strings.clone(req.value, os.heap_allocator()) or_else ""
+			valid     = req.value != ""
+		}
+	}
+	if valid { atspi_queue(n, req) }
+	if req.edit == .Copy do return valid ?"void": ""
+	dbus.w_bool(w, valid)
+	return "b"
+}

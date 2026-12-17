@@ -1,0 +1,77 @@
+#module svg
+
+#import "std:math"
+paint :: #import "../paint"
+
+@(private) RASTER_WORK :: 128 * 1024 * 1024
+@(private = "file") MAX_PATH_POINTS :: 32768
+@(private) MAX_DEVICE_COORD :: 1048576
+
+// Bound scanline work before paint allocates its flattened path or coverage mask.
+@(private)
+charge_path :: proc(work: ^int, segs: []Seg, dst: ^paint.Canvas, origin: Vec2, scale, stroke: f32, dashed: bool, transform: paint.Matrix = paint.IDENTITY) -> bool {
+	if work^ <= 0 || !(stroke <= 4096) do return false
+	bounds: Bounds
+	previous, first: Vec2
+	points, contours := 0, 0
+	distance, edge_rows: f32
+	device :: proc(p: Vec2, transform: paint.Matrix, origin: Vec2, scale: f32) -> Vec2 {
+		return (paint.apply(transform, p) - origin) * scale
+	}
+
+	safe :: proc(p: Vec2) -> bool { return abs(p.x) <= MAX_DEVICE_COORD && abs(p.y) <= MAX_DEVICE_COORD }
+
+	norm :: proc(v: Vec2) -> f32 { return math.sqrt(v.x * v.x + v.y * v.y) }
+
+	for s in segs {
+		if s.kind == .Close {
+			edge_rows += abs(first.y - previous.y)
+			if dashed { distance += norm(first - previous) }
+			previous = first
+			continue
+		}
+		q := device(s.p, transform, origin, scale)
+		if !safe(q) do return false
+		include(&bounds, q)
+		points += 1
+		switch s.kind {
+		case .Move:
+			first     = q
+			contours += 1
+		case .Line:
+			edge_rows += abs(q.y - previous.y)
+			if dashed { distance += norm(q - previous) }
+		case .Quad, .Cubic:
+			a := device(s.c1, transform, origin, scale)
+			b := s.kind == .Cubic ?device(s.c2, transform, origin, scale): a
+			if !safe(a) || !safe(b) do return false
+			include(&bounds, a)
+			include(&bounds, b)
+			edge_rows += abs(a.y - previous.y) + abs(b.y - a.y) + abs(q.y - b.y)
+			chord     := norm(a - previous) + norm(b - a) + norm(q - b)
+			// A cubic's second differences are bounded by the control polygon length.
+			points += int(math.ceiling(math.sqrt(15 * chord)))
+			if dashed { distance += chord }
+		case .Close:
+		}
+		previous = q
+		if points > MAX_PATH_POINTS do return false
+	}
+
+	if !bounds.valid || distance > MAX_PATH_POINTS / 2 do return false
+	edge := 1 + stroke * paint.MITER_LIMIT / 2
+	w    := int(math.ceiling(clamp(bounds.hi.x + edge, 0, f32(dst.width))) - math.floor(clamp(bounds.lo.x - edge, 0, f32(dst.width))))
+	h    := int(math.ceiling(clamp(bounds.hi.y + edge, 0, f32(dst.height))) - math.floor(clamp(bounds.lo.y - edge, 0, f32(dst.height))))
+	if w <= 0 || h <= 0 do return false
+	// Each edge is active only on the rows it crosses. A fill also closes open contours.
+	rows := min(f32(h) * f32(points), edge_rows + f32(points + contours * h))
+	cost := h * w + 16 * int(rows)
+	if stroke > 0 {
+		// Stroke widening adds joins and caps. The rasterizer clamps every tiny dash to half a pixel.
+		joins := points + contours + int(distance * 2)
+		cost  += h * w + 16 * (4 * int(rows) + joins * (4 + int(stroke)))
+	}
+	if cost > work^ do return false
+	work^ -= cost
+	return true
+}

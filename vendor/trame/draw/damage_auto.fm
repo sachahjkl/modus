@@ -5,7 +5,6 @@ time :: #import "std:temporal"
 #import "../render"
 #import "std:collections"
 fm_memory :: #import "std:memory"
-#import "std:os"
 
 // Automatic damage: the region of a frame worked out from what it draws, with nothing marked by hand.
 //
@@ -38,11 +37,11 @@ fm_memory :: #import "std:memory"
 
 // What a program keeps of its last frame for damage_auto: one per window (per renderer surface).
 Damage_Memory :: struct {
-	parts:       collections.Array(Damage_Part),   // the last frame's, in draw order
-	next:        collections.Array(Damage_Part),   // this frame's while end_frame works them out; then swapped with `parts` (no copy)
-	environment: u64,                    // draw_environment of that frame
-	valid:       bool,                   // the memory holds a frame drawn with damage_auto: false makes the next frame whole
-	stats:       Damage_Auto_Stats,      // the last frame's
+	parts:       collections.Array(Damage_Part), // the last frame's, in draw order
+	next:        collections.Array(Damage_Part), // this frame's while end_frame works them out; then swapped with `parts` (no copy)
+	environment: u64, // draw_environment of that frame
+	valid:       bool, // the memory holds a frame drawn with damage_auto: false makes the next frame whole
+	stats:       Damage_Auto_Stats, // the last frame's
 }
 
 // What a span drew between two cuts: the hash of what decides its pixels and the screen rectangle they can reach (empty:
@@ -51,28 +50,28 @@ Damage_Part :: struct {
 	span:     u64,
 	hash:     u64,
 	bounds:   Rect,
-	volatile: bool,   // redrawn every frame (damage_volatile, a picture replayed)
+	volatile: bool, // redrawn every frame (damage_volatile, a picture replayed)
 }
 
 // Why a frame was damaged whole (Damage_Auto_Stats.whole).
 Damage_Whole :: enum u8 {
-	No,            // a region of the parts that changed
-	First,         // nothing to compare with: the first frame, or partial redraw was off
-	Environment,   // another size, font settings or device
-	Asked,         // damage_whole
-	Reads_Itself,  // a copy of a target (a backdrop, a blend mode)
-	Plane,         // drawing into a plane: where it shows is not known
-	Order,         // parts drawn in another order
+	No, // a region of the parts that changed
+	First, // nothing to compare with: the first frame, or partial redraw was off
+	Environment, // another size, font settings or device
+	Asked, // damage_whole
+	Reads_Itself, // a copy of a target (a backdrop, a blend mode)
+	Plane, // drawing into a plane: where it shows is not known
+	Order, // parts drawn in another order
 }
 
 // One frame of damage_auto, for diagnostics and tests.
 Damage_Auto_Stats :: struct {
-	parts:     int,            // parts that drew something
-	changed:   int,            // parts damaged (changed, new, gone or volatile)
+	parts:     int, // parts that drew something
+	changed:   int, // parts damaged (changed, new, gone or volatile)
 	whole:     Damage_Whole,
-	ms:        f32,            // what working out the region took at end_frame
-	px_drawn:  int,            // pixels the renderer drew on the window (the whole window when it drew the whole frame)
-	px_window: int,            // pixels of the window
+	ms:        f32, // what working out the region took at end_frame
+	px_drawn:  int, // pixels the renderer drew on the window (the whole window when it drew the whole frame)
+	px_window: int, // pixels of the window
 }
 
 // Frees the memory (the program's, at the end of its window).
@@ -97,14 +96,14 @@ damage_auto :: proc(c: ^Context, memory: ^Damage_Memory) {
 // What is drawn from now on belongs to span `id` until the matching damage_span_end (spans nest; content between two children
 // belongs to their parent). The same id twice in a frame is one span.
 damage_span_begin :: proc(c: ^Context, id: u64) {
-	if c.auto_memory == nil { return }
-	collections.append(&c.span_stack, id)
+	if c.auto_memory == nil do return
+	_ = collections.append(&c.span_stack, id)
 	span_cut(c)
 }
 
 // Ends the span begun last.
 damage_span_end :: proc(c: ^Context) {
-	if c.auto_memory == nil || c.span_stack.count == 0 { return }
+	if c.auto_memory == nil || c.span_stack.count == 0 do return
 	(collections.pop(&c.span_stack) or_else {})
 	span_cut(c)
 }
@@ -112,8 +111,8 @@ damage_span_end :: proc(c: ^Context) {
 // The span being drawn changes its pixels with no instance changing (a texture written outside the renderer, a shader reading
 // what it is not given): each of its parts is redrawn every frame.
 damage_volatile :: proc(c: ^Context) {
-	if c.auto_memory == nil { return }
-	collections.append(&c.span_volatile, c.span_stack.count > 0 ? c.span_stack.data[c.span_stack.count - 1] : 0)
+	if c.auto_memory == nil do return
+	_ = collections.append(&c.span_volatile, c.span_stack.count > 0 ?c.span_stack.data[c.span_stack.count - 1]: 0)
 }
 
 // This frame is damaged whole (something changed that no instance shows).
@@ -122,25 +121,25 @@ damage_whole :: proc(c: ^Context) { c.auto_whole = true }
 // Where what is drawn into a layer shows.
 @(private)
 Layer_Shows :: enum u8 {
-	Screen,    // its texels are screen pixels at its origin (a layer of effects, a mask)
-	Never,     // read back, never composited (an offscreen target): it reaches no screen pixel
-	Unknown,   // composited through a homography (a plane): damage_auto makes the frame whole
+	Screen, // its texels are screen pixels at its origin (a layer of effects, a mask)
+	Never, // read back, never composited (an offscreen target): it reaches no screen pixel
+	Unknown, // composited through a homography (a plane): damage_auto makes the frame whole
 }
 
 // Where a layer's content can show (by layer id - 1): recorded by layer_add, read by the digest.
 @(private)
 Layer_Reach :: struct {
-	parent:  int,           // the target it is composited into (a mask layer: its content layer)
+	parent:  int, // the target it is composited into (a mask layer: its content layer)
 	shows:   Layer_Shows,
-	spreads: bool,          // filters move its pixels (a blur, a shadow): its content reaches all of `shown`
-	shown:   Rect,          // where its result was composited (composite_layer), else its own region
+	spreads: bool, // filters move its pixels (a blur, a shadow): its content reaches all of `shown`
+	shown:   Rect, // where its result was composited (composite_layer), else its own region
 }
 
 // Adds a target to the frame's layers with where its content shows, the two side by side: its layer id.
 @(private)
 layer_add :: proc(c: ^Context, layer: render.Layer, reach: Layer_Reach) -> int {
-	collections.append(&c.layers, layer)
-	collections.append(&c.layer_reach, reach)
+	_ = collections.append(&c.layers, layer)
+	_ = collections.append(&c.layer_reach, reach)
 	return c.layers.count
 }
 
@@ -148,15 +147,15 @@ layer_add :: proc(c: ^Context, layer: render.Layer, reach: Layer_Reach) -> int {
 @(private)
 Span_Cut :: struct {
 	id:    u64,
-	insts: int,   // len(insts) there
-	batch: int,   // the open batch there
+	insts: int, // len(insts) there
+	batch: int, // the open batch there
 }
 
 @(private)
 span_cut :: proc(c: ^Context) {
-	if c.rec != nil { return }   // (a picture being recorded: its instances are not the frame's)
-	id := c.span_stack.count > 0 ? c.span_stack.data[c.span_stack.count - 1] : 0
-	collections.append(&c.span_cuts, Span_Cut{id = id, insts = c.insts.count, batch = c.batches.count - 1})
+	if c.rec != nil do return // (a picture being recorded: its instances are not the frame's)
+	id := c.span_stack.count > 0 ?c.span_stack.data[c.span_stack.count - 1]: 0
+	_   = collections.append(&c.span_cuts, Span_Cut {.id, insts = c.insts.count, batch = c.batches.count - 1})
 }
 
 // Mixed in between the segments of a part: the same content cut differently around a child that drew nothing is another
@@ -168,24 +167,24 @@ span_cut :: proc(c: ^Context) {
 // pixel more.
 @(private = "file") REACH_PX :: 1
 @(private = "file") REACH_TRANSFORMED_PX :: 2
-@(private = "file") EMPTY_RECT :: Rect{{RECT_UNBOUNDED, RECT_UNBOUNDED}, {-RECT_UNBOUNDED, -RECT_UNBOUNDED}}
+@(private = "file") EMPTY_RECT :: Rect {{RECT_UNBOUNDED, RECT_UNBOUNDED}, {-RECT_UNBOUNDED, -RECT_UNBOUNDED}}
 
 @(private = "file")
 Digest :: struct {
-	c:        ^Context,
-	made:     []bool,    // by texture id: made by this frame
-	clips:    []u64,     // by clip table index: the hash of the shape and its parents (0: not yet)
-	app_end:  []int,     // by app draw index: where its parameters end
-	batches:  []u64,     // by batch index: batch_hash (0: not yet; the segments of one batch share it)
-	hidden:   []bool,    // by target (layer id): never shown, in an offscreen target (what is drawn there decides no pixel)
-	whole:    Damage_Whole,
+	c:       ^Context,
+	made:    []bool, // by texture id: made by this frame
+	clips:   []u64, // by clip table index: the hash of the shape and its parents (0: not yet)
+	app_end: []int, // by app draw index: where its parameters end
+	batches: []u64, // by batch index: batch_hash (0: not yet; the segments of one batch share it)
+	hidden:  []bool, // by target (layer id): never shown, in an offscreen target (what is drawn there decides no pixel)
+	whole:   Damage_Whole,
 }
 
 // At end_frame, before the frame is submitted: builds the region from the parts (see the top of this file).
 @(private)
 damage_auto_finish :: proc(c: ^Context) {
 	t0 := time.monotonic_now()
-	m := c.auto_memory
+	m  := c.auto_memory
 	c.auto_memory = nil
 	r := c.renderer
 	if !render.partial_redraw(r) {
@@ -193,28 +192,30 @@ damage_auto_finish :: proc(c: ^Context) {
 		m.stats = {whole = .First}
 		return
 	}
-	d := Digest{c = c, whole = .No}
+	d := Digest {.c, whole = .No}
 	if !m.valid { d.whole = .First }
 	env := draw_environment(c)
 	if d.whole == .No && env != m.environment { d.whole = .Environment }
 	if d.whole == .No && c.auto_whole { d.whole = .Asked }
 	digest_prepare(&d)
+	if c.auto_backdrop.stored { d.made[c.auto_backdrop.image.tex] = false }
 
 	collections.clear(&m.next)
-	from := Span_Cut{}
-	for k in 0 ..= c.span_cuts.count {
-		to := k < c.span_cuts.count ? c.span_cuts.data[k] : Span_Cut{insts = c.insts.count, batch = c.batches.count - 1}
+	from := Span_Cut {}
+
+	for k in 0..=c.span_cuts.count {
+		to := k < c.span_cuts.count ?c.span_cuts.data[k]: Span_Cut {insts = c.insts.count, batch = c.batches.count - 1}
 		defer from = to
-		if to.insts == from.insts && to.batch == from.batch { continue }
-		h, bounds, volatile, drew := segment_digest(&d, from, to)
-		if !drew { continue }
+		if to.insts == from.insts && to.batch == from.batch do continue
+		h, bounds, volatile := segment_digest(&d, from, to) or_continue
 		// (a child that drew nothing leaves its parent one part)
-		if n := m.next.count; n == 0 || m.next.data[n - 1].span != from.id { collections.append(&m.next, Damage_Part{span = from.id, bounds = EMPTY_RECT}) }
-		p := &m.next.data[m.next.count - 1]
-		p.hash = hash_mix(hash_mix(p.hash, SEGMENT_MARK), h)
-		p.bounds = rect_union(p.bounds, bounds)
+		if n := m.next.count; n == 0 || m.next.data[n - 1].span != from.id { _ = collections.append(&m.next, Damage_Part { span = from.id, bounds = EMPTY_RECT }) }
+		p         := &m.next.data[m.next.count - 1]
+		p.hash     = hash_mix(hash_mix(p.hash, SEGMENT_MARK), h)
+		p.bounds   = rect_union(p.bounds, bounds)
 		p.volatile = p.volatile || volatile
 	}
+
 	if c.span_volatile.count > 0 { parts_volatile(collections.to_slice(&m.next), collections.to_slice(&c.span_volatile)) }
 
 	if !render.damage_building(r) { render.damage_begin(r) }
@@ -226,31 +227,91 @@ damage_auto_finish :: proc(c: ^Context) {
 	}
 
 	m.parts, m.next = m.next, m.parts
-	m.environment = env
-	m.valid = true
-	m.stats = {parts = m.parts.count, changed = changed, whole = d.whole, ms = f32(time.duration_milliseconds(time.monotonic_since(t0)))}
+	m.environment   = env
+	m.valid         = true
+	m.stats         = {parts = m.parts.count, .changed, whole = d.whole, ms = f32(time.duration_milliseconds(time.monotonic_since(t0)))}
+
 	// a kept target drawn into now holds this frame's pixels (texture_ident)
 	for l in collections.to_slice(&c.layers) {
-		if l.tex <= 0 { continue }
-		for c.target_frames.count <= int(l.tex) { collections.append(&c.target_frames, 0) }
+		if l.tex <= 0 do continue
+
+		for c.target_frames.count <= int(l.tex) { _ = collections.append(&c.target_frames, 0) }
+
 		c.target_frames.data[l.tex] = c.frame_no
 	}
+}
+
+// Uses the same inputs as damage, but only up to the position of the copy. A source the digest cannot prove stable
+// keeps the ordinary capture path.
+@(private)
+backdrop_prefix_key :: proc(c: ^Context, end: int) -> (u64, bool) {
+	d := Digest {.c}
+	digest_prepare(&d)
+
+	for b in collections.to_slice(&c.batches)[:end] {
+		if b.op != 0 || b.app != 0 || b.target != 0 do return 0, false
+
+		for tex in ([3]render.Texture { b.tex, b.image, b.backdrop }) {
+			if tex > 0 && int(tex) < len(d.made) && d.made[tex] do return 0, false
+		}
+
+		if b.replay == 0 {
+			for i in b.first..<b.first + b.count {
+				inst := c.insts.data[i]
+				if inst.flags & (render.FLAG_MATRIX | render.FLAG_BLEND | render.FLAG_PROJECT) != 0 do return 0, false
+			}
+		}
+	}
+
+	stop := Span_Cut {batch = end - 1, insts = c.batches.data[end].first}
+	if c.span_volatile.count > 0 {
+		set := collections.map_make(u64, struct {}, c.span_volatile.count, context.temp_allocator)
+
+		for id in collections.to_slice(&c.span_volatile) { _ = collections.set(&set, id, {}) }
+
+		from := Span_Cut {}
+
+		for i in 0..=c.span_cuts.count {
+			to   := i < c.span_cuts.count ?c.span_cuts.data[i]: stop
+			last := to.batch > stop.batch || to.insts > stop.insts || i == c.span_cuts.count
+			if last { to = stop }
+			if collections.has(&set, from.id) {
+				_, _, _, drew := segment_digest(&d, from, to, draw_only = true)
+				if drew do return 0, false
+			}
+			if last do break
+			from = to
+		}
+	}
+	h, _, volatile, _ := segment_digest(&d, {}, stop)
+	if volatile do return 0, false
+	h  = hash_mix(h, draw_environment(c))
+	h  = hash_mix(h, settings_key(c))
+	r := c.renderer
+
+	for v in r.damage.frame_clear { h = hash_f32(h, v) }
+
+	h = hash_mix(h, u64(r.frame_format))
+	h = hash_mix(h, r.space_epoch)
+	return h, true
 }
 
 // After the frame was submitted: what the renderer drew on the window (the memory's stats, so that each window has its own).
 @(private)
 damage_auto_drawn :: proc(c: ^Context, m: ^Damage_Memory) {
-	if !render.partial_redraw(c.renderer) { return }
+	if !render.partial_redraw(c.renderer) do return
 	_, _, px_region, px_frame, active := render.damage_stats(c.renderer)
-	m.stats.px_drawn = active ? px_region : px_frame
+	m.stats.px_drawn  = active ?px_region: px_frame
 	m.stats.px_window = px_frame
 }
 
 // Every part of a span that called damage_volatile is redrawn every frame.
 @(private = "file")
 parts_volatile :: proc(parts: []Damage_Part, spans: []u64) {
-	set := collections.map_make(u64, struct{}, len(spans), context.temp_allocator)
-	for id in spans { collections.set(&set, id, {}) }
+	set := collections.map_make(u64, struct {}, len(spans), context.temp_allocator)
+
+	for id in spans { _ = collections.set(&set, id, {}) }
+
 	for &p in parts { if collections.has(&set, p.span) { p.volatile = true } }
 }
 
@@ -259,53 +320,64 @@ parts_volatile :: proc(parts: []Damage_Part, spans: []u64) {
 // the parts both frames drew are not in the same order (one may now lie above another it was under).
 @(private = "file")
 parts_compare :: proc(c: ^Context, old, cur: []Damage_Part) -> (changed: int, whole: Damage_Whole) {
-	n := min(len(old), len(cur))
+	n    := min(len(old), len(cur))
 	head := 0
+
 	for head < n && old[head].span == cur[head].span {
 		changed += part_damage(c, old[head], cur[head])
-		head += 1
+		head    += 1
 	}
+
 	tail := 0
+
 	for tail < n - head && old[len(old) - 1 - tail].span == cur[len(cur) - 1 - tail].span {
 		changed += part_damage(c, old[len(old) - 1 - tail], cur[len(cur) - 1 - tail])
-		tail += 1
+		tail    += 1
 	}
+
 	old_mid, cur_mid := old[head:len(old) - tail], cur[head:len(cur) - tail]
 	if len(old_mid) == 0 || len(cur_mid) == 0 {
 		for p in old_mid { changed += 1; damage_bounds(c, p.bounds) }
+
 		for p in cur_mid { changed += 1; damage_bounds(c, p.bounds) }
+
 		return changed, .No
 	}
 	// (the rank of a part among its span's parts counts from `head`: the same in both frames, their heads being the same spans)
 	Key :: struct { span: u64, rank: int }
-	ranks := collections.map_make(u64, int, len(old_mid), context.temp_allocator)
+	ranks     := collections.map_make(u64, int, len(old_mid), context.temp_allocator)
 	where_old := collections.map_make(Key, int, len(old_mid), context.temp_allocator)
+
 	for p, i in old_mid {
-		k := Key{p.span, (collections.get(&ranks, p.span) or_else {})}
-		collections.set(&ranks, p.span, k.rank + 1)
-		collections.set(&where_old, k, i)
+		k := Key {p.span, (collections.get(&ranks, p.span) or_else {})}
+		_  = collections.set(&ranks, p.span, k.rank + 1)
+		_  = collections.set(&where_old, k, i)
 	}
+
 	collections.clear(&ranks)
 	matched := (fm_memory.make_slice(bool, len(old_mid), context.temp_allocator) or_else nil)
-	last := -1
+	last    := -1
+
 	for p in cur_mid {
-		k := Key{p.span, (collections.get(&ranks, p.span) or_else {})}
-		collections.set(&ranks, p.span, k.rank + 1)
+		k := Key {p.span, (collections.get(&ranks, p.span) or_else {})}
+		_  = collections.set(&ranks, p.span, k.rank + 1)
 		i := collections.get(&where_old, k) or {
 			changed += 1
 			damage_bounds(c, p.bounds)
 			continue
 		}
-		if i < last { return changed, .Order }
-		last = i
+		if i < last do return changed, .Order
+		last       = i
 		matched[i] = true
-		changed += part_damage(c, old_mid[i], p)
+		changed   += part_damage(c, old_mid[i], p)
 	}
+
 	for p, i in old_mid {
-		if matched[i] { continue }
+		if matched[i] do continue
 		changed += 1
 		damage_bounds(c, p.bounds)
 	}
+
 	return changed, .No
 }
 
@@ -320,7 +392,7 @@ part_damage :: proc(c: ^Context, old, cur: Damage_Part) -> int {
 
 @(private = "file")
 damage_bounds :: proc(c: ^Context, b: Rect) {
-	if rect_empty(b) { return }
+	if rect_empty(b) do return
 	damage(c, b)
 }
 
@@ -329,10 +401,12 @@ damage_bounds :: proc(c: ^Context, b: Rect) {
 @(private = "file")
 draw_environment :: proc(c: ^Context) -> u64 {
 	h := hash_f32(hash_f32(0, c.size.x), c.size.y)
-	h = hash_mix(h, c.device_generation)
+	h  = hash_mix(h, c.device_generation)
 	if c.fonts != nil {
 		st := c.fonts.settings
-		for w in transmute([size_of(font.Settings)]u8)st { h = hash_mix(h, u64(w)) }
+
+		for w in transmute([size_of(font.Settings)]u8) st { h = hash_mix(h, u64(w)) }
+
 		h = hash_mix(h, font.atlas_settings_generation(c.fonts))
 	}
 	return h
@@ -342,62 +416,76 @@ draw_environment :: proc(c: ^Context) -> u64 {
 // whether it does what makes the frame whole.
 @(private = "file")
 digest_prepare :: proc(d: ^Digest) {
-	c := d.c
+	c   := d.c
 	top := 0
+
 	for l in collections.to_slice(&c.layers) { top = max(top, int(l.tex)) }
+
 	for op in collections.to_slice(&c.ops) {
 		top = max(top, int(op.dst))
 		if op.kind == .Pass { top = max(top, int(op.pass.dst.tex)) }
 	}
+
 	d.made = (fm_memory.make_slice(bool, int(top + 1), context.temp_allocator) or_else nil)
+
 	for l in collections.to_slice(&c.layers) { if l.tex > 0 { d.made[l.tex] = true } }
+
 	for op in collections.to_slice(&c.ops) {
 		if op.dst > 0 { d.made[op.dst] = true }
 		if op.kind == .Pass && op.pass.dst.tex > 0 { d.made[op.pass.dst.tex] = true }
 		// (a .Read, the readback of an offscreen target, reads no pixel of the window)
 		if op.kind == .Copy && d.whole == .No { d.whole = .Reads_Itself }
 	}
+
 	d.hidden = (fm_memory.make_slice(bool, c.layer_reach.count + 1, context.temp_allocator) or_else nil)
+
 	for lr, k in collections.to_slice(&c.layer_reach) {
 		if lr.shows == .Unknown && d.whole == .No { d.whole = .Plane }
 		// (a layer's parent is made before it: its id is smaller)
 		d.hidden[k + 1] = lr.shows == .Never || (lr.parent > 0 && lr.parent <= k && d.hidden[lr.parent])
 	}
-	d.clips = (fm_memory.make_slice(u64, c.clip_table.count, context.temp_allocator) or_else nil)
+
+	d.clips   = (fm_memory.make_slice(u64, c.clip_table.count, context.temp_allocator) or_else nil)
 	d.app_end = (fm_memory.make_slice(int, c.apps.count, context.temp_allocator) or_else nil)
 	d.batches = (fm_memory.make_slice(u64, c.batches.count, context.temp_allocator) or_else nil)
 	// (an app draw's parameters run to the next one's first: their instances are in the order of `apps`)
 	last := -1
+
 	for b in collections.to_slice(&c.batches) {
-		if b.app <= 0 { continue }
+		if b.app <= 0 do continue
 		first := int(c.insts.data[b.first].aux)
 		if last >= 0 { d.app_end[last] = first }
 		last = b.app - 1
 	}
+
 	if last >= 0 { d.app_end[last] = c.app_params.count }
 }
 
 // The digest of what was drawn between two cuts: its hash, the screen rectangle it can reach, whether it is redrawn every frame,
 // and whether it drew anything.
+// With draw_only, stop at the first draw so the backdrop can check volatile spans without hashing them.
 @(private = "file")
-segment_digest :: proc(d: ^Digest, from, to: Span_Cut) -> (h: u64, bounds: Rect, volatile, drew: bool) {
-	c := d.c
+segment_digest :: proc(d: ^Digest, from, to: Span_Cut, draw_only := false) -> (h: u64, bounds: Rect, volatile, drew: bool) {
+	c     := d.c
 	bounds = EMPTY_RECT
-	for bi in max(from.batch, 0) ..= min(to.batch, c.batches.count - 1) {
+
+	for bi in max(from.batch, 0)..=min(to.batch, c.batches.count - 1) {
 		b := c.batches.data[bi]
 		// (drawn into an offscreen target: read back, never shown; its steps are left in, they do not change with what it holds)
 		if b.op == 0 && b.target > 0 && b.target < len(d.hidden) && d.hidden[b.target] { continue }
 		if b.op > 0 || b.replay > 0 || b.app > 0 {
 			// (a step is the segment's that added it: the batch open at its start is not one)
-			if bi == from.batch { continue }
+			if bi == from.batch do continue
+			if b.op > 0 && c.auto_backdrop.stored && b.op <= c.auto_backdrop.ops do continue
 			drew = true
+			if draw_only do return
 			switch {
 			case b.op > 0:
 				h = hash_mix(h, op_hash(d, c.ops.data[b.op - 1]))
 			case b.replay > 0:
 				// a picture: compared when its replay asked (replay's `compare`: what decides its pixels is its ident, its
 				// outer clip and its batches' state), else redrawn where it lands
-				ident := b.replay - 1 < c.replay_idents.count ? c.replay_idents.data[b.replay - 1] : 0
+				ident := b.replay - 1 < c.replay_idents.count ?c.replay_idents.data[b.replay - 1]: 0
 				if ident == 0 {
 					volatile = true
 				} else {
@@ -410,62 +498,70 @@ segment_digest :: proc(d: ^Digest, from, to: Span_Cut) -> (h: u64, bounds: Rect,
 				if b.replay - 1 < c.replay_bounds.count { at = rect_intersect(at, c.replay_bounds.data[b.replay - 1]) }
 				if !rect_empty(at) { bounds = rect_union(bounds, reach(d, at, b.target)) }
 			case b.app > 0:
-				h = hash_mix(h, batch_hash(d, bi))
-				h = hash_mix(h, app_hash(d, b.app - 1, int(c.insts.data[b.first].aux)))
+				h         = hash_mix(h, batch_hash(d, bi))
+				h         = hash_mix(h, app_hash(d, b.app - 1, int(c.insts.data[b.first].aux)))
 				h, bounds = inst_digest(d, b, b.first, h, bounds)
 			}
 			continue
 		}
-		lo, hi := max(b.first, from.insts), min(b.first + b.count, to.insts)
-		if hi <= lo { continue }
+		// A cut splits only its own batch. A late batch between cuts can address instances past both.
+		lo, hi := b.first, b.first + b.count
+		if bi == from.batch { lo = max(lo, from.insts) }
+		if bi == to.batch { hi = min(hi, to.insts) }
+		if hi <= lo do continue
 		drew = true
+		if draw_only do return
 		h = hash_mix(h, batch_hash(d, bi))
-		for i in lo ..< hi { h, bounds = inst_digest(d, b, i, h, bounds) }
+
+		for i in lo..<hi { h, bounds = inst_digest(d, b, i, h, bounds) }
 	}
+
 	return
 }
 
 @(private = "file")
-scissor_of :: proc(b: render.Batch) -> Rect { return {{b.clip[0], b.clip[1]}, {b.clip[2], b.clip[3]}} }
+scissor_of :: proc(b: render.Batch) -> Rect { return { { b.clip[0], b.clip[1] }, { b.clip[2], b.clip[3] } } }
 
 // One instance into the hash, with what its indices point to, and its reach into the bounds.
 @(private = "file")
 inst_digest :: proc(d: ^Digest, b: render.Batch, i: int, h0: u64, bounds0: Rect) -> (h: u64, bounds: Rect) {
-	c := d.c
+	c    := d.c
 	inst := &c.insts.data[i]
-	xf := inst.xform
-	h = h0
+	xf   := inst.xform
+	h     = h0
 	if xf > 0 && int(xf) < c.xform_table.count {
 		for v in c.xform_table.data[xf].m { h = hash_f32(h, v) }
 	}
-	h = hash_mix(h, clip_hash(d, inst.clip))
+	h    = hash_mix(h, clip_hash(d, inst.clip))
 	aux := inst.aux
 	if int(inst.use_tex) == render.KIND_GRADIENT && int(aux) < c.grads.count {
-		head := transmute([4]u32)c.grads.data[aux]
-		end := min(int(aux) + render.GRAD_HEADER + 2 * int(head[3]), c.grads.count)
+		head := transmute([4]u32) c.grads.data[aux]
+		end  := min(int(aux) + render.GRAD_HEADER + 2 * int(head[3]), c.grads.count)
+
 		for e in collections.to_slice(&c.grads)[aux:end] { for v in e { h = hash_f32(h, v) } }
+
 		aux = 0
 	} else if int(inst.use_tex) == render.KIND_APP {
-		aux = 0   // (its parameters are in app_hash)
+		aux = 0 // (its parameters are in app_hash)
 	}
 	// (read in place, not copied: the words before the indices, then the flags and aux; the indices are hashed by what they
 	// point to, above)
 	words := ([^]u64)(inst)[:INST_HEAD_WORDS]
-	h = hash_mix(h, hash_words(words))
-	h = hash_mix(h, u64(inst.flags) | u64(aux) << 32)
+	h      = hash_mix(h, hash_words(words))
+	h      = hash_mix(h, u64(inst.flags) | u64(aux) << 32)
 
 	r: Rect
 	switch {
 	case inst.flags & render.FLAG_PROJECT != 0:
-		r = scissor_of(b)   // (through a homography: anywhere in its scissor)
+		r = scissor_of(b) // (through a homography: anywhere in its scissor)
 	case xf > 0 && int(xf) < c.xform_table.count:
 		m := c.xform_table.data[xf].m
-		r = rect_pad(affine_bounds(Affine{m[0], m[1], m[2], m[3], m[4], m[5]}, inst_rect(inst.dst)), REACH_TRANSFORMED_PX)
+		r  = rect_pad(affine_bounds(Affine {m[0], m[1], m[2], m[3], m[4], m[5]}, inst_rect(inst.dst)), REACH_TRANSFORMED_PX)
 	case:
 		r = rect_pad(inst_rect(inst.dst), REACH_PX)
 	}
 	r = rect_intersect(r, scissor_of(b))
-	if rect_empty(r) { return h, bounds0 }
+	if rect_empty(r) do return h, bounds0
 	return h, rect_union(bounds0, reach(d, r, b.target))
 }
 
@@ -479,15 +575,18 @@ inst_digest :: proc(d: ^Digest, b: render.Batch, i: int, h0: u64, bounds0: Rect)
 // the hash of 20,000 instances most of what damage_auto costs).
 @(private = "file")
 hash_words :: #force_inline proc(w: []u64) -> u64 {
-	lanes := [4]u64{0x243f6a8885a308d3, 0x13198a2e03707344, 0xa4093822299f31d0, 0x082efa98ec4e6c89}
-	i := 0
-	for ; i + 4 <= len(w); i += 4 {
+	lanes := [4]u64 {0x243f6a8885a308d3, 0x13198a2e03707344, 0xa4093822299f31d0, 0x082efa98ec4e6c89}
+	i     := 0
+
+	for; i + 4 <= len(w); i += 4 {
 		lanes[0] = hash_mix(lanes[0], w[i])
 		lanes[1] = hash_mix(lanes[1], w[i + 1])
 		lanes[2] = hash_mix(lanes[2], w[i + 2])
 		lanes[3] = hash_mix(lanes[3], w[i + 3])
 	}
-	for ; i < len(w); i += 1 { lanes[0] = hash_mix(lanes[0], w[i]) }
+
+	for; i < len(w); i += 1 { lanes[0] = hash_mix(lanes[0], w[i]) }
+
 	return hash_mix(hash_mix(hash_mix(lanes[0], lanes[1]), lanes[2]), lanes[3])
 }
 
@@ -499,34 +598,38 @@ inst_rect :: proc(dst: [4]f32) -> Rect {
 // Where `r`, drawn into `target`, shows on the screen: cut by each layer around it, all of a layer whose filters spread it.
 @(private = "file")
 reach :: proc(d: ^Digest, r: Rect, target: int) -> Rect {
-	c := d.c
+	c   := d.c
 	out := r
+
 	for t, steps := target, 0; t > 0 && t <= c.layer_reach.count && steps <= c.layer_reach.count; steps += 1 {
 		lr := c.layer_reach.data[t - 1]
 		switch lr.shows {
 		case .Screen:
-		case .Never:   return EMPTY_RECT
+		case .Never: return EMPTY_RECT
 		case .Unknown: return {{0, 0}, c.size}
 		}
 		if lr.spreads {
 			out = lr.shown
 		} else {
 			out = rect_intersect(out, lr.shown)
-			if rect_empty(out) { return EMPTY_RECT }
+			if rect_empty(out) do return EMPTY_RECT
 		}
 		t = lr.parent
 	}
+
 	return out
 }
 
 // A batch's state: its scissor, textures and target.
 @(private = "file")
 batch_hash :: proc(d: ^Digest, bi: int) -> u64 {
-	if d.batches[bi] != 0 { return d.batches[bi] }
+	if d.batches[bi] != 0 do return d.batches[bi]
 	c := d.c
 	b := &c.batches.data[bi]
 	h := hash_mix(0, 0xb47c)
+
 	for v in b.clip { h = hash_f32(h, v) }
+
 	h = hash_mix(h, glyph_ident(d, b.tex))
 	h = hash_mix(h, glyph_ident(d, b.image))
 	h = hash_mix(h, texture_ident(d, b.backdrop))
@@ -540,7 +643,7 @@ batch_hash :: proc(d: ^Digest, bi: int) -> u64 {
 // tells it. Any other texture: texture_ident.
 @(private = "file")
 glyph_ident :: proc(d: ^Digest, t: render.Texture) -> u64 {
-	if t == 0 { return 0 }
+	if t == 0 do return 0
 	if t == d.c.atlas || glyph_page_of(d.c, t) >= 0 { return hash_mix(0x6c79, u64(t)) }
 	return texture_ident(d, t)
 }
@@ -549,8 +652,8 @@ glyph_ident :: proc(d: ^Digest, t: render.Texture) -> u64 {
 // or the last frame that drew into a kept target).
 @(private = "file")
 texture_ident :: proc(d: ^Digest, t: render.Texture) -> u64 {
-	if t <= 0 { return 0 }
-	if int(t) < len(d.made) && d.made[t] { return FRAME_MADE }
+	if t <= 0 do return 0
+	if int(t) < len(d.made) && d.made[t] do return FRAME_MADE
 	h := hash_mix(hash_mix(0x7e47, u64(t)), render.texture_version(d.c.renderer, t))
 	if int(t) < d.c.target_frames.count { h = hash_mix(h, d.c.target_frames.data[t]) }
 	return h
@@ -559,10 +662,10 @@ texture_ident :: proc(d: ^Digest, t: render.Texture) -> u64 {
 // A target as its place on the screen (its index changes when a span before it draws another number of layers).
 @(private = "file")
 target_ident :: proc(c: ^Context, target: int) -> u64 {
-	if target <= 0 || target > c.layers.count { return 0 }
+	if target <= 0 || target > c.layers.count do return 0
 	l := c.layers.data[target - 1]
 	h := hash_mix(0x1a7e, u64(l.space))
-	h = hash_f32(hash_f32(h, l.origin.x), l.origin.y)
+	h  = hash_f32(hash_f32(h, l.origin.x), l.origin.y)
 	return hash_mix(hash_mix(h, u64(l.size.x)), u64(l.size.y))
 }
 
@@ -570,15 +673,18 @@ target_ident :: proc(c: ^Context, target: int) -> u64 {
 @(private = "file")
 clip_hash :: proc(d: ^Digest, index: u32) -> u64 {
 	c := d.c
-	if index == 0 || int(index) >= c.clip_table.count { return 0 }
-	if d.clips[index] != 0 { return d.clips[index] }
-	cd := c.clip_table.data[index]
-	parent := cd.parent < index ? clip_hash(d, cd.parent) : 0   // (a parent comes first: no loop)
+	if index == 0 || int(index) >= c.clip_table.count do return 0
+	if d.clips[index] != 0 do return d.clips[index]
+	cd       := c.clip_table.data[index]
+	parent   := cd.parent < index ?clip_hash(d, cd.parent): 0 // (a parent comes first: no loop)
 	cd.parent = 0
-	h := hash_mix(0xc11b, parent)
-	for w in transmute([size_of(render.Clip_Data) / 8]u64)cd { h = hash_mix(h, w) }
+	h        := hash_mix(0xc11b, parent)
+
+	for w in transmute([size_of(render.Clip_Data) / 8]u64) cd { h = hash_mix(h, w) }
+
 	if cd.kind == render.CLIP_POLYGON {
 		end := min(int(cd.first + cd.count), c.clip_points.count)
+
 		for p in collections.to_slice(&c.clip_points)[min(int(cd.first), end):end] { h = hash_f32(hash_f32(h, p.x), p.y) }
 	}
 	if h == 0 { h = 1 }
@@ -592,16 +698,19 @@ op_hash :: proc(d: ^Digest, op: render.Op) -> u64 {
 	c := d.c
 	o := op
 	h := hash_mix(0x0b5e, u64(o.kind))
-	h = hash_mix(h, texture_ident(d, o.dst))
-	h = hash_mix(h, target_ident(c, o.source))
+	h  = hash_mix(h, texture_ident(d, o.dst))
+	h  = hash_mix(h, target_ident(c, o.source))
+
 	for v in o.box { h = hash_mix(h, u64(u32(v))) }
+
 	if o.kind == .Pass {
 		p := o.pass
-		h = hash_mix(h, texture_ident(d, p.src.tex))
-		h = hash_mix(h, texture_ident(d, p.src2.tex))
-		h = hash_mix(h, texture_ident(d, p.dst.tex))
+		h  = hash_mix(h, texture_ident(d, p.src.tex))
+		h  = hash_mix(h, texture_ident(d, p.src2.tex))
+		h  = hash_mix(h, texture_ident(d, p.dst.tex))
 		p.src.tex, p.src2.tex, p.dst.tex = 0, 0, 0
-		for w in transmute([size_of(render.Pass)]u8)p { h = hash_mix(h, u64(w)) }
+
+		for w in transmute([size_of(render.Pass)]u8) p { h = hash_mix(h, u64(w)) }
 	}
 	return h
 }
@@ -612,8 +721,12 @@ app_hash :: proc(d: ^Digest, k, first: int) -> u64 {
 	c := d.c
 	a := c.apps.data[k]
 	h := hash_mix(hash_mix(0xa995, u64(a.shader)), u64(a.blend))
+
 	for t in a.textures { h = hash_mix(h, texture_ident(d, t)) }
-	end := k < len(d.app_end) ? d.app_end[k] : c.app_params.count
+
+	end := k < len(d.app_end) ?d.app_end[k]: c.app_params.count
+
 	for p in collections.to_slice(&c.app_params)[min(first, end):end] { for v in p { h = hash_f32(h, v) } }
+
 	return h
 }

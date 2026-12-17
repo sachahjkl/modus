@@ -4,7 +4,7 @@
 
 @(test)
 occlusion_single_rect_coverage :: proc(t: ^testing.T) {
-	target := Occlusion_Rect{100, 100, 500, 400}
+	target := Occlusion_Rect {100, 100, 500, 400}
 	testing.expect(t, !occlusion_rect_covered(target, nil), "no occluders")
 	testing.expect(t, occlusion_rect_covered(target, {{0, 0, 1920, 1080}}), "larger maximized window covers target")
 	testing.expect(t, occlusion_rect_covered(target, {{100, 100, 500, 400}}), "exact match covers target")
@@ -18,35 +18,35 @@ occlusion_single_rect_coverage :: proc(t: ^testing.T) {
 
 @(test)
 occlusion_multi_rect_union_coverage :: proc(t: ^testing.T) {
-	target := Occlusion_Rect{100, 100, 500, 400}
+	target := Occlusion_Rect {100, 100, 500, 400}
 
 	// Two side-by-side windows seamlessly meeting at x=300 cover target.
 	testing.expect(t, occlusion_rect_covered(target, {
-		{0, 0, 300, 600},
-		{300, 50, 700, 500},
-	}), "two abutting side-by-side windows cover target")
+				{0, 0, 300, 600},
+				{300, 50, 700, 500},
+			}), "two abutting side-by-side windows cover target")
 
 	// 1px gap between two windows exposes target.
 	testing.expect(t, !occlusion_rect_covered(target, {
-		{0, 0, 299, 600},
-		{300, 50, 700, 500},
-	}), "1px vertical slit between two windows leaves target visible")
+				{0, 0, 299, 600},
+				{300, 50, 700, 500},
+			}), "1px vertical slit between two windows leaves target visible")
 
 	// Four quadrants covering target with overlap.
 	testing.expect(t, occlusion_rect_covered(target, {
-		{50, 50, 310, 260},
-		{290, 50, 550, 260},
-		{50, 240, 310, 450},
-		{290, 240, 550, 450},
-	}), "four overlapping quadrants cover target")
+				{50, 50, 310, 260},
+				{290, 50, 550, 260},
+				{50, 240, 310, 450},
+				{290, 240, 550, 450},
+			}), "four overlapping quadrants cover target")
 
 	// Missing 1x1 corner pixel in bottom-right leaves target visible.
 	testing.expect(t, !occlusion_rect_covered(target, {
-		{50, 50, 310, 260},
-		{290, 50, 550, 260},
-		{50, 240, 310, 450},
-		{290, 240, 499, 450},
-	}), "1px gap in one quadrant leaves target visible")
+				{50, 50, 310, 260},
+				{290, 50, 550, 260},
+				{50, 240, 310, 450},
+				{290, 240, 499, 450},
+			}), "1px gap in one quadrant leaves target visible")
 
 	// Rounded-corner inset prevents false positive on exact-fit non-maximized window.
 	exact_non_max := occlusion_rect_inset(target, 8)

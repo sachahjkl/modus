@@ -61,7 +61,8 @@ finds one as it is typed. Every program has it, through the settings page; a pro
 - **OpenType features in a dedicated `Features (N)` popover beside the picker** (`ui.font_features_button`).
   `font.face_features` parses GSUB and GPOS FeatureList + FeatureParams + `name` tables in pure Formula (identical on
   DirectWrite and HarfRust), drops internal shaping tags, and reads human labels and samples from the font.
-  `font_families_facts` reads a face's features and `wght` axis once on a chore and caches them in `Font_Families`.
+  `font_families_facts` reads a face's features and `wght` axis on a chore. The same chore prepares the sample faces
+  and the detail card's default-feature face. `Font_Families` keeps these results together for the plain face.
   The button counts active non-default-on features, disables itself when a face exposes no shown features, and opens a
   grouped list (Stylistic sets and variants, Numbers, Ligatures, Letter forms; scrolled past 12 items). Each row has a
   checkbox, human name, monospace tag, and a live specimen shaped with only that feature enabled. `Defaults` resets to

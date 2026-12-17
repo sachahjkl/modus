@@ -1,0 +1,54 @@
+#module ui
+
+#import "std:collections"
+#import "std:strings"
+#import "std:os"
+#import "std:memory"
+#import "../platform"
+
+// Resolve the entire edit before touching the selection or the undo history.
+@(private)
+a11y_edit :: proc(b: ^Box, text: string) -> (lo, hi: int, value: string, paste, ok: bool) {
+	s := gs()
+	p := &s.paste
+	if p.positioned && p.key == b.key && p.step == .Ready {
+		clip := paste_answer(b.key, { .Text }) or { return }
+		if p.expected != text || .Disabled in b.flags do return
+		return p.position, p.position, clip.text, true, true
+	}
+
+	for r in collections.to_slice(&s.a11y.handled) {
+		if r.target != u64(b.key) || r.data != .Text_Edit do continue
+		i := a11y_find(s, b.key)
+		if i < 0 || .Disabled in b.flags do return
+		u    := &s.a11y.full
+		node := u.nodes.data[i]
+		if .Read_Only in node.flags || .Disabled in node.flags || .Hidden in node.flags ||
+		platform.A11y_Role(node.role) == .Password_Input || r.action not_in node.actions {return}
+		if r.action == .Set_Value {
+			if r.edit != .Replace || platform.a11y_node_string(u, i, .Value) != text { return }
+			return 0, len(text), r.value, false, true
+		}
+		if r.action != .Replace_Selected_Text do return
+		start, end, valid := a11y_selection_bytes(b, text, r.sel)
+		if !valid || start > end do return
+		switch r.edit {
+		case .Replace:
+			return start, end, r.value, false, true
+		case .Copy, .Cut:
+			if s.clipboard_set == nil || start == end do continue
+			s.clipboard_set(text[start:end])
+			if r.edit == .Cut do return start, end, "", false, true
+		case .Paste:
+			if start != end do return
+			expected := strings.clone(text, os.heap_allocator()) or { return }
+			if paste_request(b.key) {
+				p.positioned, p.position, p.expected = true, start, expected
+			} else {
+				memory.free(expected, os.heap_allocator())
+			}
+		}
+	}
+
+	return
+}

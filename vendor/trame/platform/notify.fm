@@ -13,7 +13,9 @@
 // The pure parts (the D-Bus arguments, the toast's XML, the escaping, the image) are here, tested on every system.
 
 fmt :: #import "std:format"
+#import "base:target"
 #import "std:hash"
+#import "std:os"
 #import "std:slice"
 #import "std:text/strconv"
 #import "std:strings"
@@ -21,7 +23,6 @@ fmt :: #import "std:format"
 #import "../png"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // A notification of the window, given by notify. 0 is none.
 Notification_Id :: distinct u32
@@ -39,13 +40,13 @@ Notification_Action :: struct {
 
 Notification :: struct {
 	title:    string,
-	body:     string,                  // plain text (escaped where the system reads markup)
-	icon_png: []u8,                    // a PNG file's bytes, shown with the text; nil: the program's own icon
+	body:     string, // plain text (escaped where the system reads markup)
+	icon_png: []u8, // a PNG file's bytes, shown with the text; nil: the program's own icon
 	urgency:  Notification_Urgency,
-	actions:  []Notification_Action,   // buttons (a system may show fewer: Windows at most 5)
-	replace:  Notification_Id,         // an earlier notification of the window this one updates in place (0: a new one)
-	silent:   bool,                    // no sound
-	progress: Notification_Progress,   // a bar (shown: false, none); a replace with a new value moves it
+	actions:  []Notification_Action, // buttons (a system may show fewer: Windows at most 5)
+	replace:  Notification_Id, // an earlier notification of the window this one updates in place (0: a new one)
+	silent:   bool, // no sound
+	progress: Notification_Progress, // a bar (shown: false, none); a replace with a new value moves it
 }
 
 // A notification's progress bar (src/md/features/downloads.md). Sent again with `replace` and a new value, it moves in
@@ -55,22 +56,103 @@ Notification :: struct {
 // shows the notification without it.
 Notification_Progress :: struct {
 	shown:  bool,
-	value:  f32,      // 0 to 1 (more is 1); below 0: not known
-	status: string,   // the words under the bar ("Downloading"; "": none). Linux: a line after the body
+	value:  f32, // 0 to 1 (more is 1); below 0: not known
+	status: string, // the words under the bar ("Downloading"; "": none). Linux: a line after the body
 }
 
 // What notify_async calls once the system answered: the notification's id, or ok false (no notification server, or it
 // refused). From the window loop, on the interface's thread.
 Notify_Done :: proc(user: rawptr, id: Notification_Id, ok: bool)
 
+Notify_Refused :: proc(user: rawptr, notification: Notification, word: u64)
+
+@(private)
+Notify_Command :: struct {
+	close_id:     Notification_Id, // nonzero: close instead of showing a notification
+	notification: Notification,
+	done:         Notify_Done,
+	refused:      Notify_Refused,
+	user:         rawptr,
+	word:         u64,
+}
+
+// Keep native notification calls in the window's event pump, where the window owns its connection.
+@(nonblocking)
+notify_later :: proc(w: ^Window, n: Notification, done: Notify_Done, refused: Notify_Refused, user: rawptr, word: u64) -> bool {
+	#if target.OS == .Linux || target.OS == .Windows {
+		if w == nil || w.closed do return false
+		#if target.OS == .Windows { if w.offscreen do return false }
+		allocator := os.heap_allocator()
+		command   := Notify_Command {notification = notification_clone(n, allocator), .done, .refused, .user, .word}
+		if !notify_command_add(w, command) {
+			notification_destroy(&command.notification, allocator)
+			return false
+		}
+		return true
+	} else {
+		return false
+	}
+}
+
+// Queue a close on the window's thread. If the notification is still live, the pump closes it and delivers Notification_Closed (reason Closed).
+@(nonblocking)
+notify_close :: proc(w: ^Window, id: Notification_Id) {
+	#if target.OS == .Linux || target.OS == .Windows {
+		if w == nil || id == 0 do return
+		_ = notify_command_add(w, Notify_Command {close_id = id})
+	}
+}
+
+#if target.OS == .Linux || target.OS == .Windows {
+	@(private = "file")
+	notify_command_add :: proc(w: ^Window, command: Notify_Command) -> bool {
+		queue := &w.notify_commands
+		if queue.allocator.procedure == nil { queue.allocator = os.heap_allocator() }
+		return collections.append(queue, command) == .None
+	}
+
+	@(private)
+	notify_commands_pump :: proc(w: ^Window) {
+		if w.notify_commands.count == 0 do return
+		commands         := w.notify_commands
+		w.notify_commands = {}
+
+		for &command in collections.to_slice(&commands) {
+			if command.close_id != 0 {
+				notify_close_native(w, command.close_id)
+				continue
+			}
+			if !notify_async(w, command.notification, command.done, command.user) && command.refused != nil {
+				command.refused(command.user, command.notification, command.word)
+			}
+			notification_destroy(&command.notification, os.heap_allocator())
+		}
+
+		collections.destroy(&commands)
+	}
+
+	@(private)
+	notify_commands_drop :: proc(w: ^Window) {
+		for &command in collections.to_slice(&w.notify_commands) {
+			// A requested close still applies when the window is destroyed before its next poll.
+			if command.close_id != 0 { notify_close_native(w, command.close_id) }
+			else { notification_destroy(&command.notification, os.heap_allocator()) }
+		}
+
+		collections.destroy(&w.notify_commands)
+	}
+}
+
 // A copy of `n` that owns its strings and bytes (notification_destroy): what an asynchronous send keeps until it is out.
 notification_clone :: proc(n: Notification, allocator: Allocator = context.allocator) -> Notification {
-	out := n
+	out      := n
 	out.title = (strings.clone(n.title, allocator) or_else "")
-	out.body = (strings.clone(n.body, allocator) or_else "")
+	out.body  = (strings.clone(n.body, allocator) or_else "")
 	out.icon_png, _ = slice.clone(n.icon_png, allocator)
-	out.actions, _ = memory.make_slice(Notification_Action, len(n.actions), allocator)
-	for a, i in n.actions { out.actions[i] = {id = a.id, label = (strings.clone(a.label, allocator) or_else "")} }
+	out.actions, _  = memory.make_slice(Notification_Action, len(n.actions), allocator)
+
+	for a, i in n.actions { out.actions[i] = { id = a.id, label = (strings.clone(a.label, allocator) or_else "") } }
+
 	out.progress.status = (strings.clone(n.progress.status, allocator) or_else "")
 	return out
 }
@@ -80,7 +162,9 @@ notification_destroy :: proc(n: ^Notification, allocator: Allocator = context.al
 	memory.free(n.body, allocator)
 	memory.free(n.progress.status, allocator)
 	memory.free(n.icon_png, allocator)
+
 	for a in n.actions { memory.free(a.label, allocator) }
+
 	memory.free(n.actions, allocator)
 	n^ = {}
 }
@@ -89,44 +173,46 @@ notification_destroy :: proc(n: ^Notification, allocator: Allocator = context.al
 // their bar. Windows updates the bar of a toast of the same shape in place (no popup again, no sound); another shape is
 // shown again.
 notification_shape :: proc(n: Notification) -> u64 {
-	sep := [1]u8{0}   // (between two texts: "ab" + "c" and "a" + "bc" differ)
-	h := hash.fnv64a(transmute([]u8)n.title)
-	h = hash.fnv64a(sep[:], h)
-	h = hash.fnv64a(transmute([]u8)n.body, h)
-	h = hash.fnv64a(sep[:], h)
-	h = hash.fnv64a(n.icon_png, h)
-	flags := [3]u8{u8(n.urgency), u8(n.silent), u8(n.progress.shown)}
-	h = hash.fnv64a(flags[:], h)
+	sep   := [1]u8 {0} // (between two texts: "ab" + "c" and "a" + "bc" differ)
+	h     := hash.fnv64a(transmute([]u8) n.title)
+	h      = hash.fnv64a(sep, h)
+	h      = hash.fnv64a(transmute([]u8) n.body, h)
+	h      = hash.fnv64a(sep, h)
+	h      = hash.fnv64a(n.icon_png, h)
+	flags := [3]u8 {u8(n.urgency), u8(n.silent), u8(n.progress.shown)}
+	h      = hash.fnv64a(flags, h)
+
 	for a in n.actions {
 		id := i64(a.id)
-		h = hash.fnv64a(([^]u8)(&id)[:size_of(id)], h)
-		h = hash.fnv64a(transmute([]u8)a.label, h)
-		h = hash.fnv64a(sep[:], h)
+		h   = hash.fnv64a(([^]u8)(&id)[:size_of(id)], h)
+		h   = hash.fnv64a(transmute([]u8) a.label, h)
+		h   = hash.fnv64a(sep, h)
 	}
+
 	return h
 }
 
 // Why a notification is gone.
 Notification_Reason :: enum u8 {
 	Unknown,
-	Expired,     // its time on the screen ran out (Linux)
-	Dismissed,   // the user closed it, or clicked it and the system took it away
-	Closed,      // notify_close, or a newer notification replaced it
-	Failed,      // the system could not show it (Windows: the toast's Failed event)
+	Expired, // its time on the screen ran out (Linux)
+	Dismissed, // the user closed it, or clicked it and the system took it away
+	Closed, // notify_close, or a newer notification replaced it
+	Failed, // the system could not show it (Windows: the toast's Failed event)
 }
 
 // What a Notification_* event is about (Event.notification).
 Notification_Event :: struct {
 	id:     Notification_Id,
-	action: int,                   // Notification_Action: the button's id
-	reason: Notification_Reason,   // Notification_Closed
+	action: int, // Notification_Action: the button's id
+	reason: Notification_Reason, // Notification_Closed
 }
 
 // What the program is to the notification system, once at start, before the first window: notify_set_app.
 Notify_App :: struct {
-	name:      string,   // the name shown with the notifications ("" = the executable's file name)
-	aumid:     string,   // Windows: the AppUserModelID ("" = the process's own if it set one, else the executable's name)
-	icon_path: string,   // an absolute path to the program's icon (.png or .ico; "" = none: the system's default)
+	name:      string, // the name shown with the notifications ("" = the executable's file name)
+	aumid:     string, // Windows: the AppUserModelID ("" = the process's own if it set one, else the executable's name)
+	icon_path: string, // an absolute path to the program's icon (.png or .ico; "" = none: the system's default)
 }
 
 @(private) notify_app: Notify_App
@@ -149,27 +235,31 @@ notify_set_app :: proc(app: Notify_App) {
 // XML document that holds one does not load. Returns `s` itself when nothing changes.
 notify_escape :: proc(s: string, quotes: bool, allocator: Allocator = context.temp_allocator) -> string {
 	clean := true
-	for i in 0 ..< len(s) {
+
+	for i in 0..<len(s) {
 		c := s[i]
 		if c == '&' || c == '<' || c == '>' || (quotes && (c == '"' || c == '\'')) || (c < 0x20 && c != '\t' && c != '\n' && c != '\r') {
 			clean = false
 			break
 		}
 	}
-	if clean { return s }
+
+	if clean do return s
 	b := strings.builder_make(0, allocator)
-	for i in 0 ..< len(s) {
+
+	for i in 0..<len(s) {
 		c := s[i]
 		switch {
-		case c == '&': strings.builder_write_string(&b, "&amp;")
-		case c == '<': strings.builder_write_string(&b, "&lt;")
-		case c == '>': strings.builder_write_string(&b, "&gt;")
-		case quotes && c == '"':  strings.builder_write_string(&b, "&quot;")
-		case quotes && c == '\'': strings.builder_write_string(&b, "&apos;")
+		case c == '&': _, _ = strings.builder_write_string(&b, "&amp;")
+		case c == '<': _, _ = strings.builder_write_string(&b, "&lt;")
+		case c == '>': _, _ = strings.builder_write_string(&b, "&gt;")
+		case quotes && c == '"': _, _ = strings.builder_write_string(&b, "&quot;")
+		case quotes && c == '\'': _, _ = strings.builder_write_string(&b, "&apos;")
 		case c < 0x20 && c != '\t' && c != '\n' && c != '\r':
-		case: strings.builder_write_byte(&b, c)
+		case: _ = strings.builder_write_byte(&b, c)
 		}
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -178,8 +268,8 @@ notify_escape :: proc(s: string, quotes: bool, allocator: Allocator = context.te
 
 // What a notification server says it can do (GetCapabilities), of what the toolkit uses.
 Notify_Cap :: enum u8 {
-	Actions,       // "actions": it shows the buttons and tells when one is pressed
-	Body_Markup,   // "body-markup": the body is read as markup (so its text is escaped)
+	Actions, // "actions": it shows the buttons and tells when one is pressed
+	Body_Markup, // "body-markup": the body is read as markup (so its text is escaped)
 }
 Notify_Caps :: bit_set[Notify_Cap; u8]
 
@@ -187,10 +277,11 @@ Notify_Caps :: bit_set[Notify_Cap; u8]
 notify_caps_of :: proc(names: []string) -> (caps: Notify_Caps) {
 	for n in names {
 		switch n {
-		case "actions":     caps += {.Actions}
+		case "actions": caps += {.Actions}
 		case "body-markup": caps += {.Body_Markup}
 		}
 	}
+
 	return
 }
 
@@ -208,15 +299,15 @@ Notify_Image :: struct {
 	width, height: i32,
 	rowstride:     i32,
 	has_alpha:     bool,
-	bits:          i32,   // per sample
-	channels:      i32,
-	data:          []u8,
+	bits:     i32, // per sample
+	channels: i32,
+	data:     []u8,
 }
 
 // The `image-data` of a PNG file's bytes (decoded to RGBA in `allocator`).
 notify_image_of_png :: proc(png_bytes: []u8, allocator: Allocator = context.temp_allocator) -> (img: Notify_Image, ok: bool) {
 	rgba, w, h := png.decode(png_bytes, allocator) or_return
-	if w <= 0 || h <= 0 { return {}, false }
+	if w <= 0 || h <= 0 do return {}, false
 	return {width = i32(w), height = i32(h), rowstride = i32(w * 4), has_alpha = true, bits = 8, channels = 4, data = rgba}, true
 }
 
@@ -234,13 +325,14 @@ notify_dbus_body :: proc(n: Notification, app_name, app_icon, desktop_entry: str
 	body := n.body
 	if n.progress.shown && n.progress.status != "" {
 		// (no server shows a bar's words: a line of the body, which every server shows)
-		body = body == "" ? n.progress.status : (strings.concatenate([]string{body, "\n", n.progress.status}, allocator) or_else "")
+		body = body == "" ?n.progress.status: (strings.concatenate([]string {body, "\n", n.progress.status}, allocator) or_else "")
 	}
-	dbus.w_string(&w, .Body_Markup in caps ? notify_escape(body, false, allocator) : body)
+	dbus.w_string(&w, .Body_Markup in caps ?notify_escape(body, false, allocator): body)
 	alen, acontent := dbus.w_array_begin(&w, STRING_ALIGN)
 	if .Actions in caps {
 		dbus.w_string(&w, NOTIFY_DEFAULT_ACTION)
-		dbus.w_string(&w, "")   // (the default action is no button: its label is not shown)
+		dbus.w_string(&w, "") // (the default action is no button: its label is not shown)
+
 		for a in n.actions {
 			dbus.w_string(&w, fmt.to_string("{}", a.id, allocator = allocator))
 			dbus.w_string(&w, a.label)
@@ -255,8 +347,8 @@ notify_dbus_body :: proc(n: Notification, app_name, app_icon, desktop_entry: str
 	dbus.arg_dict_entry(&w, "urgency")
 	dbus.w_signature(&w, "y")
 	switch n.urgency {
-	case .Low:      dbus.w_u8(&w, 0)
-	case .Normal:   dbus.w_u8(&w, 1)
+	case .Low: dbus.w_u8(&w, 0)
+	case .Normal: dbus.w_u8(&w, 1)
 	case .Critical: dbus.w_u8(&w, 2)
 	}
 	if n.silent {
@@ -285,20 +377,20 @@ notify_dbus_body :: proc(n: Notification, app_name, app_icon, desktop_entry: str
 		}
 	}
 	dbus.arg_dict_end(&w, hlen, hcontent)
-	dbus.w_i32(&w, -1)   // expire_timeout: the server's default
+	dbus.w_i32(&w, -1) // expire_timeout: the server's default
 	return collections.to_slice(&w.buf)
 }
 
 // The `value` hint of a progress, 0 to 100 (a value past 1 is 100). known = false: no bar, or a value not known (no
 // server draws a bar that runs without a value).
 notify_progress_percent :: proc(p: Notification_Progress) -> (percent: i32, known: bool) {
-	if !p.shown || !(p.value >= 0) { return 0, false }   // (a NaN is not known either)
+	if !p.shown || !(p.value >= 0) do return 0, false // (a NaN is not known either)
 	return i32(min(p.value, 1) * 100 + 0.5), true
 }
 
 // What an ActionInvoked key is: the body's click, or a button of that id. ok = false for a key the toolkit did not send.
 notify_action_of_key :: proc(key: string) -> (kind: Event_Kind, action: int, ok: bool) {
-	if key == NOTIFY_DEFAULT_ACTION { return .Notification_Click, 0, true }
+	if key == NOTIFY_DEFAULT_ACTION do return .Notification_Click, 0, true
 	v := strconv.parse_int(key, 10) or { return .None, 0, false }
 	return .Notification_Action, v, true
 }
@@ -338,64 +430,68 @@ toast_progress_values :: proc(p: Notification_Progress, allocator: Allocator = c
 // the icon (`image_uri`, a file:/// URI; "" none) as the app logo, a progress bar bound to the toast's data, the
 // buttons, the sound, the duration.
 toast_xml :: proc(n: Notification, image_uri: string, allocator: Allocator = context.temp_allocator) -> string {
-	b := strings.builder_make(0, allocator)
-	strings.builder_write_string(&b, `<toast launch="`)
-	strings.builder_write_string(&b, TOAST_DEFAULT_ARGUMENT)
-	strings.builder_write_byte(&b, '"')
-	if n.urgency == .Critical { strings.builder_write_string(&b, ` duration="long"`) }
-	strings.builder_write_string(&b, `><visual><binding template="ToastGeneric"><text>`)
-	strings.builder_write_string(&b, notify_escape(n.title, false, allocator))
-	strings.builder_write_string(&b, `</text>`)
+	b   := strings.builder_make(0, allocator)
+	_, _ = strings.builder_write_string(&b, `<toast launch="`)
+	_, _ = strings.builder_write_string(&b, TOAST_DEFAULT_ARGUMENT)
+	_    = strings.builder_write_byte(&b, '"')
+	if n.urgency == .Critical { _, _ = strings.builder_write_string(&b, ` duration="long"`) }
+	_, _ = strings.builder_write_string(&b, `><visual><binding template="ToastGeneric"><text>`)
+	_, _ = strings.builder_write_string(&b, notify_escape(n.title, false, allocator))
+	_, _ = strings.builder_write_string(&b, `</text>`)
 	if n.body != "" {
-		strings.builder_write_string(&b, `<text>`)
-		strings.builder_write_string(&b, notify_escape(n.body, false, allocator))
-		strings.builder_write_string(&b, `</text>`)
+		_, _ = strings.builder_write_string(&b, `<text>`)
+		_, _ = strings.builder_write_string(&b, notify_escape(n.body, false, allocator))
+		_, _ = strings.builder_write_string(&b, `</text>`)
 	}
 	if image_uri != "" {
-		strings.builder_write_string(&b, `<image placement="appLogoOverride" src="`)
-		strings.builder_write_string(&b, notify_escape(image_uri, true, allocator))
-		strings.builder_write_string(&b, `"/>`)
+		_, _ = strings.builder_write_string(&b, `<image placement="appLogoOverride" src="`)
+		_, _ = strings.builder_write_string(&b, notify_escape(image_uri, true, allocator))
+		_, _ = strings.builder_write_string(&b, `"/>`)
 	}
 	if n.progress.shown {
 		// (bound to the toast's data: an update of the data moves the bar, toast_progress_values)
-		strings.builder_write_string(&b, `<progress value="{`)
-		strings.builder_write_string(&b, TOAST_PROGRESS_VALUE)
-		strings.builder_write_string(&b, `}" status="{`)
-		strings.builder_write_string(&b, TOAST_PROGRESS_STATUS)
-		strings.builder_write_string(&b, `}"/>`)
+		_, _ = strings.builder_write_string(&b, `<progress value="{`)
+		_, _ = strings.builder_write_string(&b, TOAST_PROGRESS_VALUE)
+		_, _ = strings.builder_write_string(&b, `}" status="{`)
+		_, _ = strings.builder_write_string(&b, TOAST_PROGRESS_STATUS)
+		_, _ = strings.builder_write_string(&b, `}"/>`)
 	}
-	strings.builder_write_string(&b, `</binding></visual>`)
+	_, _ = strings.builder_write_string(&b, `</binding></visual>`)
 	if len(n.actions) > 0 {
-		strings.builder_write_string(&b, `<actions>`)
+		_, _ = strings.builder_write_string(&b, `<actions>`)
+
 		for a in n.actions[:min(len(n.actions), TOAST_MAX_ACTIONS)] {
-			fmt.write(&b, `<action content="{}" arguments="{}{}" activationType="foreground"/>`, notify_escape(a.label, true, allocator), TOAST_ACTION_PREFIX, a.id)
+			_, _ = fmt.write(&b, `<action content="{}" arguments="{}{}" activationType="foreground"/>`, notify_escape(a.label, true, allocator), TOAST_ACTION_PREFIX, a.id)
 		}
-		strings.builder_write_string(&b, `</actions>`)
+
+		_, _ = strings.builder_write_string(&b, `</actions>`)
 	}
-	if n.silent { strings.builder_write_string(&b, `<audio silent="true"/>`) }
-	strings.builder_write_string(&b, `</toast>`)
+	if n.silent { _, _ = strings.builder_write_string(&b, `<audio silent="true"/>`) }
+	_, _ = strings.builder_write_string(&b, `</toast>`)
 	return strings.to_string(&b)
 }
 
 // What the Arguments of a toast's activation are: the body's click, or a button of that id.
 toast_activation_of :: proc(arguments: string) -> (kind: Event_Kind, action: int, ok: bool) {
 	if arguments == TOAST_DEFAULT_ARGUMENT || arguments == "" { return .Notification_Click, 0, true }
-	if !strings.has_prefix(arguments, TOAST_ACTION_PREFIX) { return .None, 0, false }
+	if !strings.has_prefix(arguments, TOAST_ACTION_PREFIX) do return .None, 0, false
 	v := strconv.parse_int(arguments[len(TOAST_ACTION_PREFIX):], 10) or { return .None, 0, false }
 	return .Notification_Action, v, true
 }
 
 // The `file:///` URI of an absolute Windows path (C:\a b\c.png -> file:///C:/a%20b/c.png).
 file_uri_of_path :: proc(path: string, allocator: Allocator = context.temp_allocator) -> string {
-	b := strings.builder_make(0, allocator)
-	strings.builder_write_string(&b, "file:///")
-	for i in 0 ..< len(path) {
+	b   := strings.builder_make(0, allocator)
+	_, _ = strings.builder_write_string(&b, "file:///")
+
+	for i in 0..<len(path) {
 		c := path[i]
 		switch {
-		case c == '\\': strings.builder_write_byte(&b, '/')
-		case c == ' ' || c == '%' || c == '#' || c == '?': fmt.write(&b, "%{:02X}", c)
-		case: strings.builder_write_byte(&b, c)
+		case c == '\\': _ = strings.builder_write_byte(&b, '/')
+		case c == ' ' || c == '%' || c == '#' || c == '?': _, _ = fmt.write(&b, "%{:02X}", c)
+		case: _ = strings.builder_write_byte(&b, c)
 		}
 	}
+
 	return strings.to_string(&b)
 }

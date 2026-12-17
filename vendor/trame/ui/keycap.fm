@@ -1,0 +1,119 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
+#import "std:text/ascii"
+#import "../draw"
+#import "../platform"
+
+@(private) KEYCAP_HEIGHT_EM :: 4.0 / 3
+@(private) SHORTCUT_KEY_GAP_EM :: 0.27
+@(private = "file") KEYCAP_FONT_EM :: 0.75
+
+// Show one literal key label. An empty label takes no space.
+keycap :: proc(label: string) {
+	if label == "" do return
+	push_style_copy()
+	defer pop_style()
+	top_style().extra_flags = {}
+	build_keycap(label, font_size(), announce = true)
+}
+
+// Show the keys and chord separators of a shortcut inline. An empty shortcut takes no space.
+shortcut_keys :: proc(shortcut: string) {
+	if shortcut == "" do return
+	shortcut_keys_box(shortcut, font_size(), children_sum(), .Start)
+}
+
+@(private)
+shortcut_keys_box :: proc(shortcut: string, em: f32, width: Size, align: Cross_Align) -> ^Box {
+	push_style_copy()
+	defer pop_style()
+	top_style().extra_flags = {}
+	gap := math.round(em * SHORTCUT_KEY_GAP_EM)
+	next_default({.width, height = children_sum(), axis = .X, cross = align, gap = {gap, gap}})
+	flow := build_box({.Wrap}, fmt.temp("###shortcut_keys_{}", parent_box().child_count))
+	a11y_default(flow, {role = .Label, name = shortcut, no_children = true})
+	if parent(flow) { build_shortcut_keys(shortcut, em) }
+	return flow
+}
+
+// Only known modifier prefixes and the comma-space sequence separator are structural.
+// The remaining key name is opaque: it can contain punctuation or spaces.
+@(private = "file")
+build_shortcut_keys :: proc(shortcut: string, em: f32) {
+	modifiers := [platform.key_text(platform.Key.Ctrl), platform.key_text(platform.Key.Shift),
+		platform.key_text(platform.Key.Alt), "Ctrl", "Shift", "Alt", "Win"]
+	height    := math.round(em * KEYCAP_HEIGHT_EM)
+	remaining := shortcut
+
+	for remaining != "" {
+		end := strings.index_string(remaining, ", ")
+		if end < 0 { end = len(remaining) }
+		key := remaining[:end]
+
+		for {
+			plus := strings.index_byte(key, '+')
+			if plus <= 0 || plus == len(key) - 1 do break
+			word    := key[:plus]
+			matched := false
+
+			for name in modifiers {
+				if ascii.equal_fold(word, name) { matched = true; break }
+			}
+
+			if !matched do break
+			build_keycap(word, em)
+			key = key[plus + 1:]
+		}
+
+		if end == len(remaining) {
+			build_keycap(key, em)
+			break
+		}
+		// Keep the separator on the same line as the preceding cap.
+		next({width = children_sum(), height = px(height), axis = .X})
+		if parent(build_box({}, "###shortcut_chord_end", record_id = u64(parent_box().child_count + 1))) {
+			build_keycap(key, em)
+			next({width = text_size(), height = px(height), font_size = em * KEYCAP_FONT_EM,
+					text_pad = em * 0.12, fg = color("weak text")})
+			build_box({.Draw_Text, .No_Text_Trunc}, ",###shortcut_separator")
+		}
+		remaining = remaining[end + 2:]
+	}
+}
+
+@(private = "file")
+build_keycap :: proc(label: string, em: f32, announce: bool = false) {
+	if label == "" do return
+	height     := math.round(em * KEYCAP_HEIGHT_EM)
+	width      := text_size()
+	width.least = height
+	next({.width, height = px(height), font_size = em * KEYCAP_FONT_EM, text_align = .Center, text_pad = em * 0.34})
+	b := custom(fmt.temp("{}###keycap_{}", text_shown(label), parent_box().child_count), keycap_draw, nil, {.No_Text_Trunc})
+	if announce { a11y_default(b, { role = .Label, name = label }) }
+}
+
+@(private = "file")
+keycap_draw :: proc(b: ^Box, _: rawptr, dc: ^draw.Context) {
+	ground := box_under(b)
+	r      := b.rect
+	em     := b.font_size / KEYCAP_FONT_EM
+	flare  := em * 0.05
+	depth  := em * 0.16
+	radius := em * 0.13
+	// A shallow, slightly wider front face keeps the key distinct from a button.
+	base := Rect {{r.min.x, r.min.y + depth}, r.max}
+	dark := luminance(ground) < 0.3
+	draw.rect(dc, base, srgb_step(ground, b.text_color, dark ?0.11: 0.25), radius)
+	face  := Rect {{r.min.x + flare, r.min.y}, {r.max.x - flare, r.max.y - depth}}
+	bot   := srgb_step(ground, b.text_color, 0.16)
+	top   := lighten(bot, 0.09)
+	radii := [radius, radius, radius, radius]
+	draw.rect_corners(dc, face, {top, bot, top, bot}, radii)
+	rim := lighten(top, 0.15)
+	draw.rect_corners(dc, face, {rim, top, rim, top}, radii, max(1, em * 0.05))
+	pos := text_origin(gs(), b, b.text_dim) - Vec2 {0, depth / 2}
+	draw.text(dc, b.font, b.font_size, pos, readable(b.text_color, dark ?top: bot, 4.5), b.text)
+}

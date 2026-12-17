@@ -2,7 +2,6 @@
 
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // Text analyses for layout: bidirectional levels (UAX #9) and line break opportunities (UAX #14), from the backend
 
@@ -21,11 +20,11 @@ Bidi_Run :: struct {
 // paragraph is all level 0 without calling DirectWrite.
 bidi_levels :: proc(s: ^State, text: string, dir: Direction, allocator: Allocator = context.allocator) -> []u8 {
 	levels := (memory.make_slice(u8, len(text), allocator) or_else nil)
-	rtl := dir == .Rtl || (dir == .Auto && first_strong_rtl(text))
-	if len(text) == 0 { return levels }
-	if !rtl && !maybe_rtl(text) { return levels }
+	rtl    := dir == .Rtl || (dir == .Auto && first_strong_rtl(text))
+	if len(text) == 0 do return levels
+	if !rtl && !maybe_rtl(text) do return levels
 	if rtl { for &l in levels { l = 1 } }
-	if s.tb == nil { return levels }
+	if s.tb == nil do return levels
 	s.tb.bidi(s, text, rtl, levels)
 	return levels
 }
@@ -38,13 +37,17 @@ bidi_runs :: proc(s: ^State, text: string, dir: Direction, allocator: Allocator 
 
 runs_of_levels :: proc(levels: []u8, allocator: Allocator = context.allocator) -> []Bidi_Run {
 	runs := collections.array_make(Bidi_Run, int(BIDI_RUNS_HINT), allocator)
-	i := 0
+	i    := 0
+
 	for i < len(levels) {
 		j := i + 1
+
 		for j < len(levels) && levels[j] == levels[i] { j += 1 }
-		collections.append(&runs, Bidi_Run{i, j, levels[i]})
+
+		_ = collections.append(&runs, Bidi_Run {i, j, levels[i]})
 		i = j
 	}
+
 	return collections.to_slice(&runs)
 }
 
@@ -52,45 +55,76 @@ runs_of_levels :: proc(levels: []u8, allocator: Allocator = context.allocator) -
 // maximal sequence at that level or higher is reversed. Returns indices into `runs`, left to right.
 visual_order :: proc(runs: []Bidi_Run, allocator: Allocator = context.allocator) -> []int {
 	levels := (memory.make_slice(u8, len(runs), context.temp_allocator) or_else nil)
+
 	for r, i in runs { levels[i] = r.level }
+
 	return reorder(levels, allocator)
 }
 
 // L2 on a list of levels (one per item): the visual order of the items, left to right.
 reorder :: proc(levels: []u8, allocator: Allocator = context.allocator) -> []int {
-	n := len(levels)
-	order := (memory.make_slice(int, int(n), allocator) or_else nil)
-	for i in 0 ..< n { order[i] = i }
-	if n == 0 { return order }
+	n     := len(levels)
+	order := (memory.make_slice(int, n, allocator) or_else nil)
+
+	for i in 0..<n { order[i] = i }
+
+	if n == 0 do return order
 	hi, lo_odd := u8(0), u8(255)
+
 	for l in levels {
 		hi = max(hi, l)
 		if l & 1 == 1 { lo_odd = min(lo_odd, l) }
 	}
-	if lo_odd == 255 { return order }
+
+	if lo_odd == 255 do return order
+
 	for lvl := int(hi); lvl >= int(lo_odd); lvl -= 1 {
 		i := 0
+
 		for i < n {
 			if int(levels[order[i]]) < lvl { i += 1; continue }
 			j := i
+
 			for j < n && int(levels[order[j]]) >= lvl { j += 1 }
+
 			for a, b := i, j - 1; a < b; a, b = a + 1, b - 1 { order[a], order[b] = order[b], order[a] }
+
 			i = j
 		}
 	}
+
 	return order
 }
 
 Break_Opportunity :: struct {
-	at:        int,    // byte index: a line may break before it
-	mandatory: bool,   // a hard break (after a line separator...)
+	at:        int, // byte index: a line may break before it
+	mandatory: bool, // a hard break (after a line separator...)
 }
 
 // Line break opportunities inside `text` (UAX #14 with dictionaries for Thai, Lao, Khmer, Myanmar...),
 // in order, excluding the start of the text.
 line_breaks :: proc(s: ^State, text: string, allocator: Allocator = context.allocator) -> []Break_Opportunity {
 	out := collections.array_make(Break_Opportunity, int(LINE_BREAKS_HINT), allocator)
-	if s.tb == nil || len(text) == 0 { return collections.to_slice(&out) }
+	if s.tb == nil || len(text) == 0 do return collections.to_slice(&out)
 	if !s.tb.line_breaks(s, text, &out) { collections.clear(&out) }
 	return collections.to_slice(&out)
+}
+
+// Gives provisional breaks while a worker computes DirectWrite's opportunities.
+line_breaks_ready :: proc(s: ^State, text: string, allocator: Allocator = context.allocator) -> ([]Break_Opportunity, bool) {
+	#if SYSTEM_RASTERIZER {
+		if s.backend == .Dwrite && s.ok && len(text) > 0 {
+			out := collections.array_make(Break_Opportunity, int(LINE_BREAKS_HINT), allocator)
+
+			for character, at in text {
+				switch character {
+				case '\n': _ = collections.append(&out, {at = at + 1, mandatory = true})
+				case ' ', '\t', '-': _ = collections.append(&out, {at = at + 1})
+				}
+			}
+
+			return collections.to_slice(&out), true
+		}
+	}
+	return line_breaks(s, text, allocator), false
 }

@@ -18,7 +18,7 @@ swap_in :: proc(exe, next: string) -> Error {
 // install for everyone (/opt), which only root writes.
 @(private)
 folder_takes_files :: proc(dir: string) -> bool {
-	if dir == "" { return false }
+	if dir == "" do return false
 	cdir, _ := strings.clone_to_cstring(dir, context.temp_allocator)
 	return posix.access(cdir, {.W_OK, .X_OK}) == .OK
 }

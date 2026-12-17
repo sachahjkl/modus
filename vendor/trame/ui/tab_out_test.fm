@@ -1,0 +1,124 @@
+#module ui
+
+#import "std:testing"
+time :: #import "std:temporal"
+#import "../platform"
+#import "../render"
+
+@(test)
+tab_out_distinguishes_escape_from_an_unclaimed_system_drop :: proc(t: ^testing.T) {
+	source := platform.open_window_offscreen("source", {300, 200})
+	defer platform.destroy_window(source)
+	carried := platform.open_window_offscreen("carried", {300, 200})
+	defer platform.destroy_window(carried)
+
+	for cancelled in ([]bool { true, false }) {
+		end: Maybe(Tab_Out_End)
+		m := Tab_Out {
+			phase = .Lifted, started = true, out = true, transport = .Carried,
+			tab = 7, from = {window = source}, window = carried,
+			program = { user = &end, ended = proc(user: rawptr, e: Tab_Out_End) { (^Maybe(Tab_Out_End))(user)^ = e } },
+		}
+		tab_out_system_end(&m, nil, true, cancelled)
+		tab_out_run(&m)
+		result, told := end.?
+		testing.expect(t, told)
+		testing.expect_value(t, result.kind, cancelled ?Tab_Out_End_Kind.Cancelled: .New_Window)
+		testing.expect(t, result.window == carried && result.from.window == source && result.tab == 7)
+		testing.expect_value(t, m.phase, Tab_Out_Phase.Idle)
+	}
+}
+
+@(test)
+tab_out_counts_a_source_build_once :: proc(t: ^testing.T) {
+	source := platform.open_window_offscreen("source", {300, 200})
+	defer platform.destroy_window(source)
+	renderer: render.Renderer
+	m := Tab_Out {
+		renderer = &renderer, phase = .Lifted, transport = .Icon, out = true,
+		from = {window = source}, picture_asked = true, picture_ticket = render.capture_request_ticket(&renderer, {}),
+		picture_until = time.monotonic_advance(time.monotonic_now(), time.Hour),
+	}
+	defer tab_out_destroy(&m)
+
+	for pass in 1..=TAB_OUT_PICTURE_FRAMES {
+		m.tracked = u64(pass)
+		tab_out_run(&m) // Between frames, the same surface can still be bound.
+		tab_out_run(&m)
+		testing.expect_value(t, m.picture_waited, pass)
+		testing.expect_value(t, m.phase, Tab_Out_Phase.Lifted)
+	}
+
+	m.tracked += 1
+	tab_out_run(&m)
+	testing.expect_value(t, m.phase, Tab_Out_Phase.Idle)
+	testing.expect(t, !renderer.capture.requested, "the fallback releases the source capture")
+}
+
+@(test)
+tab_out_picture_wait_ends_without_a_source_frame :: proc(t: ^testing.T) {
+	source := platform.open_window_offscreen("source", {300, 200})
+	defer platform.destroy_window(source)
+	renderer: render.Renderer
+
+	for closed in ([]bool { false, true }) {
+		end: Maybe(Tab_Out_End)
+		m := Tab_Out {
+			renderer = &renderer, phase = .Lifted, transport = .Icon, out = true,
+			from = {window = source}, picture_asked = true, picture_ticket = render.capture_request_ticket(&renderer, {}),
+			program = { user = &end, ended = proc(user: rawptr, e: Tab_Out_End) { (^Maybe(Tab_Out_End))(user)^ = e } },
+		}
+		defer tab_out_destroy(&m)
+		saved := renderer.capture
+		renderer.surface_handles = {backend = .Wayland}
+		renderer.capture         = {failed = true}
+		tab_out_run(&m)
+		testing.expect(t, platform.wait_deadline_pending(), "the host loop will wake even if the source stops")
+		testing.expect_value(t, m.picture_waited, 0)
+		if closed {
+			tab_out_window_gone(&m, source)
+		} else {
+			m.picture_until = time.monotonic_now()
+		}
+		tab_out_run(&m)
+		result, told := end.?
+		testing.expect(t, told)
+		testing.expect_value(t, result.kind, closed ?Tab_Out_End_Kind.Cancelled: .New_Window)
+		testing.expect_value(t, m.phase, Tab_Out_Phase.Idle)
+		testing.expect(t, !platform.wait_deadline_pending(), "ending the drag clears the deadline")
+		testing.expect(t, renderer.capture.failed, "the other window's capture is untouched")
+		renderer.surface_handles = platform.native_surface_handles(source)
+		renderer.capture         = saved
+		render.capture_cancel(&renderer)
+	}
+}
+
+@(test)
+tab_out_retries_after_a_capture_expires_on_another_surface :: proc(t: ^testing.T) {
+	source := platform.open_window_offscreen("source", {300, 200})
+	defer platform.destroy_window(source)
+	renderer: render.Renderer
+	m := Tab_Out {renderer = &renderer, transport_set = Tab_Out_Transport.Icon}
+	defer tab_out_destroy(&m)
+	rect := Rect {{0, 0}, {20, 20}}
+
+	tab_out_press(&m, source, 1, 0, 7, rect, {10, 10})
+	tab_out_move(&m, {100, 100}, {4, 4}, 0)
+	testing.expect(t, m.picture_asked && renderer.capture.requested)
+	saved := renderer.capture
+	renderer.capture         = {}
+	renderer.surface_handles = {backend = .Wayland}
+	testing.expect(t, render.capture_request(&renderer, {8, 8, 4, 4}))
+	m.picture_until = time.monotonic_now()
+	tab_out_run(&m)
+	testing.expect_value(t, m.phase, Tab_Out_Phase.Idle)
+	testing.expect(t, renderer.capture.requested, "the other window's request is intact")
+	render.capture_cancel(&renderer)
+	renderer.surface_handles = platform.native_surface_handles(source)
+	renderer.capture         = saved
+
+	tab_out_press(&m, source, 1, 0, 7, rect, {10, 10})
+	tab_out_move(&m, {100, 100}, {4, 4}, 0)
+	testing.expect(t, m.picture_asked, "the second drag can capture the same window")
+	tab_out_cancel(&m)
+}

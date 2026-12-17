@@ -28,31 +28,31 @@ DIAGNOSTICS_REFRESH_MS :: 1000
 
 // What the page reads, at each build: no field is kept past it. `renderer` nil: no page.
 Diagnostics_Source :: struct {
-	renderer:       ^render.Renderer,   // the adapter and its API
-	window:         ^platform.Window,   // its size and scale (nil: no such line)
-	frames:         ^host.Frame_Ring,   // the last pictures' times (nil: none drawn yet)
-	partial_redraw: bool,               // each frame redraws only what changed (ui.set_partial_redraw)
+	renderer:       ^render.Renderer, // the adapter and its API
+	window:         ^platform.Window, // its size and scale (nil: no such line)
+	frames:         ^host.Frame_Ring, // the last pictures' times (nil: none drawn yet)
+	partial_redraw: bool, // each frame redraws only what changed (ui.set_partial_redraw)
 }
 
 // The source of a window on the toolkit's host.
 diagnostics_of :: proc(h: ^host.Host) -> Diagnostics_Source {
-	if h == nil || h.shared == nil { return {} }
+	if h == nil || h.shared == nil do return {}
 	return {renderer = &h.shared.r, window = h.win, frames = &h.frames, partial_redraw = h.partial_redraw}
 }
 
 Diagnostics_View :: struct {
-	source:     Diagnostics_Source,   // Page_Options.diagnostics, at each build
-	version:    string,       // Page_Options.version, at each build
-	rows:       collections.Array(Diagnostics_Row),   // owned: what the page shows, made again every DIAGNOSTICS_REFRESH_MS
-	text:       string,       // owned: the same as text, for Copy
-	made_ms:    f64,
-	system:     string,       // owned: the system's name and version, read once on a task ("": not yet)
-	reading:    bool,
-	copied_ms:  f64,          // when Copy was clicked (its check shows a moment)
-	software:   bool,         // the adapter is a software rasterizer
+	source:    Diagnostics_Source, // Page_Options.diagnostics, at each build
+	version:   string, // Page_Options.version, at each build
+	rows:      collections.Array(Diagnostics_Row), // owned: what the page shows, made again every DIAGNOSTICS_REFRESH_MS
+	text:      string, // owned: the same as text, for Copy
+	made_ms:   f64,
+	system:    string, // owned: the system's name and version, read once on a task ("": not yet)
+	reading:   bool,
+	copied_ms: f64, // when Copy was clicked (its check shows a moment)
+	software:  bool, // the adapter is a software rasterizer
 }
 
-Diagnostics_Row :: struct { key, value: string }   // both owned
+Diagnostics_Row :: struct { key, value: string } // both owned
 
 @(private)
 diagnostics_destroy :: proc(v: ^Diagnostics_View) {
@@ -66,6 +66,7 @@ diagnostics_destroy :: proc(v: ^Diagnostics_View) {
 @(private = "file")
 diagnostics_rows_free :: proc(v: ^Diagnostics_View) {
 	for r in collections.to_slice(&v.rows) { memory.free(r.key, context.allocator); memory.free(r.value, context.allocator) }
+
 	collections.clear(&v.rows)
 }
 
@@ -80,7 +81,9 @@ System_Job :: struct { p: ^Page, text: string }
 // The report as text: the rows, "key: value" a line. What Copy puts on the clipboard (temp memory).
 diagnostics_text :: proc(rows: []Diagnostics_Row) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
-	for r in rows { fmt.write(&b, "{}: {}\n", r.key, r.value) }
+
+	for r in rows { _, _ = fmt.write(&b, "{}: {}\n", r.key, r.value) }
+
 	return strings.to_string(&b)
 }
 
@@ -88,58 +91,59 @@ diagnostics_text :: proc(rows: []Diagnostics_Row) -> string {
 diagnostics_build :: proc(user: rawptr, em: f32) {
 	p := (^Page)(user)
 	v := &p.diagnostics
-	if v.source.renderer == nil { return }
+	if v.source.renderer == nil do return
 	// (the system's version is in files on Linux: read once, on a task)
 	if v.system == "" && !v.reading && p.state != nil {
 		v.reading = true
-		j, _ := memory.new(System_Job, context.allocator)
-		j.p = p
+		j, _     := memory.new(System_Job, context.allocator)
+		j.p       = p
 		ui.task(p.state, proc(data: rawptr) {
-			j := (^System_Job)(data)
-			#if target.OS == .Linux {
-				if raw, err := os.read_entire_file("/etc/os-release", context.allocator); err == .None {
-					defer memory.free(raw, context.allocator)
-					rest := string(raw)
-					for line in strings.lines_iterator(&rest) {
-						if strings.has_prefix(line, "PRETTY_NAME=") {
-							val := strings.trim(line[12:], "\"'")
-							if len(val) > 0 {
-								j.text, _ = strings.clone(val, context.allocator)
-								break
+				j := (^System_Job)(data)
+				#if target.OS == .Linux {
+					if raw, err := os.read_entire_file("/etc/os-release", context.allocator); err == .None {
+						defer memory.free(raw, context.allocator)
+						rest := string(raw)
+
+						for line in strings.lines_iterator(&rest) {
+							if strings.has_prefix(line, "PRETTY_NAME=") {
+								val := strings.trim(line[12:], "\"'")
+								if len(val) > 0 {
+									j.text, _ = strings.clone(val, context.allocator)
+									break
+								}
 							}
 						}
 					}
+					if j.text == "" { j.text, _ = strings.clone("Linux", context.allocator) }
+				} else #if target.OS == .Windows {
+					j.text, _ = strings.clone("Windows", context.allocator)
+				} else {
+					j.text, _ = strings.clone("Unknown", context.allocator)
 				}
-				if j.text == "" { j.text, _ = strings.clone("Linux", context.allocator) }
-			} else #if target.OS == .Windows {
-				j.text, _ = strings.clone("Windows", context.allocator)
-			} else {
-				j.text, _ = strings.clone("Unknown", context.allocator)
-			}
-		}, proc(data: rawptr, _: u64) {
-			j := (^System_Job)(data)
-			v := &j.p.diagnostics
-			v.reading = false
-			memory.free(v.system, context.allocator)
-			if j.text != "" {
-				v.system = j.text
-			} else {
-				v.system, _ = strings.clone(fmt.temp("{}", int(target.OS)), context.allocator)
-			}
-			v.made_ms = 0
-			memory.free(j, context.allocator)
-		}, j, proc(data: rawptr) {
-			j := (^System_Job)(data)
-			memory.free(j.text, context.allocator)
-			memory.free(j, context.allocator)
-		})
+			}, proc(data: rawptr, _: u64) {
+				j        := (^System_Job)(data)
+				v        := &j.p.diagnostics
+				v.reading = false
+				memory.free(v.system, context.allocator)
+				if j.text != "" {
+					v.system = j.text
+				} else {
+					v.system, _ = strings.clone(fmt.temp("{}", int(target.OS)), context.allocator)
+				}
+				v.made_ms = 0
+				memory.free(j, context.allocator)
+			}, j, proc(data: rawptr) {
+				j := (^System_Job)(data)
+				memory.free(j.text, context.allocator)
+				memory.free(j, context.allocator)
+			})
 	}
 	now := ui.now_ms()
 	if v.made_ms == 0 || now - v.made_ms >= DIAGNOSTICS_REFRESH_MS {
 		diagnostics_make(v)
 		v.made_ms = now
 	}
-	ui.wake_within(p.state, DIAGNOSTICS_REFRESH_MS)   // (the numbers follow while the page is shown)
+	ui.wake_within(p.state, DIAGNOSTICS_REFRESH_MS) // (the numbers follow while the page is shown)
 	if v.software {
 		if ui.tags("warn") {
 			ui.next({width = ui.fill(), text_pad = 0})
@@ -149,10 +153,11 @@ diagnostics_build :: proc(user: rawptr, em: f32) {
 	}
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, radius = math.round(em * 0.4)})
 	well: ^ui.Box
-	if ui.tags("input") { well = ui.build_box({.Draw_Background, .Draw_Border}, "###diag_rows") }
+	if ui.tags("input") { well = ui.build_box({ .Draw_Background, .Draw_Border }, "###diag_rows") }
 	if ui.parent(well) {
 		// (a well's inset, INNER_PAD on four sides; its rows stay its direct children, found by their ids)
 		ui.space(ui.INNER_PAD)
+
 		for r, i in collections.to_slice(&v.rows) {
 			if i > 0 { ui.space(ui.SPACE_1) }
 			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Start})
@@ -167,11 +172,12 @@ diagnostics_build :: proc(user: rawptr, em: f32) {
 				ui.space(ui.INNER_PAD)
 			}
 		}
+
 		ui.space(ui.INNER_PAD)
 	}
 	ui.space(ui.ITEM_GAP)
 	copied := v.copied_ms > 0 && now - v.copied_ms < 1500
-	if ui.button("###diag_copy", copied ? i18n.tr("Copied") : i18n.tr("Copy"), copied ? lucide.CHECK : lucide.COPY, {icon_font = ui.lucide_icons(), intent = .Primary}).clicked {
+	if ui.button("###diag_copy", copied ?i18n.tr("Copied"): i18n.tr("Copy"), copied ?lucide.CHECK: lucide.COPY, { icon_font = ui.lucide_icons(), intent = .Primary }).clicked {
 		ui.window_clipboard_set(v.text)
 		v.copied_ms = now
 	}
@@ -182,11 +188,13 @@ diagnostics_build :: proc(user: rawptr, em: f32) {
 diagnostics_make :: proc(v: ^Diagnostics_View) {
 	diagnostics_rows_free(v)
 	rows, software := diagnostics_rows(v.source, v.version, v.system)
+
 	for r in rows {
-		k, _ := strings.clone(r.key, context.allocator)
+		k, _   := strings.clone(r.key, context.allocator)
 		val, _ := strings.clone(r.value, context.allocator)
-		collections.append(&v.rows, Diagnostics_Row{k, val})
+		_       = collections.append(&v.rows, Diagnostics_Row {k, val})
 	}
+
 	v.software = software
 	memory.free(v.text, context.allocator)
 	v.text, _ = strings.clone(diagnostics_text(collections.to_slice(&v.rows)), context.allocator)
@@ -196,15 +204,15 @@ diagnostics_make :: proc(v: ^Diagnostics_View) {
 // temporary allocator; `software`: the adapter is a software rasterizer. What the page shows and Copy copies.
 diagnostics_rows :: proc(s: Diagnostics_Source, version, system: string) -> (rows: []Diagnostics_Row, software: bool) {
 	out := collections.array_make(Diagnostics_Row, 0, context.temp_allocator)
-	add :: proc(out: ^collections.Array(Diagnostics_Row), key, value: string) { collections.append(out, Diagnostics_Row{key, value}) }
+	add :: proc(out: ^collections.Array(Diagnostics_Row), key, value: string) { _ = collections.append(out, Diagnostics_Row { key, value }) }
 	if version != "" { add(&out, i18n.tr("Program"), version) }
-	add(&out, "Trame", ui.VERSION)   // (a product's name: never translated)
-	add(&out, i18n.tr("System"), fmt.temp("{} ({} {})", system != "" ? system : "…", int(target.OS), int(target.ARCH)))
+	add(&out, "Trame", ui.VERSION) // (a product's name: never translated)
+	add(&out, i18n.tr("System"), fmt.temp("{} ({} {})", system != "" ?system: "…", int(target.OS), int(target.ARCH)))
 	if s.renderer != nil {
-		a := render.adapter_info(s.renderer)
+		a       := render.adapter_info(s.renderer)
 		software = a.software
-		adapter := a.name != "" ? a.name : "?"
-		add(&out, i18n.tr("Graphics adapter"), a.software ? fmt.temp(i18n.tr("{} (software rasterizer)"), adapter) : adapter)
+		adapter := a.name != "" ?a.name: "?"
+		add(&out, i18n.tr("Graphics adapter"), a.software ?fmt.temp(i18n.tr("{} (software rasterizer)"), adapter): adapter)
 		add(&out, i18n.tr("Graphics API"), fmt.temp("{} ({})", a.api, render.backend_name()))
 	}
 	if w := s.window; w != nil {
@@ -221,7 +229,7 @@ diagnostics_rows :: proc(s: Diagnostics_Source, version, system: string) -> (row
 		add(&out, i18n.tr("Draw"), fmt.temp(i18n.tr("median {} ms, 95th percentile {} ms"), ms(f64(st.draw_p50)), ms(f64(st.draw_p95))))
 	}
 	if s.partial_redraw {
-		add(&out, i18n.tr("Partial redraw"), st.drawn_share > 0 ? fmt.temp(i18n.tr("on: {} of the pixels drawn"), i18n.percent(f64(st.drawn_share))) : i18n.tr("on"))
+		add(&out, i18n.tr("Partial redraw"), st.drawn_share > 0 ?fmt.temp(i18n.tr("on: {} of the pixels drawn"), i18n.percent(f64(st.drawn_share))): i18n.tr("on"))
 	} else {
 		add(&out, i18n.tr("Partial redraw"), i18n.tr("off"))
 	}

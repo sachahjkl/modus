@@ -8,16 +8,18 @@
 #import "std:strings"
 #import "std:testing"
 #import "std:memory"
-#import "std:os"
 
 // The code as rows of '#' (dark) and '.' (light), each after a newline: the reference's matrices below.
 @(private = "file")
 picture :: proc(code: Code, allocator: Allocator = context.temp_allocator) -> string {
 	b := strings.builder_make(0, allocator)
-	for y in 0 ..< code.size {
-		strings.builder_write_byte(&b, '\n')
-		for x in 0 ..< code.size { strings.builder_write_byte(&b, module(code, x, y) ? '#' : '.') }
+
+	for y in 0..<code.size {
+		_ = strings.builder_write_byte(&b, '\n')
+
+		for x in 0..<code.size { _ = strings.builder_write_byte(&b, module(code, x, y) ?'#': '.') }
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -32,10 +34,10 @@ expect_matrix :: proc(t: ^testing.T, text: string, ecc: Ecc, version, mask: int,
 
 @(test)
 matrices_of_the_reference :: proc(t: ^testing.T) {
-	expect_matrix(t, "HELLO WORLD", .Quartile, 1, 0, HELLO_WORLD_Q)   // alphanumeric
-	expect_matrix(t, "01234567", .Medium, 1, 0, DIGITS_M)              // numeric
-	expect_matrix(t, "héllo wörld", .High, 2, 2, UTF8_H)               // bytes, UTF-8
-	expect_matrix(t, "", .Low, 1, 7, EMPTY_L)                          // no segment: only padding
+	expect_matrix(t, "HELLO WORLD", .Quartile, 1, 0, HELLO_WORLD_Q) // alphanumeric
+	expect_matrix(t, "01234567", .Medium, 1, 0, DIGITS_M) // numeric
+	expect_matrix(t, "héllo wörld", .High, 2, 2, UTF8_H) // bytes, UTF-8
+	expect_matrix(t, "", .Low, 1, 7, EMPTY_L) // no segment: only padding
 	expect_matrix(t, URL, .Medium, 6, 2, URL_M)
 }
 
@@ -45,18 +47,21 @@ URL :: "https://abcdef0123456789.cfmfdgcrti5w.opentunnel.xyz/auth/connect/012345
 @(private = "file")
 letters :: proc(n: int) -> string {
 	b, _ := memory.make_slice(u8, n, context.temp_allocator)
+
 	for &c, i in b { c = 'a' + u8(i * 7 % 26) }
+
 	return string(b)
 }
 
 @(test)
 larger_versions_match_the_reference :: proc(t: ^testing.T) {
 	Case :: struct { n: int, ecc: Ecc, version, mask: int, crc: u32 }
-	for c in ([]Case{{300, .Low, 11, 2, 0x12fa9e85}, {1500, .Medium, 32, 2, 0x2e9e94b7}, {2953, .Low, 40, 2, 0x82c629a9}}) {
+
+	for c in ([]Case { { 300, .Low, 11, 2, 0x12fa9e85 }, { 1500, .Medium, 32, 2, 0x2e9e94b7 }, { 2953, .Low, 40, 2, 0x82c629a9 } }) {
 		code, err := encode(letters(c.n), c.ecc)
 		defer destroy(&code)
-		p := picture(code)
-		crc := hash.crc32(transmute([]u8)p[1:])   // (the reference's rows, without the first newline)
+		p   := picture(code)
+		crc := hash.crc32(transmute([]u8) p[1:]) // (the reference's rows, without the first newline)
 		testing.expectf(t, err == .None && code.version == c.version && code.mask == c.mask && crc == c.crc, "{} letters at {}: {}, version {} mask {} crc {:x}", c.n, c.ecc, err, code.version, code.mask, crc)
 	}
 }
@@ -64,7 +69,7 @@ larger_versions_match_the_reference :: proc(t: ^testing.T) {
 // The most bytes, digits and alphanumeric characters each version holds at each level (the reference's; ISO/IEC 18004
 // table 7).
 @(private = "file")
-CAPACITY := [Ecc][Mode][40]int{
+CAPACITY := [Ecc][Mode][40]int {
 	.Low = {
 		.Byte = {17, 32, 53, 78, 106, 134, 154, 192, 230, 271, 321, 367, 425, 458, 520, 586, 644, 718, 792, 858, 929, 1003, 1091, 1171, 1273, 1367, 1465, 1528, 1628, 1732, 1840, 1952, 2068, 2188, 2303, 2431, 2563, 2699, 2809, 2953},
 		.Numeric = {41, 77, 127, 187, 255, 322, 370, 461, 552, 652, 772, 883, 1022, 1101, 1250, 1408, 1548, 1725, 1903, 2061, 2232, 2409, 2620, 2812, 3057, 3283, 3517, 3669, 3909, 4158, 4417, 4686, 4965, 5253, 5529, 5836, 6153, 6479, 6743, 7089},
@@ -90,9 +95,10 @@ CAPACITY := [Ecc][Mode][40]int{
 // The version chosen from the length alone (the masks are not needed): what encode picks, without drawing 960 symbols.
 @(private = "file")
 version_for :: proc(n: int, mode: Mode, ecc: Ecc) -> int {
-	for v in MIN_VERSION ..= MAX_VERSION {
+	for v in MIN_VERSION..=MAX_VERSION {
 		if used := segment_bits(mode, n, v); used >= 0 && used <= data_codewords(v, ecc) * 8 { return v }
 	}
+
 	return 0
 }
 
@@ -100,24 +106,26 @@ version_for :: proc(n: int, mode: Mode, ecc: Ecc) -> int {
 smallest_version_at_each_boundary :: proc(t: ^testing.T) {
 	for ecc in Ecc {
 		for mode in Mode {
-			for v in 1 ..= 40 {
+			for v in 1..=40 {
 				n := CAPACITY[ecc][mode][v - 1]
 				testing.expectf(t, version_for(n, mode, ecc) == v, "{} {} at {}: version {}, want {}", n, mode, ecc, version_for(n, mode, ecc), v)
-				over := v < 40 ? v + 1 : 0
+				over := v < 40 ?v + 1: 0
 				testing.expectf(t, version_for(n + 1, mode, ecc) == over, "{} {} at {}: version {}, want {}", n + 1, mode, ecc, version_for(n + 1, mode, ecc), over)
 			}
 		}
 	}
+
 	// and through encode, with the text's own mode, either side of a few boundaries
 	rep :: proc(s: string, n: int) -> string { r, _ := strings.repeat(s, n, context.temp_allocator); return r }
 	Case :: struct { text: string, ecc: Ecc, version: int }
-	cases := []Case{
+	cases := []Case {
 		{rep("a", 17), .Low, 1}, {rep("a", 18), .Low, 2},
 		{rep("7", 34), .Medium, 1}, {rep("7", 35), .Medium, 2},
 		{rep("A", 1852), .High, 40},
 		{rep("a", 2331), .Medium, 40},
 		{URL, .Low, 5}, {URL, .High, 9},
 	}
+
 	for c in cases {
 		code, err := encode(c.text, c.ecc)
 		defer destroy(&code)
@@ -127,13 +135,13 @@ smallest_version_at_each_boundary :: proc(t: ^testing.T) {
 
 @(test)
 too_long_is_an_error :: proc(t: ^testing.T) {
-	a2954, _ := strings.repeat("a", 2954, context.temp_allocator)
+	a2954, _  := strings.repeat("a", 2954, context.temp_allocator)
 	code, err := encode(a2954, .Low)
 	testing.expect(t, err == .Too_Long && code.modules == nil, "2954 bytes do not fit version 40-L")
-	d5597, _ := strings.repeat("7", 5597, context.temp_allocator)
+	d5597, _    := strings.repeat("7", 5597, context.temp_allocator)
 	code2, err2 := encode(d5597, .Medium)
 	testing.expect(t, err2 == .Too_Long && code2.modules == nil, "5597 digits do not fit version 40-M")
-	d7089, _ := strings.repeat("7", 7089, context.temp_allocator)
+	d7089, _     := strings.repeat("7", 7089, context.temp_allocator)
 	digits, err3 := encode(d7089, .Low)
 	defer destroy(&digits)
 	testing.expect(t, err3 == .None && digits.version == 40, "7089 digits fit version 40-L")
@@ -142,8 +150,8 @@ too_long_is_an_error :: proc(t: ^testing.T) {
 @(test)
 bytes_mode_and_module_outside :: proc(t: ^testing.T) {
 	// "01234567" as bytes is not the numeric code; module is light outside the symbol (the quiet zone)
-	data := "01234567"
-	code, err := encode_bytes(transmute([]u8)data)
+	data      := "01234567"
+	code, err := encode_bytes(transmute([]u8) data)
 	defer destroy(&code)
 	testing.expect(t, err == .None && code.version == 1 && picture(code) != DIGITS_M, "bytes mode")
 	testing.expect(t, module(code, 0, 0) && !module(code, -1, 0) && !module(code, 0, code.size) && !module(code, code.size, 3), "outside")
@@ -292,4 +300,3 @@ bytes_mode_and_module_outside :: proc(t: ^testing.T) {
 #.###.#.#.#.#..#.##...#.#..#.########....
 #.....#..#...######.##....#.#..###..#..#.
 #######.####..##.#.##....#...#.#.######..`
-

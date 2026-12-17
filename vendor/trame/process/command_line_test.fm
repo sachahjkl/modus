@@ -4,13 +4,12 @@
 #import "std:testing"
 #import "std:text/ascii"
 #import "std:collections"
-#import "std:os"
 
 @(test)
 a_script_runs_through_cmd_with_rusts_quoting :: proc(t: ^testing.T) {
 	// Rust's inputs (tests/ui/std/windows-bat-args.rs) and the line each gives after the script's own part.
 	Case :: struct { args: []string, line: string }
-	cases := [31]Case{
+	cases := [31]Case {
 		{{`a`, `b`}, `a b`},
 		{{`c is for cat`, `d is for dog`}, `"c is for cat" "d is for dog"`},
 		{{`"`, ` "`}, `"""" " """`},
@@ -44,16 +43,18 @@ a_script_runs_through_cmd_with_rusts_quoting :: proc(t: ^testing.T) {
 		{{`hello^"world`, `hello &echo oh no >file.txt`}, `"hello^""world" "hello &echo oh no >file.txt"`},
 	}
 	SCRIPT :: `C:\npm\gemini.cmd`
+
 	for c in cases {
-		args := collections.array_make(string, 0, context.temp_allocator)
-		_ = collections.append(&args, "gemini")
-		_ = collections.append_slice(&args, c.args)
+		args    := collections.array_make(string, 0, context.temp_allocator)
+		_        = collections.append(&args, "gemini")
+		_        = collections.append_slice(&args, c.args)
 		cl, err := windows_command_line(SCRIPT, collections.to_slice(&args), `C:\Windows\System32`, context.temp_allocator)
 		testing.expect_value(t, err, Command_Line_Error.None)
 		testing.expect_value(t, cl.application, `C:\Windows\System32\cmd.exe`)
-		want, _ := strings.concatenate([]string{`cmd.exe /e:ON /v:OFF /d /c ""C:\npm\gemini.cmd" `, c.line, `"`}, context.temp_allocator)
+		want, _ := strings.concatenate([]string {`cmd.exe /e:ON /v:OFF /d /c ""C:\npm\gemini.cmd" `, c.line, `"`}, context.temp_allocator)
 		testing.expect_value(t, cl.line, want)
 	}
+
 	// (no argument: the script alone in its quotes)
 	cl, _ := windows_command_line(`D:\a\run.BAT`, {"run"}, `C:\Windows\System32\`, context.temp_allocator)
 	testing.expect_value(t, cl.line, `cmd.exe /e:ON /v:OFF /d /c ""D:\a\run.BAT""`)
@@ -63,14 +64,17 @@ a_script_runs_through_cmd_with_rusts_quoting :: proc(t: ^testing.T) {
 @(test)
 what_cmd_cannot_carry_is_refused :: proc(t: ^testing.T) {
 	S :: `C:\npm\x.cmd`
-	for bad in ([]string{"\n", "\r", "a\nb", "line\r\n"}) {
+
+	for bad in ([]string { "\n", "\r", "a\nb", "line\r\n" }) {
 		_, err := windows_command_line(S, {"x", "ok", bad}, `C:\Windows\System32`, context.temp_allocator)
 		testing.expect_value(t, err, Command_Line_Error.Line_Break)
 	}
-	for script in ([]string{`C:\a"b\x.cmd`, `C:\50%\x.cmd`, `C:\a^b\x.bat`}) {
+
+	for script in ([]string { `C:\a"b\x.cmd`, `C:\50%\x.cmd`, `C:\a^b\x.bat` }) {
 		_, err := windows_command_line(script, {"x"}, `C:\Windows\System32`, context.temp_allocator)
 		testing.expect_value(t, err, Command_Line_Error.Script_Name)
 	}
+
 	_, nul := windows_command_line(S, {"x", "a\x00b"}, `C:\Windows\System32`, context.temp_allocator)
 	testing.expect_value(t, nul, Command_Line_Error.Nul)
 	_, nul2 := windows_command_line(`C:\a\x.exe`, {"x", "a\x00b"}, `C:\Windows\System32`, context.temp_allocator)
@@ -85,7 +89,7 @@ what_cmd_cannot_carry_is_refused :: proc(t: ^testing.T) {
 
 @(test)
 a_program_gets_the_c_runtimes_quoting :: proc(t: ^testing.T) {
-	CASES := [12]struct { arg, quoted: string }{
+	CASES := [12]struct { arg, quoted: string } {
 		{`plain`, `plain`},
 		{``, `""`},
 		{`a b`, `"a b"`},
@@ -99,11 +103,12 @@ a_program_gets_the_c_runtimes_quoting :: proc(t: ^testing.T) {
 		{`&|<>%x%`, `&|<>%x%`},
 		{`"`, `\"`},
 	}
+
 	for c in CASES {
 		cl, err := windows_command_line(`C:\Program Files\Git\cmd\git.exe`, {"git", c.arg}, `C:\Windows\System32`, context.temp_allocator)
 		testing.expect_value(t, err, Command_Line_Error.None)
 		testing.expect_value(t, cl.application, `C:\Program Files\Git\cmd\git.exe`)
-		want_line, _ := strings.concatenate([]string{`"git" `, c.quoted}, context.temp_allocator)
+		want_line, _ := strings.concatenate([]string {`"git" `, c.quoted}, context.temp_allocator)
 		testing.expect_value(t, cl.line, want_line)
 	}
 }
@@ -123,10 +128,11 @@ a_bare_name_is_found_in_path_never_in_the_current_folder :: proc(t: ^testing.T) 
 	Files :: struct { names: []string }
 	exists := proc(path: string, user: rawptr) -> bool {
 		// (Windows' file names fold their case; the Linux names here differ in more than case)
-		for n in (^Files)(user).names { if ascii.equal_fold(n, path) { return true } }
+		for n in (^Files)(user).names { if ascii.equal_fold(n, path) do return true }
+
 		return false
 	}
-	win := Files{{`C:\npm\gemini.cmd`, `C:\npm\gemini`, `C:\bin\node.exe`, `C:\other\gemini.exe`, `gemini.exe`, `.\gemini.exe`}}
+	win := Files {{`C:\npm\gemini.cmd`, `C:\npm\gemini`, `C:\bin\node.exe`, `C:\other\gemini.exe`, `gemini.exe`, `.\gemini.exe`}}
 	// PATHEXT's order (.COM, .EXE, .BAT, .CMD) within a folder; the folders in PATH's order; "" and "." skipped
 	found, ok := resolve_command("gemini", `;.;"C:\npm";C:\other`, "", true, exists, &win, context.temp_allocator)
 	testing.expect(t, ok)
@@ -142,7 +148,7 @@ a_bare_name_is_found_in_path_never_in_the_current_folder :: proc(t: ^testing.T) 
 	found, _ = resolve_command(`sub\x.exe`, "", "", true, exists, &win, context.temp_allocator)
 	testing.expect_value(t, found, `sub\x.exe`)
 
-	nix := Files{{"/usr/bin/git", "/home/me/.npm/bin/gemini", "git"}}
+	nix      := Files {{"/usr/bin/git", "/home/me/.npm/bin/gemini", "git"}}
 	found, ok = resolve_command("gemini", "::.:bin:/usr/bin:/home/me/.npm/bin/", "", false, exists, &nix, context.temp_allocator)
 	testing.expect(t, ok)
 	testing.expect_value(t, found, "/home/me/.npm/bin/gemini")

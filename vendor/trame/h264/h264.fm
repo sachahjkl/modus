@@ -7,7 +7,6 @@
 // tested on every system. See docs/h264.md.
 #module h264
 
-#import "base:runtime"
 time :: #import "std:temporal"
 #import "std:collections"
 #import "std:memory"
@@ -15,28 +14,28 @@ time :: #import "std:temporal"
 
 // An encoder of the system.
 Backend :: enum u8 {
-	Nvenc,                       // Linux, Windows: NVIDIA's GPU encoder through its own driver (CUDA)
-	Vaapi,                       // Linux: the GPU through libva (Intel, AMD, NVIDIA with nouveau)
-	Openh264,                    // Linux: Cisco's software encoder (libopenh264)
-	Media_Foundation_Hardware,   // Windows: the GPU's H.264 encoder MFT (its vendor's driver)
-	Media_Foundation_Software,   // Windows: Microsoft's software H.264 encoder MFT
+	Nvenc, // Linux, Windows: NVIDIA's GPU encoder through its own driver (CUDA)
+	Vaapi, // Linux: the GPU through libva (Intel, AMD, NVIDIA with nouveau)
+	Openh264, // Linux: Cisco's software encoder (libopenh264)
+	Media_Foundation_Hardware, // Windows: the GPU's H.264 encoder MFT (its vendor's driver)
+	Media_Foundation_Software, // Windows: Microsoft's software H.264 encoder MFT
 }
 
 Backends :: bit_set[Backend]
 
 // The backends that run on a GPU.
-HARDWARE_BACKENDS :: Backends{.Nvenc, .Vaapi, .Media_Foundation_Hardware}
+HARDWARE_BACKENDS :: Backends {.Nvenc, .Vaapi, .Media_Foundation_Hardware}
 
 // The kind of encoder `open` takes.
 Preference :: enum u8 {
-	Auto,       // the GPU's when there is one, else software
-	Hardware,   // the GPU's only
-	Software,   // software only
+	Auto, // the GPU's when there is one, else software
+	Hardware, // the GPU's only
+	Software, // software only
 }
 
 Pixel_Format :: enum u8 {
-	BGRA,   // bytes B, G, R, A (Windows and Wayland screens)
-	RGBA,   // bytes R, G, B, A
+	BGRA, // bytes B, G, R, A (Windows and Wayland screens)
+	RGBA, // bytes R, G, B, A
 }
 
 // One picture: rows top to bottom, `stride` bytes apart; the alpha channel is ignored. Or a picture on the graphics card
@@ -46,23 +45,23 @@ Frame :: struct {
 	width, height: int,
 	stride:        int,
 	format:        Pixel_Format,
-	gpu:           gpu_frame.View,
+	gpu: gpu_frame.View,
 }
 
 // One access unit (all the NAL units of one picture) in Annex B: start codes, then each NAL unit. The first packet is a
 // keyframe and carries the SPS and the PPS; so does every keyframe after it.
 Packet :: struct {
 	data:      []u8,
-	timestamp: time.Duration,   // what encode was given with the frame
-	keyframe:  bool,            // an IDR picture: a decoder can start here
+	timestamp: time.Duration, // what encode was given with the frame
+	keyframe:  bool, // an IDR picture: a decoder can start here
 }
 
 // The zero value is the defaults: constant quantiser DEFAULT_QP, a keyframe every 2 seconds, the best backend.
 Encoder_Options :: struct {
-	bitrate:           int,             // bits a second (a variable or constant rate, as the backend offers); 0: `qp`
-	qp:                int,             // constant quantiser, 1 (best) ..= 51; 0: DEFAULT_QP. Used when bitrate is 0
-	keyframe_interval: time.Duration,   // 0: DEFAULT_KEYFRAME_INTERVAL
-	backend:           Preference,
+	bitrate: int, // bits a second (a variable or constant rate, as the backend offers); 0: `qp`
+	qp:      int, // constant quantiser, 1 (best) ..= 51; 0: DEFAULT_QP. Used when bitrate is 0
+	keyframe_interval: time.Duration, // 0: DEFAULT_KEYFRAME_INTERVAL
+	backend: Preference,
 }
 
 DEFAULT_QP :: 23
@@ -72,26 +71,26 @@ MAX_SIDE :: 8192
 
 Error :: enum u8 {
 	None,
-	Bad_Size,      // a side not in 1 ..= MAX_SIDE, or fps not in 1 ..= 240
-	Bad_Frame,     // a frame of another size than open's, or its pixels shorter than its stride and size say
-	Unavailable,   // no encoder of the kind asked on this system
-	Failed,        // the encoder refused a call (the driver, the library)
+	Bad_Size, // a side not in 1 ..= MAX_SIDE, or fps not in 1 ..= 240
+	Bad_Frame, // a frame of another size than open's, or its pixels shorter than its stride and size say
+	Unavailable, // no encoder of the kind asked on this system
+	Failed, // the encoder refused a call (the driver, the library)
 }
 
 // What open returns. The fields are read-only for the program.
 Encoder :: struct {
-	width, height:               int,   // the frames' size: what the muxer writes in its header
-	stream_width, stream_height: int,   // the stream's picture: the frames' size rounded up to even (see even_size)
-	fps:                         int,
-	options:                     Encoder_Options,
-	backend:                     Backend,
-	keyframe_frames:             int,   // a keyframe every this many frames
-	frames:                      int,   // the frames given to encode
-	allocator:                   Allocator,
-	packet_bytes:                collections.Array(u8),     // the packets of the last call, one after the other
-	packet_marks:                collections.Array(Packet_Mark),
-	packets:                     collections.Array(Packet),
-	system:                      System_Encoder,  // the backend's own state (encoder_<system>.fm)
+	width, height: int, // the frames' size: what the muxer writes in its header
+	stream_width, stream_height: int, // the stream's picture: the frames' size rounded up to even (see even_size)
+	fps:     int,
+	options: Encoder_Options,
+	backend: Backend,
+	keyframe_frames: int, // a keyframe every this many frames
+	frames:       int, // the frames given to encode
+	allocator:    Allocator,
+	packet_bytes: collections.Array(u8), // the packets of the last call, one after the other
+	packet_marks: collections.Array(Packet_Mark),
+	packets:      collections.Array(Packet),
+	system:       System_Encoder, // the backend's own state (encoder_<system>.fm)
 }
 
 @(private)
@@ -108,21 +107,21 @@ available :: proc() -> Backends { return system_available() }
 // timestamps given to encode are what the packets carry). Odd sides are padded: the last column or row is repeated
 // once, and the stream's picture is the even size (`stream_width`, `stream_height`); a muxer writes `width` x
 // `height`. Blocks. The packets and the encoder live in `allocator`.
-open :: proc(width, height: int, fps: int, o: Encoder_Options = Encoder_Options{}, allocator: Allocator = context.allocator) -> (^Encoder, Error) {
+open :: proc(width, height: int, fps: int, o: Encoder_Options = Encoder_Options {}, allocator: Allocator = context.allocator) -> (^Encoder, Error) {
 	if width < 1 || height < 1 || width > MAX_SIDE || height > MAX_SIDE || fps < 1 || fps > 240 { return nil, .Bad_Size }
 	e := (memory.new(Encoder, allocator) or_else nil)
 	e.width, e.height = width, height
 	e.stream_width, e.stream_height = even_size(width, height)
-	e.fps = fps
+	e.fps     = fps
 	e.options = o
 	if e.options.qp == 0 { e.options.qp = DEFAULT_QP }
 	e.options.qp = clamp(e.options.qp, 1, 51)
 	if e.options.keyframe_interval <= 0 { e.options.keyframe_interval = DEFAULT_KEYFRAME_INTERVAL }
 	e.keyframe_frames = keyframe_frames_of(e.options.keyframe_interval, fps)
-	e.allocator = allocator
-	e.packet_bytes = collections.array_make(u8, 0, allocator)
-	e.packet_marks = collections.array_make(Packet_Mark, 0, allocator)
-	e.packets = collections.array_make(Packet, 0, allocator)
+	e.allocator       = allocator
+	e.packet_bytes    = collections.array_make(u8, 0, allocator)
+	e.packet_marks    = collections.array_make(Packet_Mark, 0, allocator)
+	e.packets         = collections.array_make(Packet, 0, allocator)
 	system_open(e) or err {
 		packets_free(e)
 		memory.free(e, allocator)
@@ -149,12 +148,12 @@ encode :: proc(e: ^Encoder, frame: Frame, timestamp: time.Duration) -> ([]Packet
 			e.frames += 1
 			return packets_end(e), .None
 		case .Unfinished: gpu_frame.unfinished(frame.gpu.image)
-		case .Failed:     gpu_frame.refuse(frame.gpu.image)
+		case .Failed: gpu_frame.refuse(frame.gpu.image)
 		}
 		packets_begin(e)
 		return nil, .None
 	}
-	if !frame_fits(frame, e.width, e.height) { return nil, .Bad_Frame }
+	if !frame_fits(frame, e.width, e.height) do return nil, .Bad_Frame
 	keyframe := e.frames % e.keyframe_frames == 0
 	e.frames += 1
 	system_encode(e, frame, timestamp, keyframe) or err { return packets_end(e), err }
@@ -169,7 +168,7 @@ flush :: proc(e: ^Encoder) -> ([]Packet, Error) {
 }
 
 close :: proc(e: ^Encoder) {
-	if e == nil { return }
+	if e == nil do return
 	system_close(e)
 	packets_free(e)
 	memory.free(e, e.allocator)
@@ -190,8 +189,8 @@ keyframe_frames_of :: proc(interval: time.Duration, fps: int) -> int {
 
 // Whether `frame` is `width` x `height` with all its rows in its pixels.
 frame_fits :: proc(frame: Frame, width, height: int) -> bool {
-	if frame.width != width || frame.height != height { return false }
-	if frame.stride < width * 4 { return false }
+	if frame.width != width || frame.height != height do return false
+	if frame.stride < width * 4 do return false
 	return len(frame.pixels) >= frame.stride * (height - 1) + width * 4
 }
 
@@ -208,18 +207,19 @@ packets_begin :: proc(e: ^Encoder) {
 // One access unit, copied. `keyframe` is what the stream says: an IDR slice in it.
 @(private)
 packet_add :: proc(e: ^Encoder, data: []u8, timestamp: time.Duration) {
-	if len(data) == 0 { return }
+	if len(data) == 0 do return
 	start := e.packet_bytes.count
-	collections.append_slice(&e.packet_bytes, data)
-	collections.append(&e.packet_marks, Packet_Mark{start = start, end = e.packet_bytes.count, timestamp = timestamp, keyframe = has_nal_type(data, NAL_IDR)})
+	_      = collections.append_slice(&e.packet_bytes, data)
+	_      = collections.append(&e.packet_marks, Packet_Mark {.start, end = e.packet_bytes.count, .timestamp, keyframe = has_nal_type(data, NAL_IDR)})
 }
 
 // The slices are made only now: packet_bytes may move while the packets are added.
 @(private)
 packets_end :: proc(e: ^Encoder) -> []Packet {
 	for m in collections.to_slice(&e.packet_marks) {
-		collections.append(&e.packets, Packet{data = collections.to_slice(&e.packet_bytes)[m.start:m.end], timestamp = m.timestamp, keyframe = m.keyframe})
+		_ = collections.append(&e.packets, Packet {data = collections.to_slice(&e.packet_bytes)[m.start:m.end], timestamp = m.timestamp, keyframe = m.keyframe})
 	}
+
 	return collections.to_slice(&e.packets)
 }
 

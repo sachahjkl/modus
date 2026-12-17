@@ -34,9 +34,9 @@ backend_selection_and_forced_sm69_fallback :: proc(t: ^testing.T) {
 	} else #if HAS_D3D12 && HAS_VULKAN {
 		// Forced SM < 6.9 via environment variable: must fall back to Vulkan when Vulkan is available, and set gdi_presents.
 		prev_env, had_env := os.lookup_env("TOOLKIT_FORCE_NO_SM69", context.temp_allocator)
-		os.set_env("TOOLKIT_FORCE_NO_SM69", "1")
+		_ = os.set_env("TOOLKIT_FORCE_NO_SM69", "1")
 		defer {
-			if had_env { os.set_env("TOOLKIT_FORCE_NO_SM69", prev_env) } else { os.unset_env("TOOLKIT_FORCE_NO_SM69") }
+			if had_env { _ = os.set_env("TOOLKIT_FORCE_NO_SM69", prev_env) } else { _ = os.unset_env("TOOLKIT_FORCE_NO_SM69") }
 		}
 
 		if vulkan_can_draw(software = true) {
@@ -48,7 +48,7 @@ backend_selection_and_forced_sm69_fallback :: proc(t: ^testing.T) {
 			testing.expect_value(t, graphics_api(), "Vulkan")
 
 			r: Renderer
-			if testing.expect(t, init_offscreen(&r, {16, 16}, software = true), "offscreen renderer starts on Vulkan fallback") {
+			if testing.expect(t, init_offscreen(&r, { 16, 16 }, software = true), "offscreen renderer starts on Vulkan fallback") {
 				defer destroy(&r)
 				testing.expect_value(t, renderer_backend(&r), Backend.Vulkan)
 				testing.expect_value(t, adapter_info(&r).api, "Vulkan")
@@ -58,5 +58,12 @@ backend_selection_and_forced_sm69_fallback :: proc(t: ^testing.T) {
 				testing.expect(t, len(px) >= 4 && px[0] < 5 && px[1] > 250 && px[2] < 5, "Vulkan fallback draws green")
 			}
 		}
+	}
+}
+
+@(private)
+active_backend_reset :: proc() {
+	#if HAS_D3D12 && HAS_VULKAN {
+		active_backend_state.store(0, .Release)
 	}
 }

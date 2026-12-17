@@ -1,9 +1,6 @@
 #+build linux, darwin, freebsd, openbsd, netbsd
 #module fsx
 
-#import "base:intrinsics"
-#import "base:runtime"
-libc :: #import "std:sys/posix"
 #import "std:os"
 filepath :: #import "std:path"
 #import "std:strings"
@@ -18,7 +15,7 @@ base :: #import "../base"
 // A Writer's temporary file, made anew. (An open file can be removed here: it goes when its last handle closes.)
 @(private)
 writer_temp_open :: proc(path: string, private: bool) -> (os.File, bool) {
-	perm := private ? os.Permissions{.Read_User, .Write_User} : os.Permissions_Default_File
+	perm   := private ?os.Permissions {.Read_User, .Write_User}: os.Permissions_Default_File
 	f, err := os.open(path, {.Write, .Create, .Trunc}, perm)
 	return f, err == .None
 }
@@ -27,20 +24,22 @@ writer_temp_open :: proc(path: string, private: bool) -> (os.File, bool) {
 cpath :: proc(s: string) -> cstring { return (strings.clone_to_cstring(s, context.temp_allocator) or_else nil) }
 
 @(private = "file")
-open_retry :: proc(path: string, flags: posix.O_Flags, mode: posix.mode_t = posix.mode_t{.IRUSR, .IWUSR, .IRGRP, .IROTH}) -> posix.FD {
+open_retry :: proc(path: string, flags: posix.O_Flags, mode: posix.mode_t = posix.mode_t { .IRUSR, .IWUSR, .IRGRP, .IROTH }) -> posix.FD {
 	for {
 		fd := posix.open(cpath(path), flags + {.CLOEXEC}, mode)
-		if fd >= 0 || posix.errno() != .EINTR { return fd }
+		if fd >= 0 || posix.errno() != .EINTR do return fd
 	}
 }
 
 write_parts :: proc(path: string, parts: [][]byte, flush: bool, private: bool = false) -> bool {
 	// (private: readable by its user only, from its creation on: no moment where another user could open it)
-	mode := private ? posix.mode_t{.IRUSR, .IWUSR} : posix.mode_t{.IRUSR, .IWUSR, .IRGRP, .IROTH}
-	fd := open_retry(path, {.WRONLY, .CREAT, .TRUNC}, mode)
-	if fd < 0 { return false }
+	mode := private ?posix.mode_t {.IRUSR, .IWUSR}: posix.mode_t {.IRUSR, .IWUSR, .IRGRP, .IROTH}
+	fd   := open_retry(path, {.WRONLY, .CREAT, .TRUNC}, mode)
+	if fd < 0 do return false
 	ok := true
+
 	for p in parts { if ok { ok = write_fd(fd, p) } }
+
 	if ok && flush { ok = posix.fsync(fd) == .OK }
 	if posix.close(fd) != .OK { ok = false }
 	return ok
@@ -54,12 +53,12 @@ write_over :: proc(tmp, target: string, data: []byte, o: Write_Options, rep: ^Wr
 	if rep.existed { rep.hard_links = max(int(old.st_nlink) - 1, 0) }
 	keep := o.keep && rep.existed
 	// (the user's alone while it is written: its final mode is given once it is whole, never wider meanwhile)
-	mode := o.private || keep ? posix.mode_t{.IRUSR, .IWUSR} : posix.mode_t{.IRUSR, .IWUSR, .IRGRP, .IROTH}
+	mode := o.private || keep ?posix.mode_t {.IRUSR, .IWUSR}: posix.mode_t {.IRUSR, .IWUSR, .IRGRP, .IROTH}
 	// (a new file: one left by a crash keeps its mode through O_TRUNC, and a link planted at the name would be written
 	// through. Its name is this process's and thread's: no live writer holds it)
 	posix.unlink(cpath(tmp))
 	fd := open_retry(tmp, {.WRONLY, .CREAT, .EXCL, .NOFOLLOW}, mode)
-	if fd < 0 { return false }
+	if fd < 0 do return false
 	ok := write_fd(fd, data)
 	if ok && keep {
 		// the owner first: a change of owner clears the set-user-ID bits that the mode then gives back. An owner this user
@@ -67,7 +66,7 @@ write_over :: proc(tmp, target: string, data: []byte, o: Write_Options, rep: ^Wr
 		rep.kept = fchown(fd, old.st_uid, old.st_gid) == .OK
 		if !rep.kept { _ = fchown(fd, ~posix.uid_t(0), old.st_gid) }
 		// (private: 0600 whatever the file had; a mode refused leaves 0600, narrower, never the content lost)
-		if !o.private && posix.fchmod(fd, transmute(posix.mode_t)(transmute(Mode_Bits)old.st_mode & MODE_BITS)) != .OK { rep.kept = false }
+		if !o.private && posix.fchmod(fd, transmute(posix.mode_t)(transmute(Mode_Bits) old.st_mode & MODE_BITS)) != .OK { rep.kept = false }
 	}
 	if ok && o.flush { ok = posix.fsync(fd) == .OK }
 	if posix.close(fd) != .OK { ok = false }
@@ -84,12 +83,14 @@ write_over :: proc(tmp, target: string, data: []byte, o: Write_Options, rep: ^Wr
 @(private = "file")
 write_fd :: proc(fd: posix.FD, data: []byte) -> bool {
 	at := 0
+
 	for at < len(data) {
 		n := posix.write(fd, raw_data(data[at:]), uint(min(len(data) - at, IO_CHUNK_MAX_BYTES)))
-		if n < 0 && posix.errno() == .EINTR { continue }
-		if n <= 0 { return false }
-		at += int(n)
+		if n < 0 && posix.errno() == .EINTR do continue
+		if n <= 0 do return false
+		at += n
 	}
+
 	return true
 }
 
@@ -99,38 +100,38 @@ libc_fchown :: #foreign "system:c"
 	fchown :: proc(fd: posix.FD, owner: posix.uid_t, group: posix.gid_t) -> posix.result ---
 }
 
-// The temporary folder in the system's form (temp_dir): no disk read here.
-@(private)
-temp_form :: proc(named: string, allocator: Allocator, loc: Source_Place) -> string {
-	return system_form(named, allocator)
-}
-
-// A path as the system gives one: no "/" at its end (a root keeps its own).
-@(private)
-system_form :: proc(path: string, allocator: Allocator) -> string {
-	p := strings.trim_right(path, "/")
-	return (strings.clone(p == "" ? path[:min(len(path), 1)] : p, allocator) or_else "")
-}
-
 replace :: proc(from, to: string, durable: bool) -> bool {
-	if libc.rename(cpath(from), cpath(to)) != 0 { return false }
-	if !durable { return true }
+	if !rename_entry(cpath(from), cpath(to)) do return false
+	if !durable do return true
 	dir := filepath.parent(to)
-	return sync_dir(dir == "" ? "." : dir)   // (a bare name has none)
+	return sync_dir(dir == "" ?".": dir) // (a bare name has none)
+}
+
+// Keep the directory entry change separate from making it durable.
+rename_entry :: proc(from, to: cstring) -> bool {
+	return posix.rename(from, to) == 0
+}
+
+// Return the error so the caller can retry an interrupted sync.
+sync_directory :: proc(descriptor: posix.FD) -> posix.Errno {
+	if posix.fsync(descriptor) == .OK do return .NONE
+	return posix.errno()
 }
 
 // A rename or a creation is on the disk once its directory is synced.
 @(private = "file")
 sync_dir :: proc(dir: string) -> bool {
 	fd := open_retry(dir, {})
-	if fd < 0 { return false }
+	if fd < 0 do return false
 	defer posix.close(fd)
+
 	for {
-		if posix.fsync(fd) == .OK { return true }
-		#partial switch posix.errno() {
+		#partial switch sync_directory(fd) {
+		case .NONE:
+			return true
 		case .EINTR:
 			continue
-		case .EINVAL:   // (a file system that syncs no directory: there is nothing more to do)
+		case .EINVAL: // (a file system that syncs no directory: there is nothing more to do)
 			return true
 		}
 		return false
@@ -155,20 +156,22 @@ stat :: proc(path: string, loc := #caller_location) -> (size: i64, stamp: i64, o
 @(private)
 read_open :: proc(path: string, max_size: i64, allocator: Allocator) -> (buf: []byte, got: Read_Got) {
 	fd := open_retry(path, {})
-	if fd < 0 { return nil, .No }
+	if fd < 0 do return nil, .No
 	defer posix.close(fd)
 	before, after: posix.stat_t
 	if posix.fstat(fd, &before) != .OK || !posix.S_ISREG(before.st_mode) || i64(before.st_size) > max_size { return nil, .No }
 	buf = (memory.make_slice(byte, int(before.st_size), allocator) or_else nil)
-	n := 0
+	n  := 0
+
 	for n < len(buf) {
 		r := posix.pread(fd, raw_data(buf[n:]), uint(min(len(buf) - n, IO_CHUNK_MAX_BYTES)), posix.off_t(n))
-		if r < 0 && posix.errno() == .EINTR { continue }
-		if r <= 0 { break }
-		n += int(r)
+		if r < 0 && posix.errno() == .EINTR do continue
+		if r <= 0 do break
+		n += r
 	}
+
 	same := posix.fstat(fd, &after) == .OK && after.st_size == before.st_size && after.st_mtim == before.st_mtim
-	if n == len(buf) && same { return buf, .Whole }
+	if n == len(buf) && same do return buf, .Whole
 	memory.free(buf, allocator)
 	return nil, .Changed
 }
@@ -176,15 +179,17 @@ read_open :: proc(path: string, max_size: i64, allocator: Allocator) -> (buf: []
 read_at :: proc(path: string, offset: i64, buf: []byte, loc := #caller_location) -> (n: int, ok: bool) {
 	base.blocking("fsx.read_at", loc)
 	fd := open_retry(path, {})
-	if fd < 0 { return 0, false }
+	if fd < 0 do return 0, false
 	defer posix.close(fd)
+
 	for n < len(buf) {
 		got := posix.pread(fd, raw_data(buf[n:]), uint(min(len(buf) - n, IO_CHUNK_MAX_BYTES)), posix.off_t(offset + i64(n)))
-		if got < 0 && posix.errno() == .EINTR { continue }
-		if got < 0 { return n, false }
-		if got == 0 { break }
-		n += int(got)
+		if got < 0 && posix.errno() == .EINTR do continue
+		if got < 0 do return n, false
+		if got == 0 do break
+		n += got
 	}
+
 	return n, true
 }
 
@@ -203,22 +208,24 @@ private_dir :: proc(dir: string, loc := #caller_location) -> bool {
 	if parent := filepath.parent(dir); parent != "" && parent != dir { _ = os.make_directory_all(parent) }
 	if posix.mkdir(cpath(dir), posix.S_IRWXU) != .OK && posix.errno() != .EEXIST { return false }
 	fd := open_retry(dir, {.DIRECTORY, .NOFOLLOW})
-	if fd < 0 { return false }   // (a link: O_NOFOLLOW refuses it)
+	if fd < 0 do return false // (a link: O_NOFOLLOW refuses it)
 	defer posix.close(fd)
 	st: posix.stat_t
 	if posix.fstat(fd, &st) != .OK || !posix.S_ISDIR(st.st_mode) || st.st_uid != posix.geteuid() { return false }
-	if st.st_mode & (posix.S_IRWXG + posix.S_IRWXO) == {} { return true }
+	if st.st_mode & (posix.S_IRWXG + posix.S_IRWXO) == {} do return true
 	return posix.fchmod(fd, posix.S_IRWXU) == .OK
 }
 
 list_files :: proc(dir: string, allocator: Allocator = context.temp_allocator, loc := #caller_location) -> []Dir_File {
 	base.blocking("fsx.list_files", loc)
-	out := collections.array_make(Dir_File, 0, allocator)
+	out   := collections.array_make(Dir_File, 0, allocator)
 	infos := os.read_directory(dir, context.temp_allocator) or { return collections.to_slice(&out) }
+
 	for fi in infos {
-		if fi.type != .Regular { continue }
-		collections.append(&out, Dir_File{name = (strings.clone(fi.name, allocator) or_else ""), size = fi.size})
+		if fi.type != .Regular do continue
+		_ = collections.append(&out, Dir_File {name = (strings.clone(fi.name, allocator) or_else ""), size = fi.size})
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -228,49 +235,51 @@ read_folder :: proc(dir: string, allocator: Allocator = context.allocator, loc :
 	infos := os.read_directory(dir, allocator) or err { return nil, err }
 	defer os.file_info_slice_destroy(infos, allocator)
 	out := (memory.make_slice(Folder_Entry, len(infos), allocator) or_else nil)
+
 	for fi, i in infos {
 		kind: Path_Kind = .File
 		#partial switch fi.type {
 		case .Directory: kind = .Directory
-		case .Symlink:   kind = .Link
+		case .Symlink: kind = .Link
 		}
 		out[i] = {
 			name     = (strings.clone(fi.name, allocator) or_else ""),
 			size     = fi.size,
 			modified = i64(time.instant_to_unix_nanoseconds(fi.modification_time)) / 1_000_000,
-			kind     = kind,
-			hidden   = len(fi.name) > 0 && fi.name[0] == '.',
+			.kind,
+			hidden = len(fi.name) > 0 && fi.name[0] == '.',
 		}
 	}
-	return out, .None
+
+	return out
 }
 
 path_kind :: proc(path: string, loc := #caller_location) -> Path_Kind {
 	base.blocking("fsx.path_kind", loc)
 	st: posix.stat_t
-	if posix.lstat(cpath(path), &st) != .OK { return .Absent }
-	if posix.S_ISLNK(st.st_mode) { return .Link }
-	return posix.S_ISDIR(st.st_mode) ? .Directory : .File
+	if posix.lstat(cpath(path), &st) != .OK do return .Absent
+	if posix.S_ISLNK(st.st_mode) do return .Link
+	return posix.S_ISDIR(st.st_mode) ? .Directory: .File
 }
 
 // The volume and the number of the entry `path` (a link itself, not followed): two paths with the same are one entry.
 entry_identity :: proc(path: string, loc := #caller_location) -> (volume, index: u64, ok: bool) {
 	base.blocking("fsx.entry_identity", loc)
-	if path == "" { return }
+	if path == "" do return
 	/* temp_guard */
 	st: posix.stat_t
-	if posix.lstat(cpath(path), &st) != .OK { return }
+	if posix.lstat(cpath(path), &st) != .OK do return
 	return u64(st.st_dev), u64(st.st_ino), true
 }
 
 // What `path` reaches, links followed: .Directory (size 0), .File (its size), or .Absent.
 stat_follow :: proc(path: string, loc := #caller_location) -> (kind: Path_Kind, size: i64) {
 	base.blocking("fsx.stat_follow", loc)
-	if path == "" { return .Absent, 0 }
+	if path == "" do return .Absent, 0
 	/* temp_guard */
 	st: posix.stat_t
-	if posix.stat(cpath(path), &st) != .OK { return .Absent, 0 }
-	if posix.S_ISDIR(st.st_mode) { return .Directory, 0 }
-	if posix.S_ISREG(st.st_mode) { return .File, i64(st.st_size) }
+	if posix.stat(cpath(path), &st) != .OK do return .Absent, 0
+	if posix.S_ISDIR(st.st_mode) do return .Directory, 0
+	if posix.S_ISREG(st.st_mode) do return .File, i64(st.st_size)
 	return .Absent, 0
 }

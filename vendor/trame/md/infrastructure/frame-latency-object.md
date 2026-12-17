@@ -1,6 +1,6 @@
 # The frame latency object: one count per present
 
-Direct3D 11's swap chain is made with a frame latency waitable object (`LOW_LATENCY`, `swapchain_latency`). The pacer
+Direct3D 12's swap chain is made with a frame latency waitable object (`LOW_LATENCY`, `d12_swapchain_latency`). The pacer
 waits on it before a frame reads its input: the frame then starts when the swap chain can take it. This file records how
 the renderer keeps that object's count exact, and why.
 
@@ -43,6 +43,13 @@ Consequences:
   (`cadence_inner_frame`) and an input answer do not wait: a wait there stalls the size loop of the system, or a
   program that resizes the window from outside, for a refresh at each step. Their presents add to the debt instead.
 - **A wait that times out adds nothing by itself.** Its present then has no count and adds one to the debt.
+- **A press can end the normal Windows pacer's wait.** If a slot is ready at that point, take it without blocking.
+  If the wait ends without a slot, only an accepted present adds debt. Allow an interruption only when fewer
+  than two counts remain owed after the drain. This limits the extra debt from press interruptions. It does not cap
+  the debt or change how a timeout, resize, or latency change is accounted for. The timer wait still receives the
+  press, and the frame uses the presentation decision it already made.
+- **A rejected present does not use a count.** Only `S_OK` queues a frame. Keep a count already taken for the
+  next attempt. An occluded or failed attempt cannot retire and supply a count to repay a debt.
 
 ## The bug that this rule fixes
 

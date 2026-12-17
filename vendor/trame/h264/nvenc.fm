@@ -20,16 +20,15 @@
 
 time :: #import "std:temporal"
 #import "std:memory"
-#import "std:os"
 
 @(private)
 Nvenc_Encoder :: struct {
 	cuda_context: rawptr,
-	device:       i32,      // CUDA's
+	device:       i32, // CUDA's
 	session:      rawptr,
-	input:        rawptr,   // NV12, the stream's size
+	input:        rawptr, // NV12, the stream's size
 	bitstream:    rawptr,
-	gpu:          Nvenc_Gpu,   // pictures already on the card (nvenc_gpu_<system>.fm)
+	gpu: Nvenc_Gpu, // pictures already on the card (nvenc_gpu_<system>.fm)
 }
 
 @(private)
@@ -42,8 +41,8 @@ nvenc_probe :: proc() -> bool {
 @(private)
 nvenc_open :: proc(e: ^Encoder) -> (^Nvenc_Encoder, bool) {
 	session := session_open() or { return nil, false }
-	n := (memory.new(Nvenc_Encoder, e.allocator) or_else nil)
-	n^ = session
+	n       := (memory.new(Nvenc_Encoder, e.allocator) or_else nil)
+	n^       = session
 	cuda_push(n)
 	ok := session_setup(e, n)
 	cuda_pop()
@@ -59,10 +58,10 @@ nvenc_encode :: proc(e: ^Encoder, n: ^Nvenc_Encoder, frame: Frame, timestamp: ti
 	cuda_push(n)
 	defer cuda_pop()
 
-	lock := NV_Lock_Input_Buffer{version = NV_ENC_LOCK_INPUT_BUFFER_VER, input_buffer = n.input}
+	lock := NV_Lock_Input_Buffer {version = NV_ENC_LOCK_INPUT_BUFFER_VER, input_buffer = n.input}
 	if nvenc_api.lock_input_buffer(n.session, &lock) != NV_ENC_SUCCESS || lock.buffer_data_ptr == nil { return .Failed }
 	pitch, rows := int(lock.pitch), e.stream_height
-	planes := ([^]u8)(lock.buffer_data_ptr)
+	planes      := ([^]u8)(lock.buffer_data_ptr)
 	// (the chroma plane follows the luma's rows at the same pitch: NVENC's NV12 layout in its own buffers)
 	to_nv12(frame, planes[:pitch * rows], pitch, planes[pitch * rows:pitch * rows + pitch * (rows / 2)], pitch)
 	if nvenc_api.unlock_input_buffer(n.session, n.input) != NV_ENC_SUCCESS { return .Failed }
@@ -76,12 +75,12 @@ picture_encode :: proc(e: ^Encoder, n: ^Nvenc_Encoder, input: rawptr, pitch: int
 	params: NV_Pic_Params
 	params.version = NV_ENC_PIC_PARAMS_VER
 	params.input_width, params.input_height = u32(e.stream_width), u32(e.stream_height)
-	params.input_pitch = u32(pitch)
-	params.input_buffer = input
+	params.input_pitch      = u32(pitch)
+	params.input_buffer     = input
 	params.output_bitstream = n.bitstream
-	params.buffer_format = NV_ENC_BUFFER_FORMAT_NV12
-	params.picture_struct = NV_ENC_PIC_STRUCT_FRAME
-	params.input_timestamp = u64(i64(timestamp))
+	params.buffer_format    = NV_ENC_BUFFER_FORMAT_NV12
+	params.picture_struct   = NV_ENC_PIC_STRUCT_FRAME
+	params.input_timestamp  = u64(i64(timestamp))
 	if keyframe { params.encode_pic_flags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS }
 	// NEED_MORE_INPUT would mean a picture held back, its input buffer still in use and its output due in the one
 	// bitstream buffer: the configuration (no B pictures, no lookahead) never asks for it, and it is not taken.
@@ -91,10 +90,10 @@ picture_encode :: proc(e: ^Encoder, n: ^Nvenc_Encoder, input: rawptr, pitch: int
 
 // The end of the stream: nothing is held back (see the top of the file), the picture only closes the session's stream.
 @(private)
-nvenc_flush :: proc(e: ^Encoder, n: ^Nvenc_Encoder) -> Error {
+nvenc_flush :: proc(_: ^Encoder, n: ^Nvenc_Encoder) -> Error {
 	cuda_push(n)
 	defer cuda_pop()
-	params := NV_Pic_Params{version = NV_ENC_PIC_PARAMS_VER, encode_pic_flags = NV_ENC_PIC_FLAG_EOS}
+	params := NV_Pic_Params {version = NV_ENC_PIC_PARAMS_VER, encode_pic_flags = NV_ENC_PIC_FLAG_EOS}
 	if nvenc_api.encode_picture(n.session, &params) != NV_ENC_SUCCESS { return .Failed }
 	return .None
 }
@@ -109,16 +108,17 @@ nvenc_close :: proc(e: ^Encoder, n: ^Nvenc_Encoder) {
 // on the calling thread when this returns.
 @(private = "file")
 session_open :: proc() -> (n: Nvenc_Encoder, ok: bool) {
-	if !nvenc_load() { return }
+	if !nvenc_load() do return
 	count: i32
-	if cuda.device_get_count(&count) != CUDA_SUCCESS { return }
-	for ordinal in 0 ..< count {
+	if cuda.device_get_count(&count) != CUDA_SUCCESS do return
+
+	for ordinal in 0..<count {
 		device: i32
-		if cuda.device_get(&device, ordinal) != CUDA_SUCCESS { continue }
+		if cuda.device_get(&device, ordinal) != CUDA_SUCCESS do continue
 		cuda_context: rawptr
 		// (a new context is current on this thread: it stays so while the session opens, then it is popped)
 		if cuda.ctx_create(&cuda_context, 0, device) != CUDA_SUCCESS || cuda_context == nil { continue }
-		params := NV_Open_Session_Params{
+		params := NV_Open_Session_Params {
 			version     = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER,
 			device_type = NV_ENC_DEVICE_TYPE_CUDA,
 			device      = cuda_context,
@@ -128,19 +128,20 @@ session_open :: proc() -> (n: Nvenc_Encoder, ok: bool) {
 		status := nvenc_api.open_encode_session_ex(&params, &session)
 		if status == NV_ENC_SUCCESS && session != nil && encodes_h264(session) {
 			cuda_pop()
-			return {cuda_context = cuda_context, device = device, session = session}, true
+			return {.cuda_context, .device, .session}, true
 		}
 		// (NVENC asks for the session to be destroyed even when it failed to open)
 		if session != nil { nvenc_api.destroy_encoder(session) }
 		cuda_pop()
 		cuda.ctx_destroy(cuda_context)
 	}
+
 	return
 }
 
 @(private = "file")
 session_close :: proc(n: ^Nvenc_Encoder) {
-	if n.cuda_context == nil { return }
+	if n.cuda_context == nil do return
 	cuda_push(n)
 	nvenc_gpu_close(n)
 	if n.session != nil {
@@ -160,9 +161,11 @@ encodes_h264 :: proc(session: rawptr) -> bool {
 	guids := (memory.make_slice(NV_Guid, int(count), context.temp_allocator) or_else nil)
 	written: u32
 	if nvenc_api.get_encode_guids(session, raw_data(guids), count, &written) != NV_ENC_SUCCESS { return false }
+
 	for g in guids[:min(written, count)] {
-		if g == NV_ENC_CODEC_H264_GUID { return true }
+		if g == NV_ENC_CODEC_H264_GUID do return true
 	}
+
 	return false
 }
 
@@ -171,44 +174,44 @@ encodes_h264 :: proc(session: rawptr) -> bool {
 // buffers.
 @(private = "file")
 session_setup :: proc(e: ^Encoder, n: ^Nvenc_Encoder) -> bool {
-	preset := (memory.new(NV_Preset_Config, context.temp_allocator) or_else nil)   // 5 KB: not on a worker's stack
+	preset        := (memory.new(NV_Preset_Config, context.temp_allocator) or_else nil) // 5 KB: not on a worker's stack
 	preset.version = NV_ENC_PRESET_CONFIG_VER
 	preset.config.version = NV_ENC_CONFIG_VER
 	if nvenc_api.get_encode_preset_config_ex(n.session, NV_ENC_CODEC_H264_GUID, NV_ENC_PRESET_P4_GUID, NV_ENC_TUNING_INFO_LOW_LATENCY, preset) != NV_ENC_SUCCESS {
 		return false
 	}
-	config := &preset.config
+	config        := &preset.config
 	config.version = NV_ENC_CONFIG_VER
-	config.profile_guid = NV_ENC_H264_PROFILE_HIGH_GUID
-	config.gop_length = u32(e.keyframe_frames)
-	config.frame_interval_p = 1   // I and P pictures only: a packet for each frame, no reordering
+	config.profile_guid     = NV_ENC_H264_PROFILE_HIGH_GUID
+	config.gop_length       = u32(e.keyframe_frames)
+	config.frame_interval_p = 1 // I and P pictures only: a packet for each frame, no reordering
 
-	rc := &config.rc
+	rc        := &config.rc
 	rc.version = NV_ENC_RC_PARAMS_VER
-	rc.flags &~= NV_ENC_RC_ENABLE_LOOKAHEAD   // a lookahead holds frames back
+	rc.flags &~= NV_ENC_RC_ENABLE_LOOKAHEAD // a lookahead holds frames back
 	rc.lookahead_depth = 0
 	if e.options.bitrate > 0 {
 		rc.rate_control_mode = NV_ENC_PARAMS_RC_VBR
-		rc.average_bitrate = u32(min(e.options.bitrate, int(max(u32))))
-		rc.max_bitrate = u32(min(e.options.bitrate * 2, int(max(u32))))
+		rc.average_bitrate   = u32(min(e.options.bitrate, int(max(u32))))
+		rc.max_bitrate       = u32(min(e.options.bitrate * 2, int(max(u32))))
 	} else {
 		qp := u32(e.options.qp)
 		rc.rate_control_mode = NV_ENC_PARAMS_RC_CONSTQP
-		rc.const_qp = {inter_p = qp, inter_b = qp, intra = qp}
+		rc.const_qp   = {inter_p = qp, inter_b = qp, intra = qp}
 		rc.multi_pass = NV_ENC_MULTI_PASS_DISABLED
 	}
 
-	h := &config.h264
-	h.flags |= NV_ENC_H264_REPEAT_SPS_PPS   // every keyframe carries the SPS and the PPS
+	h       := &config.h264
+	h.flags |= NV_ENC_H264_REPEAT_SPS_PPS // every keyframe carries the SPS and the PPS
 	h.idr_period = config.gop_length
-	h.level = NV_ENC_LEVEL_AUTOSELECT
-	h.chroma_format_idc = 1                 // 4:2:0
+	h.level      = NV_ENC_LEVEL_AUTOSELECT
+	h.chroma_format_idc = 1 // 4:2:0
 	vui := &h.vui
 	vui.video_signal_type_present_flag = 1
 	vui.video_format = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED
-	vui.video_full_range_flag = 0           // limited range: what to_nv12 makes
+	vui.video_full_range_flag = 0 // limited range: what to_nv12 makes
 	vui.colour_description_present_flag = 1
-	vui.colour_primaries = NV_ENC_VUI_BT709
+	vui.colour_primaries         = NV_ENC_VUI_BT709
 	vui.transfer_characteristics = NV_ENC_VUI_BT709
 	vui.colour_matrix = NV_ENC_VUI_BT709
 
@@ -223,21 +226,21 @@ session_setup :: proc(e: ^Encoder, n: ^Nvenc_Encoder) -> bool {
 		dar_height     = u32(e.stream_height),
 		frame_rate_num = u32(e.fps),
 		frame_rate_den = 1,
-		enable_ptd     = 1,   // NVENC picks each picture's type; encode forces the keyframes
+		enable_ptd     = 1, // NVENC picks each picture's type; encode forces the keyframes
 		encode_config  = config,
 		tuning_info    = NV_ENC_TUNING_INFO_LOW_LATENCY,
 	}
 	if nvenc_api.initialize_encoder(n.session, init) != NV_ENC_SUCCESS { return false }
 
-	input := NV_Create_Input_Buffer{
+	input := NV_Create_Input_Buffer {
 		version       = NV_ENC_CREATE_INPUT_BUFFER_VER,
 		width         = u32(e.stream_width),
 		height        = u32(e.stream_height),
 		buffer_format = NV_ENC_BUFFER_FORMAT_NV12,
 	}
 	if nvenc_api.create_input_buffer(n.session, &input) != NV_ENC_SUCCESS || input.input_buffer == nil { return false }
-	n.input = input.input_buffer
-	bitstream := NV_Create_Bitstream_Buffer{version = NV_ENC_CREATE_BITSTREAM_BUFFER_VER}
+	n.input    = input.input_buffer
+	bitstream := NV_Create_Bitstream_Buffer {version = NV_ENC_CREATE_BITSTREAM_BUFFER_VER}
 	if nvenc_api.create_bitstream_buffer(n.session, &bitstream) != NV_ENC_SUCCESS || bitstream.bitstream_buffer == nil { return false }
 	n.bitstream = bitstream.bitstream_buffer
 	return true
@@ -247,7 +250,7 @@ session_setup :: proc(e: ^Encoder, n: ^Nvenc_Encoder) -> bool {
 // Annex B, with the timestamp it was given.
 @(private = "file")
 take_output :: proc(e: ^Encoder, n: ^Nvenc_Encoder) -> Error {
-	lock := NV_Lock_Bitstream{version = NV_ENC_LOCK_BITSTREAM_VER, output_bitstream = n.bitstream}
+	lock := NV_Lock_Bitstream {version = NV_ENC_LOCK_BITSTREAM_VER, output_bitstream = n.bitstream}
 	if nvenc_api.lock_bitstream(n.session, &lock) != NV_ENC_SUCCESS { return .Failed }
 	if lock.bitstream_buffer_ptr != nil && lock.bitstream_size > 0 {
 		data := ([^]u8)(lock.bitstream_buffer_ptr)[:lock.bitstream_size]

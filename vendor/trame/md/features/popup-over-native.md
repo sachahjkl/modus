@@ -18,6 +18,8 @@ Separate the visual layer from the input layer on Windows, driven by one toolkit
    - `ui.native_input_rects` computes the exact physical client rectangles where pointer input must reach the owner window instead of the native child:
      - When a menu or modal is open, every registered native child rectangle (so hovering/clicking items over the child works, and clicking the child outside a menu or dialog dismisses it).
      - Otherwise, only the intersection of each interactive overlay (boxes with `.Clickable`, `.Scroll_Self`, `.View_Scroll_X`, `.View_Scroll_Y`, `.Text_Input`, or `.Selectable` in their subtree: toasts, floating views, text-reveal bubbles, find bars) with each native child rectangle.
+     - Within an overlay, a control already covered by its preceding interactive sibling adds no rectangle.
+       The toast body covers its close button in this way. A box on the base layer cannot cover an overlay this way.
      - Non-interactive overlays (tooltips, pending chord bubbles, drag drop previews) contribute zero input rectangles.
    - On Windows, `platform.set_native_input_shield` maintains an invisible owned `WS_POPUP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP` window with no swap chain and no GDI paint, clipped by `SetWindowRgn` to those exact rectangles (and hidden when empty). It forwards mouse move, button, wheel, and cursor messages to the owner `Window`, returns Win32 keyboard focus to the owner on press, and suppresses spurious `WM_MOUSELEAVE` across the owner/shield seam.
    - Because the shield only covers parts of the native child rectangle, the owner's normal UI, integrated title bar, and caption buttons never sit behind the shield.

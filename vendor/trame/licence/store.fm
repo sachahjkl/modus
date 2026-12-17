@@ -10,7 +10,6 @@
 //
 // A store is shared by the interface and its tasks: its own lock keeps one operation at a time.
 
-#import "base:runtime"
 filepath :: #import "std:path"
 #import "std:strings"
 #import "std:sync"
@@ -23,31 +22,31 @@ base :: #import "../base"
 
 Store_Options :: struct {
 	product:    Product,
-	program:    string,   // the program's folder in the user's configuration folder ("": product.name)
-	path:       string,   // the licence's file ("": licence<ext> in that folder; store_path)
-	memory:     bool,     // kept in memory only: no file is read or written (a profile that is not kept)
-	public_key: string,   // licences are checked with this key ("": the product's): a fork that sells its own, a test
-	accept_dev: bool,     // the product's dev_public_key is accepted too: a development build, never a release
-	seed:       string,   // the licence this build is handed out with ("": none), put in place once (store_read)
-	released:   string,   // the day this version was released ("YYYY-MM-DD"), for Status.covered ("": not known)
+	program:    string, // the program's folder in the user's configuration folder ("": product.name)
+	path:       string, // the licence's file ("": licence<ext> in that folder; store_path)
+	memory:     bool, // kept in memory only: no file is read or written (a profile that is not kept)
+	public_key: string, // licences are checked with this key ("": the product's): a fork that sells its own, a test
+	accept_dev: bool, // the product's dev_public_key is accepted too: a development build, never a release
+	seed:       string, // the licence this build is handed out with ("": none), put in place once (store_read)
+	released:   string, // the day this version was released ("YYYY-MM-DD"), for Status.covered ("": not known)
 }
 
 Store :: struct {
-	options:  Store_Options,   // (its strings owned, but the product's: a constant of the program)
-	lock:     sync.Mutex,      // the fields below, and one operation on the file at a time
-	path:     string,          // (owned) the file, found at the first use (on a task: user_dir may ask the system)
-	found:    bool,            // path is found
-	held:     [MAX_TEXT]u8,    // memory: the key
+	options:  Store_Options, // (its strings owned, but the product's: a constant of the program)
+	lock:     sync.Mutex, // the fields below, and one operation on the file at a time
+	path:     string, // (owned) the file, found at the first use (on a task: user_dir may ask the system)
+	found:    bool, // path is found
+	held:     [MAX_TEXT]u8, // memory: the key
 	held_len: int,
-	seeded:   bool,            // memory: the seed was put there in this run
+	seeded:   bool, // memory: the seed was put there in this run
 }
 
 // What the store holds, for the program to say.
 Status :: struct {
-	licence:    Licence,   // when registered (licence_destroy, or status_destroy)
-	stored:     bool,      // some key is stored (it may not check out: err)
-	registered: bool,      // stored and checked
-	covered:    bool,      // registered, and its updates cover Store_Options.released (always, for a product that does not count them)
+	licence:    Licence, // when registered (licence_destroy, or status_destroy)
+	stored:     bool, // some key is stored (it may not check out: err)
+	registered: bool, // stored and checked
+	covered:    bool, // registered, and its updates cover Store_Options.released (always, for a product that does not count them)
 	err:        Error,
 }
 
@@ -55,14 +54,14 @@ Status :: struct {
 SEED_MARKER :: ".seeded"
 
 store_init :: proc(s: ^Store, o: Store_Options) {
-	a := os.heap_allocator()
-	s^ = {}
+	a        := os.heap_allocator()
+	s^        = {}
 	s.options = o
-	s.options.program = (strings.clone(o.program, a) or_else "")
-	s.options.path = (strings.clone(o.path, a) or_else "")
+	s.options.program    = (strings.clone(o.program, a) or_else "")
+	s.options.path       = (strings.clone(o.path, a) or_else "")
 	s.options.public_key = (strings.clone(o.public_key, a) or_else "")
-	s.options.seed = (strings.clone(o.seed, a) or_else "")
-	s.options.released = (strings.clone(o.released, a) or_else "")
+	s.options.seed       = (strings.clone(o.seed, a) or_else "")
+	s.options.released   = (strings.clone(o.released, a) or_else "")
 }
 
 store_destroy :: proc(s: ^Store) {
@@ -80,7 +79,7 @@ status_destroy :: proc(st: ^Status, allocator: Allocator = context.allocator) {
 // Checks `text` with the store's key; a store that accepts the development pair also takes a licence made with it. No file
 // is read: any thread.
 store_check :: proc(s: ^Store, text: string, allocator: Allocator = context.allocator) -> (lic: Licence, err: Error) {
-	p := s.options.product
+	p       := s.options.product
 	lic, err = verify(p, text, s.options.public_key, allocator)
 	if err != .None && s.options.accept_dev && p.dev_public_key != "" {
 		if dev, dev_err := verify(p, text, p.dev_public_key, allocator); dev_err == .None {
@@ -104,9 +103,9 @@ store_read :: proc(s: ^Store, allocator: Allocator = context.allocator, loc := #
 	sync.mutex_lock(&s.lock); defer sync.mutex_unlock(&s.lock)
 	seed_locked(s)
 	text := stored_text_locked(s)
-	if strings.trim_space(text) == "" { return {} }
-	lic, err := store_check(s, text, allocator)
-	st := Status{licence = lic, stored = true, registered = err == .None, err = err}
+	if strings.trim_space(text) == "" do return {}
+	lic, err  := store_check(s, text, allocator)
+	st        := Status {licence = lic, stored = true, registered = err == .None, .err}
 	st.covered = st.registered && covers(s.options.product, lic, s.options.released)
 	return st
 }
@@ -122,8 +121,8 @@ store_install :: proc(s: ^Store, text: string, loc := #caller_location) -> Error
 // Blocks: a task.
 store_install_file :: proc(s: ^Store, file: string, loc := #caller_location) -> Error {
 	base.blocking("licence.store_install_file", loc)
-	data := fsx.read_all(file, context.temp_allocator, MAX_TEXT + 1) or { return fsx.path_kind(file) == .File ? .Too_Long : .Not_Read }
-	if len(data) > MAX_TEXT { return .Too_Long }
+	data := fsx.read_all(file, context.temp_allocator, MAX_TEXT + 1) or { return fsx.path_kind(file) == .File ? .Too_Long: .Not_Read }
+	if len(data) > MAX_TEXT do return .Too_Long
 	sync.mutex_lock(&s.lock); defer sync.mutex_unlock(&s.lock)
 	return install_locked(s, string(data))
 }
@@ -134,7 +133,7 @@ store_remove :: proc(s: ^Store, loc := #caller_location) -> bool {
 	sync.mutex_lock(&s.lock); defer sync.mutex_unlock(&s.lock)
 	path := path_locked(s)
 	if path == "" { s.held_len = 0; return true }
-	if fsx.path_kind(path) == .Absent { return true }
+	if fsx.path_kind(path) == .Absent do return true
 	return fsx.delete_file(path)
 }
 
@@ -148,29 +147,29 @@ is_licence_file :: proc(p: Product, path: string) -> bool {
 // The Open dialog of a licence file, for ui.file_dialog (which copies it): `title` and `filter_name` are the program's
 // words ("Choose a licence file", "App licence"). Its slices are in the temporary allocator.
 file_dialog :: proc(p: Product, title, filter_name: string) -> platform.File_Dialog {
-	patterns := (memory.make_slice(string, 1, context.temp_allocator) or_else nil)
-	patterns[0] = (strings.concatenate([]string{"*", p.file_extension}, context.temp_allocator) or_else "")
-	filters := (memory.make_slice(platform.File_Filter, 1, context.temp_allocator) or_else nil)
-	filters[0] = {name = filter_name, patterns = patterns}
-	return {title = title, filters = filters, all_files = true, remember_id = "licence"}
+	patterns   := (memory.make_slice(string, 1, context.temp_allocator) or_else nil)
+	patterns[0] = (strings.concatenate([]string {"*", p.file_extension}, context.temp_allocator) or_else "")
+	filters    := (memory.make_slice(platform.File_Filter, 1, context.temp_allocator) or_else nil)
+	filters[0]  = {name = filter_name, .patterns}
+	return {.title, .filters, all_files = true, remember_id = "licence"}
 }
 
 ////////////////////////////////
 
 @(private = "file")
 path_locked :: proc(s: ^Store) -> string {
-	if s.options.memory { return "" }
-	if s.found { return s.path }
+	if s.options.memory do return ""
+	if s.found do return s.path
 	s.found = true
 	if s.options.path != "" {
 		s.path = (strings.clone(s.options.path, os.heap_allocator()) or_else "")
 		return s.path
 	}
-	program := s.options.program != "" ? s.options.program : s.options.product.name
-	dir := platform.user_dir(.Config, program, context.temp_allocator)
+	program := s.options.program != "" ?s.options.program: s.options.product.name
+	dir     := platform.user_dir(.Config, program, context.temp_allocator)
 	if dir != "" {
-		name := (strings.concatenate([]string{"licence", s.options.product.file_extension}, context.temp_allocator) or_else "")
-		s.path, _ = strings.join([]string{dir, name}, "/", os.heap_allocator())
+		name     := (strings.concatenate([]string {"licence", s.options.product.file_extension}, context.temp_allocator) or_else "")
+		s.path, _ = strings.join([]string {dir, name}, "/", os.heap_allocator())
 	}
 	return s.path
 }
@@ -178,26 +177,26 @@ path_locked :: proc(s: ^Store) -> string {
 @(private = "file")
 stored_text_locked :: proc(s: ^Store) -> string {
 	path := path_locked(s)
-	if s.options.memory { return string(s.held[:s.held_len]) }
-	if path == "" { return "" }
+	if s.options.memory do return string(s.held[:s.held_len])
+	if path == "" do return ""
 	data, ok := fsx.read_all(path, context.temp_allocator, MAX_TEXT)
-	return ok ? string(data) : ""
+	return ok ?string(data): ""
 }
 
 @(private = "file")
 install_locked :: proc(s: ^Store, text: string) -> Error {
 	lic := store_check(s, text, context.temp_allocator) or err { return err }
-	_ = lic
+	_    = lic
 	canonical := normalize(text, context.temp_allocator)
 	if s.options.memory {
 		s.held_len = copy(s.held[:], canonical)
 		return .None
 	}
 	path := path_locked(s)
-	if path == "" { return .Not_Written }
+	if path == "" do return .Not_Written
 	fsx.make_dirs(filepath.parent(path))
-	data := (strings.concatenate([]string{canonical, "\n"}, context.temp_allocator) or_else "")
-	return fsx.write_atomic(path, transmute([]byte)data, {flush = true, private = true}) ? .None : .Not_Written
+	data := (strings.concatenate([]string {canonical, "\n"}, context.temp_allocator) or_else "")
+	return fsx.write_atomic(path, transmute([]byte) data, {flush = true, private = true}) ? .None: .Not_Written
 }
 
 // The licence a build is handed out with goes where the store keeps its licence ONCE: only when nothing is stored and it was
@@ -207,9 +206,9 @@ install_locked :: proc(s: ^Store, text: string) -> Error {
 @(private = "file")
 seed_locked :: proc(s: ^Store) {
 	text := s.options.seed
-	if strings.trim_space(text) == "" { return }
+	if strings.trim_space(text) == "" do return
 	if s.options.memory {
-		if s.seeded || s.held_len > 0 { return }
+		if s.seeded || s.held_len > 0 do return
 		s.seeded = true
 		if _, err := store_check(s, text, context.temp_allocator); err == .None {
 			s.held_len = copy(s.held[:], normalize(text, context.temp_allocator))
@@ -217,11 +216,11 @@ seed_locked :: proc(s: ^Store) {
 		return
 	}
 	path := path_locked(s)
-	if path == "" { return }
-	marker := (strings.concatenate([]string{path, SEED_MARKER}, context.temp_allocator) or_else "")
-	if fsx.path_kind(path) != .Absent || fsx.path_kind(marker) != .Absent { return }
+	if path == "" do return
+	marker := (strings.concatenate([]string {path, SEED_MARKER}, context.temp_allocator) or_else "")
+	if fsx.path_kind(path) != .Absent || fsx.path_kind(marker) != .Absent do return
 	if install_locked(s, text) == .None {
 		note := "the licence of this build was put here once; removing it keeps it removed\n"
-		_ = fsx.write_atomic(marker, transmute([]byte)note)
+		_     = fsx.write_atomic(marker, transmute([]byte) note)
 	}
 }

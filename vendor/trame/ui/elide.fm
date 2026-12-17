@@ -7,12 +7,11 @@
 #import "std:text/utf8"
 #import "../font"
 #import "std:collections"
-#import "std:os"
 
 // Where `elide` cuts a text that does not fit.
 Elide_At :: enum u8 {
-	End,      // "A long tit…": a title, a line of a list
-	Middle,   // "report-20…final.pdf": a name whose end says what it is (an extension, a number)
+	End, // "A long tit…": a title, a line of a list
+	Middle, // "report-20…final.pdf": a name whose end says what it is (an extension, a number)
 }
 
 // What `elide` puts where it cut.
@@ -23,39 +22,41 @@ ELLIPSIS :: "…"
 // found by halves (a few measures, whatever the length) and kept in a cache by text, font, size and width, so a list
 // that asks at every frame measures each text once.
 elide :: proc(f: font.Font_Id, size: f32, text: string, width: f32, at: Elide_At = Elide_At.End, allocator: Allocator = context.temp_allocator) -> string {
-	return elide_text(text, elide_cut(gs(), f, size, text, width, at, ELLIPSIS), ELLIPSIS, allocator)
+	return elide_text(text, elide_cut(gs(), f, size, text, width, at, ELLIPSIS, true), ELLIPSIS, allocator)
 }
 
 // Where a text is cut for a width: the cut costs a few shapings of the text, and a list of titles asks at every frame.
 // Entries not used for WRAP_CACHE_KEEP builds go (elide_cache_trim).
 @(private)
 Elide_Key :: struct {
+	epoch:     u32,
+	prepared:  u32,
 	text_hash: u64,
 	text_len:  int,
 	font:      font.Font_Id,
 	size:      f32,
 	width:     f32,
-	at:        u64,   // Elide_At widened to u64 so the map key has zero padding bytes
-	ellipsis:  u64,   // (its hash: a box's text ends in TRUNC_ELLIPSIS, elide's in ELLIPSIS)
+	at:        u64, // Elide_At widened to u64 so the map key has zero padding bytes
+	ellipsis:  u64, // (its hash: a box's text ends in TRUNC_ELLIPSIS, elide's in ELLIPSIS)
 }
 
 @(private)
 Elide_Entry :: struct {
-	head:       int,   // bytes kept at the start (-1: not even the ellipsis fits; len(text): whole)
-	tail:       int,   // where the kept end starts (len(text): no end kept)
-	width:      f32,   // of what is shown, the ellipsis included
+	head:       int, // bytes kept at the start (-1: not even the ellipsis fits; len(text): whole)
+	tail:       int, // where the kept end starts (len(text): no end kept)
+	width:      f32, // of what is shown, the ellipsis included
 	last_build: u64,
 }
 
 // The cut of `text` for `width`, from the cache or measured.
 @(private)
-elide_cut :: proc(s: ^State, f: font.Font_Id, size: f32, text: string, width: f32, at: Elide_At, ellipsis: string) -> Elide_Entry {
-	k := Elide_Key{text_hash = hash_bytes(transmute([]u8)text), text_len = len(text), font = f, size = size, width = width, at = u64(at), ellipsis = hash_bytes(transmute([]u8)ellipsis)}
+elide_cut :: proc(s: ^State, f: font.Font_Id, size: f32, text: string, width: f32, at: Elide_At, ellipsis: string, $prepared: bool) -> Elide_Entry {
+	k := Elide_Key {epoch = s.font_epoch, prepared = prepared ?1: 0, text_hash = hash_bytes(transmute([]u8) text), text_len = len(text), font = f, .size, .width, at = u64(at), ellipsis = hash_bytes(transmute([]u8) ellipsis)}
 	e := collections.get_ptr(&s.elide_cache, k)
 	if e == nil {
-		measured := elide_measure(s, f, size, text, width, at, ellipsis)
+		measured := elide_measure(s, f, size, text, width, at, ellipsis, prepared)
 		measured.last_build = s.build_index
-		collections.set(&s.elide_cache, k, measured)
+		_ = collections.set(&s.elide_cache, k, measured)
 		return measured
 	}
 	e.last_build = s.build_index
@@ -65,54 +66,68 @@ elide_cut :: proc(s: ^State, f: font.Font_Id, size: f32, text: string, width: f3
 // The text a cut shows.
 @(private)
 elide_text :: proc(text: string, e: Elide_Entry, ellipsis: string, allocator: Allocator = context.temp_allocator) -> string {
-	if e.head < 0 { return "" }
-	if e.head >= len(text) { return text }
-	return (strings.concatenate([]string{text[:e.head], ellipsis, text[e.tail:]}, allocator) or_else "")
+	if e.head < 0 do return ""
+	if e.head >= len(text) do return text
+	return (strings.concatenate([]string {text[:e.head], ellipsis, text[e.tail:]}, allocator) or_else "")
 }
 
 @(private = "file")
-elide_measure :: proc(s: ^State, f: font.Font_Id, size: f32, text: string, width: f32, at: Elide_At, ellipsis: string) -> Elide_Entry {
-	if whole := font.text_width(s.fonts, f, size, text); whole <= width { return {head = len(text), tail = len(text), width = whole} }
-	ell_w := font.text_width(s.fonts, f, size, ellipsis)
-	if width < ell_w { return {head = -1} }
+elide_width :: proc(s: ^State, f: font.Font_Id, size: f32, text: string, $prepared: bool) -> f32 {
+	#if prepared {
+		return overlay_text_width(s, f, size, text)
+	} else {
+		return font.text_width(s.fonts, f, size, text)
+	}
+}
+
+@(private = "file")
+elide_measure :: proc(s: ^State, f: font.Font_Id, size: f32, text: string, width: f32, at: Elide_At, ellipsis: string, $prepared: bool) -> Elide_Entry {
+	if whole := elide_width(s, f, size, text, prepared); whole <= width { return { head = len(text), tail = len(text), width = whole } }
+	ell_w := elide_width(s, f, size, ellipsis, prepared)
+	if width < ell_w do return { head = -1 }
 	// (the starts of its clusters, and its end: it is cut between clusters, never inside an accent or an emoji)
 	starts := collections.array_make(int, len(text) + 1, context.temp_allocator)
-	it := utf8.decode_grapheme_iterator_make(text)
+	it     := utf8.decode_grapheme_iterator_make(text)
+
 	for {
-		_, g, more := utf8.decode_grapheme_iterate(&it)
-		if !more { break }
-		collections.append(&starts, g.byte_index)
+		_, g := utf8.decode_grapheme_iterate(&it) or_break
+		_     = collections.append(&starts, g.byte_index)
 	}
-	collections.append(&starts, len(text))
+
+	_  = collections.append(&starts, len(text))
 	n := starts.count - 1
 	// the most clusters kept that fit (by halves: the width grows with what is kept); none kept is the ellipsis alone
-	best := Elide_Entry{head = 0, tail = len(text), width = ell_w}
+	best   := Elide_Entry {head = 0, tail = len(text), width = ell_w}
 	lo, hi := 1, n - 1
+
 	for lo <= hi {
 		mid := (lo + hi) / 2
-		c := elide_try(s, f, size, text, collections.to_slice(&starts), mid, at, ellipsis)
+		c   := elide_try(s, f, size, text, collections.to_slice(&starts), mid, at, ellipsis, prepared)
 		if c.width <= width { best, lo = c, mid + 1 } else { hi = mid - 1 }
 	}
+
 	return best
 }
 
 // `kept` clusters of `text` with the ellipsis: all at its start (.End), or half at its start and half at its end
 // (.Middle, the start's half the larger), the spaces beside the cut trimmed, and its width.
 @(private = "file")
-elide_try :: proc(s: ^State, f: font.Font_Id, size: f32, text: string, starts: []int, kept: int, at: Elide_At, ellipsis: string) -> Elide_Entry {
+elide_try :: proc(s: ^State, f: font.Font_Id, size: f32, text: string, starts: []int, kept: int, at: Elide_At, ellipsis: string, $prepared: bool) -> Elide_Entry {
 	n := len(starts) - 1
 	head, tail := starts[kept], len(text)
 	if at == .Middle { head, tail = starts[(kept + 1) / 2], starts[n - kept / 2] }
-	head = len(strings.trim_right_space(text[:head]))
-	tail = len(text) - len(strings.trim_left_space(text[tail:]))
-	shown := (strings.concatenate([]string{text[:head], ellipsis, text[tail:]}, context.temp_allocator) or_else "")
-	return {head = head, tail = tail, width = font.text_width(s.fonts, f, size, shown)}
+	head   = len(strings.trim_right_space(text[:head]))
+	tail   = len(text) - len(strings.trim_left_space(text[tail:]))
+	shown := (strings.concatenate([]string {text[:head], ellipsis, text[tail:]}, context.temp_allocator) or_else "")
+	return {.head, .tail, width = elide_width(s, f, size, shown, prepared)}
 }
 
 @(private)
 elide_cache_trim :: proc(s: ^State) {
-	if s.build_index % CACHE_TRIM_INTERVAL_BUILDS != 0 { return }
+	if s.build_index % CACHE_TRIM_INTERVAL_BUILDS != 0 do return
 	dead := collections.array_make(Elide_Key, 0, context.temp_allocator)
-	for _me0 in s.elide_cache.entries { if _me0.state != .Occupied do continue; k := _me0.key; e := _me0.value; if e.last_build + WRAP_CACHE_KEEP < s.build_index { collections.append(&dead, k) } }
+
+	for _me0 in s.elide_cache.entries { if _me0.state != .Occupied do continue; k := _me0.key; e := _me0.value; if e.last_build + WRAP_CACHE_KEEP < s.build_index { _ = collections.append(&dead, k) } }
+
 	for k in collections.to_slice(&dead) { collections.remove(&s.elide_cache, k) }
 }

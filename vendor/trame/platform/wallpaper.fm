@@ -7,8 +7,8 @@
 // the interface's thread.
 
 Wallpaper_Result :: enum u8 {
-	Set,           // the background is the picture
-	Cancelled,     // the person said no (a portal's preview)
-	Unsupported,   // this system, or this desktop, has no way the toolkit knows: the program says so
-	Failed,        // the file could not be read, or the system refused it
+	Set, // the background is the picture
+	Cancelled, // the person said no (a portal's preview)
+	Unsupported, // this system, or this desktop, has no way the toolkit knows: the program says so
+	Failed, // the file could not be read, or the system refused it
 }

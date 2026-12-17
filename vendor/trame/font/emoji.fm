@@ -1,6 +1,5 @@
 #module font
 
-#import "base:runtime"
 #import "std:strings"
 #import "std:sync"
 #import "std:memory"
@@ -23,10 +22,10 @@
 @(private)
 Emoji_Source :: struct {
 	mu:     sync.Mutex,
-	path:   string,   // heap, owned
-	data:   []byte,   // compiled in: not owned
-	face:   Atomic(Font_Id),  // atomic: the loaded face (0: none yet)
-	failed: bool,
+	path:   string, // heap, owned
+	data:   []byte, // compiled in: not owned
+	face:   Atomic(Font_Id), // atomic: the loaded face (0: none yet)
+	failed: Atomic(bool),
 }
 
 // The emoji font: a font file read from `path`, or font `data` (compiled into the exe with #load: kept, never freed; it
@@ -40,7 +39,7 @@ set_emoji_source :: proc(s: ^State, path: string = "", data: []byte = nil) {
 	memory.free(e.path, context.allocator)
 	e.path = (strings.clone(path, context.allocator) or_else "")
 	e.data = data
-	e.failed = false
+	e.failed.store(false, .Release)
 	sync.mutex_unlock(&e.mu)
 	if old != 0 { unload(s, old) }
 	words_clear(&s.words)
@@ -50,15 +49,15 @@ set_emoji_source :: proc(s: ^State, path: string = "", data: []byte = nil) {
 emoji_face :: proc(s: ^State) -> Font_Id {
 	e := &s.emoji
 	if f := e.face.load(.Acquire); f != 0 && valid(s, f) { return f }
-	if !s.ok { return 0 }
+	if !s.ok do return 0
 	sync.mutex_lock(&e.mu)
 	defer sync.mutex_unlock(&e.mu)
 	if f := e.face.load(.Acquire); f != 0 && valid(s, f) { return f }
-	if e.failed || (e.path == "" && len(e.data) == 0) { return 0 }
+	if e.failed.load(.Acquire) || (e.path == "" && len(e.data) == 0) do return 0
 	id: Font_Id
 	ok: bool
 	if len(e.data) > 0 { id, ok = load_embedded(s, e.data) } else { id, ok = load_from_file(s, e.path) }
-	if !ok { e.failed = true; return 0 }
+	if !ok { e.failed.store(true, .Release); return 0 }
 	e.face.store(id, .Release)
 	return id
 }
@@ -68,22 +67,33 @@ has_emoji_source :: proc(s: ^State) -> bool {
 	e := &s.emoji
 	sync.mutex_lock(&e.mu)
 	defer sync.mutex_unlock(&e.mu)
-	return !e.failed && (e.path != "" || len(e.data) > 0)
+	return !e.failed.load(.Acquire) && (e.path != "" || len(e.data) > 0)
 }
 
 // The emoji face if there is one and it has a glyph for `r`, else 0.
 @(private)
-emoji_pick :: proc(s: ^State, r: rune) -> Font_Id {
-	id := emoji_face(s)
-	if id == 0 { return 0 }
+emoji_pick_for_shape :: proc(s: ^State, r: rune, $ready: bool, pending: ^bool) -> Font_Id {
+	id: Font_Id
+	#if ready {
+		e := &s.emoji
+		id = e.face.load(.Acquire)
+		if !valid(s, id) {
+			pending^ ||= !e.failed.load(.Acquire) && (e.path != "" || len(e.data) > 0)
+			return 0
+		}
+	} else {
+		id = emoji_face(s)
+	}
+	if id == 0 do return 0
 	f := face_ptr(s, id)
-	if f != nil && face_has(s, f, r) { return id }
+	if f != nil && face_has(s, f, r) do return id
 	return 0
 }
 
 @(private)
 in_emoji_table :: proc(table: [][2]rune, r: rune) -> bool {
 	lo, hi := 0, len(table)
+
 	for lo < hi {
 		mid := (lo + hi) / 2
 		switch {
@@ -92,6 +102,7 @@ in_emoji_table :: proc(table: [][2]rune, r: rune) -> bool {
 		case: return true
 		}
 	}
+
 	return false
 }
 
@@ -104,14 +115,14 @@ emoji_may :: #force_inline proc(r: rune) -> bool {
 // Whether `r` (followed by `next`, 0 at the end) is an emoji to draw with the emoji font.
 @(private)
 emoji_wanted :: proc(r, next: rune) -> bool {
-	if next == CP_VS_TEXT { return false }                               // text presentation asked for
-	if r >= CP_REGIONAL_FIRST && r <= CP_REGIONAL_LAST { return true }   // regional indicators: flags
-	if next == CP_VS_EMOJI || next == CP_KEYCAP { return in_emoji_table(EMOJI_RANGES[:], r) }
-	return r > LATIN1_LAST && in_emoji_table(EMOJI_PRESENTATION_RANGES[:], r)
+	if next == CP_VS_TEXT do return false // text presentation asked for
+	if r >= CP_REGIONAL_FIRST && r <= CP_REGIONAL_LAST do return true // regional indicators: flags
+	if next == CP_VS_EMOJI || next == CP_KEYCAP { return in_emoji_table(EMOJI_RANGES, r) }
+	return r > LATIN1_LAST && in_emoji_table(EMOJI_PRESENTATION_RANGES, r)
 }
 
 // Characters the emoji font is the last resort for: any emoji character.
 @(private)
 emoji_possible :: proc(r: rune) -> bool {
-	return r > LATIN1_LAST && (in_emoji_table(EMOJI_RANGES[:], r) || (r >= CP_REGIONAL_FIRST && r <= CP_REGIONAL_LAST))
+	return r > LATIN1_LAST && (in_emoji_table(EMOJI_RANGES, r) || (r >= CP_REGIONAL_FIRST && r <= CP_REGIONAL_LAST))
 }

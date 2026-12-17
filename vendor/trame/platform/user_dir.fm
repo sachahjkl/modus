@@ -34,7 +34,7 @@ User_Dir :: enum u8 { Config, Data, State, Cache, Runtime }
 User_Dirs :: bit_set[User_Dir]
 
 // What user_dirs_move moves by default: every kind but Runtime, which lasts a session.
-USER_DIRS_MOVED :: User_Dirs{.Config, .Data, .State, .Cache}
+USER_DIRS_MOVED :: User_Dirs {.Config, .Data, .State, .Cache}
 
 // Moves a program's folders from an older name to `to`, once: for each kind of `kinds`, the folder of `from` becomes the
 // folder of `to` when `to`'s is not there yet and `from`'s is. A folder that holds another kind's (Windows:
@@ -44,17 +44,20 @@ USER_DIRS_MOVED :: User_Dirs{.Config, .Data, .State, .Cache}
 // not ("": none), the others still tried.
 user_dirs_move :: proc(from, to: string, kinds := USER_DIRS_MOVED) -> (moved: int, why: string) {
 	done := collections.array_make(string, 0, context.temp_allocator)
+
 	for kind in User_Dir {
-		if kind == .Runtime || kind not_in kinds { continue }
+		if kind == .Runtime || kind not_in kinds do continue
 		base := user_dir_base(kind)
-		if base == "" { continue }
-		old := (strings.concatenate([]string{base, USER_DIR_SEPARATOR, from}, context.temp_allocator) or_else "")
-		new := (strings.concatenate([]string{base, USER_DIR_SEPARATOR, to}, context.temp_allocator) or_else "")
+		if base == "" do continue
+		old  := (strings.concatenate([]string {base, USER_DIR_SEPARATOR, from}, context.temp_allocator) or_else "")
+		new  := (strings.concatenate([]string {base, USER_DIR_SEPARATOR, to}, context.temp_allocator) or_else "")
 		seen := false
+
 		for d in collections.to_slice(&done) { seen ||= d == old }
-		if seen { continue }
-		collections.append(&done, old)
-		if !os.is_dir(old) || os.exists(new) { continue }
+
+		if seen do continue
+		_ = collections.append(&done, old)
+		if !os.is_dir(old) || os.exists(new) do continue
 		if parent := filepath.parent(new); !os.exists(parent) {
 			os.make_directory_all(parent) or err {
 				if why == "" { why = fmt.temp("{} cannot be made: {}", parent, int(err)) }
@@ -67,6 +70,7 @@ user_dirs_move :: proc(from, to: string, kinds := USER_DIRS_MOVED) -> (moved: in
 		}
 		moved += 1
 	}
+
 	return
 }
 
@@ -74,7 +78,7 @@ user_dirs_move :: proc(from, to: string, kinds := USER_DIRS_MOVED) -> (moved: in
 // (no home, a known folder it would not give).
 user_dir :: proc(kind: User_Dir, program: string, allocator: Allocator = context.allocator) -> string {
 	base := user_dir_base(kind)
-	if base == "" { return "" }
+	if base == "" do return ""
 	if program == "" { return (strings.clone(base, allocator) or_else "") }
 	return join_user_dir(base, program, user_dir_leaf(kind), allocator)
 }
@@ -86,6 +90,6 @@ user_dir :: proc(kind: User_Dir, program: string, allocator: Allocator = context
 
 @(private)
 join_user_dir :: proc(base, program, leaf: string, allocator: Allocator = context.allocator) -> string {
-	if leaf == "" { return (strings.concatenate([]string{base, USER_DIR_SEPARATOR, program}, allocator) or_else "") }
-	return (strings.concatenate([]string{base, USER_DIR_SEPARATOR, program, USER_DIR_SEPARATOR, leaf}, allocator) or_else "")
+	if leaf == "" { return (strings.concatenate([]string { base, USER_DIR_SEPARATOR, program }, allocator) or_else "") }
+	return (strings.concatenate([]string {base, USER_DIR_SEPARATOR, program, USER_DIR_SEPARATOR, leaf}, allocator) or_else "")
 }

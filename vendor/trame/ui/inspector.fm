@@ -1,0 +1,142 @@
+#module ui
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+fmt :: #import "std:format"
+
+Inspector_Field :: struct {
+	object: u64,
+	label:  string,
+	branch: bool,
+}
+
+Inspector_Source :: struct {
+	root:     Inspector_Field,
+	children: proc(data: rawptr, object: u64) -> []Inspector_Field,
+	data:     rawptr,
+	cycle:    string,
+}
+
+Inspector_Model :: struct {
+	source:  Inspector_Source,
+	nodes:   collections.Array(Inspector_Node),
+	version: u64,
+}
+
+@(private)
+Inspector_Node :: struct {
+	field:        Inspector_Field,
+	open, loaded: bool,
+	first, end:   int,
+}
+
+Inspector_Order :: struct {
+	tree:    Tree_Order,
+	rows:    collections.Array(Tree_Row),
+	objects: collections.Array(u64),
+}
+
+Inspector :: struct {
+	tree:    Tree,
+	changes: collections.Array(Tree_Expansion),
+}
+
+Inspector_Choice :: struct {
+	chosen:      bool,
+	object, row: u64,
+}
+
+inspector_destroy :: proc(view: ^Inspector) {
+	tree_destroy(&view.tree)
+	collections.destroy(&view.changes)
+	view^ = {}
+}
+
+inspector_order_destroy :: proc(order: ^Inspector_Order) {
+	tree_order_destroy(&order.tree)
+	collections.destroy(&order.rows)
+	collections.destroy(&order.objects)
+	order^ = {}
+}
+
+inspector_model_destroy :: proc(model: ^Inspector_Model) {
+	for node in collections.to_slice(&model.nodes) { memory.free(node.field.label, context.allocator) }
+
+	collections.destroy(&model.nodes)
+	model^ = {}
+}
+
+// Each occurrence keeps its own slot. A shared object can appear under two open parents.
+@(private)
+inspector_add :: proc(model: ^Inspector_Model, field: Inspector_Field, cycle: bool) {
+	f := field
+	if cycle {
+		f.branch = false
+		f.label  = fmt.temp("{} ({})", field.label, model.source.cycle)
+	}
+	f.label = strings.clone(f.label, context.allocator) or_else ""
+	_       = collections.append(&model.nodes, Inspector_Node {field = f})
+}
+
+// Run on the source worker. Apply the whole batch before reading any children.
+inspector_order :: proc(model: ^Inspector_Model, changes: []Tree_Expansion) -> (order: Inspector_Order) {
+	if model.nodes.count == 0 { inspector_add(model, model.source.root, false) }
+
+	for change in changes {
+		if change.id > 0 && change.id <= u64(model.nodes.count) {
+			model.nodes.data[int(change.id) - 1].open = change.open
+		}
+	}
+
+	Range :: struct { next, end: int, parent: u64 }
+	stack := collections.array_make(Range, 16, context.temp_allocator)
+	path  := collections.map_make(u64, bool, 16, context.temp_allocator)
+	_      = collections.append(&stack, Range {0, 1, 0})
+
+	for stack.count > 0 {
+		top := &stack.data[stack.count - 1]
+		if top.next == top.end {
+			if stack.count > 1 { collections.remove(&path, top.parent) }
+			_ = collections.pop(&stack) or_else {}
+			continue
+		}
+		i        := top.next
+		top.next += 1
+		node     := model.nodes.data[i]
+		f        := node.field
+		_         = collections.append(&order.rows, Tree_Row {id = u64(i + 1), depth = stack.count - 1, label = f.label, branch = f.branch})
+		_         = collections.append(&order.objects, f.object)
+		if !f.branch || !node.open do continue
+		_ = collections.set(&path, f.object, true)
+		if !node.loaded {
+			node.first = model.nodes.count
+
+			for child in model.source.children(model.source.data, f.object) {
+				inspector_add(model, child, child.branch && collections.has(&path, child.object))
+			}
+
+			node.end, node.loaded = model.nodes.count, true
+			// Appending children can move the array.
+			model.nodes.data[i] = node
+		}
+		_ = collections.append(&stack, Range {node.first, node.end, f.object})
+	}
+
+	model.version += 1
+	order.tree     = tree_order_make(collections.to_slice(&order.rows), model.version)
+	return
+}
+
+inspector :: proc(id: string, view: ^Inspector, order: ^Inspector_Order, options: Tree_Row_Options = {}) -> Inspector_Choice {
+	t := &view.tree
+	t.expansions = &view.changes
+	t.no_sticky  = true
+	if shown, ok := tree_indexed(id, t, &order.tree); ok {
+		for i in shown.first..<shown.last { tree_row(t, i, options) }
+	}
+	if t.chosen >= 0 && t.chosen < order.objects.count {
+		return {true, order.objects.data[t.chosen], order.tree.rows[t.chosen].id}
+	}
+	return {}
+}

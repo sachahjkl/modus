@@ -1,0 +1,11 @@
+#+build !windows
+#module fsx
+
+#import "std:strings"
+
+// Keep one slash for the root. Other paths need no trailing slash.
+@(private)
+temp_form :: proc(named: string, allocator: Allocator, _: Source_Place) -> string {
+	path := strings.trim_right(named, "/")
+	return (strings.clone(path == "" ?named[:min(len(named), 1)]: path, allocator) or_else "")
+}

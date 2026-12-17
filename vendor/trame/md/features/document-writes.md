@@ -3,6 +3,17 @@
 `fsx.write_atomic` replaces a file through a temporary file renamed over it. For a program's own files that is enough.
 A person's document asks more: plume, galerie and feuille each wrote their own save, and each lost something.
 
+## The Unix save boundary
+
+A failed rename leaves the old profile at its path. A failed directory sync leaves the new profile visible.
+Both failures return false. Neither leaves a temporary file.
+
+The profile save test uses Formula's scoped `replace` on two ordinary Unix procedures in `fsx`.
+The rename and directory sync are separate targets so the sync test still runs the real rename.
+Replace only the directory's sync attempt so the temporary file's sync still runs on disk.
+Inject one interruption before a real directory sync to check the retry path separately from a permanent error.
+The directory open, retry and close stay in `fsx`, as do the temporary write, its file sync and cleanup.
+
 ## What a rename loses
 
 A rename puts a new file at the name. The new file is the writer's: on POSIX its mode is the umask's, its owner and group

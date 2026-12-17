@@ -21,16 +21,18 @@ when a slow shell extension loads.
 A `desktop.Context_Menu` owns one lazy-started background worker thread (STA on Windows) and one active shell session:
 
 1. **Idle**: no thread until the first `context_menu_query`.
-2. **Querying (`serial N`)**: `context_menu_query(m, target, on_ready, user)` increments `serial`, stores the newest
-   request (superseding any older queued query), and wakes the worker.
+2. **Querying (`serial N`)**: the interface publishes the newest request in an atomic slot. The caller supplies a
+   submission procedure that starts the worker off the interface thread. The worker checks for new commands at bounded
+   intervals. A replacement discards the previous queued request and releases its callback data.
 3. **Active (`serial N`)**: the worker builds a plain value tree `[]Context_Item` (labels with `&` mnemonics stripped,
    excluded verbs removed, empty submenus and redundant separators trimmed), keeps the live native session tagged with
    `serial`, and calls `on_ready(user, serial, items)` on the worker thread. The caller posts the result to the UI thread
    (`ui.post`) and owns `items` (`context_items_destroy`).
 4. **Invoking**: `context_menu_invoke(m, serial, id, window)` queues invocation on the worker. If `serial` no longer
    matches the active session, the invocation is ignored.
-5. **Clearing / Stopping**: `context_menu_clear(m)` releases the held native session when the menu closes;
-   `context_menu_destroy(m)` stops and joins the worker.
+5. **Clearing / Stopping**: clear invalidates the query. The worker handles a queued click before closing the session.
+   Destroy closes the request slot and releases the owner's reference. The worker releases the native session and its
+   reference when it returns from the shell.
 
 ## Per-system backends
 
@@ -51,10 +53,10 @@ A `desktop.Context_Menu` owns one lazy-started background worker thread (STA on 
 
 ## Toolkit widget (`ui.Shell_Menu`) and `ui.file_dialog`
 
-`ui.Shell_Menu` wraps `desktop.Context_Menu` for any `ui.menu`: it queues queries, delivers results to the interface
-thread through `ui.post` guarded by an atomic refcounted gate (so destroying the owner while a post is queued never
-dereferences freed memory), lazily uploads `Context_Item.icon` bitmaps to GPU textures on first draw (freeing them on
-replace, clear, or destroy), and renders items and recursive submenus with `ui.shell_menu_items`.
+`ui.Shell_Menu` wraps `desktop.Context_Menu` for any `ui.menu`. It starts the worker through the chores. The request keeps
+a counted link to the State that asked. Only the interface thread reads the menu owner through that link. Closing the
+owner or its State invalidates delivery, including a result already posted. The widget uploads images on first draw
+and returns their textures to the renderer when it clears the menu.
 
 `ui.file_dialog` embeds a `Shell_Menu` in `File_Picker` so every program's local file browser shows system shell
 actions in its row context menu without blocking menu open.

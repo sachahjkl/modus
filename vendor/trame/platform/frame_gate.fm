@@ -40,21 +40,21 @@ Frame_Stage :: enum u8 {
 }
 
 Frame_Kind :: enum u8 {
-	Full,    // the application's work and its interface
-	Light,   // the interface alone, over the last picture: may run while the work of a Full frame is under way
+	Full, // the application's work and its interface
+	Light, // the interface alone, over the last picture: may run while the work of a Full frame is under way
 }
 
 Frame_Gate :: struct {
-	stage:      Frame_Stage,
-	kind:       Frame_Kind,   // of the frame in progress (stage != .Idle)
-	depth:      int,          // frames in progress (1: one frame; 2: one begun inside another's poll or work)
-	strict:     bool,         // a violation panics (debug builds of the application)
+	stage:  Frame_Stage,
+	kind:   Frame_Kind, // of the frame in progress (stage != .Idle)
+	depth:  int, // frames in progress (1: one frame; 2: one begun inside another's poll or work)
+	strict: bool, // a violation panics (debug builds of the application)
 	// statistics
-	begun:      u64,   // frames admitted
-	nested:     u64,   // of which inside another frame
-	deferred:   u64,   // frames asked for where none may begin (a repaint later)
+	begun:      u64, // frames admitted
+	nested:     u64, // of which inside another frame
+	deferred:   u64, // frames asked for where none may begin (a repaint later)
 	violations: u64,
-	last_violation: string,   // (a constant)
+	last_violation: string, // (a constant)
 }
 
 // What frame_gate_begin returns, for frame_gate_end: the stage and kind to put back.
@@ -72,9 +72,9 @@ frame_gate :: proc() -> ^Frame_Gate { return &thread_gate }
 // Whether a frame of `kind` may begin while the thread's frame is at `stage` (of kind `outer`). Pure: the table above.
 frame_admits :: proc(stage: Frame_Stage, outer: Frame_Kind, kind: Frame_Kind) -> bool {
 	switch stage {
-	case .Idle:                           return true
-	case .Polling:                        return outer == .Full || kind == .Light
-	case .Work:                           return outer == .Full && kind == .Light
+	case .Idle: return true
+	case .Polling: return outer == .Full || kind == .Light
+	case .Work: return outer == .Full && kind == .Light
 	case .Building, .Drawing, .Presenting: return false
 	}
 	return false
@@ -89,10 +89,10 @@ frame_gate_admits_any :: proc(g: ^Frame_Gate) -> bool {
 // Whether the frame may go from `from` to `to` (a frame of `kind`). Pure.
 frame_transition_ok :: proc(from, to: Frame_Stage, kind: Frame_Kind) -> bool {
 	#partial switch from {
-	case .Polling:  return to == .Building || (to == .Work && kind == .Full)
-	case .Work:     return to == .Building && kind == .Full
+	case .Polling: return to == .Building || (to == .Work && kind == .Full)
+	case .Work: return to == .Building && kind == .Full
 	case .Building: return to == .Drawing
-	case .Drawing:  return to == .Presenting
+	case .Drawing: return to == .Presenting
 	}
 	return false
 }
@@ -106,8 +106,8 @@ frame_gate_begin :: proc(g: ^Frame_Gate, kind: Frame_Kind) -> (tok: Frame_Token,
 	}
 	tok = {stage = g.stage, kind = g.kind, ok = true}
 	if g.stage != .Idle { g.nested += 1 }
-	g.begun += 1
-	g.depth += 1
+	g.begun        += 1
+	g.depth        += 1
 	g.stage, g.kind = .Polling, kind
 	return tok, true
 }
@@ -124,9 +124,9 @@ frame_gate_stage :: proc(g: ^Frame_Gate, to: Frame_Stage) {
 
 // Ends the frame begun with `tok`: the outer frame's stage and kind come back.
 frame_gate_end :: proc(g: ^Frame_Gate, tok: Frame_Token) {
-	if !tok.ok { return }
+	if !tok.ok do return
 	if g.depth == 0 { frame_gate_violation(g, "frame: a frame ended twice"); return }
-	g.depth -= 1
+	g.depth        -= 1
 	g.stage, g.kind = tok.stage, tok.kind
 }
 
@@ -135,7 +135,7 @@ frame_gate_defer :: proc(g: ^Frame_Gate) { g.deferred += 1 }
 
 @(private = "file")
 frame_gate_violation :: proc(g: ^Frame_Gate, what: string) {
-	g.violations += 1
+	g.violations    += 1
 	g.last_violation = what
 	if g.strict { panic(what) }
 }
@@ -143,7 +143,7 @@ frame_gate_violation :: proc(g: ^Frame_Gate, what: string) {
 @(private = "file")
 frame_gate_move_name :: proc(from, to: Frame_Stage) -> string {
 	// (constants: nothing is allocated where a frame's state is wrong)
-	NAMES := [Frame_Stage][Frame_Stage]string{
+	NAMES := [Frame_Stage][Frame_Stage]string {
 		.Idle = {.Idle = "frame: Idle -> Idle", .Polling = "frame: Idle -> Polling without frame_gate_begin", .Work = "frame: Idle -> Work", .Building = "frame: Idle -> Building", .Drawing = "frame: Idle -> Drawing", .Presenting = "frame: Idle -> Presenting"},
 		.Polling = {.Idle = "frame: Polling -> Idle (end it with frame_gate_end)", .Polling = "frame: Polling -> Polling", .Work = "frame: Polling -> Work in a Light frame", .Building = "frame: Polling -> Building", .Drawing = "frame: Polling -> Drawing (no build)", .Presenting = "frame: Polling -> Presenting (no build)"},
 		.Work = {.Idle = "frame: Work -> Idle (end it with frame_gate_end)", .Polling = "frame: Work -> Polling (backwards)", .Work = "frame: Work -> Work", .Building = "frame: Work -> Building", .Drawing = "frame: Work -> Drawing (no build)", .Presenting = "frame: Work -> Presenting (no build)"},

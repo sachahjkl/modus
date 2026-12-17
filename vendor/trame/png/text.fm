@@ -3,38 +3,37 @@
 // The tEXt chunks of a PNG file (PNG specification, 11.3.4.3): a keyword and a text, both Latin-1 with no NUL, read and
 // written without touching the pixels. The thumbnails of the freedesktop.org cache carry their file's URI and date there.
 
-#import "std:bytes"
 endian :: #import "std:bytes"
 #import "std:hash"
 #import "std:strings"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // One tEXt chunk.
 Text :: struct {
 	keyword, text: string,
 }
 
-@(private = "file") MAX_KEYWORD :: 79   // the specification's limit
-@(private = "file") CHUNK_FRAME :: 12   // a chunk's length, type and CRC
+@(private = "file") MAX_KEYWORD :: 79 // the specification's limit
+@(private = "file") CHUNK_FRAME :: 12 // a chunk's length, type and CRC
 
 // The tEXt chunks of a PNG file, in its order, without decoding its pixels; their strings are slices of `data`. ok is
 // false when `data` is not a PNG file whose chunks hold together up to IEND (each length and CRC checked).
 texts :: proc(data: []u8, allocator: Allocator = context.temp_allocator) -> (out: []Text, ok: bool) {
-	if !signed(data) { return }
+	if !signed(data) do return
 	list := collections.array_make(Text, 0, allocator)
-	at := len(SIGNATURE)
+	at   := len(SIGNATURE)
+
 	for {
-		kind, body, _, found := chunk_next(data, &at)
-		if !found { break }
+		kind, body, _ := chunk_next(data, &at) or_break
 		switch kind {
 		case "tEXt":
-			if z := strings.index_byte(transmute(string)(body), 0); z >= 1 && z <= MAX_KEYWORD { collections.append(&list, Text{string(body[:z]), string(body[z + 1:])}) }
+			if z := strings.index_byte(transmute(string)(body), 0); z >= 1 && z <= MAX_KEYWORD { _ = collections.append(&list, Text { string(body[:z]), string(body[z + 1:]) }) }
 		case "IEND":
 			return collections.to_slice(&list), true
 		}
 	}
+
 	collections.destroy(&list)
 	return nil, false
 }
@@ -44,29 +43,32 @@ texts :: proc(data: []u8, allocator: Allocator = context.temp_allocator) -> (out
 // longer than 79 bytes, or a keyword or a text holds a NUL.
 with_texts :: proc(data: []u8, add: []Text, allocator: Allocator = context.allocator) -> []u8 {
 	extra := 0
+
 	for x in add {
 		if len(x.keyword) < 1 || len(x.keyword) > MAX_KEYWORD || strings.index_byte(x.keyword, 0) >= 0 || strings.index_byte(x.text, 0) >= 0 { return nil }
 		extra += CHUNK_FRAME + len(x.keyword) + 1 + len(x.text)
 	}
+
 	if _, ok := texts(data); !ok { return nil }
-	buf := collections.array_make(u8, int(len(data) + extra), allocator)
+	buf       := collections.array_make(u8, int(len(data) + extra), allocator)
 	signature := SIGNATURE
-	collections.append_slice(&buf, signature[:])
-	at := len(signature)
+	_      = collections.append_slice(&buf, signature)
+	at    := len(signature)
 	first := true
+
 	for {
-		kind, body, whole, found := chunk_next(data, &at)
-		if !found { break }
+		kind, body, whole := chunk_next(data, &at) or_break
 		replaced := false
 		if kind == "tEXt" {
 			if z := strings.index_byte(transmute(string)(body), 0); z >= 0 {
 				for x in add { if x.keyword == string(body[:z]) { replaced = true } }
 			}
 		}
-		if !replaced { collections.append_slice(&buf, whole) }
+		if !replaced { _ = collections.append_slice(&buf, whole) }
 		if first {
 			// (after IHDR, which comes first: a reader that stops at IDAT still finds them)
 			first = false
+
 			for x in add {
 				t, _ := memory.make_slice(u8, len(x.keyword) + 1 + len(x.text), context.temp_allocator)
 				copy(t, x.keyword)
@@ -74,8 +76,9 @@ with_texts :: proc(data: []u8, add: []Text, allocator: Allocator = context.alloc
 				chunk(&buf, "tEXt", t)
 			}
 		}
-		if kind == "IEND" { break }
+		if kind == "IEND" do break
 	}
+
 	return collections.to_slice(&buf)
 }
 
@@ -89,12 +92,12 @@ signed :: proc(data: []u8) -> bool {
 // chunk's CRC is wrong.
 @(private = "file")
 chunk_next :: proc(data: []u8, at: ^int) -> (kind: string, body, whole: []u8, found: bool) {
-	if at^ + CHUNK_FRAME > len(data) { return }
+	if at^ + CHUNK_FRAME > len(data) do return
 	n, _ := endian.get_u32(data[at^:], .Big)
-	if u64(n) > u64(len(data) - at^ - CHUNK_FRAME) { return }
-	whole = data[at^:][:CHUNK_FRAME + int(n)]
+	if u64(n) > u64(len(data) - at^ - CHUNK_FRAME) do return
+	whole   = data[at^:][:CHUNK_FRAME + int(n)]
 	crc, _ := endian.get_u32(whole[8 + int(n):], .Big)
-	if hash.crc32(whole[4:8 + int(n)]) != crc { return }
+	if hash.crc32(whole[4:8 + int(n)]) != crc do return
 	at^ += len(whole)
 	return string(whole[4:8]), whole[8:][:int(n)], whole, true
 }

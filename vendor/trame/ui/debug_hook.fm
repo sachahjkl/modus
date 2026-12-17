@@ -4,8 +4,8 @@
 // debug package's, which imports ui; ui reads its key at the end of a build and destroys it with the State.
 Debug_Hook :: struct {
 	data:    rawptr,
-	toggle:  proc(s: ^State, data: rawptr),   // the key: the debug window opens, or closes
-	destroy: proc(data: rawptr),              // ui.destroy: the surface ends with its State
+	toggle:  proc(s: ^State, data: rawptr), // the key: the debug window opens, or closes
+	destroy: proc(data: rawptr), // ui.destroy: the surface ends with its State
 }
 
 // Whether the debug window is in this build: its key (Ctrl+Alt+Shift+D), its View tab, the wireframe's and the exploded
@@ -22,9 +22,9 @@ DEBUG_KEY :: DEBUG_WINDOW
 @(private)
 debug_keys :: proc(s: ^State) {
 	#if DEBUG_KEY {
-		if s.debug_hook.toggle != nil && key_press_any(.D, {.Ctrl, .Alt, .Shift}) {
+		if s.debug_hook.toggle != nil && key_press_any(.D, { .Ctrl, .Alt, .Shift }) {
 			s.debug_hook.toggle(s, s.debug_hook.data)
-			s.anim_busy = true   // (its view is built in the next build)
+			s.anim_busy = true // (its view is built in the next build)
 		}
 	}
 }

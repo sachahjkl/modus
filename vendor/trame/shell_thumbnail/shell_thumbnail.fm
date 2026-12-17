@@ -24,16 +24,16 @@ DOCUMENT_MAX :: 256 << 20
 // A COM HRESULT (LONG): below 0 is a failure.
 HRESULT :: i32
 
-S_OK                      :: HRESULT(0)
-S_FALSE                   :: HRESULT(1)
-E_NOINTERFACE             :: HRESULT(-2147467262)   // 0x80004002
-E_POINTER                 :: HRESULT(-2147467261)   // 0x80004003
-E_FAIL                    :: HRESULT(-2147467259)   // 0x80004005
-E_OUTOFMEMORY             :: HRESULT(-2147024882)   // 0x8007000E
-E_UNEXPECTED              :: HRESULT(-2147418113)   // 0x8000FFFF
-CLASS_E_NOAGGREGATION     :: HRESULT(-2147221232)   // 0x80040110
-CLASS_E_CLASSNOTAVAILABLE :: HRESULT(-2147221231)   // 0x80040111
-ALREADY_INITIALIZED       :: HRESULT(-2147023649)   // 0x800704DF: HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED)
+S_OK :: HRESULT(0)
+S_FALSE :: HRESULT(1)
+E_NOINTERFACE :: HRESULT(-2147467262) // 0x80004002
+E_POINTER :: HRESULT(-2147467261) // 0x80004003
+E_FAIL :: HRESULT(-2147467259) // 0x80004005
+E_OUTOFMEMORY :: HRESULT(-2147024882) // 0x8007000E
+E_UNEXPECTED :: HRESULT(-2147418113) // 0x8000FFFF
+CLASS_E_NOAGGREGATION :: HRESULT(-2147221232) // 0x80040110
+CLASS_E_CLASSNOTAVAILABLE :: HRESULT(-2147221231) // 0x80040111
+ALREADY_INITIALIZED :: HRESULT(-2147023649) // 0x800704DF: HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED)
 
 // A COM GUID as Windows lays it out (the CLSID, an interface's IID).
 GUID :: struct {
@@ -65,23 +65,26 @@ provider_config: Provider_Config
 // nothing: DllGetClassObject then says CLASS_E_CLASSNOTAVAILABLE.
 set :: proc "contextless" (clsid: string, render: Render) {
 	g, ok := guid_parse(clsid)
-	provider_config = {clsid = g, render = render, ready = ok && render != nil}
+	provider_config = {clsid = g, .render, ready = ok && render != nil}
 }
 
 // The GUID a registry string writes ("{8-4-4-4-12}" hex digits, either case); ok false for anything else.
 guid_parse :: proc "contextless" (s: string) -> (g: GUID, ok: bool) {
-	if len(s) != 38 || s[0] != '{' || s[37] != '}' { return }
-	for i in ([]int{9, 14, 19, 24}) { if s[i] != '-' { return } }
+	if len(s) != 38 || s[0] != '{' || s[37] != '}' do return
+
+	for i in ([]int { 9, 14, 19, 24 }) { if s[i] != '-' do return }
+
 	hex :: proc "contextless" (s: string) -> (v: u64, ok: bool) {
-		for c in transmute([]u8)s {
+		for c in transmute([]u8) s {
 			d: u8 = switch c {
-			case '0' ..= '9': c - '0'
-			case 'a' ..= 'f': c - 'a' + 10
-			case 'A' ..= 'F': c - 'A' + 10
-			case:             return 0, false
+			case '0'..='9': c - '0'
+			case 'a'..='f': c - 'a' + 10
+			case 'A'..='F': c - 'A' + 10
+			case: return 0, false
 			}
 			v = v << 4 | u64(d)
 		}
+
 		return v, true
 	}
 	a, ok1 := hex(s[1:9])
@@ -89,10 +92,12 @@ guid_parse :: proc "contextless" (s: string) -> (g: GUID, ok: bool) {
 	c, ok3 := hex(s[15:19])
 	d, ok4 := hex(s[20:24])
 	e, ok5 := hex(s[25:37])
-	if !(ok1 && ok2 && ok3 && ok4 && ok5) { return }
+	if !(ok1 && ok2 && ok3 && ok4 && ok5) do return
 	g.data1, g.data2, g.data3 = u32(a), u16(b), u16(c)
-	g.data4[0], g.data4[1] = u8(d >> 8), u8(d)
-	for i in 0 ..< 6 { g.data4[2 + i] = u8(e >> uint(8 * (5 - i))) }
+	g.data4[0], g.data4[1]    = u8(d >> 8), u8(d)
+
+	for i in 0..<6 { g.data4[2 + i] = u8(e >> uint(8 * (5 - i))) }
+
 	return g, true
 }
 
@@ -101,7 +106,8 @@ guid_parse :: proc "contextless" (s: string) -> (g: GUID, ok: bool) {
 bgra_on_white :: proc "contextless" (rgba, bgra: []u8) {
 	over :: proc "contextless" (c, a: u32) -> u8 { return u8((c * a + 255 * (255 - a) + 127) / 255) }
 	n := min(len(rgba), len(bgra)) / 4
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		p := rgba[i * 4:][:4]
 		a := u32(p[3])
 		bgra[i * 4 + 0] = over(u32(p[2]), a)

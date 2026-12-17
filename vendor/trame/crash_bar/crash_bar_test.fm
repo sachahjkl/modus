@@ -2,7 +2,6 @@
 
 #import "std:strings"
 #import "std:testing"
-#import "std:os"
 
 // The kind of a report is its file's name; its reason is the header's line, never one of a section.
 @(test)
@@ -23,7 +22,9 @@ the_issue_holds_the_report :: proc(t: ^testing.T) {
 	testing.expect(t, strings.has_prefix(short, "https://github.com/owner/app/issues/new?title=App%201.0%20stopped&body="), short)
 	testing.expect(t, strings.contains(short, "reason%3A%20x"), "the report is in the body")
 	b := strings.builder_make(0, context.temp_allocator)
-	for _ in 0 ..< 5000 { strings.builder_write_string(&b, "  #00\t0x55D0C0DE1234\tfidget\t0x1234\t?\n") }
+
+	for _ in 0..<5000 { _, _ = strings.builder_write_string(&b, "  #00\t0x55D0C0DE1234\tfidget\t0x1234\t?\n") }
+
 	long := issue_url("owner/app", "App stopped", strings.to_string(&b))
 	testing.expect(t, len(long) <= ISSUE_URL_MAX, "the address fits")
 	testing.expect(t, strings.has_suffix(long, url_escape("?\n\n```\n")), "the report is cut after a whole line")

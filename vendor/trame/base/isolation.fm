@@ -14,7 +14,6 @@
 #import "std:strings"
 #import "std:text/ascii"
 #import "std:collections"
-#import "std:os"
 #import "base:target"
 
 // The display a server of the test's or the tool's own serves: X11's DISPLAY value (":97"), or the path of the Wayland
@@ -32,47 +31,53 @@ ISOLATION_NO_VA :: "/nonexistent/trame-isolated/va"
 isolated_env :: proc(env: []string, gpu: bool = false) -> []string {
 	get :: proc(env: []string, name: string) -> string {
 		for e in env { if strings.has_prefix(e, name) && len(e) > len(name) && e[len(name)] == '=' { return e[len(name) + 1:] } }
+
 		return ""
 	}
 	drop := collections.array_make(string, 0, context.temp_allocator)
-	set := collections.array_make(string, 0, context.temp_allocator)
-	own := get(env, ISOLATION_DISPLAY_ENV)
-	if x := get(env, "DISPLAY"); x != "" && x != own { collections.append(&drop, "DISPLAY") }
+	set  := collections.array_make(string, 0, context.temp_allocator)
+	own  := get(env, ISOLATION_DISPLAY_ENV)
+	if x := get(env, "DISPLAY"); x != "" && x != own { _ = collections.append(&drop, "DISPLAY") }
 	if w := get(env, "WAYLAND_DISPLAY"); w != "" {
-		socket := strings.has_prefix(w, "/") ? w : (strings.concatenate([]string{get(env, "XDG_RUNTIME_DIR"), "/", w}, context.temp_allocator) or_else "")
-		if own == "" || socket != own { collections.append(&drop, "WAYLAND_DISPLAY") }
+		socket := strings.has_prefix(w, "/") ?w: (strings.concatenate([]string {get(env, "XDG_RUNTIME_DIR"), "/", w}, context.temp_allocator) or_else "")
+		if own == "" || socket != own { _ = collections.append(&drop, "WAYLAND_DISPLAY") }
 	}
 	bus := get(env, ISOLATION_BUS_ENV)
-	collections.append(&set, (strings.concatenate([]string{"DBUS_SESSION_BUS_ADDRESS=", bus != "" ? bus : ISOLATION_NO_BUS}, context.temp_allocator) or_else ""))
+	_    = collections.append(&set, (strings.concatenate([]string {"DBUS_SESSION_BUS_ADDRESS=", bus != "" ?bus: ISOLATION_NO_BUS}, context.temp_allocator) or_else ""))
 	if !gpu {
 		// Vulkan
 		files := get(env, "VK_DRIVER_FILES")
 		if !isolation_all(files, isolation_is_lavapipe) {
 			lvp, found := software_vulkan_driver()
-			collections.append(&set, (strings.concatenate([]string{"VK_DRIVER_FILES=", found ? lvp : ISOLATION_NO_VULKAN}, context.temp_allocator) or_else ""))
+			_ = collections.append(&set, (strings.concatenate([]string {"VK_DRIVER_FILES=", found ?lvp: ISOLATION_NO_VULKAN}, context.temp_allocator) or_else ""))
 		}
-		collections.append_slice(&drop, []string{"VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"})
-		collections.append(&set, "VK_LOADER_LAYERS_DISABLE=~implicit~")
+		_ = collections.append_slice(&drop, []string {"VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"})
+		_ = collections.append(&set, "VK_LOADER_LAYERS_DISABLE=~implicit~")
 		// EGL (libglvnd)
 		names := get(env, "__EGL_VENDOR_LIBRARY_FILENAMES")
-		keep := names != "" ? isolation_all(names, isolation_is_mesa_egl) : isolation_none_exist(get(env, "__EGL_VENDOR_LIBRARY_DIRS"))
+		keep  := names != "" ?isolation_all(names, isolation_is_mesa_egl): isolation_none_exist(get(env, "__EGL_VENDOR_LIBRARY_DIRS"))
 		if !keep {
 			mesa, found := mesa_egl_vendor(get(env, "TOOLKIT_TEST_MESA_EGL"), get(env, "__EGL_VENDOR_LIBRARY_DIRS"), get(env, "XDG_DATA_DIRS"))
-			collections.append(&set, (strings.concatenate([]string{"__EGL_VENDOR_LIBRARY_FILENAMES=", found ? mesa : ISOLATION_NO_EGL}, context.temp_allocator) or_else ""))
+			_ = collections.append(&set, (strings.concatenate([]string {"__EGL_VENDOR_LIBRARY_FILENAMES=", found ?mesa: ISOLATION_NO_EGL}, context.temp_allocator) or_else ""))
 		}
 		// VA-API (trame:h264's encoder on the GPU): none, its software encoder draws the film
-		collections.append(&drop, "LIBVA_DRIVER_NAME")
-		collections.append(&set, (strings.concatenate([]string{"LIBVA_DRIVERS_PATH=", ISOLATION_NO_VA}, context.temp_allocator) or_else ""))
+		_ = collections.append(&drop, "LIBVA_DRIVER_NAME")
+		_ = collections.append(&set, (strings.concatenate([]string {"LIBVA_DRIVERS_PATH=", ISOLATION_NO_VA}, context.temp_allocator) or_else ""))
 	}
 	out := collections.array_make(string, len(env) + set.count, context.temp_allocator)
+
 	next: for e in env {
-		eq := strings.index_byte(e, '=')
-		name := eq > 0 ? e[:eq] : e
-		for d in collections.to_slice(&drop) { if name == d { continue next } }
+		eq   := strings.index_byte(e, '=')
+		name := eq > 0 ?e[:eq]: e
+
+		for d in collections.to_slice(&drop) { if name == d do continue next }
+
 		for s in collections.to_slice(&set) { if strings.has_prefix(s, name) && len(s) > len(name) && s[len(name)] == '=' { continue next } }
-		collections.append(&out, e)
+
+		_ = collections.append(&out, e)
 	}
-	collections.append_slice(&out, collections.to_slice(&set))
+
+	_ = collections.append_slice(&out, collections.to_slice(&set))
 	return collections.to_slice(&out)
 }
 
@@ -85,19 +90,23 @@ isolated_env :: proc(env: []string, gpu: bool = false) -> []string {
 // Every path of a path list is `ok` or does not exist (and there is one).
 @(private)
 isolation_all :: proc(list: string, ok: proc(path: string) -> bool) -> bool {
-	if list == "" { return false }
+	if list == "" do return false
+
 	for p in (strings.split(list, ISOLATION_PATH_SEP, context.temp_allocator) or_else nil) {
-		if p == "" { continue }
-		if !ok(p) && isolation_exists(p) { return false }
+		if p == "" do continue
+		if !ok(p) && isolation_exists(p) do return false
 	}
+
 	return true
 }
 
 // None of the folders of a path list exists (and there is one): EGL finds no vendor there.
 @(private)
 isolation_none_exist :: proc(list: string) -> bool {
-	if list == "" { return false }
-	for p in (strings.split(list, ISOLATION_PATH_SEP, context.temp_allocator) or_else nil) { if p != "" && isolation_exists(p) { return false } }
+	if list == "" do return false
+
+	for p in (strings.split(list, ISOLATION_PATH_SEP, context.temp_allocator) or_else nil) { if p != "" && isolation_exists(p) do return false }
+
 	return true
 }
 

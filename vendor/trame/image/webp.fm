@@ -29,7 +29,7 @@ IMAGE_WEBP_NATIVE_LINK :: #config(IMAGE_WEBP_NATIVE_LINK, true)
 			"system:advapi32.lib",
 			"system:kernel32.lib",
 			"system:dbghelp.lib",
-			"system:Synchronization.lib",   // (WaitOnAddress: Rust's standard library locks with it)
+			"system:Synchronization.lib", // (WaitOnAddress: Rust's standard library locks with it)
 			"system:ole32.lib",
 			"system:rpcrt4.lib",
 			"system:shell32.lib",
@@ -65,15 +65,14 @@ webp_available :: proc() -> bool {
 // is, still far smaller than a PNG), in `allocator`. nil when WebP is not available or libwebp refuses the picture.
 webp_encode :: proc(img: Image, quality: int = 85, lossless: bool = false, allocator: Allocator = context.allocator) -> []u8 {
 	#if IMAGE_WEBP {
-		if !valid(img) { return nil }
+		if !valid(img) do return nil
 		out: [^]u8
-		n: uint
-		if lossless {
-			n = trame_webp_encode_lossless_rgba(raw_data(img.pixels), i32(img.width), i32(img.height), i32(img.width * 4), &out)
+		n := if lossless {
+			trame_webp_encode_lossless_rgba(raw_data(img.pixels), i32(img.width), i32(img.height), i32(img.width * 4), &out)
 		} else {
-			n = trame_webp_encode_rgba(raw_data(img.pixels), i32(img.width), i32(img.height), i32(img.width * 4), f32(clamp(quality, 0, 100)), &out)
+			trame_webp_encode_rgba(raw_data(img.pixels), i32(img.width), i32(img.height), i32(img.width * 4), f32(clamp(quality, 0, 100)), &out)
 		}
-		if n == 0 || out == nil { return nil }
+		if n == 0 || out == nil do return nil
 		defer trame_webp_free(out)
 		file := (memory.make_slice(u8, int(n), allocator) or_else nil)
 		copy(file, out[:n])
@@ -87,15 +86,15 @@ webp_encode :: proc(img: Image, quality: int = 85, lossless: bool = false, alloc
 // available or `data` is not a WebP file libwebp reads.
 webp_decode :: proc(data: []u8, allocator: Allocator = context.allocator) -> (img: Image, ok: bool) {
 	#if IMAGE_WEBP {
-		if len(data) == 0 { return {}, false }
+		if len(data) == 0 do return {}, false
 		w, h: i32
 		px := trame_webp_decode_rgba(raw_data(data), uint(len(data)), &w, &h)
-		if px == nil { return {}, false }
+		if px == nil do return {}, false
 		// libwebp's buffer belongs to its own allocator: the picture is copied so that the caller frees it as any Image
 		defer trame_webp_free(px)
-		if w <= 0 || h <= 0 { return {}, false }
-		n := int(w) * int(h) * 4
-		img = Image{pixels = (memory.make_slice(u8, int(n), allocator) or_else nil), width = int(w), height = int(h)}
+		if w <= 0 || h <= 0 do return {}, false
+		n  := int(w) * int(h) * 4
+		img = Image {pixels = (memory.make_slice(u8, n, allocator) or_else nil), width = int(w), height = int(h)}
 		copy(img.pixels, px[:n])
 		return img, true
 	} else {

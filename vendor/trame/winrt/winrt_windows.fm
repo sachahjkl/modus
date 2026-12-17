@@ -5,8 +5,6 @@
 // vtable lists its methods in the order of the SDK's headers (windows.foundation.h, windows.foundation.collections.h):
 // the offsets are what matters.
 
-#import "base:runtime"
-#import "std:sync"
 win :: #import "std:sys/windows"
 base :: #import "../base"
 #import "std:text/utf16"
@@ -16,22 +14,22 @@ base :: #import "../base"
 HRESULT :: win.HRESULT
 HSTRING :: distinct rawptr
 
-S_OK          :: HRESULT(0)
-E_NOINTERFACE :: HRESULT(-2147467262)   // 0x80004002
-E_TIMEOUT     :: HRESULT(-2147023436)   // 0x800705B4: HRESULT_FROM_WIN32(ERROR_TIMEOUT)
-E_ABORT       :: HRESULT(-2147467260)   // 0x80004004: the operation was cancelled
-RPC_E_CHANGED_MODE :: HRESULT(-2147417850)   // 0x80010106: the thread's apartment is already of the other kind
+S_OK :: HRESULT(0)
+E_NOINTERFACE :: HRESULT(-2147467262) // 0x80004002
+E_TIMEOUT :: HRESULT(-2147023436) // 0x800705B4: HRESULT_FROM_WIN32(ERROR_TIMEOUT)
+E_ABORT :: HRESULT(-2147467260) // 0x80004004: the operation was cancelled
+RPC_E_CHANGED_MODE :: HRESULT(-2147417850) // 0x80010106: the thread's apartment is already of the other kind
 
 runtimeobject :: #foreign "system:runtimeobject.lib"
 
 @(default_calling_convention = "system", private)
 #foreign runtimeobject {
-	RoInitialize              :: proc(init_type: i32) -> HRESULT ---
-	RoUninitialize            :: proc() ---
-	RoGetActivationFactory    :: proc(class_id: HSTRING, iid: ^GUID, factory: ^rawptr) -> HRESULT ---
-	RoActivateInstance        :: proc(class_id: HSTRING, instance: ^rawptr) -> HRESULT ---
-	WindowsCreateString       :: proc(s: [^]u16, length: u32, out: ^HSTRING) -> HRESULT ---
-	WindowsDeleteString       :: proc(s: HSTRING) -> HRESULT ---
+	RoInitialize :: proc(init_type: i32) -> HRESULT ---
+	RoUninitialize :: proc() ---
+	RoGetActivationFactory :: proc(class_id: HSTRING, iid: ^GUID, factory: ^rawptr) -> HRESULT ---
+	RoActivateInstance :: proc(class_id: HSTRING, instance: ^rawptr) -> HRESULT ---
+	WindowsCreateString :: proc(s: [^]u16, length: u32, out: ^HSTRING) -> HRESULT ---
+	WindowsDeleteString :: proc(s: HSTRING) -> HRESULT ---
 	WindowsGetStringRawBuffer :: proc(s: HSTRING, length: ^u32) -> [^]u16 ---
 }
 
@@ -43,22 +41,22 @@ ole32 :: #foreign "system:ole32.lib"
 }
 
 @(private) RO_INIT_SINGLETHREADED :: 0
-@(private) RO_INIT_MULTITHREADED  :: 1
+@(private) RO_INIT_MULTITHREADED :: 1
 
 // The apartment a thread joins (init). Most APIs work in both; some only in one (the clipboard's: Single, else
 // RO_E_UNSUPPORTED_FROM_MTA). A Single thread must pump its messages (a window's loop, MsgWaitForMultipleObjects).
 Apartment :: enum u8 { Multi, Single }
 
-IID_IUnknown    :: GUID{0x00000000, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
-IID_IAgileObject :: GUID{0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}}
-IID_IAsyncInfo  :: GUID{0x00000036, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
+IID_IUnknown :: GUID {0x00000000, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
+IID_IAgileObject :: GUID {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}}
+IID_IAsyncInfo :: GUID {0x00000036, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
 
 // The first methods of every Windows Runtime interface.
 IInspectable_Vtbl :: struct {
-	QueryInterface:      proc "system" (this: rawptr, riid: ^GUID, out: ^rawptr) -> HRESULT,
-	AddRef:              proc "system" (this: rawptr) -> u32,
-	Release:             proc "system" (this: rawptr) -> u32,
-	GetIids:             rawptr,
+	QueryInterface: proc "system" (this: rawptr, riid: ^GUID, out: ^rawptr) -> HRESULT,
+	AddRef:         proc "system" (this: rawptr) -> u32,
+	Release:        proc "system" (this: rawptr) -> u32,
+	GetIids:        rawptr,
 	GetRuntimeClassName: rawptr,
 	GetTrustLevel:       rawptr,
 }
@@ -71,7 +69,7 @@ ok :: #force_inline proc(hr: HRESULT) -> bool { return hr >= 0 }
 // Joins the thread to an apartment (once per thread that calls Windows Runtime APIs). What RoInitialize answered: S_OK,
 // or S_FALSE when the thread was in it already. A thread in the other kind already: RPC_E_CHANGED_MODE (it stays there).
 init :: proc(apartment: Apartment = Apartment.Multi) -> HRESULT {
-	return RoInitialize(apartment == .Single ? RO_INIT_SINGLETHREADED : RO_INIT_MULTITHREADED)
+	return RoInitialize(apartment == .Single ?RO_INIT_SINGLETHREADED: RO_INIT_MULTITHREADED)
 }
 
 // Leaves the apartment (after init, on the same thread, once every object of the thread is released).
@@ -83,7 +81,7 @@ release :: proc(object: rawptr) {
 
 // The interface `iid` of an object (owned: release it), nil when it has none.
 query :: proc(object: rawptr, iid: GUID) -> rawptr {
-	if object == nil { return nil }
+	if object == nil do return nil
 	id := iid
 	out: rawptr
 	if !ok(vtable(object, IInspectable_Vtbl).QueryInterface(object, &id, &out)) { return nil }
@@ -95,9 +93,9 @@ query :: proc(object: rawptr, iid: GUID) -> rawptr {
 
 // An HSTRING of `s` (owned: string_delete). nil for "" (the empty HSTRING is nil).
 string_make :: proc(s: string) -> HSTRING {
-	if s == "" { return nil }
+	if s == "" do return nil
 	units, err := utf16.encode_alloc(s, context.temp_allocator)
-	if err != .None || len(units) == 0 { return nil }
+	if err != .None || len(units) == 0 do return nil
 	h: HSTRING
 	if !ok(WindowsCreateString(raw_data(units), u32(len(units) - 1), &h)) { return nil }
 	return h
@@ -107,10 +105,10 @@ string_delete :: proc(h: HSTRING) { if h != nil { WindowsDeleteString(h) } }
 
 // The text of an HSTRING, in UTF-8.
 string_read :: proc(h: HSTRING, allocator: Allocator = context.allocator) -> string {
-	if h == nil { return "" }
+	if h == nil do return ""
 	n: u32
 	p := WindowsGetStringRawBuffer(h, &n)
-	if p == nil || n == 0 { return "" }
+	if p == nil || n == 0 do return ""
 	s, _ := base.utf16_to_utf8(p[:n], allocator)
 	return s
 }
@@ -123,7 +121,7 @@ factory :: proc(class_name: string, iid: GUID) -> (object: rawptr, hr: HRESULT) 
 	name := string_make(class_name)
 	defer string_delete(name)
 	id := iid
-	hr = RoGetActivationFactory(name, &id, &object)
+	hr  = RoGetActivationFactory(name, &id, &object)
 	return
 }
 
@@ -180,7 +178,7 @@ Completion_Vtbl :: struct {
 }
 
 @(private, rodata)
-COMPLETION_VTBL := Completion_Vtbl{
+COMPLETION_VTBL := Completion_Vtbl {
 	QueryInterface = proc "system" (this: ^Completion, riid: ^GUID, out: ^rawptr) -> HRESULT {
 		if riid^ == this.iid || riid^ == IID_IUnknown || riid^ == IID_IAgileObject {
 			this.refs.add(1)
@@ -194,7 +192,7 @@ COMPLETION_VTBL := Completion_Vtbl{
 	Release = proc "system" (this: ^Completion) -> u32 {
 		left := this.refs.sub(1) - 1
 		if left == 0 {
-			context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+			context = Context {allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
 			win.CloseHandle(this.event)
 			memory.free(this, os.heap_allocator())
 		}
@@ -212,15 +210,15 @@ COMPLETION_VTBL := Completion_Vtbl{
 // async_iids) and writes its result to `result` (a T: an interface pointer or an HSTRING, owned by the caller then).
 // The operation is released. Past `timeout_ms` it is cancelled: E_TIMEOUT. A failed operation gives its error.
 await :: proc(operation: rawptr, handler_iid: GUID, result: rawptr, timeout_ms: u32 = AWAIT_MS) -> HRESULT {
-	if operation == nil { return E_ABORT }
+	if operation == nil do return E_ABORT
 	defer release(operation)
 	c, _ := memory.new(Completion, os.heap_allocator())
-	c^ = {vtbl = &COMPLETION_VTBL, refs = 1, iid = handler_iid, event = win.CreateEventW(nil, true, false, nil)}
+	c^    = {vtbl = &COMPLETION_VTBL, refs = 1, iid = handler_iid, event = win.CreateEventW(nil, true, false, nil)}
 	defer COMPLETION_VTBL.Release(c)
-	if c.event == nil { return E_ABORT }
+	if c.event == nil do return E_ABORT
 	op := vtable(operation, IAsyncOperation_Vtbl)
 	if hr := op.put_Completed(operation, c); !ok(hr) { return hr }
-	handles := [1]win.HANDLE{c.event}
+	handles := [1]win.HANDLE {c.event}
 	index: u32
 	if !ok(CoWaitForMultipleHandles(0, timeout_ms, 1, &handles[0], &index)) {
 		if info := query(operation, IID_IAsyncInfo); info != nil {
@@ -269,7 +267,7 @@ Event_Handler_Vtbl :: struct {
 }
 
 @(private, rodata)
-EVENT_HANDLER_VTBL := Event_Handler_Vtbl{
+EVENT_HANDLER_VTBL := Event_Handler_Vtbl {
 	QueryInterface = proc "system" (this: ^Event_Handler, riid: ^GUID, out: ^rawptr) -> HRESULT {
 		if riid^ == this.iid || riid^ == IID_IUnknown || riid^ == IID_IAgileObject {
 			this.refs.add(1)
@@ -283,14 +281,14 @@ EVENT_HANDLER_VTBL := Event_Handler_Vtbl{
 	Release = proc "system" (this: ^Event_Handler) -> u32 {
 		left := this.refs.sub(1) - 1
 		if left == 0 {
-			context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+			context = Context {allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
 			if this.done != nil { this.done(this.user) }
 			memory.free(this, os.heap_allocator())
 		}
 		return u32(left)
 	},
 	Invoke = proc "system" (this: ^Event_Handler, sender: rawptr, args: rawptr) -> HRESULT {
-		context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+		context = Context {allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
 		this.callback(this.user, sender, args)
 		return S_OK
 	},
@@ -301,7 +299,7 @@ EVENT_HANDLER_VTBL := Event_Handler_Vtbl{
 // when the last reference goes (nil: nothing to do).
 event_handler_make :: proc(iid: GUID, callback: proc(user: rawptr, sender: rawptr, args: rawptr), user: rawptr, done: proc(user: rawptr) = nil) -> ^Event_Handler {
 	h, _ := memory.new(Event_Handler, os.heap_allocator())
-	h^ = {vtbl = &EVENT_HANDLER_VTBL, refs = 1, iid = iid, callback = callback, done = done, user = user}
+	h^    = {vtbl = &EVENT_HANDLER_VTBL, refs = 1, .iid, .callback, .done, .user}
 	return h
 }
 
@@ -318,8 +316,8 @@ IVectorView_Vtbl :: struct {
 }
 
 vector_size :: proc(vector: rawptr) -> (n: u32) {
-	if vector == nil { return 0 }
-	if !ok(vtable(vector, IVectorView_Vtbl).get_Size(vector, &n)) { return 0 }
+	if vector == nil do return 0
+	if !ok(vtable(vector, IVectorView_Vtbl).get_Size(vector, &n)) do return 0
 	return
 }
 

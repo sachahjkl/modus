@@ -2,16 +2,20 @@
 #module render
 
 #import "std:testing"
+#import "std:collections"
+#import "../platform"
+time :: #import "std:temporal"
 win :: #import "std:sys/windows"
 
 // The frame latency object's surplus (latency_lowered, latency_presented, latency_drain,
-// latency_take), against a semaphore that stands for it. No clocks and no window: the semaphore's count is the object's.
+// latency_take), against a semaphore that stands for it. The tests do not create a window.
 // What the system does is modelled as src/md/infrastructure/frame-latency-object.md says: a frame that leaves the queue
 // releases one count (retire), a raise of the latency releases the difference (set_latency).
 
 @(private = "file")
 count_of :: proc(h: win.HANDLE) -> (n: int) {
 	for win.WaitForSingleObject(h, 0) == win.WAIT_OBJECT_0 { n += 1 }
+
 	return
 }
 
@@ -58,16 +62,18 @@ expect_one_frame_deep :: proc(t: ^testing.T, p: ^Present_State, h: win.HANDLE) {
 a_resize_spam_in_the_size_loop_leaves_the_swap_chain_one_frame_deep :: proc(t: ^testing.T) {
 	h := new_object()
 	defer win.CloseHandle(h)
-	p := Present_State{max_latency = 1}
+	p := Present_State {max_latency = 1}
 	open_window(t, &p, h)
 	// pace_frame with inner = true, the size changing at each step: shown at once, latency 2, no wait; one frame stays queued
 	// behind the screen all through the spam
 	set_latency(&p, h, 2)
 	STEPS :: 200
-	for i in 0 ..< STEPS {
+
+	for i in 0..<STEPS {
 		latency_presented(&p)
 		if i > 0 { retire(h) }
 	}
+
 	retire(h)
 	// the size stops: the next frame waits for its slot, then sets the latency back to 1
 	testing.expect(t, latency_take(&p, h, 0))
@@ -81,10 +87,11 @@ a_resize_spam_in_the_size_loop_leaves_the_swap_chain_one_frame_deep :: proc(t: ^
 steps_shown_at_once_between_waiting_frames_leave_nothing :: proc(t: ^testing.T) {
 	h := new_object()
 	defer win.CloseHandle(h)
-	p := Present_State{max_latency = 1}
+	p := Present_State {max_latency = 1}
 	open_window(t, &p, h)
-	for _ in 0 ..< 200 {
-		set_latency(&p, h, 2)   // a step: at once, no wait
+
+	for _ in 0..<200 {
+		set_latency(&p, h, 2) // a step: at once, no wait
 		latency_presented(&p)
 		retire(h)
 		testing.expect(t, latency_take(&p, h, 0), "the frame between two steps waits for its slot")
@@ -92,19 +99,20 @@ steps_shown_at_once_between_waiting_frames_leave_nothing :: proc(t: ^testing.T) 
 		latency_presented(&p)
 		retire(h)
 	}
+
 	expect_one_frame_deep(t, &p, h)
 }
 
 @(test)
 a_wait_that_timed_out_leaves_its_present_owed :: proc(t: ^testing.T) {
-	h := new_object(0)   // a frame in flight that does not reach the screen in time
+	h := new_object(0) // a frame in flight that does not reach the screen in time
 	defer win.CloseHandle(h)
-	p := Present_State{max_latency = 1}
+	p := Present_State {max_latency = 1}
 	testing.expect(t, !latency_take(&p, h, 0))
-	latency_presented(&p)   // presented all the same
+	latency_presented(&p) // presented all the same
 	testing.expect_value(t, p.latency_debt, 1)
 	retire(h)
-	retire(h)   // both reach the screen
+	retire(h) // both reach the screen
 	expect_one_frame_deep(t, &p, h)
 }
 
@@ -112,7 +120,7 @@ a_wait_that_timed_out_leaves_its_present_owed :: proc(t: ^testing.T) {
 a_frame_that_presents_nothing_keeps_its_slot :: proc(t: ^testing.T) {
 	h := new_object()
 	defer win.CloseHandle(h)
-	p := Present_State{max_latency = 1}
+	p := Present_State {max_latency = 1}
 	testing.expect(t, latency_take(&p, h, 0))
 	// (a region of nothing: no present) the next frame does not take a second count
 	testing.expect(t, latency_take(&p, h, 0))
@@ -123,9 +131,9 @@ a_frame_that_presents_nothing_keeps_its_slot :: proc(t: ^testing.T) {
 
 @(test)
 a_new_object_whose_first_frame_waits_owes_nothing :: proc(t: ^testing.T) {
-	h := new_object()   // a chain made again (recover, a translucent window's alpha mode): the pacer has presented before
+	h := new_object() // a chain made again (recover, a translucent window's alpha mode): the pacer has presented before
 	defer win.CloseHandle(h)
-	p := Present_State{max_latency = 1}   // as swapchain_latency leaves it
+	p := Present_State {max_latency = 1} // as swapchain_latency leaves it
 	testing.expect(t, latency_take(&p, h, 0), "the first wait finds the object's count")
 	latency_presented(&p)
 	retire(h)
@@ -134,23 +142,23 @@ a_new_object_whose_first_frame_waits_owes_nothing :: proc(t: ^testing.T) {
 
 @(test)
 no_object_never_waits_nor_owes :: proc(t: ^testing.T) {
-	p := Present_State{max_latency = 1}
+	p := Present_State {max_latency = 1}
 	testing.expect(t, latency_take(&p, nil, 0))
 	testing.expect(t, p.slot_taken)
 }
 
 @(test)
 lowering_the_latency_remembers_what_the_object_keeps :: proc(t: ^testing.T) {
-	p := Present_State{max_latency = 1}
+	p := Present_State {max_latency = 1}
 	latency_lowered(&p, 2)
-	testing.expect_value(t, p.latency_debt, 0)   // raising: the system adds the slot, nothing is owed
+	testing.expect_value(t, p.latency_debt, 0) // raising: the system adds the slot, nothing is owed
 	testing.expect_value(t, p.max_latency, 2)
 	latency_lowered(&p, 1)
 	testing.expect_value(t, p.latency_debt, 1)
 	latency_lowered(&p, 3)
 	testing.expect_value(t, p.latency_debt, 1)
 	latency_lowered(&p, 1)
-	testing.expect_value(t, p.latency_debt, 3)   // 3 -> 1 again leaves two more
+	testing.expect_value(t, p.latency_debt, 3) // 3 -> 1 again leaves two more
 }
 
 @(test)
@@ -162,22 +170,22 @@ latency_not_set_yet_counts_as_one :: proc(t: ^testing.T) {
 
 @(test)
 the_surplus_is_taken_without_waiting_and_only_up_to_what_is_owed :: proc(t: ^testing.T) {
-	h := win.CreateSemaphoreW(nil, 3, 8, nil)   // after 1 -> 2 -> 1 -> 2 -> 1 the object holds a slot and two surplus counts
+	h := win.CreateSemaphoreW(nil, 3, 8, nil) // after 1 -> 2 -> 1 -> 2 -> 1 the object holds a slot and two surplus counts
 	defer win.CloseHandle(h)
-	p := Present_State{max_latency = 1, latency_debt = 2}
+	p := Present_State {max_latency = 1, latency_debt = 2}
 	latency_drain(&p, h)
 	testing.expect_value(t, p.latency_debt, 0)
-	testing.expect_value(t, count_of(h), 1)   // one slot left, as at max latency 1
+	testing.expect_value(t, count_of(h), 1) // one slot left, as at max latency 1
 }
 
 @(test)
 the_surplus_waits_for_counts_the_object_does_not_have_yet :: proc(t: ^testing.T) {
-	h := win.CreateSemaphoreW(nil, 0, 8, nil)   // a frame is in flight: nothing to take now
+	h := win.CreateSemaphoreW(nil, 0, 8, nil) // a frame is in flight: nothing to take now
 	defer win.CloseHandle(h)
-	p := Present_State{max_latency = 1, latency_debt = 1}
+	p := Present_State {max_latency = 1, latency_debt = 1}
 	latency_drain(&p, h)
-	testing.expect_value(t, p.latency_debt, 1)   // still owed
-	win.ReleaseSemaphore(h, 1, nil)   // the frame reached the screen
+	testing.expect_value(t, p.latency_debt, 1) // still owed
+	win.ReleaseSemaphore(h, 1, nil) // the frame reached the screen
 	latency_drain(&p, h)
 	testing.expect_value(t, p.latency_debt, 0)
 	testing.expect_value(t, count_of(h), 0)
@@ -187,7 +195,118 @@ the_surplus_waits_for_counts_the_object_does_not_have_yet :: proc(t: ^testing.T)
 nothing_owed_takes_nothing :: proc(t: ^testing.T) {
 	h := win.CreateSemaphoreW(nil, 1, 8, nil)
 	defer win.CloseHandle(h)
-	p := Present_State{max_latency = 1}
+	p := Present_State {max_latency = 1}
 	latency_drain(&p, h)
+	testing.expect_value(t, count_of(h), 1)
+}
+
+@(test)
+windows_pacer_checks_the_press_limit_after_draining :: proc(t: ^testing.T) {
+	h := new_object(0)
+	if !testing.expect(t, h != nil) do return
+	defer win.CloseHandle(h)
+	p := Present_State {max_latency = 1, latency_debt = 3}
+	testing.expect(t, !latency_prepare_wait(&p, h, true), "unchanged debt above the limit blocks an interruption")
+	testing.expect_value(t, p.latency_debt, 3)
+	retire(h)
+	testing.expect(t, !latency_prepare_wait(&p, h, true), "debt equal to the limit still blocks an interruption")
+	testing.expect_value(t, p.latency_debt, 2)
+	testing.expect(t, !latency_take(&p, h, 0), "the ordinary wait still times out when no count is available")
+	latency_presented(&p)
+	testing.expect_value(t, p.latency_debt, 3)
+	retire(h)
+	retire(h)
+	testing.expect(t, latency_prepare_wait(&p, h, true), "repaying debt can allow an interruption on this wait")
+	testing.expect_value(t, p.latency_debt, 1)
+	testing.expect_value(t, count_of(h), 0)
+}
+
+@(test)
+windows_pacer_takes_a_ready_slot_and_repays_debt_after_repeated_presses :: proc(t: ^testing.T) {
+	h := new_object()
+	if !testing.expect(t, h != nil) do return
+	defer win.CloseHandle(h)
+	w: platform.Window
+	defer collections.destroy(&w.events)
+	defer collections.destroy(&w.batch)
+	r: Renderer
+	r.latency_handle      = h
+	r.present.max_latency = 1
+	r.present.interval    = 2
+	p := Pacer {presented = true, display_serial = platform.display_info(&w).serial}
+
+	_ = collections.append(&w.events, platform.Event {kind = .Mouse_Press})
+	testing.expect(t, !pace_frame(&p, &r, &w))
+	testing.expect(t, p.slot_held && r.present.slot_taken, "a ready slot wins without discarding the press")
+	events := platform.poll_events(&w, false)
+	if !testing.expect_value(t, len(events), 1) do return
+	testing.expect_value(t, events[0].kind, platform.Event_Kind.Mouse_Press)
+	latency_presented(&r.present)
+	paced_present(&p)
+	testing.expect_value(t, r.present.latency_debt, 0)
+
+	for _ in 0..<32 {
+		_ = collections.append(&w.events, platform.Event {kind = .Key_Press})
+		testing.expect(t, !pace_frame(&p, &r, &w))
+		testing.expect(t, !p.slot_held && !r.present.slot_taken, "a press can proceed while the slot is unavailable")
+		testing.expect_value(t, r.present.latency_debt, 0)
+		events = platform.poll_events(&w, false)
+		if !testing.expect_value(t, len(events), 1) do return
+		testing.expect_value(t, events[0].kind, platform.Event_Kind.Key_Press)
+		latency_presented(&r.present)
+		paced_present(&p)
+		testing.expect_value(t, r.present.latency_debt, 1)
+		retire(h) // The older frame retires; the new frame still occupies the queue.
+	}
+
+	retire(h)
+	testing.expect(t, !pace_frame(&p, &r, &w))
+	testing.expect(t, p.slot_held && r.present.slot_taken, "draining the debt leaves the normal slot")
+	testing.expect_value(t, r.present.latency_debt, 0)
+	testing.expect_value(t, count_of(h), 0)
+	testing.expect_value(t, r.present.max_latency, 1)
+	testing.expect_value(t, r.present.interval, u32(2))
+}
+
+@(test)
+windows_pacer_keeps_the_press_through_the_timer_wait :: proc(t: ^testing.T) {
+	h := new_object(0)
+	if !testing.expect(t, h != nil) do return
+	defer win.CloseHandle(h)
+	w: platform.Window
+	defer collections.destroy(&w.events)
+	defer collections.destroy(&w.batch)
+	r: Renderer
+	r.latency_handle      = h
+	r.present.max_latency = 1
+	p := Pacer {presented = true, display_serial = platform.display_info(&w).serial}
+	_  = collections.append(&w.events, platform.Event {kind = .Mouse_Press, stamp = time.Monotonic_Instant(42)})
+
+	testing.expect(t, !pace_frame(&p, &r, &w))
+	testing.expect(t, !p.slot_held, "the press ends the wait without a slot")
+	platform.wait_slot(&w, time.Duration(16_000_000))
+	events := platform.poll_events(&w, false)
+	if !testing.expect_value(t, len(events), 1) do return
+	testing.expect_value(t, events[0].kind, platform.Event_Kind.Mouse_Press)
+	testing.expect_value(t, events[0].stamp, time.Monotonic_Instant(42))
+	testing.expect_value(t, len(platform.poll_events(&w, false)), 0)
+}
+
+@(test)
+windows_pacer_wait_input_distinguishes_motion_from_a_press :: proc(t: ^testing.T) {
+	h := new_object()
+	if !testing.expect(t, h != nil) do return
+	defer win.CloseHandle(h)
+	w: platform.Window
+	defer collections.destroy(&w.events)
+	defer collections.destroy(&w.batch)
+	_ = collections.append(&w.events, platform.Event {kind = .Mouse_Move})
+	_ = collections.append(&w.events, platform.Event {kind = .Scroll})
+	testing.expect(t, platform.wait_handle(&w, rawptr(h), 1, until_press = true), "movement and scrolling do not end a press wait")
+	testing.expect_value(t, len(platform.poll_events(&w, false)), 2)
+
+	retire(h)
+	_ = collections.append(&w.events, platform.Event {kind = .Key_Press})
+	testing.expect(t, !platform.wait_handle(&w, rawptr(h), 1, until_press = true), "the ordinary press wait still leaves a ready signal alone")
 	testing.expect_value(t, count_of(h), 1)
 }

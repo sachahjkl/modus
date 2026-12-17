@@ -1,0 +1,129 @@
+#module ui
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "../tasks"
+
+Shared_Work :: proc(data: rawptr, read: ^Shared_Read)
+Shared_Done :: proc(user, result: rawptr)
+
+Shared_Read :: struct {
+	refs, cancelled, dropped: int,
+	priority: tasks.Priority,
+	key:      string,
+	work:     Shared_Work,
+	data:     rawptr,
+	release:  tasks.Work,
+	// Only the interface thread follows the links below.
+	box:         ^Task_Box,
+	first, last: ^Task_Ticket,
+}
+
+read_cancelled :: proc(read: ^Shared_Read) -> bool {
+	return intrinsics.atomic_load(&read.cancelled) != 0
+}
+
+@(private)
+read_release :: proc(r: ^Shared_Read) {
+	if intrinsics.atomic_sub(&r.refs, 1) != 1 do return
+	memory.free(r.key, os.heap_allocator())
+	memory.free(r, os.heap_allocator())
+}
+
+@(private)
+read_detach :: proc(t: ^Task_Ticket) {
+	r := t.read
+	if t.prev != nil { t.prev.next = t.next } else { r.first = t.next }
+	if t.next != nil { t.next.prev = t.prev } else { r.last = t.prev }
+	t.read, t.prev, t.next = nil, nil, nil
+	task_ticket_release(t)
+	if r.first == nil && r.box != nil {
+		collections.remove(&r.box.reads, r.key)
+		r.box = nil
+		intrinsics.atomic_store(&r.cancelled, 1)
+		read_release(r)
+	}
+}
+
+// Remove before calling user code. A callback can start the same read or cancel the next listener.
+@(private)
+read_finish :: proc(r: ^Shared_Read, deliver: bool) {
+	r.box = nil
+	if !deliver { intrinsics.atomic_store(&r.cancelled, 1) }
+
+	for r.first != nil {
+		t := r.first
+		done, user := t.done, t.user
+		read_detach(t)
+		if deliver { done(user, r.data) }
+	}
+
+	read_release(r)
+}
+
+@(private)
+read_work :: proc(data: rawptr) {
+	r := (^Shared_Read)(data)
+	if !read_cancelled(r) { r.work(r.data, r) }
+}
+
+@(private)
+read_lost :: proc(data: rawptr) {
+	r := (^Shared_Read)(data)
+	intrinsics.atomic_store(&r.dropped, 1)
+	r.release(r.data)
+	read_release(r)
+}
+
+@(private)
+read_answer :: proc(data: rawptr, _: u64) {
+	r := (^Shared_Read)(data)
+	if r.box != nil {
+		collections.remove(&r.box.reads, r.key)
+		read_finish(r, true)
+	}
+	r.release(r.data)
+	read_release(r)
+}
+
+// The first job owns the shared reply. Dispose of an unused duplicate request immediately.
+task_shared :: proc(s: ^State, slot: ^Task_Slot, key: string, work: Shared_Work, data: rawptr, release: tasks.Work, done: Shared_Done, user: rawptr, urgent: bool = false) {
+	assert(key != "" && work != nil && release != nil && done != nil)
+	ctx := context
+	ctx.allocator = os.heap_allocator()
+	context       = ctx
+	box := task_box_of(s)
+	r   := collections.get(&box.reads, key) or_else nil
+	if r != nil && intrinsics.atomic_load(&r.dropped) != 0 {
+		collections.remove(&box.reads, r.key)
+		read_finish(r, false)
+		r = nil
+	}
+	start := r == nil
+	if start {
+		r  = memory.new(Shared_Read) or_else nil
+		r^ = {refs = 2, key = strings.clone(key) or_else "", .box, .work, .data, .release}
+		_  = collections.set(&box.reads, r.key, r)
+	}
+	assert(r.work == work && r.release == release, "task_shared: one key must identify one job type")
+	t := memory.new(Task_Ticket) or_else nil
+	t^ = {refs = 2, read = r, .done, .user, prev = r.last}
+	if r.last != nil { r.last.next = t } else { r.first = t }
+	r.last = t
+	// Replace only after subscribing: a refresh of the same key must not cancel its own worker.
+	task_cancel(slot)
+	slot.ticket = t
+	if urgent { tasks.promote(&r.priority) }
+	if start {
+		task_submit(s, read_work, read_answer, r, read_lost, nil, urgent, &r.priority)
+	} else { release(data) }
+}
+
+view_task_shared :: proc(v: ^View, purpose, key: string, work: Shared_Work, data: rawptr, release: tasks.Work, done: Shared_Done, user: rawptr, urgent: bool = false) {
+	r := v.record
+	if r.owner == nil || r.machine.state == .Closed { release(data); return }
+	task_shared(r.owner, view_request_slot(r, purpose), key, work, data, release, done, user, urgent)
+}

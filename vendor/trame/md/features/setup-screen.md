@@ -20,6 +20,8 @@ glance; the eye had nowhere to go first; the vendor was a line of small grey wor
   words; the title is the program's name. (`headline` still says the action, for a screen of a program's own.)
 - **The location only when it means something.** A field and "Choose…" before the first install, prefilled with the
   system's default folder at the first reading; the installed program's path after. Nothing when there is neither.
+  The facts include the system folders that the location field must reject. Each edit checks those facts and the
+  syntax immediately. Install checks the system folders again and probes the destination on its worker.
 - **The options as a list card of switches** (`ui.list_card`, `ui.toggle(wrap = true)`): an option is a state that
   holds, which a switch says better than a box to tick; hairlines between, no frame per option.
 - **Details folded, Uninstall never hidden.** The parts of the install (menu entry, record, this copy), the note of
@@ -42,6 +44,15 @@ Refused:
 - **Details open when an install is there**: they pushed the options and the buttons into a scroll.
 
 ## Subtle points
+
+The dialog owns a job only after its worker starts. A failed start must not run the job on the interface
+thread. Even a read shares the dispatch path with removal, which checks files with `os.lstat`.
+Release the unpublished inputs and report the failure. Keep the last facts and leave an initial read
+unknown. An empty result can falsely offer an install. Never retry a destructive action automatically.
+The view and the settings page use the pool that UI initialization already started. A standalone controller
+can start the pool before it opens.
+A view can also take over a controller with supplied facts. Only a controller started by Setup requests a watch.
+If the pool refuses the watch, `update` retries while the controller is open. Closing cancels the retry.
 
 - The settings' Installation page (`src/setup/page.fm`) keeps its own denser layout: it lives inside the settings,
   which have their own header.

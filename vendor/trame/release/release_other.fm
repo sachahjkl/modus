@@ -14,14 +14,14 @@ package_names :: proc(o: Release_Options, version: string) -> (name, exe, archiv
 
 // (no console launcher: a shell's terminal is the program's console already)
 @(private)
-stage_launcher :: proc(o: Release_Options, stage: string) -> bool { return true }
+stage_launcher :: proc(_: Release_Options, _: string) -> bool { return true }
 
 // The archive of the staged folder, its program stripped (the symbols are a third of a program: a crash in a release
 // is read again with a build of its tag) and executable, owned by nobody in particular.
 @(private)
 pack :: proc(o: Release_Options, stage, name, exe, archive: string) -> bool {
 	program := fmt.temp("{}/{}", stage, exe)
-	if !toolbox.run({"strip", program}) { return false }
+	if !toolbox.run({ "strip", program }) do return false
 	mark_executable(program)
 	return toolbox.run({"tar", "--owner=0", "--group=0", "--numeric-owner", "-czf", archive, name}, {dir = o.dist})
 }

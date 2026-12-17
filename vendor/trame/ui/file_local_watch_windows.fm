@@ -12,6 +12,6 @@ kernel32_watch :: #foreign "system:Kernel32.lib"
 
 @(private)
 watch_thread_name_set :: proc(name: string) {
-	if name == "" { return }
+	if name == "" do return
 	_ = SetThreadDescription(win.GetCurrentThread(), base.utf8_to_wstring(name, context.temp_allocator))
 }

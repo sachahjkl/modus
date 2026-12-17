@@ -1,0 +1,47 @@
+#+build linux
+#module desktop
+
+#import "std:memory"
+#import "std:testing"
+
+@(test)
+svg_render_rasterizes_a_clipped_gradient :: proc(t: ^testing.T) {
+	icon, ok := svg_render(transmute([]u8) string(SVG_TEST_LOGO), 32, context.allocator)
+	testing.expect(t, ok, "librsvg and cairo must render the SVG")
+	if !ok do return
+	defer file_icon_destroy(&icon)
+	testing.expect_value(t, icon.size, [2]int {32, 32})
+	testing.expect_value(t, len(icon.rgba), 32 * 32 * 4)
+	if len(icon.rgba) != 32 * 32 * 4 do return
+
+	pixel :: proc(icon: File_Icon, x, y: int) -> [4]u8 {
+		i := (y * 32 + x) * 4
+		return {icon.rgba[i], icon.rgba[i + 1], icon.rgba[i + 2], icon.rgba[i + 3]}
+	}
+	testing.expect_value(t, pixel(icon, 0, 0), [4]u8 {})
+	testing.expect(t, pixel(icon, 2, 16) == [4]u8 {}, "clip path")
+	testing.expect(t, pixel(icon, 16, 7) == [4]u8 {}, "top padding of the fitted viewport")
+	testing.expect(t, pixel(icon, 16, 24) == [4]u8 {}, "bottom padding of the fitted viewport")
+	testing.expect_value(t, pixel(icon, 16, 8)[3], u8(128))
+	testing.expect_value(t, pixel(icon, 16, 23)[3], u8(128))
+
+	left, right := pixel(icon, 8, 16), pixel(icon, 23, 16)
+	testing.expect(t, left[0] > 170 && left[2] < 90, "red end of gradient, straight alpha")
+	testing.expect(t, right[2] > 170 && right[0] < 90, "blue end of gradient, straight alpha")
+}
+
+@(test)
+svg_render_handles_allocation_failure :: proc(t: ^testing.T) {
+	fail :: proc(
+		data: rawptr, mode: memory.Allocator_Mode, size, alignment: int,
+		old_memory: rawptr, old_size: int, location: Source_Place,
+	) -> ([]u8, memory.Allocator_Error) {
+		if mode == .Allocate { (^bool)(data)^ = true }
+		return nil, .Out_Of_Memory
+	}
+	attempted := false
+	allocator := Allocator {procedure = transmute(rawptr) fail, data = &attempted}
+	icon, ok  := svg_render(transmute([]u8) string(SVG_TEST_LOGO), 32, allocator)
+	testing.expect(t, attempted, "render reached the output allocation")
+	testing.expect(t, !ok && icon.rgba == nil && icon.size == [2]int {})
+}

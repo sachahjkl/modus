@@ -17,7 +17,7 @@ Occlusion_Rect :: struct {
 // Maximum covering rectangles evaluated in one z-order check (fixed stack buffers, zero heap allocations).
 OCCLUSION_RECTS_MAX :: 32
 // Maximum top-level z-order steps walked above a window before giving up and treating it as visible.
-OCCLUSION_WALK_MAX  :: 128
+OCCLUSION_WALK_MAX :: 128
 
 occlusion_rect_empty :: proc(r: Occlusion_Rect) -> bool {
 	return r.right <= r.left || r.bottom <= r.top
@@ -34,7 +34,7 @@ occlusion_rect_intersects :: proc(a, b: Occlusion_Rect) -> bool {
 // Insets `r` by `px` on every side (used to avoid false occlusion from Windows 11 rounded corners
 // on non-maximized covering windows). Returns an empty rect if the inset collapses either axis.
 occlusion_rect_inset :: proc(r: Occlusion_Rect, px: int) -> Occlusion_Rect {
-	if px <= 0 { return r }
+	if px <= 0 do return r
 	return {r.left + px, r.top + px, r.right - px, r.bottom - px}
 }
 
@@ -42,86 +42,104 @@ occlusion_rect_inset :: proc(r: Occlusion_Rect, px: int) -> Occlusion_Rect {
 // (at most OCCLUSION_RECTS_MAX rectangles; extra entries beyond the cap are ignored).
 // Uses an exact Y-band sweep with stack storage and zero heap allocations.
 occlusion_rect_covered :: proc(target: Occlusion_Rect, occluders: []Occlusion_Rect) -> bool {
-	if occlusion_rect_empty(target) { return true }
-	if len(occluders) == 0 { return false }
+	if occlusion_rect_empty(target) do return true
+	if len(occluders) == 0 do return false
 
 	clipped: [OCCLUSION_RECTS_MAX]Occlusion_Rect
 	n := 0
+
 	for o in occluders {
-		if n >= OCCLUSION_RECTS_MAX { break }
-		if occlusion_rect_empty(o) || !occlusion_rect_intersects(target, o) { continue }
-		c := Occlusion_Rect{
+		if n >= OCCLUSION_RECTS_MAX do break
+		if occlusion_rect_empty(o) || !occlusion_rect_intersects(target, o) do continue
+		c := Occlusion_Rect {
 			left   = max(o.left, target.left),
 			top    = max(o.top, target.top),
 			right  = min(o.right, target.right),
 			bottom = min(o.bottom, target.bottom),
 		}
-		if occlusion_rect_contains(c, target) { return true }
+		if occlusion_rect_contains(c, target) do return true
 		clipped[n] = c
-		n += 1
+		n         += 1
 	}
-	if n == 0 { return false }
+
+	if n == 0 do return false
 
 	// Collect and sort unique Y boundaries in [target.top, target.bottom].
 	ys: [OCCLUSION_RECTS_MAX * 2 + 2]int
 	yn := 0
 	ys[yn] = target.top; yn += 1
 	ys[yn] = target.bottom; yn += 1
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		ys[yn] = clipped[i].top; yn += 1
 		ys[yn] = clipped[i].bottom; yn += 1
 	}
-	for i in 1 ..< yn {
+
+	for i in 1..<yn {
 		v := ys[i]
 		j := i - 1
+
 		for j >= 0 && ys[j] > v {
 			ys[j + 1] = ys[j]
-			j -= 1
+			j        -= 1
 		}
+
 		ys[j + 1] = v
 	}
+
 	// Deduplicate sorted Y coordinates in place.
 	uy := 1
-	for i in 1 ..< yn {
+
+	for i in 1..<yn {
 		if ys[i] != ys[uy - 1] {
 			ys[uy] = ys[i]
-			uy += 1
+			uy    += 1
 		}
 	}
 
 	// For every horizontal strip [y0, y1), verify the X intervals cover [target.left, target.right].
 	intervals: [OCCLUSION_RECTS_MAX][2]int
-	for s in 0 ..< uy - 1 {
+
+	for s in 0..<uy - 1 {
 		y0, y1 := ys[s], ys[s + 1]
-		if y1 <= y0 { continue }
+		if y1 <= y0 do continue
 		in_count := 0
-		for i in 0 ..< n {
+
+		for i in 0..<n {
 			c := clipped[i]
 			if c.top <= y0 && c.bottom >= y1 {
 				intervals[in_count] = {c.left, c.right}
 				in_count += 1
 			}
 		}
-		if in_count == 0 { return false }
+
+		if in_count == 0 do return false
+
 		// Insertion sort intervals by left coordinate.
-		for i in 1 ..< in_count {
+		for i in 1..<in_count {
 			v := intervals[i]
 			j := i - 1
+
 			for j >= 0 && intervals[j][0] > v[0] {
 				intervals[j + 1] = intervals[j]
 				j -= 1
 			}
+
 			intervals[j + 1] = v
 		}
+
 		covered := target.left
-		for i in 0 ..< in_count {
+
+		for i in 0..<in_count {
 			iv := intervals[i]
-			if iv[0] > covered { return false }
+			if iv[0] > covered do return false
 			if iv[1] > covered { covered = iv[1] }
-			if covered >= target.right { break }
+			if covered >= target.right do break
 		}
-		if covered < target.right { return false }
+
+		if covered < target.right do return false
 	}
+
 	return true
 }
 
@@ -139,7 +157,7 @@ occlusion_hook_register :: proc(tracked_count: int) -> (after: int, action: Occl
 }
 
 occlusion_hook_unregister :: proc(tracked_count: int) -> (after: int, action: Occlusion_Hook_Action) {
-	if tracked_count <= 0 { return 0, .None }
+	if tracked_count <= 0 do return 0, .None
 	after = tracked_count - 1
 	if after == 0 { action = .Uninstall }
 	return

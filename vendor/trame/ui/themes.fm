@@ -17,10 +17,9 @@ mem :: #import "std:memory"
 #import "../draw"
 #import "../platform"
 #import "std:collections"
-#import "std:os"
 
 Theme_Colors :: struct {
-	steps: [6]u32,   // 0xRRGGBBAA, sRGB
+	steps: [6]u32, // 0xRRGGBBAA, sRGB
 	texts: [4]u32,
 	hues:  [8]u32,
 }
@@ -32,22 +31,28 @@ Theme_Def :: struct {
 	name:        string,
 	dark, light: Theme_Colors,
 	versions:    Theme_Versions,
-	finish:      Maybe(Finish),   // the finish it is made for (Bootstrap: Gradient); nil: the program's choice
-	translucent: bool,            // its page has alpha < 1: the system's backdrop shows through (Palette.translucent)
-	accent_text: u32,             // the text on its accent; 0: of its darkest and brightest, the one that reads better
-	look:        Theme_Look,      // its form beside its colours; {}: the toolkit's
+	finish:      Maybe(Finish), // the finish it is made for (Bootstrap: Gradient); nil: the program's choice
+	translucent: bool, // its page has alpha < 1: the system's backdrop shows through (Palette.translucent)
+	accent_text: u32, // the text on its accent; 0: of its darkest and brightest, the one that reads better
+	look:        Theme_Look, // its form beside its colours; {}: the toolkit's
 }
 
 // Which version a program shows: the system's (platform.dark_mode_preferred), or one of them.
 Theme_Mode :: enum u8 { System, Dark, Light }
 
-THEME_MODE_NAMES := [Theme_Mode]string{.System = "system", .Dark = "dark", .Light = "light"}
+THEME_MODE_NAMES := [Theme_Mode]string {.System = "system", .Dark = "dark", .Light = "light"}
+
+// Read the theme during a build without querying the system.
+@(nonblocking)
+theme_wants_light_cached :: proc(mode: Theme_Mode) -> bool {
+	return mode == .Light || (mode == .System && !platform.dark_mode_cached())
+}
 
 // Whether `mode` shows the light version now.
 theme_wants_light :: proc(mode: Theme_Mode) -> bool {
 	switch mode {
-	case .Light:  return true
-	case .Dark:   return false
+	case .Light: return true
+	case .Dark: return false
 	case .System: return !platform.dark_mode_preferred()
 	}
 	return false
@@ -55,16 +60,17 @@ theme_wants_light :: proc(mode: Theme_Mode) -> bool {
 
 // The mode of a name of THEME_MODE_NAMES (ASCII case ignored); System for any other.
 theme_mode_of :: proc(name: string) -> Theme_Mode {
-	for n, m in THEME_MODE_NAMES { if ascii.equal_fold(n, name) { return m } }
+	for n, m in THEME_MODE_NAMES { if ascii.equal_fold(n, name) do return m }
+
 	return .System
 }
 
 // The colours of the version shown: the light one when asked and the theme has it, else the dark one, else the light.
 theme_version :: proc(t: Theme_Def, light: bool) -> (c: Theme_Colors, is_light: bool) {
 	switch t.versions {
-	case .Dark_Only:  return t.dark, false
+	case .Dark_Only: return t.dark, false
 	case .Light_Only: return t.light, true
-	case .Both:       return light ? t.light : t.dark, light
+	case .Both: return light ?t.light: t.dark, light
 	}
 	return t.dark, false
 }
@@ -73,11 +79,11 @@ theme_version :: proc(t: Theme_Def, light: bool) -> (c: Theme_Colors, is_light: 
 // program's, unless the theme has its own.
 theme_palette :: proc(t: Theme_Def, light: bool, finish: Finish = .Flat) -> Palette {
 	c, is_light := theme_version(t, light)
-	accent_text := t.accent_text != 0 ? t.accent_text : theme_on_accent(c)
-	return Palette{
+	accent_text := t.accent_text != 0 ?t.accent_text: theme_on_accent(c)
+	return Palette {
 		bg = c.steps[1], bar = c.steps[2], panel = c.steps[3], panel2 = c.steps[4], border = c.steps[5], well = c.steps[0],
 		text = c.texts[2], weak = c.texts[1],
-		accent = c.hues[0], accent_text = accent_text, good = c.hues[3], warn = c.hues[4], bad = c.hues[5],
+		accent = c.hues[0], .accent_text, good = c.hues[3], warn = c.hues[4], bad = c.hues[5],
 		dark = !is_light, finish = t.finish.? or_else finish, translucent = t.translucent,
 		blue = c.hues[1], purple = c.hues[2], cyan = c.hues[6], rose = c.hues[7],
 		faint = c.texts[0], bright = c.texts[3],
@@ -88,16 +94,17 @@ theme_palette :: proc(t: Theme_Def, light: bool, finish: Finish = .Flat) -> Pale
 // The text on the accent: of the theme's darkest step and brightest text, the one of more contrast with it (a pale
 // accent wants the dark one, a deep one the bright one, whatever the version).
 theme_on_accent :: proc(c: Theme_Colors) -> u32 {
-	accent := draw.hex(c.hues[0])
+	accent       := draw.hex(c.hues[0])
 	dark, bright := c.steps[1] | 0xff, c.texts[3]
 	sum :: proc(v: u32) -> f32 { x := draw.hex(v); return x.r + x.g + x.b }
 	if sum(dark) > sum(bright) { dark, bright = bright, dark }
-	return contrast(draw.hex(dark), accent) >= contrast(draw.hex(bright), accent) ? dark : bright
+	return contrast(draw.hex(dark), accent) >= contrast(draw.hex(bright), accent) ?dark: bright
 }
 
 // The theme of this name in `list` (ASCII case ignored), and where; ok = false when there is none.
 theme_find :: proc(list: []Theme_Def, name: string) -> (t: Theme_Def, at: int, ok: bool) {
-	for x, i in list { if ascii.equal_fold(x.name, name) { return x, i, true } }
+	for x, i in list { if ascii.equal_fold(x.name, name) do return x, i, true }
+
 	return {}, -1, false
 }
 
@@ -107,20 +114,22 @@ Named_Palette :: struct { name: string, palette: Palette }
 // Every version of every theme of `list`, dark first (the names and the list are `allocator`'s).
 theme_palettes :: proc(list: []Theme_Def, finish: Finish = .Flat, allocator: Allocator = context.temp_allocator) -> []Named_Palette {
 	out := collections.array_make(Named_Palette, 0, allocator)
+
 	for t in list {
-		if t.versions != .Light_Only { collections.append(&out, Named_Palette{(strings.clone(t.name, allocator) or_else ""), theme_palette(t, false, finish)}) }
+		if t.versions != .Light_Only { _ = collections.append(&out, Named_Palette { (strings.clone(t.name, allocator) or_else ""), theme_palette(t, false, finish) }) }
 		if t.versions != .Dark_Only {
-			name := t.versions == .Light_Only ? (strings.clone(t.name, allocator) or_else "") : (strings.concatenate([]string{t.name, " Light"}, allocator) or_else "")
-			collections.append(&out, Named_Palette{name, theme_palette(t, true, finish)})
+			name := t.versions == .Light_Only ? (strings.clone(t.name, allocator) or_else ""): (strings.concatenate([]string {t.name, " Light"}, allocator) or_else "")
+			_     = collections.append(&out, Named_Palette {name, theme_palette(t, true, finish)})
 		}
 	}
+
 	return collections.to_slice(&out)
 }
 
 // A palette of a theme of THEMES by its name: the dark version, or the light one (ui.THEMES[0] for a name that is not
 // there). For examples and tests; a program keeps its theme and mode and calls theme_palette.
 palette_of :: proc(name: string, light: bool = false) -> Palette {
-	t, _, ok := theme_find(THEMES[:], name)
+	t, _, ok := theme_find(THEMES, name)
 	if !ok { t = THEMES[0] }
 	return theme_palette(t, light)
 }
@@ -136,9 +145,9 @@ Theme_Choice :: struct {
 
 // What theme_show applied last: one for each Theme.
 Theme_Shown :: struct {
-	key:   u64,         // the theme's colours, the choice, the blend space and the system's light or dark it was applied for
-	def:   Theme_Def,   // the theme shown (its name is the list's)
-	light: bool,        // its light version is shown
+	key:   u64, // the theme's colours, the choice, the blend space and the system's light or dark it was applied for
+	def:   Theme_Def, // the theme shown (its name is the list's)
+	light: bool, // its light version is shown
 }
 
 // Shows `c` with `t`: the palette of its theme's version (theme_palette), its halos. `space`: the blend space of the
@@ -148,15 +157,15 @@ Theme_Shown :: struct {
 // that is not in `list` shows its first theme. True when it applied: the program then gives its windows' title bars the
 // version shown (platform.set_dark_title(w, !shown.light)).
 theme_show :: proc(t: ^Theme, list: []Theme_Def, c: Theme_Choice, shown: ^Theme_Shown, space: draw.Blend_Space) -> bool {
-	if len(list) == 0 { return false }
+	if len(list) == 0 do return false
 	def, _, ok := theme_find(list, c.name)
 	if !ok { def = list[0] }
 	key := theme_show_key(def, c, space)
-	if key == shown.key { return false }
-	shown.key = key
-	light := theme_wants_light(c.mode)
+	if key == shown.key do return false
+	shown.key      = key
+	light         := theme_wants_light(c.mode)
 	_, shown.light = theme_version(def, light)
-	shown.def = def
+	shown.def      = def
 	apply_palette(t, theme_palette(def, light, c.finish), space)
 	// (the halos are drawn from Theme.glow, not from the palette: a change of it alone is a change of the look too)
 	if t.glow != c.glow { t.glow = c.glow; t.serial += 1 }
@@ -168,31 +177,31 @@ theme_show :: proc(t: ^Theme, list: []Theme_Def, c: Theme_Choice, shown: ^Theme_
 @(private = "file")
 theme_show_key :: proc(def: Theme_Def, c: Theme_Choice, space: draw.Blend_Space) -> u64 {
 	Fields :: struct {
-		dark, light:   Theme_Colors,
-		accent_text:   u32,
-		glow:          f32,
-		scheme:        u32,
-		versions:      Theme_Versions,
-		own_finish:    Finish,
-		has_finish:    bool,
-		translucent:   bool,
-		mode:          Theme_Mode,
-		finish:        Finish,
-		space:         draw.Blend_Space,
-		look:          Theme_Look,   // (its font's family apart: a string's bytes, not its pointer)
+		dark, light: Theme_Colors,
+		accent_text: u32,
+		glow:        f32,
+		scheme:      u32,
+		versions:    Theme_Versions,
+		own_finish:  Finish,
+		has_finish:  bool,
+		translucent: bool,
+		mode:        Theme_Mode,
+		finish:      Finish,
+		space:       draw.Blend_Space,
+		look:        Theme_Look, // (its font's family apart: a string's bytes, not its pointer)
 	}
 	f: Fields
 	f.dark, f.light, f.accent_text, f.versions, f.translucent = def.dark, def.light, def.accent_text, def.versions, def.translucent
-	f.own_finish, f.has_finish = def.finish.?
+	f.own_finish, f.has_finish        = def.finish.?
 	f.glow, f.mode, f.finish, f.space = c.glow, c.mode, c.finish, space
-	f.scheme = c.mode == .System ? platform.color_scheme_serial() : 0
-	f.look = def.look
+	f.scheme = c.mode == .System ?platform.color_scheme_serial(): 0
+	f.look   = def.look
 	f.look.font.family = ""
 	h := u64(FNV64_OFFSET_BASIS)
-	fnv64_mix(&h, transmute([]u8)def.name)
-	fnv64_mix(&h, transmute([]u8)def.look.font.family)
+	fnv64_mix(&h, transmute([]u8) def.name)
+	fnv64_mix(&h, transmute([]u8) def.look.font.family)
 	fnv64_mix(&h, ([^]u8)(&f)[:size_of(f)])
-	return h | 1   // (0 is "nothing shown yet")
+	return h | 1 // (0 is "nothing shown yet")
 }
 
 ////////////////////////////////
@@ -207,39 +216,44 @@ Theme_Reference :: struct {
 }
 
 theme_reference :: proc(c: Theme_Colors) -> Theme_Reference {
-	r := Theme_Reference{colors = c}
+	r     := Theme_Reference {colors = c}
 	stops := theme_grey_stops(c)
+
 	for s, i in stops { r.levels[i] = (s.r + s.g + s.b) / 3 }
+
 	return r
 }
 
 // A colour of the program's (chosen in `ref`) in theme `to`. A grey goes to the same place on `to`'s greys; a colour to
 // `to`'s hue of the nearest of `ref`'s hues, mixed with `to`'s grey as much as it was with `ref`'s. The alpha stays.
 theme_recolor :: proc(ref: ^Theme_Reference, to: Theme_Colors, c: u32) -> u32 {
-	col := rgb3(c)
-	a := c & 0xff
+	col    := rgb3(c)
+	a      := c & 0xff
 	lo, hi := min(col.r, col.g, col.b), max(col.r, col.g, col.b)
 	if hi - lo <= THEME_GREY_SPREAD { return pack3(theme_grey(ref, to, (col.r + col.g + col.b) / 3), a) }
 	// c = (1 - k) grey + k hue: the hue of ref's it is nearest to, and how much of it
 	best, best_k, best_grey, best_err := 0, f32(1), f32(0), max(f32)
+
 	for h, i in ref.colors.hues {
 		base := rgb3(h)
-		for step in 0 ..= THEME_MIX_STEPS {
+
+		for step in 0..=THEME_MIX_STEPS {
 			k := f32(step) / THEME_MIX_STEPS
 			grey, err: f32
 			if k >= 1 {
-				d := col - base
+				d  := col - base
 				err = d.r * d.r + d.g * d.g + d.b * d.b
 			} else {
-				g := (col - base * k) / (1 - k)
+				g   := (col - base * k) / (1 - k)
 				grey = (g.r + g.g + g.b) / 3
-				if grey < 0 || grey > 255 { continue }
-				d := (g - grey) * (1 - k)
+				if grey < 0 || grey > 255 do continue
+				d  := (g - grey) * (1 - k)
 				err = d.r * d.r + d.g * d.g + d.b * d.b
 			}
 			if err < best_err { best, best_k, best_grey, best_err = i, k, grey, err }
 		}
 	}
+
 	out := rgb3(to.hues[best]) * best_k
 	if best_k < 1 { out += theme_grey(ref, to, best_grey) * (1 - best_k) }
 	return pack3(out, a)
@@ -247,13 +261,13 @@ theme_recolor :: proc(ref: ^Theme_Reference, to: Theme_Colors, c: u32) -> u32 {
 
 // Channels this close make a grey; how finely a colour's share of its hue is looked for.
 THEME_GREY_SPREAD :: 3
-THEME_MIX_STEPS   :: 64
+THEME_MIX_STEPS :: 64
 
 // The twelve greys of a theme (Theme_Reference.levels says what each is).
 @(private = "file")
 theme_grey_stops :: proc(t: Theme_Colors) -> [12][3]f32 {
-	well := rgb3(t.steps[0])
-	under := rgb3(t.steps[1]) + (well - rgb3(t.steps[1])) * 2   // (past the well, as far again)
+	well  := rgb3(t.steps[0])
+	under := rgb3(t.steps[1]) + (well - rgb3(t.steps[1])) * 2 // (past the well, as far again)
 	return {
 		under, well, rgb3(t.steps[1]), rgb3(t.steps[2]), rgb3(t.steps[3]), rgb3(t.steps[4]), rgb3(t.steps[5]),
 		rgb3(t.texts[0]), rgb3(t.texts[1]), rgb3(t.texts[1]) * 0.3 + rgb3(t.texts[2]) * 0.7, rgb3(t.texts[2]), rgb3(t.texts[3]),
@@ -264,18 +278,20 @@ theme_grey_stops :: proc(t: Theme_Colors) -> [12][3]f32 {
 @(private = "file")
 theme_grey :: proc(ref: ^Theme_Reference, to: Theme_Colors, level: f32) -> [3]f32 {
 	stops := theme_grey_stops(to)
-	if level <= ref.levels[0] { return stops[0] }
-	for i in 1 ..< len(ref.levels) {
+	if level <= ref.levels[0] do return stops[0]
+
+	for i in 1..<len(ref.levels) {
 		if level <= ref.levels[i] {
 			f := (level - ref.levels[i - 1]) / max(ref.levels[i] - ref.levels[i - 1], 0.001)
 			return stops[i - 1] * (1 - f) + stops[i] * f
 		}
 	}
+
 	return stops[len(stops) - 1]
 }
 
 @(private = "file")
-rgb3 :: proc(c: u32) -> [3]f32 { return {f32(c >> 24 & 0xff), f32(c >> 16 & 0xff), f32(c >> 8 & 0xff)} }
+rgb3 :: proc(c: u32) -> [3]f32 { return { f32(c >> 24 & 0xff), f32(c >> 16 & 0xff), f32(c >> 8 & 0xff) } }
 
 @(private = "file")
 pack3 :: proc(c: [3]f32, a: u32) -> u32 {
@@ -287,36 +303,39 @@ pack3 :: proc(c: [3]f32, a: u32) -> u32 {
 // A user's themes: a file of theirs
 
 // The keys of a theme in a themes file, in the order of Theme_Colors (steps, texts, hues).
-THEME_KEYS :: [18]string{"well", "bg0", "bg1", "bg2", "bg3", "line", "faint", "weak", "text", "bright", "accent", "blue", "purple", "green", "yellow", "red", "cyan", "rose"}
+THEME_KEYS :: ["well", "bg0", "bg1", "bg2", "bg3", "line", "faint", "weak", "text", "bright", "accent", "blue", "purple", "green", "yellow", "red", "cyan", "rose"]
 
 // The themes of a user's file. Each `[Name]` section is one theme; it starts as `base`'s dark version with no light one,
 // `from = Name` starts it from a theme of `catalog` instead, and each `key = #rrggbb` sets a colour (THEME_KEYS; `light.`
 // before the key: of its light version, which it then has). Blank lines and lines starting with # or ; are skipped. The
 // names are `allocator`'s (themes_destroy).
 themes_read :: proc(text: string, catalog: []Theme_Def, base: Theme_Def, allocator: Allocator = context.allocator) -> collections.Array(Theme_Def) {
-	out := collections.array_make(Theme_Def, 0, allocator)
+	out  := collections.array_make(Theme_Def, 0, allocator)
 	rest := text
+
 	for line in strings.lines_iterator(&rest) {
 		l := strings.trim_space(line)
-		if l == "" || l[0] == '#' || l[0] == ';' { continue }
+		if l == "" || l[0] == '#' || l[0] == ';' do continue
 		if l[0] == '[' && l[len(l) - 1] == ']' {
 			name := strings.trim_space(l[1:len(l) - 1])
-			if name == "" { continue }
-			t := base
+			if name == "" do continue
+			t         := base
 			t.versions = .Dark_Only
-			t.name = (strings.clone(name, allocator) or_else "")
-			collections.append(&out, t)
+			t.name     = (strings.clone(name, allocator) or_else "")
+			_ = collections.append(&out, t)
 			continue
 		}
 		eq := strings.index_byte(l, '=')
-		if out.count == 0 || eq < 0 { continue }
+		if out.count == 0 || eq < 0 do continue
 		theme_key(&out.data[out.count - 1], catalog, (ascii.lower(strings.trim_space(l[:eq]), context.temp_allocator) or_else ""), strings.trim_space(l[eq + 1:]))
 	}
+
 	return out
 }
 
 themes_destroy :: proc(list: ^collections.Array(Theme_Def), allocator: Allocator = context.allocator) {
 	for t in collections.to_slice(list) { mem.free(t.name, allocator) }
+
 	collections.destroy(list)
 	list^ = nil
 }
@@ -327,21 +346,22 @@ theme_key :: proc(t: ^Theme_Def, catalog: []Theme_Def, key, value: string) {
 		if b, _, ok := theme_find(catalog, value); ok { name := t.name; t^ = b; t.name = name }
 		return
 	}
-	c := theme_hex(value) or { return }
+	c    := theme_hex(value) or { return }
 	cols := &t.dark
-	k := key
+	k    := key
 	if strings.has_prefix(k, "light.") {
-		cols, k = &t.light, k[len("light."):]
+		cols, k    = &t.light, k[len("light."):]
 		t.versions = .Both
 	} else if strings.has_prefix(k, "dark.") {
 		k = k[len("dark."):]
 	}
+
 	for n, i in THEME_KEYS {
-		if n != k { continue }
+		if n != k do continue
 		switch {
-		case i < 6:  cols.steps[i] = c
+		case i < 6: cols.steps[i] = c
 		case i < 10: cols.texts[i - 6] = c
-		case:        cols.hues[i - 10] = c
+		case: cols.hues[i - 10] = c
 		}
 	}
 }
@@ -350,7 +370,7 @@ theme_key :: proc(t: ^Theme_Def, catalog: []Theme_Def, key, value: string) {
 @(private = "file")
 theme_hex :: proc(s: string) -> (u32, bool) {
 	h := strings.trim_prefix(s, "#")
-	if len(h) != 6 { return 0, false }
+	if len(h) != 6 do return 0, false
 	v := strconv.parse_uint(h, 16) or { return 0, false }
 	return u32(v) << 8 | 0xff, true
 }
@@ -359,7 +379,7 @@ theme_hex :: proc(s: string) -> (u32, bool) {
 // The themes of the toolkit
 
 // For theme pickers and settings: the names are what programs store. The first is the default.
-THEMES := [28]Theme_Def{
+THEMES := [28]Theme_Def {
 	// indigo night; in the light version a cool daylight
 	{"Midnight",
 		{{0x0a0c17ff, 0x0f1220ff, 0x171b2fff, 0x171b2fff, 0x20253dff, 0x2b3150ff}, {0x5a6283ff, 0x8d95b5ff, 0xe6e9f5ff, 0xffffffff},
@@ -402,8 +422,8 @@ THEMES := [28]Theme_Def{
 	{"Old Head", {},
 		{{0xffffffff, 0xc0c0c0ff, 0xc0c0c0ff, 0xc0c0c0ff, 0xc0c0c0ff, 0x808080ff}, {0x808080ff, 0x404040ff, 0x000000ff, 0x000000ff},
 			{0x000080ff, 0x0000ffff, 0x800080ff, 0x008000ff, 0x808000ff, 0x800000ff, 0x008080ff, 0xff00ffff}}, .Light_Only, nil, false, 0xffffffff,
-		Theme_Look{
-			shape = Theme_Shape{},
+		Theme_Look {
+			shape = Theme_Shape {},
 			selections = {
 				.Text = {fill = 0x000080ff, ink = 0xffffffff}, .List = {fill = 0x000080ff, ink = 0xffffffff},
 				.Menu = {fill = 0x000080ff, ink = 0xffffffff}, .Nav = {fill = 0x000080ff, ink = 0xffffffff},
@@ -417,7 +437,7 @@ THEMES := [28]Theme_Def{
 			// (Windows 98's caption: navy to blue, grey to light grey behind; Windows 95's was the first stop alone)
 			caption = {active = {0x000080ff, 0x1084d0ff}, inactive = {0x808080ff, 0xb5b5b5ff}, ink = 0xffffffff, bold = true, buttons = .Keys},
 			// (a trackbar's thumb; 1995 had no switch: a setting was a check box)
-			knob = .Keys,
+			knob   = .Keys,
 			toggle = .Check,
 		}},
 	// silver on near black; in the light version graphite on white (silver would vanish there)
@@ -537,10 +557,11 @@ init_themes :: proc "contextless" () {
 }
 
 // The finishes by their names, for settings.
-FINISH_NAMES := [Finish]string{.Flat = "flat", .Gradient = "gradient", .Machined = "machined", .Edged = "edged"}
+FINISH_NAMES := [Finish]string {.Flat = "flat", .Gradient = "gradient", .Machined = "machined", .Edged = "edged"}
 
 // The finish of a name of FINISH_NAMES (ASCII case ignored); Flat for any other.
 finish_of :: proc(name: string) -> Finish {
-	for n, f in FINISH_NAMES { if ascii.equal_fold(n, name) { return f } }
+	for n, f in FINISH_NAMES { if ascii.equal_fold(n, name) do return f }
+
 	return .Flat
 }

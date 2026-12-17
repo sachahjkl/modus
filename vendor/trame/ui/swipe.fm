@@ -16,9 +16,9 @@ SWIPE_ACROSS_RATIO :: 2
 
 // What a swipe reader keeps between builds: the gesture going on.
 Swipe :: struct {
-	sum:     Vec2,   // the gesture's deltas so far, notches
-	stepped: bool,   // the gesture gave its step: it gives no other
-	last_ms: f64,    // when its last delta came (0: no gesture)
+	sum:     Vec2, // the gesture's deltas so far, notches
+	stepped: bool, // the gesture gave its step: it gives no other
+	last_ms: f64, // when its last delta came (0: no gesture)
 }
 
 // The step of a swipe in `area` this build: +1 when the fingers scroll the content to the right (the next), -1 to the
@@ -29,11 +29,11 @@ swipe_step :: proc(sw: ^Swipe, area: Rect) -> (step: int) {
 	// (the pause is read when the next delta comes: an idle program makes no build, and needs none to end a gesture)
 	if sw.last_ms != 0 && s.time_ms - sw.last_ms >= SWIPE_PAUSE_MS { sw^ = {} }
 	if s.swipe_delta != {} && s.mouse_valid && draw.rect_contains(area, s.mouse) {
-		sw.sum += s.swipe_delta
+		sw.sum    += s.swipe_delta
 		sw.last_ms = s.time_ms
 		if !sw.stepped && abs(sw.sum.x) >= SWIPE_STEP_NOTCHES && abs(sw.sum.x) > SWIPE_ACROSS_RATIO * abs(sw.sum.y) {
 			sw.stepped = true
-			step = sw.sum.x > 0 ? 1 : -1
+			step       = sw.sum.x > 0 ?1: -1
 		}
 	}
 	// (after the deltas: the frame that lifts the fingers can bring the last ones)

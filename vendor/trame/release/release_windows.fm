@@ -3,7 +3,6 @@
 
 fmt :: #import "std:format"
 toolbox :: #import "../toolbox"
-#import "std:os"
 
 // The release's folder, its program's file and its archive: <name>-<version>-windows-x64, <name>.exe, a zip.
 @(private)
@@ -20,10 +19,10 @@ stage_launcher :: proc(o: Release_Options, stage: string) -> bool {
 
 // The archive of the staged folder (tar.exe of Windows 10 and later: -a picks the zip format by the name).
 @(private)
-pack :: proc(o: Release_Options, stage, name, exe, archive: string) -> bool {
+pack :: proc(o: Release_Options, _, name, _, archive: string) -> bool {
 	return toolbox.run({"tar", "-a", "-cf", archive, name}, {dir = o.dist})
 }
 
 // (a file runs by its extension here)
 @(private)
-mark_executable :: proc(path: string) {}
+mark_executable :: proc(_: string) {}

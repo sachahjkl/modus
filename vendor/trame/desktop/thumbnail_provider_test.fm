@@ -6,7 +6,7 @@
 #import "std:testing"
 #import "base:target"
 
-@(private = "file") PDF_TYPE := [2]Document_Type{{".pdf", "application/pdf", "PDF Document"}, {".fdf", "application/vnd.fdf", ""}}
+@(private = "file") PDF_TYPE := [2]Document_Type {{".pdf", "application/pdf", "PDF Document"}, {".fdf", "application/vnd.fdf", ""}}
 
 // The provider's file of an executable: its folder, its name without the extension, `_thumbnails.dll`; and back.
 @(test)
@@ -22,9 +22,9 @@ the_thumbnail_dll_follows_the_executable :: proc(t: ^testing.T) {
 the_thumbnail_clsid_is_checked :: proc(t: ^testing.T) {
 	testing.expect(t, clsid_valid("{0b6a3f3e-2d1c-4b8e-9a7f-5c4d3e2f1a0b}"), "a CLSID")
 	testing.expect(t, !clsid_valid("0b6a3f3e-2d1c-4b8e-9a7f-5c4d3e2f1a0b"), "no braces")
-	o := Integration_Options{identity = test_identity(), exe = "x", thumbnail_clsid = "nope"}
+	o := Integration_Options {identity = test_identity(), exe = "x", thumbnail_clsid = "nope"}
 	testing.expect_value(t, validate(&o, false).error, Error.Bad_Options)
-	o.thumbnail_clsid = "{0b6a3f3e-2d1c-4b8e-9a7f-5c4d3e2f1a0b}"
+	o.thumbnail_clsid     = "{0b6a3f3e-2d1c-4b8e-9a7f-5c4d3e2f1a0b}"
 	o.thumbnail_arguments = "--thumbnail\n%i"
 	testing.expect_value(t, validate(&o, false).error, Error.Bad_Options)
 }
@@ -32,7 +32,7 @@ the_thumbnail_clsid_is_checked :: proc(t: ^testing.T) {
 // The .thumbnailer: the group, the program quoted, the arguments (the default without any), each type once, the mark.
 @(test)
 the_thumbnailer_runs_the_program_for_its_types :: proc(t: ^testing.T) {
-	o := Integration_Options{identity = test_identity(), exe = "/opt/a b/sample", document_types = PDF_TYPE[:]}
+	o    := Integration_Options {identity = test_identity(), exe = "/opt/a b/sample", document_types = PDF_TYPE[:]}
 	text := thumbnailer_text(&o)
 	testing.expect(t, strings.has_prefix(text, "[Thumbnailer Entry]\n"), text)
 	testing.expect(t, strings.contains(text, "\nExec=\"/opt/a b/sample\" --thumbnail %i %o %s\n"), text)

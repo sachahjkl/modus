@@ -1,0 +1,234 @@
+#module toolbox
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:lang/lexer"
+#import "std:strings"
+#import "std:text/strconv"
+
+// A comma in a place, a callback or a function call does not end a field.
+@(private = "file")
+view_parts :: proc(tokens: []lexer.Token) -> ([][]lexer.Token, int) {
+	parts        := collections.array_make([]lexer.Token, 4, context.temp_allocator)
+	depth, first := 0, 1
+
+	for t, i in tokens {
+		#partial switch t.kind {
+		case .Left_Paren, .Left_Brace, .Left_Bracket: depth += 1
+		case .Right_Paren, .Right_Brace, .Right_Bracket:
+			depth -= 1
+			if depth == 0 {
+				if i > first { _ = collections.append(&parts, tokens[first:i]) }
+				return collections.to_slice(&parts), i
+			}
+		case .Comma:
+			if depth == 1 {
+				_     = collections.append(&parts, tokens[first:i])
+				first = i + 1
+			}
+		}
+	}
+
+	return nil, -1
+}
+
+// A local binding can hide an import. Without a resolved scope, refuse the file.
+@(private = "file")
+view_import :: proc(src: string, t: []lexer.Token, path, name: string, toolkit: bool) -> (string, bool) {
+	alias       := ""
+	declaration := -1
+
+	for i := 0; i + 1 < len(t); i += 1 {
+		if t[i].kind != .Directive || lexer.token_text(src, t[i]) != "#import" { continue }
+		value, ok := i18n_literal(src, t[i + 1:i + 2])
+		if !ok || (value != path && !(toolkit && value == "../ui" && name == "ui")) { continue }
+		if alias != "" do return alias, false
+		alias = name
+		if i >= 2 && t[i - 1].kind == .Colon_Colon {
+			declaration = i - 2
+			alias       = lexer.token_text(src, t[declaration])
+		}
+	}
+
+	if alias == "" do return "", true
+
+	for token, i in t {
+		if i == declaration || token.kind != .Identifier || lexer.token_text(src, token) != alias { continue }
+		if i > 0 && t[i - 1].kind == .Dot do continue
+		if i + 1 >= len(t) || t[i + 1].kind != .Dot do return alias, false
+	}
+
+	return alias, true
+}
+
+@(private = "file")
+view_field_calls :: proc(src: string, value: []lexer.Token, translations: string) -> bool {
+	if lexer.token_text(src, value[0]) == "proc" && value[len(value) - 1].kind == .Right_Brace { return false }
+	if len(value) == 6 && translations != "" && lexer.token_text(src, value[0]) == translations &&
+	value[1].kind == .Dot && lexer.token_text(src, value[2]) == "later" &&
+	value[3].kind == .Left_Paren && value[5].kind == .Right_Paren {
+		if _, ok := i18n_literal(src, value[4:5]); ok { return false }
+	}
+
+	for token in value { if token.kind == .Left_Paren do return true }
+
+	return false
+}
+
+@(private = "file")
+view_literal :: proc(src: string, a: []lexer.Token, indent, translations: string) -> (string, string) {
+	fields, end := view_parts(a)
+	if end != len(a) - 1 { return "", "expected one options literal" }
+	common, panel, dialog, floating := "", "", "", ""
+	width, height    := "0", "0"
+	grouped, extent  := false, false
+	uncertain_extent := false
+	// Field order after grouping: common, panel, inherited size, dialog, floating.
+	highest, last_call := 0, -1
+	size_after_call    := false
+	seen := collections.map_make(string, bool, 0, context.temp_allocator)
+	append_field :: proc(group: ^string, field: string) {
+		if group^ == "" { group^ = field; return }
+		separator := strings.has_prefix(field, "\n") ?",": ", "
+		group^     = fmt.temp("{}{}{}", group^, separator, field)
+	}
+	prev := int(a[0].start) + 1
+
+	for f in fields {
+		if len(f) < 3 || f[0].kind != .Identifier || f[1].kind != .Assign { return "", "expected named view fields" }
+		name := lexer.token_text(src, f[0])
+		if collections.has(&seen, name) { return "", fmt.temp("duplicate {}", name) }
+		_      = collections.set(&seen, name, true)
+		start := int(f[0].start)
+		gap   := strings.trim_space(src[prev:start])
+		if strings.has_prefix(gap, ",") { gap = strings.trim_space(gap[1:]) }
+		last  := f[len(f) - 1]
+		prev   = int(last.start) + int(last.length)
+		value := src[int(f[2].start):prev]
+		group := &common
+		key   := name
+		switch name {
+		case "title", "icon", "icon_font", "home", "first", "backdrop", "external_grip", "panel_grip", "under_children", "moved", "external_strip_em":
+		case "panel", "dialog", "floating": grouped = true
+		case "home_place": group, key = &panel, "place"
+		case "panel_header": group, key = &panel, "header"
+		case "extent_em", "extent_frac":
+			if extent do return "", "two panel extents"
+			extent = true
+			// A zero extent used to select the dialog size. A computed extent can do both.
+			if number, ok := strconv.parse_f64(value); ok {
+				uncertain_extent = number <= 0
+			} else {
+				uncertain_extent = len(f) != 3 || f[2].kind != .Identifier
+
+				for c in value { if c >= 'a' && c <= 'z' { uncertain_extent = true } }
+			}
+			group = &panel
+		case "rail_em", "tabs_always", "surface", "new_tab", "new_tab_label": group = &panel
+		case "float_edge": group, key = &floating, "edge"
+		case "square", "dense": group = &floating
+		case "width_em", "height_em", "min_width_em":
+			for token in f[2:] {
+				if token.kind == .Left_Paren || token.kind == .Left_Brace || token.kind == .Left_Bracket {
+					return "", fmt.temp("bind {} to a local value first", name)
+				}
+			}
+
+			if name == "width_em" { width = value }
+			if name == "height_em" { height = value }
+			if name == "min_width_em" { append_field(&panel, fmt.temp("fold_below_em = {}", value)) }
+			group = &dialog
+		case "min_height_em", "resizable", "top", "quick", "no_header": group = &dialog
+		case: return "", fmt.temp("unknown view field {}", name)
+		}
+		role  := group == &common ?0: group == &panel ?1: group == &dialog ?3: 4
+		first := name == "min_width_em" ?1: role
+		if name == "width_em" || name == "height_em" {
+			if last_call > 2 { size_after_call = true }
+		}
+		if first < last_call { return "", fmt.temp("moving {} before a call needs review", name) }
+		if view_field_calls(src, f[2:], translations) {
+			if role < highest { return "", fmt.temp("moving the call in {} needs review", name) }
+			last_call = role
+		}
+		highest = max(highest, role)
+		field  := fmt.temp("{}{}", key, src[start + len(name):prev])
+		if gap != "" { field = fmt.temp("\n{}{}\n{}{}", indent, gap, indent, field) }
+		append_field(group, field)
+	}
+
+	if panel == "" && dialog == "" && floating == "" do return "", ""
+	if grouped { return "", "mixed flat and grouped options" }
+	if uncertain_extent && (width != "0" || height != "0") { return "", "review a possibly zero extent with a dialog size" }
+	if !extent && (width != "0" || height != "0") {
+		if size_after_call { return "", "moving a panel size before a call needs review" }
+		append_field(&panel, fmt.temp("size_em = {{{}, {}}}", width, height))
+	}
+	result := common
+
+	for group, i in ([]string { panel, dialog, floating }) {
+		if group == "" do continue
+		name := ([]string {"panel", "dialog", "floating"})[i]
+		if result != "" { result = fmt.temp("{},\n{}", result, indent) }
+		result = fmt.temp("{}{} = {{{}}}", result, name, group)
+	}
+
+	tail := strings.trim_space(src[prev:int(a[end].start)])
+	if tail != "" && tail != "," { result = fmt.temp("{}{}\n{}", result, tail, indent) }
+	return result, ""
+}
+
+// Return the original file on any refusal. The caller owns file selection and writes.
+migrate_views :: proc(src: string, toolkit := false) -> (string, string) {
+	if !strings.contains(src, "view_register") do return src, ""
+	t     := lex_source(src) or { return src, "cannot tokenize source" }
+	local := toolkit && len(t) >= 2 && lexer.token_text(src, t[0]) == "#module" && lexer.token_text(src, t[1]) == "ui"
+	alias, unmasked := view_import(src, t, "trame:ui", "ui", toolkit)
+	if !local && alias == "" do return src, ""
+	translations := view_import(src, t, "trame:i18n", "i18n", false) or_else ""
+	lines        := build_line_starts(context.temp_allocator, src)
+	out    := strings.builder_make(0, context.temp_allocator)
+	cursor := 0
+
+	for i := 0; i + 1 < len(t); i += 1 {
+		if t[i + 1].kind != .Left_Paren || lexer.token_text(src, t[i]) != "view_register" { continue }
+		if i > 0 && t[i - 1].kind == .Dot {
+			if i < 2 || alias == "" || lexer.token_text(src, t[i - 2]) != alias do continue
+			if i >= 3 && t[i - 3].kind == .Dot do continue
+		} else if !local { continue }
+		args, end := view_parts(t[i + 1:])
+		at        := int(t[i].start)
+		line      := line_of_offset(lines, at)
+		if !unmasked { return src, fmt.temp("line {}: ambiguous UI import {}", line, alias) }
+		if end < 0 || len(args) != 4 { return src, fmt.temp("line {}: expected four view_register arguments", line) }
+
+		for token in t[i + 2:i + 1 + end] {
+			if lexer.token_text(src, token) == "view_register" { return src, fmt.temp("line {}: nested registration", line) }
+		}
+
+		a := args[3]
+		if len(a) >= 4 && a[1].kind == .Dot && lexer.token_text(src, a[0]) == alias && lexer.token_text(src, a[2]) == "View_Options" {
+			a = a[3:]
+		} else if local && len(a) >= 2 && lexer.token_text(src, a[0]) == "View_Options" { a = a[1:] }
+		if len(a) < 2 || a[0].kind != .Left_Brace { return src, fmt.temp("line {}: review the options producer", line) }
+		start := at
+
+		for start > 0 && src[start - 1] != '\n' { start -= 1 }
+
+		stop := start
+
+		for stop < at && (src[stop] == '\t' || src[stop] == ' ') { stop += 1 }
+
+		text, problem := view_literal(src, a, fmt.temp("{}\t", src[start:stop]), translations)
+		if problem != "" { return src, fmt.temp("line {}: {}", line, problem) }
+		i += 1 + end
+		if text == "" do continue
+		_, _   = strings.builder_write_string(&out, src[cursor:int(a[0].start) + 1])
+		_, _   = strings.builder_write_string(&out, text)
+		cursor = int(a[len(a) - 1].start)
+	}
+
+	if cursor == 0 do return src, ""
+	_, _ = strings.builder_write_string(&out, src[cursor:])
+	return strings.to_string(&out), ""
+}

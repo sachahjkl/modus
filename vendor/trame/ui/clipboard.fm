@@ -1,0 +1,21 @@
+#module ui
+
+#import "base:target"
+#import "../platform"
+
+// System clipboard adapter for Build_Params.clipboard_set.
+@(nonblocking)
+window_clipboard_set :: proc(text: string) {
+	window_clipboard_copy_later(current, text)
+}
+
+// Use the window's clipboard queue from an input hook, before the state becomes current.
+@(nonblocking)
+window_clipboard_copy_later :: proc(s: ^State, text: string) {
+	if s == nil || s.window == nil do return
+	#if target.OS == .Windows {
+		_ = platform.clipboard_set_later(s.window, {.text})
+	} else {
+		platform.clipboard_copy_later(s.window, text)
+	}
+}

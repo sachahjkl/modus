@@ -11,5 +11,5 @@ default_apps_name :: proc() -> string { return i18n.tr("the default browser sett
 
 @(private)
 targets_words :: proc(browser: bool) -> string {
-	return browser ? i18n.tr("application menu, default browser, PATH, session start") : i18n.tr("application menu, PATH, session start")
+	return browser ?i18n.tr("application menu, default browser, PATH, session start"): i18n.tr("application menu, PATH, session start")
 }

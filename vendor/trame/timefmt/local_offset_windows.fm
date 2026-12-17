@@ -18,7 +18,7 @@ kernel32 :: #foreign "system:Kernel32.lib"
 @(private)
 local_offset_read :: proc() -> int {
 	tzi: win.TIME_ZONE_INFORMATION
-	r := GetTimeZoneInformation(&tzi)
-	bias := int(tzi.Bias) + (r == TIME_ZONE_ID_DAYLIGHT ? int(tzi.DaylightBias) : int(tzi.StandardBias))
+	r    := GetTimeZoneInformation(&tzi)
+	bias := int(tzi.Bias) + (r == TIME_ZONE_ID_DAYLIGHT ?int(tzi.DaylightBias): int(tzi.StandardBias))
 	return -bias
 }

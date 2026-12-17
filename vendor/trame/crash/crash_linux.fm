@@ -78,7 +78,7 @@ Dl_Info :: struct {
 @(private = "file") ELF64_PHDR_BYTES :: 56
 
 @(private = "file")
-FATAL_SIGNALS :: [6]posix.Signal{.SIGSEGV, .SIGBUS, .SIGILL, .SIGFPE, .SIGABRT, .SIGTRAP}
+FATAL_SIGNALS :: [6]posix.Signal {.SIGSEGV, .SIGBUS, .SIGILL, .SIGFPE, .SIGABRT, .SIGTRAP}
 
 // What a thread asked for its stack says (state: 0 free, 1 asked, 2 answered).
 @(private = "file")
@@ -94,32 +94,32 @@ Slot :: struct {
 Mapped :: struct {
 	base, end:         u64,
 	path_at, path_len: int,
-	name_at:           int,   // the file name's start in the path
+	name_at: int, // the file name's start in the path
 }
 
 // Everything the handler uses, taken at install: nothing is allocated while the process is crashing.
 @(private = "file")
 Linux_State :: struct {
 	thread_signal: posix.Signal,
-	reporting:     i32,   // (atomic) a report is being written
-	reporter:      i32,   // the thread that writes it
-	done:          i32,   // (atomic) it is written
-	alt_stack:     [ALT_STACK_BYTES]u8,
-	out:           [OUT_BYTES]u8,
-	fd:            i32,
-	maps:          [MAPS_BYTES]u8,
-	line:          [LINE_BYTES]u8,
-	paths:         [PATHS_BYTES]u8,
-	paths_len:     int,
-	modules:       [MAX_MODULES]Mapped,
-	module_count:  int,
-	slots:         [MAX_THREADS]Slot,
-	own:           Slot,
-	path:          [DIR_BYTES + 128]u8,
-	session:       [DIR_BYTES + 48]u8,   // <dir>/session-<pid>.txt, NUL-terminated: this process's own (session_file)
-	name:          [THREAD_NAME_BYTES]u8,
-	date:          [32]u8,
-	file:          [96]u8,
+	reporting:     i32, // (atomic) a report is being written
+	reporter:      i32, // the thread that writes it
+	done:      i32, // (atomic) it is written
+	alt_stack: [ALT_STACK_BYTES]u8,
+	out:       [OUT_BYTES]u8,
+	fd:        i32,
+	maps:      [MAPS_BYTES]u8,
+	line:      [LINE_BYTES]u8,
+	paths:     [PATHS_BYTES]u8,
+	paths_len: int,
+	modules:   [MAX_MODULES]Mapped,
+	module_count: int,
+	slots:        [MAX_THREADS]Slot,
+	own:     Slot,
+	path:    [DIR_BYTES + 128]u8,
+	session: [DIR_BYTES + 48]u8, // <dir>/session-<pid>.txt, NUL-terminated: this process's own (session_file)
+	name:    [THREAD_NAME_BYTES]u8,
+	date:    [32]u8,
+	file:    [96]u8,
 }
 
 @(private = "file")
@@ -128,49 +128,53 @@ sys: Linux_State
 @(private)
 install_handler :: proc() -> bool {
 	sys.fd = -1
-	n := copy(sys.session[:len(sys.session) - 1], kept_dir())
-	n += copy(sys.session[n:len(sys.session) - 1], "/")
-	n += copy(sys.session[n:len(sys.session) - 1], session_file(u64(os.pid()), context.temp_allocator))
+	n     := copy(sys.session[:len(sys.session) - 1], kept_dir())
+	n     += copy(sys.session[n:len(sys.session) - 1], "/")
+	n     += copy(sys.session[n:len(sys.session) - 1], session_file(u64(os.pid()), context.temp_allocator))
 	sys.session[n] = 0
 	// backtrace() loads libgcc's unwinder on its first call, which allocates: done here, not in the handler
 	warm: [4]rawptr
 	backtrace(&warm[0], len(warm))
-	ss := posix.stack_t{ss_sp = &sys.alt_stack[0], ss_size = ALT_STACK_BYTES}
+	ss := posix.stack_t {ss_sp = &sys.alt_stack[0], ss_size = ALT_STACK_BYTES}
 	posix.sigaltstack(&ss, nil)
 	fatal := FATAL_SIGNALS
+
 	for s in fatal {
 		act: posix.sigaction_t
 		act.sa_sigaction = on_signal
-		act.sa_flags = {.SIGINFO, .ONSTACK}
+		act.sa_flags     = {.SIGINFO, .ONSTACK}
 		posix.sigaction(s, &act, nil)
 	}
+
 	sys.thread_signal = posix.Signal(__libc_current_sigrtmax() - THREAD_SIGNAL_FROM_MAX)
 	act: posix.sigaction_t
 	act.sa_sigaction = on_thread_signal
-	act.sa_flags = {.SIGINFO, .RESTART}
+	act.sa_flags     = {.SIGINFO, .RESTART}
 	posix.sigaction(sys.thread_signal, &act, nil)
 	// (the system asks the program to end: the end of the person's session (SIGTERM, then SIGKILL long after), a closed
 	// terminal (SIGHUP), Ctrl+C (SIGINT). That is no crash: the session file goes, then the signal does what it did.
 	// A program that handles one of them itself keeps its own handler)
 	stops := STOP_SIGNALS
+
 	for s in stops {
 		old: posix.sigaction_t
 		if posix.sigaction(s, nil, &old) != .OK || old.sa_handler != cast(rawptr)(posix.SIG_DFL) { continue }
 		stop: posix.sigaction_t
 		stop.sa_sigaction = on_stop
-		stop.sa_flags = {.SIGINFO}
+		stop.sa_flags     = {.SIGINFO}
 		posix.sigaction(s, &stop, nil)
 	}
+
 	return true
 }
 
 // The signals by which the system asks a program to end (install_handler).
-@(private = "file") STOP_SIGNALS :: [3]posix.Signal{.SIGTERM, .SIGHUP, .SIGINT}
+@(private = "file") STOP_SIGNALS :: [3]posix.Signal {.SIGTERM, .SIGHUP, .SIGINT}
 
 // The system ends the program: its session ended cleanly (the session file goes: no unclean report at the next start),
 // then the signal's own action, the program's end as before. Only what a signal handler may do: unlink, sigaction, raise.
 @(private = "file")
-on_stop :: proc "c" (sig: posix.Signal, info: ^posix.siginfo_t, uctx: rawptr) {
+on_stop :: proc "c" (sig: posix.Signal, _: ^posix.siginfo_t, _: rawptr) {
 	if kept.dir_len > 0 { linux.unlink(cstring(&sys.session[0])) }
 	dfl: posix.sigaction_t
 	posix.sigaction(sig, &dfl, nil)
@@ -185,41 +189,47 @@ process_started :: proc(pid: u64) -> (start: u64, alive: bool) { return process.
 // writes with --build-id (toolbox.crash_link_flags asks for it).
 @(private)
 read_build :: proc "contextless" (buf: []u8) -> int {
-	phdr := uintptr(getauxval(AT_PHDR))
+	phdr  := uintptr(getauxval(AT_PHDR))
 	phnum := int(getauxval(AT_PHNUM))
-	if phdr == 0 || phnum == 0 { return 0 }
+	if phdr == 0 || phnum == 0 do return 0
 	PT_PHDR :: 6
 	PT_NOTE :: 4
 	NT_GNU_BUILD_ID :: 3
-	GNU_NAME :: 0x00554e47   // "GNU\0"
+	GNU_NAME :: 0x00554e47 // "GNU\0"
 	bias: uintptr
-	for i in 0 ..< phnum {
+
+	for i in 0..<phnum {
 		p := phdr + uintptr(i * ELF64_PHDR_BYTES)
 		if (^u32)(p)^ == PT_PHDR { bias = phdr - uintptr((^u64)(p + 16)^) }
 	}
-	for i in 0 ..< phnum {
+
+	for i in 0..<phnum {
 		p := phdr + uintptr(i * ELF64_PHDR_BYTES)
-		if (^u32)(p)^ != PT_NOTE { continue }
-		at := bias + uintptr((^u64)(p + 16)^)
+		if (^u32)(p)^ != PT_NOTE do continue
+		at  := bias + uintptr((^u64)(p + 16)^)
 		end := at + uintptr((^u64)(p + 32)^)
+
 		for at + 12 <= end {
 			namesz, descsz, kind := (^u32)(at)^, (^u32)(at + 4)^, (^u32)(at + 8)^
 			name := at + 12
 			desc := name + uintptr((namesz + 3) &~ 3)
 			if kind == NT_GNU_BUILD_ID && namesz == 4 && (^u32)(name)^ == GNU_NAME {
 				hex := "0123456789abcdef"
-				n := 0
-				for k in 0 ..< int(descsz) {
-					if n + 2 > len(buf) { break }
+				n   := 0
+
+				for k in 0..<int(descsz) {
+					if n + 2 > len(buf) do break
 					b := ([^]u8)(desc)[k]
 					buf[n], buf[n + 1] = hex[b >> 4], hex[b & 15]
 					n += 2
 				}
+
 				return n
 			}
 			at = desc + uintptr((descsz + 3) &~ 3)
 		}
 	}
+
 	return 0
 }
 
@@ -236,6 +246,7 @@ on_signal :: proc "c" (sig: posix.Signal, info: ^posix.siginfo_t, uctx: rawptr) 
 	} else if intrinsics.atomic_load(&sys.reporter) != tid {
 		// another thread faulted meanwhile: its default action now would end the process under the report
 		waited := 0
+
 		for intrinsics.atomic_load(&sys.done) == 0 && waited < SECOND_FAULT_WAIT_MS {
 			sleep_ns(POLL_NS)
 			waited += 1
@@ -251,12 +262,13 @@ on_signal :: proc "c" (sig: posix.Signal, info: ^posix.siginfo_t, uctx: rawptr) 
 
 // Another thread, asked for its stack by the report.
 @(private = "file")
-on_thread_signal :: proc "c" (sig: posix.Signal, info: ^posix.siginfo_t, uctx: rawptr) {
-	if intrinsics.atomic_load(&sys.reporting) == 0 { return }
+on_thread_signal :: proc "c" (_: posix.Signal, _: ^posix.siginfo_t, uctx: rawptr) {
+	if intrinsics.atomic_load(&sys.reporting) == 0 do return
 	tid := i32(linux.gettid())
+
 	for &s in sys.slots {
-		if s.tid != tid || intrinsics.atomic_load(&s.state) != 1 { continue }
-		s.pc = context_pc(uctx)
+		if s.tid != tid || intrinsics.atomic_load(&s.state) != 1 do continue
+		s.pc    = context_pc(uctx)
 		s.count = int(backtrace(&s.frames[0], MAX_FRAMES))
 		intrinsics.atomic_store(&s.state, 2)
 		return
@@ -271,7 +283,7 @@ context_pc :: proc "contextless" (uctx: rawptr) -> u64 {
 
 @(private = "file")
 sleep_ns :: proc "contextless" (ns: uint) {
-	req := linux.Time_Spec{time_nsec = ns}
+	req := linux.Time_Spec {time_nsec = ns}
 	linux.nanosleep(&req, nil)
 }
 
@@ -281,31 +293,33 @@ sleep_ns :: proc "contextless" (ns: uint) {
 @(private = "file")
 write_report :: proc "contextless" (sig: posix.Signal, info: ^posix.siginfo_t, uctx: rawptr, tid: i32) {
 	ts, _ := linux.clock_gettime(.REALTIME)
-	now := i64(ts.time_sec)
-	pid := u64(linux.getpid())
+	now   := i64(ts.time_sec)
+	pid   := u64(linux.getpid())
 	open_report(now, pid)
-	o := Out{buf = sys.out[:], sink = sink}
+	o  := Out {buf = sys.out[:], .sink}
 	pc := context_pc(uctx)
-	write_head(&o, Head{
-		program = kept_program(), version = kept_version(), commit = kept_commit(), build = kept_build(), system = SYSTEM_NAME,
-		date = out_date(sys.date[:], now), pid = pid, kind = KIND_SIGNAL, code = signal_code(sig), reason = signal_reason(sig),
-		address = u64(uintptr(info.si_addr)), pc = pc, thread = u64(tid),
-	})
+	write_head(&o, Head {
+			program = kept_program(), version = kept_version(), commit = kept_commit(), build = kept_build(), system = SYSTEM_NAME,
+			date = out_date(sys.date, now), .pid, kind = KIND_SIGNAL, code = signal_code(sig), reason = signal_reason(sig),
+			address = u64(uintptr(info.si_addr)), .pc, thread = u64(tid),
+		})
 	read_modules()
 
 	// the faulting thread: the first frames are this handler and the signal trampoline; the stack proper starts at the faulting instruction
 	sys.own.count = int(backtrace(&sys.own.frames[0], MAX_FRAMES))
-	sys.own.pc = pc
+	sys.own.pc    = pc
 	write_thread(&o, tid, &sys.own, true)
 
 	// every other thread, asked at once and waited for together
-	asked := ask_threads(tid)
+	asked  := ask_threads(tid)
 	waited := 0
+
 	for waited < THREAD_WAIT_MS && !all_answered(asked) {
 		sleep_ns(POLL_NS)
 		waited += 1
 	}
-	for i in 0 ..< asked {
+
+	for i in 0..<asked {
 		s := &sys.slots[i]
 		if intrinsics.atomic_load(&s.state) == 2 {
 			write_thread(&o, s.tid, s, false)
@@ -317,28 +331,32 @@ write_report :: proc "contextless" (sig: posix.Signal, info: ^posix.siginfo_t, u
 	}
 
 	out_section(&o, "modules")
-	for i in 0 ..< sys.module_count {
-		m := &sys.modules[i]
+
+	for i in 0..<sys.module_count {
+		m    := &sys.modules[i]
 		path := string(sys.paths[m.path_at:][:m.path_len])
 		out_module(&o, m.base, m.end - m.base, path[m.name_at:], path)
 	}
+
 	write_source(&o, "log", kept.log_tail)
 	write_source(&o, "settings", kept.settings)
 	out_flush(&o)
 
 	// the names libc finds, last: dladdr takes the loader's lock, which the crash may have left held
 	out_section(&o, "symbols")
-	for i in 0 ..< sys.own.count {
+
+	for i in 0..<sys.own.count {
 		at := sys.own.frames[i]
 		d: Dl_Info
-		if dladdr(at, &d) == 0 || d.sname == nil { continue }
+		if dladdr(at, &d) == 0 || d.sname == nil do continue
 		name_buf: [256]u8
-		no := Out{buf = name_buf[:]}
+		no := Out {buf = name_buf[:]}
 		out_string(&no, c_text(d.sname))
 		out_byte(&no, '+')
 		out_hex(&no, u64(uintptr(at)) - u64(uintptr(d.saddr)))
 		out_symbol(&o, u64(uintptr(at)), string(name_buf[:no.n]))
 	}
+
 	out_section(&o, "end")
 	out_flush(&o)
 	if sys.fd >= 0 { linux.close(sys.fd); sys.fd = -1 }
@@ -351,12 +369,13 @@ write_report :: proc "contextless" (sig: posix.Signal, info: ^posix.siginfo_t, u
 write_thread :: proc "contextless" (o: ^Out, tid: i32, s: ^Slot, crashed: bool) {
 	out_thread(o, u64(tid), thread_name(tid), crashed)
 	first := 0
-	if s.pc != 0 { for i in 0 ..< s.count { if u64(uintptr(s.frames[i])) == s.pc { first = i; break } } }
+	if s.pc != 0 { for i in 0..<s.count { if u64(uintptr(s.frames[i])) == s.pc { first = i; break } } }
 	k := 0
-	for i in first ..< s.count {
-		pc := u64(uintptr(s.frames[i]))
+
+	for i in first..<s.count {
+		pc         := u64(uintptr(s.frames[i]))
 		name, base := module_of(pc)
-		out_frame(o, k, pc, name, base != 0 ? pc - base : 0, "")
+		out_frame(o, k, pc, name, base != 0 ?pc - base: 0, "")
 		k += 1
 	}
 }
@@ -365,17 +384,19 @@ write_thread :: proc "contextless" (o: ^Out, tid: i32, s: ^Slot, crashed: bool) 
 @(private = "file")
 ask_threads :: proc "contextless" (own: i32) -> int {
 	dir, err := linux.open("/proc/self/task", {.DIRECTORY, .CLOEXEC})
-	if err != .NONE { return 0 }
+	if err != .NONE do return 0
 	defer linux.close(dir)
 	pid := linux.getpid()
-	n := 0
+	n   := 0
+
 	for n < MAX_THREADS {
-		got, gerr := linux.getdents(dir, sys.maps[:])
-		if gerr != .NONE || got <= 0 { break }
+		got, gerr := linux.getdents(dir, sys.maps)
+		if gerr != .NONE || got <= 0 do break
 		offset := 0
+
 		for d in linux.dirent_iterate_buf(sys.maps[:got], &offset) {
 			tid, ok := parse_dec(linux.dirent_name(d))
-			if !ok || i32(tid) == own || n >= MAX_THREADS { continue }
+			if !ok || i32(tid) == own || n >= MAX_THREADS do continue
 			s := &sys.slots[n]
 			s.tid, s.count, s.pc = i32(tid), 0, 0
 			intrinsics.atomic_store(&s.state, 1)
@@ -383,12 +404,14 @@ ask_threads :: proc "contextless" (own: i32) -> int {
 			linux.tgkill(pid, linux.Pid(tid), linux.Signal(i32(sys.thread_signal)))
 		}
 	}
+
 	return n
 }
 
 @(private = "file")
 all_answered :: proc "contextless" (asked: int) -> bool {
-	for i in 0 ..< asked { if intrinsics.atomic_load(&sys.slots[i].state) != 2 { return false } }
+	for i in 0..<asked { if intrinsics.atomic_load(&sys.slots[i].state) != 2 do return false }
+
 	return true
 }
 
@@ -396,17 +419,19 @@ all_answered :: proc "contextless" (asked: int) -> bool {
 @(private = "file")
 thread_name :: proc "contextless" (tid: i32) -> string {
 	path: [64]u8
-	o := Out{buf = path[:len(path) - 1]}
+	o := Out {buf = path[:len(path) - 1]}
 	out_string(&o, "/proc/self/task/")
 	out_dec(&o, u64(tid))
 	out_string(&o, "/comm")
 	path[o.n] = 0
-	fd, err := linux.open(cstring(&path[0]), {.CLOEXEC})
-	if err != .NONE { return "" }
+	fd, err  := linux.open(cstring(&path[0]), {.CLOEXEC})
+	if err != .NONE do return ""
 	defer linux.close(fd)
-	n, rerr := linux.read(fd, sys.name[:])
-	if rerr != .NONE || n <= 0 { return "" }
+	n, rerr := linux.read(fd, sys.name)
+	if rerr != .NONE || n <= 0 do return ""
+
 	for n > 0 && (sys.name[n - 1] == '\n' || sys.name[n - 1] == 0) { n -= 1 }
+
 	return string(sys.name[:n])
 }
 
@@ -415,13 +440,15 @@ thread_name :: proc "contextless" (tid: i32) -> string {
 read_modules :: proc "contextless" () {
 	sys.module_count, sys.paths_len = 0, 0
 	fd, err := linux.open("/proc/self/maps", {.CLOEXEC})
-	if err != .NONE { return }
+	if err != .NONE do return
 	defer linux.close(fd)
 	line_len := 0
+
 	for {
-		got, rerr := linux.read(fd, sys.maps[:])
-		if rerr != .NONE || got <= 0 { break }
-		for i in 0 ..< got {
+		got, rerr := linux.read(fd, sys.maps)
+		if rerr != .NONE || got <= 0 do break
+
+		for i in 0..<got {
 			c := sys.maps[i]
 			if c != '\n' {
 				if line_len < LINE_BYTES { sys.line[line_len] = c; line_len += 1 }
@@ -431,6 +458,7 @@ read_modules :: proc "contextless" () {
 			line_len = 0
 		}
 	}
+
 	if line_len > 0 { map_line(string(sys.line[:line_len])) }
 }
 
@@ -439,19 +467,23 @@ read_modules :: proc "contextless" () {
 map_line :: proc "contextless" (line: string) {
 	rest := line
 	span := next_word(&rest)
-	_ = next_word(&rest)   // perms
+	_     = next_word(&rest) // perms
 	offset_text := next_word(&rest)
-	_ = next_word(&rest)   // dev
-	_ = next_word(&rest)   // inode
+	_ = next_word(&rest) // dev
+	_ = next_word(&rest) // inode
+
 	for len(rest) > 0 && rest[0] == ' ' { rest = rest[1:] }
-	if len(rest) == 0 || rest[0] != '/' { return }
+
+	if len(rest) == 0 || rest[0] != '/' do return
 	dash := -1
-	for i in 0 ..< len(span) { if span[i] == '-' { dash = i; break } }
-	if dash < 0 { return }
-	start, g1 := parse_hex_bare(span[:dash])
-	end, g2 := parse_hex_bare(span[dash + 1:])
+
+	for i in 0..<len(span) { if span[i] == '-' { dash = i; break } }
+
+	if dash < 0 do return
+	start, g1  := parse_hex_bare(span[:dash])
+	end, g2    := parse_hex_bare(span[dash + 1:])
 	offset, g3 := parse_hex_bare(offset_text)
-	if !g1 || !g2 || !g3 { return }
+	if !g1 || !g2 || !g3 do return
 	if sys.module_count > 0 {
 		last := &sys.modules[sys.module_count - 1]
 		if string(sys.paths[last.path_at:][:last.path_len]) == rest {
@@ -461,61 +493,72 @@ map_line :: proc "contextless" (line: string) {
 	}
 	if sys.module_count == MAX_MODULES || sys.paths_len + len(rest) > PATHS_BYTES { return }
 	m := &sys.modules[sys.module_count]
-	m.base, m.end = start - offset, end
+	m.base, m.end         = start - offset, end
 	m.path_at, m.path_len = sys.paths_len, len(rest)
 	copy(sys.paths[sys.paths_len:], rest)
 	sys.paths_len += len(rest)
-	m.name_at = 0
-	for i in 0 ..< len(rest) { if rest[i] == '/' { m.name_at = i + 1 } }
+	m.name_at      = 0
+
+	for i in 0..<len(rest) { if rest[i] == '/' { m.name_at = i + 1 } }
+
 	sys.module_count += 1
 }
 
 @(private = "file")
 next_word :: proc "contextless" (rest: ^string) -> string {
 	s := rest^
+
 	for len(s) > 0 && s[0] == ' ' { s = s[1:] }
+
 	i := 0
+
 	for i < len(s) && s[i] != ' ' { i += 1 }
+
 	rest^ = s[i:]
 	return s[:i]
 }
 
 @(private = "file")
 module_of :: proc "contextless" (pc: u64) -> (name: string, base: u64) {
-	for i in 0 ..< sys.module_count {
+	for i in 0..<sys.module_count {
 		m := &sys.modules[i]
 		if pc >= m.base && pc < m.end {
 			path := string(sys.paths[m.path_at:][:m.path_len])
 			return path[m.name_at:], m.base
 		}
 	}
+
 	return "", 0
 }
 
 @(private = "file")
 parse_hex_bare :: proc "contextless" (s: string) -> (v: u64, ok: bool) {
-	if len(s) == 0 { return }
-	for i in 0 ..< len(s) {
+	if len(s) == 0 do return
+
+	for i in 0..<len(s) {
 		c := s[i]
 		d: u64 = switch c {
-		case '0' ..= '9': u64(c - '0')
-		case 'a' ..= 'f': u64(c - 'a' + 10)
-		case 'A' ..= 'F': u64(c - 'A' + 10)
+		case '0'..='9': u64(c - '0')
+		case 'a'..='f': u64(c - 'a' + 10)
+		case 'A'..='F': u64(c - 'A' + 10)
 		case: return 0, false
 		}
 		v = v << 4 | d
 	}
+
 	return v, true
 }
 
 @(private = "file")
 parse_dec :: proc "contextless" (s: string) -> (v: u64, ok: bool) {
-	if len(s) == 0 { return }
-	for i in 0 ..< len(s) {
+	if len(s) == 0 do return
+
+	for i in 0..<len(s) {
 		c := s[i]
-		if c < '0' || c > '9' { return 0, false }
+		if c < '0' || c > '9' do return 0, false
 		v = v * 10 + u64(c - '0')
 	}
+
 	return v, true
 }
 
@@ -523,35 +566,39 @@ parse_dec :: proc "contextless" (s: string) -> (v: u64, ok: bool) {
 c_text :: proc "contextless" (c: cstring) -> string {
 	p := ([^]u8)(c)
 	n := 0
+
 	for p[n] != 0 && n < 4096 { n += 1 }
+
 	return string(p[:n])
 }
 
 // "<dir>/crash-<date>-<pid>.txt", the folder and its parents made first (nothing is made before a crash).
 @(private = "file")
 open_report :: proc "contextless" (now: i64, pid: u64) {
-	if kept.dir_len == 0 { return }
+	if kept.dir_len == 0 do return
 	dir := kept_dir()
-	n := copy(sys.path[:len(sys.path) - 1], dir)
-	for i in 1 ..= n {
-		if i < n && sys.path[i] != '/' { continue }
-		keep_byte := sys.path[i]
+	n   := copy(sys.path[:len(sys.path) - 1], dir)
+
+	for i in 1..=n {
+		if i < n && sys.path[i] != '/' do continue
+		keep_byte  := sys.path[i]
 		sys.path[i] = 0
 		linux.mkdir(cstring(&sys.path[0]), {.IRUSR, .IWUSR, .IXUSR})
 		sys.path[i] = keep_byte
 	}
-	name := out_report_name(sys.file[:], CRASH_PREFIX, now, pid)
+
+	name       := out_report_name(sys.file, CRASH_PREFIX, now, pid)
 	sys.path[n] = '/'
 	n += 1
 	n += copy(sys.path[n:len(sys.path) - 1], name)
 	sys.path[n] = 0
-	fd, err := linux.open(cstring(&sys.path[0]), {.WRONLY, .CREAT, .TRUNC, .CLOEXEC}, {.IRUSR, .IWUSR})
+	fd, err    := linux.open(cstring(&sys.path[0]), {.WRONLY, .CREAT, .TRUNC, .CLOEXEC}, {.IRUSR, .IWUSR})
 	if err == .NONE { sys.fd = fd }
 }
 
 // On standard error and the report file, with nothing buffered past the handler's buffer.
 @(private = "file")
-sink :: proc "contextless" (o: ^Out, data: []u8) {
+sink :: proc "contextless" (_: ^Out, data: []u8) {
 	linux.write(2, data)
 	if sys.fd >= 0 { linux.write(sys.fd, data) }
 }
@@ -560,9 +607,9 @@ sink :: proc "contextless" (o: ^Out, data: []u8) {
 signal_code :: proc "contextless" (s: posix.Signal) -> string {
 	#partial switch s {
 	case .SIGSEGV: return "SIGSEGV"
-	case .SIGBUS:  return "SIGBUS"
-	case .SIGILL:  return "SIGILL"
-	case .SIGFPE:  return "SIGFPE"
+	case .SIGBUS: return "SIGBUS"
+	case .SIGILL: return "SIGILL"
+	case .SIGFPE: return "SIGFPE"
 	case .SIGABRT: return "SIGABRT"
 	case .SIGTRAP: return "SIGTRAP"
 	}
@@ -573,9 +620,9 @@ signal_code :: proc "contextless" (s: posix.Signal) -> string {
 signal_reason :: proc "contextless" (s: posix.Signal) -> string {
 	#partial switch s {
 	case .SIGSEGV: return "segmentation fault (an invalid memory access)"
-	case .SIGBUS:  return "bus error"
-	case .SIGILL:  return "illegal instruction (a Formula assertion or bounds check)"
-	case .SIGFPE:  return "arithmetic error (an integer division by zero)"
+	case .SIGBUS: return "bus error"
+	case .SIGILL: return "illegal instruction (a Formula assertion or bounds check)"
+	case .SIGFPE: return "arithmetic error (an integer division by zero)"
 	case .SIGABRT: return "abort (a runtime gave up: a Rust panic that could not unwind, a failed C assertion, a corrupted heap)"
 	case .SIGTRAP: return "breakpoint"
 	}

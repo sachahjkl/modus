@@ -55,9 +55,16 @@ asks the person to choose a file. One picker serves the three, with the same loo
   the next build (`focus_inside`). When the focused box is gone with the rows (an empty folder, a reading that failed),
   the keys stay the picker's while the window's focus is still that box (`focus_held`): F5 and Backspace must work in
   an empty folder. The dialog holds every key of its window, as before (`overlay_capture_keys`).
-- **The dialog is a picker and a view, nothing more.** Its view's build calls `file_picker`. The dialog's answer is
+- **The dialog uses one picker and one view.** Its view's build calls `file_picker`. The dialog's answer is
   the picker's (`file_picker_answer`), which tells the dialog (`file_dialog_answered`): the view closes, then
-  `done` is called. The picker is kept between dialogs: its thumbnails serve the next one.
+  `done` is called. A single-source picker can reuse its thumbnails in the next dialog.
+- **Switching sources starts a new picker request inside the same dialog.** Keep the view and its callback.
+  Remember the folder before leaving a source, and return there on a switch back. Discard its history,
+  selection, edits, preview and thumbnails. Reject replies from the old request, including thumbnails.
+  The source in the result tells the caller how to use every returned path.
+- **Local and remote folders use separate memory namespaces.** Even an identical remember ID cannot share
+  recent folders. Keep the dialog's local places out of the remote request. Each source supplies its own
+  path rules and starts its own reads.
 - **The request is `platform.File_Dialog` with a kind.** `File_Request` adds no field of its own: the options struct
   stays the one API for the options (file-browser.md, "Refused"). `File_Dialog_Kind` moved to `platform`: a value
   that a host outside the interface reads must not need `ui`. Choices joined `File_Dialog` (`File_Choice`) and

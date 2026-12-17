@@ -13,21 +13,4 @@
 frame_opaque :: proc(clear: [4]f32) -> bool { return clear.a >= 1 }
 
 // The alpha mode of a DirectComposition swap chain whose frames are `opaque` or not.
-composition_alpha_mode :: proc(opaque: bool) -> dxgi.ALPHA_MODE { return opaque ? .IGNORE : .PREMULTIPLIED }
-
-// Swap chain format of a translucent window: DWM composes scRGB (linear fp16) in linear light, and 8-bit buffers as
-// premultiplied sRGB values, which is exactly what each blend space produces.
-@(private)
-composition_format :: proc(space: Blend_Space) -> dxgi.FORMAT {
-	return space == .Srgb ? .B8G8R8A8_UNORM : .R16G16B16A16_FLOAT
-}
-
-// Tells DWM how to read a translucent window's buffers: a swap chain keeps its color space through ResizeBuffers, so an
-// fp16 chain switched to 8 bits would still be read as linear (and look washed out).
-@(private)
-set_composition_color_space :: proc(r: ^Renderer) {
-	sc3: ^dxgi.ISwapChain3
-	if r.swapchain == nil || hr_failed(r.swapchain.QueryInterface(r.swapchain, dxgi.ISwapChain3_UUID, (^rawptr)(&sc3))) { return }
-	sc3.SetColorSpace1(sc3, r.space == .Srgb ? .RGB_FULL_G22_NONE_P709 : .RGB_FULL_G10_NONE_P709)
-	sc3.Release(sc3)
-}
+composition_alpha_mode :: proc(opaque: bool) -> dxgi.ALPHA_MODE { return opaque ? .IGNORE: .PREMULTIPLIED }

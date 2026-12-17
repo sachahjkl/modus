@@ -1,7 +1,7 @@
 #+build linux
 #module platform
 
-#import "base:runtime"
+endian :: #import "std:bytes"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
 #import "std:slice"
@@ -16,12 +16,14 @@ time :: #import "std:temporal"
 #import "std:sys/linux"
 
 @(test)
-toplevel_drag_offset_scales_by_dpi :: proc(t: ^testing.T) {
-	testing.expect_value(t, wl_toplevel_drag_offset({60, 16}, 1.0), [2]i32{60, 16})
-	testing.expect_value(t, wl_toplevel_drag_offset({120, 32}, 2.0), [2]i32{60, 16})
-	testing.expect_value(t, wl_toplevel_drag_offset({45, 15}, 1.5), [2]i32{30, 10})
-	testing.expect_value(t, wl_toplevel_drag_offset({10, -10}, 0), [2]i32{10, -10})
-	testing.expect_value(t, wl_toplevel_drag_offset({-30, -15}, 1.5), [2]i32{-20, -10})
+drag_logical_scales_by_dpi :: proc(t: ^testing.T) {
+	testing.expect_value(t, wl_drag_logical({60, 16}, 1.0), [2]i32 {60, 16})
+	testing.expect_value(t, wl_drag_logical({120, 32}, 2.0), [2]i32 {60, 16})
+	testing.expect_value(t, wl_drag_logical({45, 15}, 1.5), [2]i32 {30, 10})
+	testing.expect_value(t, wl_drag_logical({10, -10}, 0), [2]i32 {10, -10})
+	testing.expect_value(t, wl_drag_logical({-30, -15}, 1.5), [2]i32 {-20, -10})
+	testing.expect_value(t, wl_drag_logical({76, -19}, 1.25), [2]i32 {61, -15})
+	testing.expect_value(t, wl_drag_logical({76, -19}, 1.875), [2]i32 {41, -10})
 }
 
 @(private = "file")
@@ -37,18 +39,33 @@ Fake_Drag_Event :: enum u8 {
 Fake_Drag_Reply :: enum u8 {
 	Cancel,
 	Drop_Move,
+	Local_Escape,
 }
 
 @(private = "file")
 Fake_Wl_Server :: struct {
-	listener:            posix.FD,
-	advertise_tdm:       bool,
-	reply:               Fake_Drag_Reply,
-	events:              [16]Fake_Drag_Event,
-	event_count:         int,
-	attach_toplevel_id:  u32,
-	attach_x, attach_y:  i32,
-	expected_toplevel:   u32,
+	listener:      posix.FD,
+	advertise_tdm: bool,
+	reply:         Fake_Drag_Reply,
+	events:        [16]Fake_Drag_Event,
+	event_count:   int,
+	attach_toplevel_id: u32,
+	attach_x, attach_y: i32,
+	expected_toplevel:  u32,
+	viewporter:         bool,
+	buffer_size:        [2]i32,
+	destination:        [2]i32,
+	icon_offset:        [2]i32,
+	viewport_destroyed: bool,
+	icon_destroyed:     bool,
+	icon_hidden:        bool,
+	icon_bad_attach:    bool,
+	icon_commits:       int,
+	icon_damaged_commits:   int,
+	offer_finishes:         int,
+	offer_destroys:         int,
+	foreign_receives:       int,
+	early_toplevel_destroy: bool,
 }
 
 @(private = "file")
@@ -65,145 +82,273 @@ fake_put_u32 :: proc(buf: []u8, at: ^int, v: u32) {
 	buf[at^ + 1] = u8(v >> 8)
 	buf[at^ + 2] = u8(v >> 16)
 	buf[at^ + 3] = u8(v >> 24)
-	at^ += 4
-}
-
-@(private = "file")
-fake_get_u32 :: proc(buf: []u8, at: int) -> u32 {
-	return u32(buf[at]) | u32(buf[at + 1]) << 8 | u32(buf[at + 2]) << 16 | u32(buf[at + 3]) << 24
+	at^         += 4
 }
 
 @(private = "file")
 fake_send_msg :: proc(fd: posix.FD, obj: u32, opcode: u16, words: []u32) {
 	buf: [128]u8
-	at := 0
+	at   := 0
 	size := u32(8 + len(words) * 4)
-	fake_put_u32(buf[:], &at, obj)
-	fake_put_u32(buf[:], &at, (size << 16) | u32(opcode))
-	for w in words { fake_put_u32(buf[:], &at, w) }
+	fake_put_u32(buf, &at, obj)
+	fake_put_u32(buf, &at, (size << 16) | u32(opcode))
+
+	for w in words { fake_put_u32(buf, &at, w) }
+
 	posix.send(fd, &buf[0], uint(at), {})
 }
 
 @(private = "file")
 fake_send_global :: proc(fd: posix.FD, registry_id, name: u32, iface: string, version: u32) {
 	buf: [128]u8
-	at := 0
-	slen := u32(len(iface) + 1)
+	at     := 0
+	slen   := u32(len(iface) + 1)
 	padded := int((slen + 3) &~ 3)
-	size := u32(8 + 4 + 4 + padded + 4)
-	fake_put_u32(buf[:], &at, registry_id)
-	fake_put_u32(buf[:], &at, (size << 16) | 0) // wl_registry.global
-	fake_put_u32(buf[:], &at, name)
-	fake_put_u32(buf[:], &at, slen)
+	size   := u32(8 + 4 + 4 + padded + 4)
+	fake_put_u32(buf, &at, registry_id)
+	fake_put_u32(buf, &at, (size << 16) | 0) // wl_registry.global
+	fake_put_u32(buf, &at, name)
+	fake_put_u32(buf, &at, slen)
 	copy(buf[at:], iface)
 	at += padded
-	fake_put_u32(buf[:], &at, version)
+	fake_put_u32(buf, &at, version)
 	posix.send(fd, &buf[0], uint(at), {})
 }
 
 @(private = "file")
 fake_wl_server_proc :: proc(data: rawptr) {
 	s := (^Fake_Wl_Server)(data)
-	c := (proc "contextless" (_fd: posix.FD, _addr: ^posix.sockaddr, _len: ^posix.socklen_t) -> posix.FD { _r := linux.socket_accept(i32(_fd), rawptr(_addr), (^u32)(_len), 0); return -1 if _r < 0 else posix.FD(_r) })(s.listener, nil, nil)
-	if c < 0 { return }
+	c := (proc "contextless" (_fd: posix.FD, _addr: ^posix.sockaddr, _len: ^posix.socklen_t) -> posix.FD { _r := linux.socket_accept(_fd, rawptr(_addr), (^u32)(_len), 0); return -1 if _r < 0 else posix.FD(_r) })(s.listener, nil, nil)
+	if c < 0 do return
 	defer posix.close(c)
 
 	registry_id: u32
 	compositor_id, ddm_id, dd_id, xdg_base_id, tdm_id: u32
-	data_source_id, td_id: u32
+	data_source_id, td_id, seat_id, keyboard_id: u32
+	shm, pool, viewporter, viewport, viewport_surface, icon: u32
+	icon_attached, icon_damaged, icon_wait: bool
+	next_offer := u32(0xff000000)
+	foreign_offer: u32
+	drag_surface: u32
+	drag_count := 0
+	drag_mime: [128]u8
+	drag_mime_len     := 0
+	first_offer_ended := false
 	// Map up to 4 surfaces to their xdg_surface + xdg_toplevel so commit triggers configure.
 	Surface_Role :: struct { surface, xdg_surface, xdg_toplevel: u32, configured: bool }
 	roles: [4]Surface_Role
 	role_count := 0
 
 	for {
+		if icon_wait && poll_fd_wait(c, 1500) <= 0 {
+			// A missing restore must fail the assertions without leaving the drag running.
+			fake_drag_reply(c, data_source_id, .Cancel)
+			icon_wait = false
+		}
 		head: [8]u8
-		if posix.recv(c, &head[0], 8, {.WAITALL}) != 8 { break }
-		obj := fake_get_u32(head[:], 0)
-		w1 := fake_get_u32(head[:], 4)
+		if posix.recv(c, &head[0], 8, { .WAITALL }) != 8 do break
+		obj    := endian.unchecked_get_u32_le(head)
+		w1     := endian.unchecked_get_u32_le(head[4:])
 		opcode := u16(w1 & 0xffff)
-		size := int(w1 >> 16)
+		size   := int(w1 >> 16)
 		body: [512]u8
 		if size > 8 {
-			if size - 8 > len(body) { break }
-			if int(posix.recv(c, &body[0], uint(size - 8), {.WAITALL})) != size - 8 { break }
+			if size - 8 > len(body) do break
+			if int(posix.recv(c, &body[0], uint(size - 8), { .WAITALL })) != size - 8 { break }
 		}
 
 		switch {
 		case obj == 1 && opcode == 0: // wl_display.sync(callback)
-			cb := fake_get_u32(body[:], 0)
-			fake_send_msg(c, cb, 0, {0})     // wl_callback.done
-			fake_send_msg(c, 1, 1, {cb})     // wl_display.delete_id
+			cb := endian.unchecked_get_u32_le(body)
+			fake_send_msg(c, cb, 0, {0}) // wl_callback.done
+			fake_send_msg(c, 1, 1, {cb}) // wl_display.delete_id
 		case obj == 1 && opcode == 1: // wl_display.get_registry(registry)
-			registry_id = fake_get_u32(body[:], 0)
-			fake_send_global(c, registry_id, 1, "wl_compositor", 4)
+			registry_id = endian.unchecked_get_u32_le(body)
+			fake_send_global(c, registry_id, 1, "wl_compositor", s.viewporter ?5: 4)
 			fake_send_global(c, registry_id, 2, "wl_seat", 5)
 			fake_send_global(c, registry_id, 3, "wl_data_device_manager", 3)
 			fake_send_global(c, registry_id, 4, "xdg_wm_base", 4)
 			if s.advertise_tdm {
 				fake_send_global(c, registry_id, 5, "xdg_toplevel_drag_manager_v1", 1)
 			}
+			fake_send_global(c, registry_id, 6, "wl_shm", 1)
+			if s.viewporter { fake_send_global(c, registry_id, 7, "wp_viewporter", 1) }
 		case obj == registry_id && opcode == 0: // wl_registry.bind(name, iface, ver, id)
-			name := fake_get_u32(body[:], 0)
-			slen := fake_get_u32(body[:], 4)
+			name   := endian.unchecked_get_u32_le(body)
+			slen   := endian.unchecked_get_u32_le(body[4:])
 			padded := int((slen + 3) &~ 3)
-			new_id := fake_get_u32(body[:], 8 + padded + 4)
+			new_id := endian.unchecked_get_u32_le(body[8 + padded + 4:])
 			switch name {
 			case 1: compositor_id = new_id
+			case 2:
+				seat_id = new_id
+				if s.reply == .Local_Escape { fake_send_msg(c, seat_id, 0, { 2 }) } // wl_seat.capabilities: keyboard
 			case 3: ddm_id = new_id
 			case 4: xdg_base_id = new_id
 			case 5: tdm_id = new_id
+			case 6: shm = new_id
+			case 7: viewporter = new_id
 			}
+		case obj == seat_id && opcode == 1: // wl_seat.get_keyboard(id)
+			keyboard_id = endian.unchecked_get_u32_le(body)
+		case obj == shm && opcode == 0: // wl_shm.create_pool
+			pool = endian.unchecked_get_u32_le(body)
+		case obj == pool && opcode == 0 && data_source_id != 0: // wl_shm_pool.create_buffer
+			s.buffer_size = {i32(endian.unchecked_get_u32_le(body[8:])), i32(endian.unchecked_get_u32_le(body[12:]))}
+		case obj == viewporter && opcode == WP_VIEWPORTER_GET_VIEWPORT:
+			viewport         = endian.unchecked_get_u32_le(body)
+			viewport_surface = endian.unchecked_get_u32_le(body[4:])
+		case obj == viewport && opcode == WP_VIEWPORT_SET_DESTINATION:
+			s.destination = {i32(endian.unchecked_get_u32_le(body)), i32(endian.unchecked_get_u32_le(body[4:]))}
+		case obj == viewport && opcode == WP_VIEWPORT_DESTROY:
+			s.viewport_destroyed = viewport_surface == icon && !s.icon_destroyed
+		case obj == icon && opcode == WL_SURFACE_ATTACH:
+			icon_attached = endian.unchecked_get_u32_le(body) != 0
+			offset       := [2]i32 {i32(endian.unchecked_get_u32_le(body[4:])), i32(endian.unchecked_get_u32_le(body[8:]))}
+			if s.viewporter && offset != {} { s.icon_bad_attach = true }
+			s.icon_offset += offset
+		case obj == icon && opcode == WL_SURFACE_OFFSET:
+			s.icon_offset += {i32(endian.unchecked_get_u32_le(body)), i32(endian.unchecked_get_u32_le(body[4:]))}
+		case obj == icon && opcode == WL_SURFACE_DAMAGE:
+			icon_damaged = endian.unchecked_get_u32_le(body) == 0 && endian.unchecked_get_u32_le(body[4:]) == 0 &&
+			i32(endian.unchecked_get_u32_le(body[8:])) >= s.buffer_size.x && i32(endian.unchecked_get_u32_le(body[12:])) >= s.buffer_size.y
+		case obj == icon && opcode == WL_SURFACE_COMMIT:
+			if icon_attached {
+				s.icon_commits += 1
+				if icon_damaged { s.icon_damaged_commits += 1 }
+			} else {
+				s.icon_hidden = true
+			}
+			icon_damaged = false
+			if icon_wait && s.icon_hidden && s.icon_commits == 2 {
+				fake_drag_reply(c, data_source_id, s.reply)
+				icon_wait = false
+			}
+		case obj == icon && opcode == WL_SURFACE_DESTROY:
+			s.icon_destroyed = true
 		case obj == ddm_id && opcode == 0: // create_data_source(id)
-			data_source_id = fake_get_u32(body[:], 0)
+			data_source_id = endian.unchecked_get_u32_le(body)
+			drag_mime_len  = 0
 		case obj == ddm_id && opcode == 1: // get_data_device(id, seat)
-			dd_id = fake_get_u32(body[:], 0)
+			dd_id = endian.unchecked_get_u32_le(body)
 		case obj == xdg_base_id && opcode == 2: // get_xdg_surface(id, surface)
 			if role_count < len(roles) {
-				roles[role_count] = {surface = fake_get_u32(body[:], 4), xdg_surface = fake_get_u32(body[:], 0)}
-				role_count += 1
+				roles[role_count] = {surface = endian.unchecked_get_u32_le(body[4:]), xdg_surface = endian.unchecked_get_u32_le(body)}
+				role_count       += 1
 			}
 		case tdm_id != 0 && obj == tdm_id && opcode == 1: // xdg_toplevel_drag_manager_v1.get_xdg_toplevel_drag(id, source)
-			td_id = fake_get_u32(body[:], 0)
+			td_id = endian.unchecked_get_u32_le(body)
 			fake_record(s, .Get_Toplevel_Drag)
 		case td_id != 0 && obj == td_id && opcode == 1: // xdg_toplevel_drag_v1.attach(toplevel, x, y)
-			s.attach_toplevel_id = fake_get_u32(body[:], 0)
-			s.attach_x = i32(fake_get_u32(body[:], 4))
-			s.attach_y = i32(fake_get_u32(body[:], 8))
+			s.attach_toplevel_id = endian.unchecked_get_u32_le(body)
+			s.attach_x = i32(endian.unchecked_get_u32_le(body[4:]))
+			s.attach_y = i32(endian.unchecked_get_u32_le(body[8:]))
 			fake_record(s, .Attach)
 		case td_id != 0 && obj == td_id && opcode == 0: // xdg_toplevel_drag_v1.destroy
+			if s.reply == .Local_Escape && drag_count == 1 && !first_offer_ended { s.early_toplevel_destroy = true }
 			fake_record(s, .Destroy_Toplevel_Drag)
 			fake_send_msg(c, 1, 1, {td_id})
 			td_id = 0
 		case dd_id != 0 && obj == dd_id && opcode == 0: // wl_data_device.start_drag(source, origin, icon, serial)
+			icon = endian.unchecked_get_u32_le(body[8:])
 			fake_record(s, .Start_Drag)
 			switch s.reply {
-			case .Cancel:
-				fake_send_msg(c, data_source_id, 2, {}) // wl_data_source.cancelled
-			case .Drop_Move:
-				fake_send_msg(c, data_source_id, 5, {WL_DND_ACTION_MOVE}) // wl_data_source.action
-				fake_send_msg(c, data_source_id, 3, {})                  // wl_data_source.dnd_drop_performed
-				fake_send_msg(c, data_source_id, 4, {})                  // wl_data_source.dnd_finished
+			case .Cancel, .Drop_Move:
+				icon_wait = icon != 0
+				if !icon_wait { fake_drag_reply(c, data_source_id, s.reply) }
+			case .Local_Escape:
+				drag_count  += 1
+				drag_surface = endian.unchecked_get_u32_le(body[4:])
+				fake_send_msg(c, keyboard_id, 4, {7, 4, 0, 0, 0}) // wl_keyboard.modifiers: Ctrl
+				fake_local_offer(c, dd_id, drag_surface, &next_offer, string(drag_mime[:drag_mime_len]))
+				fake_send_msg(c, keyboard_id, 4, {8, 0, 0, 0, 0})
+				fake_send_msg(c, dd_id, 3, {0, 12 * 256, 12 * 256}) // wl_data_device.motion
+				if drag_count == 1 {
+					fake_send_msg(c, keyboard_id, 3, {9, 0, 1, 1}) // wl_keyboard.key: Escape press
+					fake_send_msg(c, keyboard_id, 3, {10, 0, 1, 0})
+				}
+				fake_send_msg(c, keyboard_id, 4, {11, 4, 0, 0, 0})
+				fake_send_msg(c, dd_id, 4, {}) // A drop can already be in the event queue.
+				fake_send_msg(c, dd_id, 2, {})
+				if drag_count == 2 {
+					fake_send_msg(c, keyboard_id, 3, {12, 0, 1, 1}) // Drop arrived first, but the source has no event yet.
+					fake_send_msg(c, data_source_id, 5, {WL_DND_ACTION_COPY})
+					fake_send_msg(c, data_source_id, 3, {})
+					fake_send_msg(c, data_source_id, 4, {})
+				}
+			}
+		case s.reply == .Local_Escape && data_source_id != 0 && obj == data_source_id && opcode == 0:
+			length := int(endian.unchecked_get_u32_le(body)) - 1
+			if length <= 0 || length > len(drag_mime) do continue
+			mime := string(body[4:4 + length])
+			if strings.has_prefix(mime, "application/x-trame-wayland-drag-") {
+				copy(drag_mime[:], mime)
+				drag_mime_len = length
 			}
 		case data_source_id != 0 && obj == data_source_id && opcode == 1: // wl_data_source.destroy
 			fake_record(s, .Destroy_Data_Source)
 			fake_send_msg(c, 1, 1, {data_source_id})
 			data_source_id = 0
+			if s.reply == .Local_Escape && drag_count == 1 {
+				fake_local_offer(c, dd_id, drag_surface, &next_offer, string(drag_mime[:drag_mime_len]))
+				fake_send_msg(c, dd_id, 4, {}) // A delayed offer can arrive after the source was destroyed.
+				fake_send_msg(c, dd_id, 2, {})
+				foreign_offer = next_offer
+				fake_local_offer(c, dd_id, drag_surface, &next_offer, "", x = 14)
+			}
+		case foreign_offer != 0 && obj == foreign_offer && opcode == 0:
+			if endian.unchecked_get_u32_le(body[4:]) != 0 {
+				fake_send_msg(c, dd_id, 4, {})
+				fake_send_msg(c, dd_id, 2, {})
+			}
+		case foreign_offer != 0 && obj == foreign_offer && opcode == 1:
+			s.foreign_receives += 1
+		case s.reply == .Local_Escape && obj >= 0xff000000 && obj < next_offer && opcode == 2:
+			s.offer_destroys += 1
+			if obj == 0xff000000 {
+				first_offer_ended = true
+				if data_source_id != 0 { fake_send_msg(c, data_source_id, 2, {}) }
+			}
+		case s.reply == .Local_Escape && obj >= 0xff000000 && obj < next_offer && opcode == 3:
+			s.offer_finishes += 1
 		case:
 			// Check xdg_surface.get_toplevel and wl_surface.commit for role configuration.
 			for &r in roles[:role_count] {
 				if obj == r.xdg_surface && opcode == 1 {
-					r.xdg_toplevel = fake_get_u32(body[:], 0)
+					r.xdg_toplevel      = endian.unchecked_get_u32_le(body)
 					s.expected_toplevel = r.xdg_toplevel
 				} else if obj == r.surface && opcode == 6 && r.xdg_toplevel != 0 && !r.configured {
 					r.configured = true
 					fake_send_msg(c, r.xdg_toplevel, 0, {0, 0, 0}) // xdg_toplevel.configure(0, 0, empty states)
-					fake_send_msg(c, r.xdg_surface, 0, {1})        // xdg_surface.configure(serial=1)
+					fake_send_msg(c, r.xdg_surface, 0, {1}) // xdg_surface.configure(serial=1)
 				}
 			}
 		}
 		_ = compositor_id
 	}
+}
+
+@(private = "file")
+fake_drag_reply :: proc(fd: posix.FD, source: u32, reply: Fake_Drag_Reply) {
+	if reply == .Drop_Move {
+		fake_send_msg(fd, source, 5, {WL_DND_ACTION_MOVE}) // wl_data_source.action
+		fake_send_msg(fd, source, 3, {}) // wl_data_source.dnd_drop_performed
+		fake_send_msg(fd, source, 4, {}) // wl_data_source.dnd_finished
+	} else {
+		fake_send_msg(fd, source, 2, {}) // wl_data_source.cancelled
+	}
+}
+
+@(private = "file")
+fake_local_offer :: proc(fd: posix.FD, device, surface: u32, next: ^u32, tag: string, x: u32 = 10) {
+	offer := next^
+	next^ += 1
+	fake_send_msg(fd, device, 0, {offer})
+	fake_send_string_msg(fd, offer, 0, {}, "text/plain")
+	if tag != "" { fake_send_string_msg(fd, offer, 0, {}, tag) }
+	fake_send_msg(fd, offer, 1, {WL_DND_ACTION_COPY | WL_DND_ACTION_MOVE})
+	fake_send_msg(fd, offer, 2, {WL_DND_ACTION_COPY})
+	fake_send_msg(fd, device, 1, {7, surface, x * 256, 10 * 256, offer})
 }
 
 @(private = "file")
@@ -215,34 +360,46 @@ Fake_Client_Run :: struct {
 	drag_ok:     bool,
 	drag_effect: Maybe(Drop_Effect),
 	frame_calls: int,
+	preview:     bool,
+	image:       Maybe(Drag_Image),
+	held_size, held_offset: [2]int,
+	local: bool,
+	cancelled, next_cancelled: bool,
+	next_effect:  Maybe(Drop_Effect),
+	kinds:        [8]Event_Kind,
+	mods:         [8]Modifiers,
+	kind_count:   int,
+	late_events:  int,
+	foreign_drop: bool,
+	received_local_data: bool,
 }
 
 @(private = "file")
-run_fake_wayland_drag :: proc(t: ^testing.T, advertise_tdm: bool, reply: Fake_Drag_Reply, carry_self: bool, dpi_scale: f32, grab: [2]int) -> (srv: Fake_Wl_Server, cli: Fake_Client_Run) {
+run_fake_wayland_drag :: proc(t: ^testing.T, advertise_tdm: bool, reply: Fake_Drag_Reply, carry_self: bool, dpi_scale: f32, grab: [2]int, image: Maybe(Drag_Image) = nil, viewporter: bool = false) -> (srv: Fake_Wl_Server, cli: Fake_Client_Run) {
 	// (one fake compositor at a time: each sets WAYLAND_DISPLAY and owns the process's Wayland connection, wlc)
 	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock)
-	path := fmt.temp("/tmp/trame_xtd_{}_{}", posix.getpid(), advertise_tdm ? (carry_self ? 2 : 1) : 0)
+	path  := fmt.temp("/tmp/trame_xtd_{}_{}", posix.getpid(), advertise_tdm ? (carry_self ?2: 1): 0)
 	cpath := (strings.clone_to_cstring(path, context.temp_allocator) or_else nil)
 	posix.unlink(cpath)
 	defer posix.unlink(cpath)
 
 	sock := posix.socket(.UNIX, .STREAM)
-	if !testing.expect(t, sock >= 0, "unix socket created") { return }
+	if !testing.expect(t, sock >= 0, "unix socket created") do return
 	defer posix.close(sock)
 
 	addr: posix.sockaddr_un
 	addr.sun_family = .UNIX
 	copy(addr.sun_path[:], path)
-	if !testing.expect(t, (proc "contextless" (_fd: posix.FD, _addr: ^posix.sockaddr, _len: posix.socklen_t) -> posix.Result { return .OK if linux.socket_bind(i32(_fd), rawptr(_addr), u32(_len)) == 0 else .FAIL })(sock, (^posix.sockaddr)(&addr), size_of(addr)) == .OK, "unix socket bound") { return }
-	if !testing.expect(t, (proc "contextless" (_fd: posix.FD, _bl: i32) -> posix.Result { return .OK if linux.socket_listen(i32(_fd), _bl) == 0 else .FAIL })(sock, 2) == .OK, "unix socket listening") { return }
+	if !testing.expect(t, (proc "contextless" (_fd: posix.FD, _addr: ^posix.sockaddr, _len: posix.socklen_t) -> posix.Result { return .OK if linux.socket_bind(_fd, rawptr(_addr), _len) == 0 else .FAIL })(sock, (^posix.sockaddr)(&addr), size_of(addr)) == .OK, "unix socket bound") { return }
+	if !testing.expect(t, (proc "contextless" (_fd: posix.FD, _bl: i32) -> posix.Result { return .OK if linux.socket_listen(_fd, _bl) == 0 else .FAIL })(sock, 2) == .OK, "unix socket listening") { return }
 
-	srv = Fake_Wl_Server{listener = sock, advertise_tdm = advertise_tdm, reply = reply}
+	srv     = Fake_Wl_Server {listener = sock, .advertise_tdm, .reply, .viewporter}
 	server := thread.create_and_start_with_data(rawptr(&srv), fake_wl_server_proc)
 
-	old_wl := posix.getenv("WAYLAND_DISPLAY")
-	old_copy := old_wl != nil ? (strings.clone(string(old_wl), context.temp_allocator) or_else "") : ""
-	had_old := old_wl != nil
-	_ = os.set_env(string("WAYLAND_DISPLAY"), string(cpath))
+	old_wl   := posix.getenv("WAYLAND_DISPLAY")
+	old_copy := old_wl != nil ? (strings.clone(string(old_wl), context.temp_allocator) or_else ""): ""
+	had_old  := old_wl != nil
+	_         = os.set_env(string("WAYLAND_DISPLAY"), string(cpath))
 	defer {
 		if had_old {
 			_ = os.set_env(string("WAYLAND_DISPLAY"), string((strings.clone_to_cstring(old_copy, context.temp_allocator) or_else nil)))
@@ -251,43 +408,99 @@ run_fake_wayland_drag :: proc(t: ^testing.T, advertise_tdm: bool, reply: Fake_Dr
 		}
 	}
 
-	cli = Fake_Client_Run{carry_self = carry_self, dpi_scale = dpi_scale, grab = grab}
+	cli = Fake_Client_Run {.carry_self, .dpi_scale, .grab, .image, local = reply == .Local_Escape}
 	client := thread.create_and_start_with_data(rawptr(&cli), proc(data: rawptr) {
-		_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
-		c := (^Fake_Client_Run)(data)
-		src := open_window("drag source", {300, 200})
-		if src == nil { return }
-		show_window(src)
-		c.supported = drag_carry_supported(src)
-		carried := src
-		if !c.carry_self {
-			carried = open_window("drag carried", {300, 200})
-			if carried == nil { destroy_window(src); return }
-		}
-		carried.dpi_scale = c.dpi_scale
-		d := Drag_Data{text = "tab"}
-		carry := Drag_Carry{
-			window = carried,
-			grab = c.grab,
-			frame = proc(u: rawptr) { (^Fake_Client_Run)(u).frame_calls += 1 },
-			user = c,
-		}
-		c.drag_effect, c.drag_ok = drag_start(src, d, {.Move}, carry = carry)
-		if !c.carry_self { destroy_window(carried) }
-		destroy_window(src)
-		if wlc.display != nil {
-			wl.display_roundtrip(wlc.display)
-			wl.display_disconnect(wlc.display)
-			wlc.display = nil
-		}
-		wlc.link = .Lost
-		collections.destroy(&wlc.windows)
-		collections.destroy(&wlc.outputs)
-		collections.destroy(&wlc.toplevels)
-		drag_data_destroy(&wlc.drag.data)
-		wlc = {}
-		mem.free_all(context.temp_allocator)
-	})
+			_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+			c   := (^Fake_Client_Run)(data)
+			src := open_window("drag source", {300, 200})
+			if src == nil do return
+			show_window(src)
+			c.supported = drag_carry_supported(src)
+			carried    := src
+			if !c.carry_self {
+				carried = open_window("drag carried", {300, 200})
+				if carried == nil { destroy_window(src); return }
+			}
+			carried.dpi_scale = c.dpi_scale
+			if c.local {
+				k := xkb_lib()
+				wlc.xkb_keymap = k.keymap_new_from_names(wlc.xkb_ctx, nil, XKB_KEYMAP_COMPILE_NO_FLAGS)
+				wlc.xkb_state  = k.state_new(wlc.xkb_keymap)
+				drop_target_enable(src, true)
+				drop_sync_set(src, proc(user: rawptr, w: ^Window, ev: Event) -> Maybe(Drop_Effect) {
+						c := (^Fake_Client_Run)(user)
+						if c.kind_count < len(c.kinds) {
+							c.kinds[c.kind_count], c.mods[c.kind_count] = ev.kind, ev.mods
+							c.kind_count += 1
+						}
+						if ev.kind == .Drop {
+							c.received_local_data = drop_data(w).text == "tab"
+							return .Copy if .Ctrl in ev.mods else .Move
+						}
+						return .Move
+					}, c)
+				wl.display_roundtrip(wlc.display) // Bind the fake keyboard before start_drag.
+			}
+			d        := Drag_Data {text = "tab"}
+			c.preview = c.image != nil
+			carry := Drag_Carry {
+				preview_drawn = &c.preview,
+				window        = carried,
+				grab = c.grab,
+				frame = proc(u: rawptr) {
+					c := (^Fake_Client_Run)(u)
+					c.frame_calls += 1
+					if c.frame_calls == 2 { c.preview = false }
+				},
+				user      = c,
+				cancelled = &c.cancelled,
+			}
+			c.drag_effect, c.drag_ok = drag_start(src, d, {.Move}, c.image, carry)
+			if c.local {
+				// A stale local offer and an independent foreign offer can follow the source's destruction.
+				start := time.monotonic_now()
+
+				for !c.foreign_drop && time.duration_seconds(time.monotonic_since(start)) < 2 {
+					for ev in poll_events(src, true, 25) {
+						#partial switch ev.kind {
+						case .Drop_Enter, .Drop_Over, .Drop_Leave, .Drop:
+							if ev.pos.x != 14 * src.dpi_scale {
+								c.late_events += 1
+							} else if ev.kind == .Drop_Enter {
+								drop_set_effect(src, .Copy)
+							} else if ev.kind == .Drop {
+								c.foreign_drop = true
+							}
+						}
+					}
+				}
+
+				c.next_cancelled = c.cancelled
+				carry.cancelled  = &c.next_cancelled
+				c.next_effect, _ = drag_start(src, d, {.Copy, .Move}, nil, carry)
+				xkb.state_unref(wlc.xkb_state)
+				xkb.keymap_unref(wlc.xkb_keymap)
+				xkb.context_unref(wlc.xkb_ctx)
+				wlc.xkb_state, wlc.xkb_keymap, wlc.xkb_ctx = nil, nil, nil
+			}
+			c.held_size, c.held_offset, _ = drag_image_held(src)
+			if !c.carry_self { destroy_window(carried) }
+			destroy_window(src)
+			if wlc.display != nil {
+				wl.display_roundtrip(wlc.display)
+				wl.display_disconnect(wlc.display)
+				wlc.display = nil
+			}
+			wlc.link = .Lost
+			collections.destroy(&wlc.windows)
+			collections.destroy(&wlc.outputs)
+			collections.destroy(&wlc.toplevels)
+			collections.destroy(&wlc.dnd_mimes)
+			collections.destroy(&wlc.pending_offer_mimes)
+			drag_data_destroy(&wlc.drag.data)
+			wlc = {}
+			mem.free_all(context.temp_allocator)
+		})
 
 	thread.join(client)
 	thread.destroy(client)
@@ -296,18 +509,71 @@ run_fake_wayland_drag :: proc(t: ^testing.T, advertise_tdm: bool, reply: Fake_Dr
 	return srv, cli
 }
 
+@(test)
+wayland_escape_refuses_a_queued_local_drop_and_resets :: proc(t: ^testing.T) {
+	if !wayland_lib().ok || !xkb_lib().ok || xkb.keymap_new_from_names == nil { return }
+
+	for carried in ([]bool { false, true }) {
+		s, c   := run_fake_wayland_drag(t, carried, .Local_Escape, true, 1, {})
+		events := c.kinds[:c.kind_count]
+		want   := []Event_Kind {.Drop_Enter, .Drop_Over, .Drop_Leave, .Drop_Enter, .Drop_Over, .Drop}
+		testing.expectf(t, slice.equal(events, want), "carried {}: got {}, want {}", carried, events, want)
+		testing.expect(t, c.drag_ok && c.cancelled && c.drag_effect == nil)
+		testing.expect_value(t, c.late_events, 0)
+		testing.expect(t, c.foreign_drop && s.foreign_receives == 1, "the foreign offer still uses its pipe")
+		testing.expect(t, !c.next_cancelled && c.next_effect == .Copy && c.received_local_data)
+		testing.expect(t, .Ctrl in c.mods[3] && .Ctrl not_in c.mods[4] && .Ctrl in c.mods[5])
+		testing.expect_value(t, s.offer_destroys, 4)
+		testing.expect_value(t, s.offer_finishes, 2)
+		testing.expect(t, !s.early_toplevel_destroy)
+		destroys := 0
+
+		for ev in s.events[:s.event_count] { if ev == .Destroy_Data_Source { destroys += 1 } }
+
+		testing.expect_value(t, destroys, 2)
+	}
+}
+
+@(test)
+drag_icon_over_fake_wayland :: proc(t: ^testing.T) {
+	if !wayland_lib().ok do return
+	pixels: [77 * 31 * 4]u8
+	img  := Drag_Image {pixels[:], {77, 31}, {-19, -6}}
+	s, c := run_fake_wayland_drag(t, false, .Cancel, true, 1.875, {}, img, true)
+	testing.expect(t, c.drag_ok && s.viewport_destroyed && s.icon_destroyed)
+	testing.expect(t, s.icon_hidden, "the target preview replaces the floating image")
+	testing.expect(t, !s.icon_bad_attach)
+	testing.expect_value(t, s.icon_commits, 2)
+	testing.expect_value(t, s.icon_damaged_commits, 2)
+	testing.expect_value(t, s.buffer_size, [2]i32 {77, 31})
+	testing.expect_value(t, s.destination, [2]i32 {41, 17})
+	testing.expect_value(t, s.icon_offset, [2]i32 {10, 3})
+	testing.expect_value(t, c.held_size, img.size)
+	testing.expect_value(t, c.held_offset, img.offset)
+
+	legacy, dropped := run_fake_wayland_drag(t, false, .Drop_Move, true, 2, {}, img)
+	testing.expect(t, dropped.drag_ok && dropped.drag_effect == .Move && legacy.icon_destroyed)
+	testing.expect(t, legacy.icon_hidden)
+	testing.expect_value(t, legacy.icon_commits, 2)
+	testing.expect_value(t, legacy.icon_damaged_commits, 2)
+	testing.expect_value(t, legacy.buffer_size, [2]i32 {39, 16})
+	testing.expect_value(t, legacy.icon_offset, [2]i32 {10, 3})
+	testing.expect_value(t, dropped.held_size, img.size)
+	testing.expect_value(t, dropped.held_offset, img.offset)
+}
+
 // Verifies xdg-toplevel-drag-v1 wire order (get -> attach with DPI-scaled grab -> start_drag -> destroy toplevel drag
 // strictly before destroy data source) for both cancel and drop, single-tab carry_self, and fallback without the global.
 @(test)
 toplevel_drag_protocol_and_fallback_over_fake_wayland :: proc(t: ^testing.T) {
-	if !wayland_lib().ok { return }
+	if !wayland_lib().ok do return
 
 	// 1. Compositor advertises xdg_toplevel_drag_manager_v1; hidden carried window at 2x DPI; drag cancelled.
 	srv1, cli1 := run_fake_wayland_drag(t, true, .Cancel, false, 2.0, {120, 32})
 	testing.expect(t, cli1.supported, "drag_carry_supported is true when global is advertised")
-	testing.expect(t, cli1.drag_ok && cli1.drag_effect == nil, "cancelled drag returns ok=true, effect=nil")
+	testing.expect(t, cli1.drag_ok && cli1.drag_effect == nil && !cli1.cancelled, "cancelled without Escape returns an ambiguous result")
 	testing.expect(t, cli1.frame_calls >= 1, "carry.frame runs while drag is active")
-	want1 := []Fake_Drag_Event{.Get_Toplevel_Drag, .Attach, .Start_Drag, .Destroy_Toplevel_Drag, .Destroy_Data_Source}
+	want1 := []Fake_Drag_Event {.Get_Toplevel_Drag, .Attach, .Start_Drag, .Destroy_Toplevel_Drag, .Destroy_Data_Source}
 	testing.expectf(t, slice.equal(srv1.events[:srv1.event_count], want1), "cancel wire order: got {}, want {}", srv1.events[:srv1.event_count], want1)
 	testing.expect_value(t, srv1.attach_x, i32(60))
 	testing.expect_value(t, srv1.attach_y, i32(16))
@@ -317,7 +583,7 @@ toplevel_drag_protocol_and_fallback_over_fake_wayland :: proc(t: ^testing.T) {
 	srv2, cli2 := run_fake_wayland_drag(t, true, .Drop_Move, true, 1.5, {45, 15})
 	testing.expect(t, cli2.supported)
 	testing.expect(t, cli2.drag_ok && cli2.drag_effect == .Move, "dropped drag returns Move")
-	want2 := []Fake_Drag_Event{.Get_Toplevel_Drag, .Attach, .Start_Drag, .Destroy_Toplevel_Drag, .Destroy_Data_Source}
+	want2 := []Fake_Drag_Event {.Get_Toplevel_Drag, .Attach, .Start_Drag, .Destroy_Toplevel_Drag, .Destroy_Data_Source}
 	testing.expectf(t, slice.equal(srv2.events[:srv2.event_count], want2), "drop wire order: got {}, want {}", srv2.events[:srv2.event_count], want2)
 	testing.expect_value(t, srv2.attach_x, i32(30))
 	testing.expect_value(t, srv2.attach_y, i32(10))
@@ -326,7 +592,7 @@ toplevel_drag_protocol_and_fallback_over_fake_wayland :: proc(t: ^testing.T) {
 	srv3, cli3 := run_fake_wayland_drag(t, false, .Cancel, false, 1.0, {60, 16})
 	testing.expect(t, !cli3.supported, "drag_carry_supported is false without global")
 	testing.expect(t, cli3.drag_ok && cli3.drag_effect == nil, "fallback drag completes cleanly")
-	want3 := []Fake_Drag_Event{.Start_Drag, .Destroy_Data_Source}
+	want3 := []Fake_Drag_Event {.Start_Drag, .Destroy_Data_Source}
 	testing.expectf(t, slice.equal(srv3.events[:srv3.event_count], want3), "fallback wire order: got {}, want {}", srv3.events[:srv3.event_count], want3)
 }
 
@@ -343,19 +609,27 @@ Fake_Offer_Request :: enum u8 {
 	Destroy,
 }
 
-// A compositor that drags text/plain (copy and move) over the client's first window, as smithay does: an action is
+@(private = "file")
+Fake_Action_Order :: enum u8 { After_Enter, Before_Enter, Revoked, Previous_Offer }
+
+// A compositor that drags text/plain (copy and move) over the client's first window. By default, as on Smithay, an action is
 // chosen from set_actions even after accept(NULL), and drop is sent whenever an action was chosen. A finish after an
 // accept(NULL) or with no chosen action gets the protocol error invalid_finish (wayland.xml), which ends the connection.
 @(private = "file")
 Fake_Target_Server :: struct {
-	listener:       posix.FD,
-	app_answers:    bool,   // wait for the app's answer (app_ready) and send a motion before the drop
-	armed:          Atomic(bool), // (atomic) the client's window is up: the next sync starts the drag
-	app_ready:      Atomic(bool), // (atomic) the app answered Drop_Enter
-	requests:       [32]Fake_Offer_Request,
-	request_count:  int,
-	finish_error:   bool,   // the server posted invalid_finish
-	dropped:        bool,
+	order:         Fake_Action_Order,
+	listener:      posix.FD,
+	app_answers:   bool,
+	refuse_late:   bool,
+	armed:         Atomic(bool), // (atomic) the client's window is up: the next sync starts the drag
+	typed_seen:    Atomic(bool),
+	refusal_seen:  Atomic(bool),
+	accepted_uris: bool,
+	received_uris: bool,
+	requests:      [32]Fake_Offer_Request,
+	request_count: int,
+	finish_error:  bool, // the server posted invalid_finish
+	dropped:       bool,
 }
 
 @(private = "file")
@@ -369,14 +643,16 @@ fake_target_record :: proc(s: ^Fake_Target_Server, r: Fake_Offer_Request) {
 @(private = "file")
 fake_send_string_msg :: proc(fd: posix.FD, obj: u32, opcode: u16, head: []u32, str: string) {
 	buf: [256]u8
-	at := 0
-	slen := u32(len(str) + 1)
+	at     := 0
+	slen   := u32(len(str) + 1)
 	padded := int((slen + 3) &~ 3)
-	size := u32(8 + len(head) * 4 + 4 + padded)
-	fake_put_u32(buf[:], &at, obj)
-	fake_put_u32(buf[:], &at, (size << 16) | u32(opcode))
-	for w in head { fake_put_u32(buf[:], &at, w) }
-	fake_put_u32(buf[:], &at, slen)
+	size   := u32(8 + len(head) * 4 + 4 + padded)
+	fake_put_u32(buf, &at, obj)
+	fake_put_u32(buf, &at, (size << 16) | u32(opcode))
+
+	for w in head { fake_put_u32(buf, &at, w) }
+
+	fake_put_u32(buf, &at, slen)
 	copy(buf[at:], str)
 	at += padded
 	posix.send(fd, &buf[0], uint(at), {})
@@ -386,114 +662,134 @@ fake_send_string_msg :: proc(fd: posix.FD, obj: u32, opcode: u16, head: []u32, s
 @(private = "file")
 fake_choose_action :: proc(available, preferred: u32) -> u32 {
 	if (preferred == WL_DND_ACTION_COPY || preferred == WL_DND_ACTION_MOVE) && available & preferred != 0 { return preferred }
-	if available & WL_DND_ACTION_COPY != 0 { return WL_DND_ACTION_COPY }
-	if available & WL_DND_ACTION_MOVE != 0 { return WL_DND_ACTION_MOVE }
+	if available & WL_DND_ACTION_COPY != 0 do return WL_DND_ACTION_COPY
+	if available & WL_DND_ACTION_MOVE != 0 do return WL_DND_ACTION_MOVE
 	return 0
 }
 
 @(private = "file")
 fake_target_server_proc :: proc(data: rawptr) {
 	s := (^Fake_Target_Server)(data)
-	c := (proc "contextless" (_fd: posix.FD, _addr: ^posix.sockaddr, _len: ^posix.socklen_t) -> posix.FD { _r := linux.socket_accept(i32(_fd), rawptr(_addr), (^u32)(_len), 0); return -1 if _r < 0 else posix.FD(_r) })(s.listener, nil, nil)
-	if c < 0 { return }
+	c := (proc "contextless" (_fd: posix.FD, _addr: ^posix.sockaddr, _len: ^posix.socklen_t) -> posix.FD { _r := linux.socket_accept(_fd, rawptr(_addr), (^u32)(_len), 0); return -1 if _r < 0 else posix.FD(_r) })(s.listener, nil, nil)
+	if c < 0 do return
 	defer posix.close(c)
 
-	FAKE_OFFER_ID :: u32(0xff000000)   // (the first id a server makes)
+	first_offer := u32(0xff000000)
+	offer_id    := s.order == .Previous_Offer ?first_offer + 1: first_offer
 	FAKE_ENTER_SERIAL :: u32(7)
 	SOURCE_ACTIONS :: WL_DND_ACTION_COPY | WL_DND_ACTION_MOVE
 	registry_id, xdg_base_id, ddm_id, dd_id: u32
 	surface, xdg_surface, xdg_toplevel: u32
-	configured, started, typed, motion_sent := false, false, false, false
+	configured, started, typed := false, false, false
 	chosen: u32
 
 	send_drop :: proc(c: posix.FD, s: ^Fake_Target_Server, dd_id: u32) {
 		s.dropped = true
-		fake_send_msg(c, dd_id, 4, {})   // wl_data_device.drop
-		fake_send_msg(c, dd_id, 2, {})   // wl_data_device.leave (smithay leaves the focus after the drop)
+		fake_send_msg(c, dd_id, 4, {}) // wl_data_device.drop
+		fake_send_msg(c, dd_id, 2, {}) // wl_data_device.leave (smithay leaves the focus after the drop)
 	}
 
 	for {
 		head: [8]u8
-		if posix.recv(c, &head[0], 8, {.WAITALL}) != 8 { break }
-		obj := fake_get_u32(head[:], 0)
-		w1 := fake_get_u32(head[:], 4)
+		if posix.recv(c, &head[0], 8, { .WAITALL }) != 8 do break
+		obj    := endian.unchecked_get_u32_le(head)
+		w1     := endian.unchecked_get_u32_le(head[4:])
 		opcode := u16(w1 & 0xffff)
-		size := int(w1 >> 16)
+		size   := int(w1 >> 16)
 		body: [512]u8
 		if size > 8 {
-			if size - 8 > len(body) { break }
-			if int(posix.recv(c, &body[0], uint(size - 8), {.WAITALL})) != size - 8 { break }
+			if size - 8 > len(body) do break
+			if int(posix.recv(c, &body[0], uint(size - 8), { .WAITALL })) != size - 8 { break }
 		}
 		switch {
 		case obj == 1 && opcode == 0: // wl_display.sync(callback)
-			cb := fake_get_u32(body[:], 0)
+			cb := endian.unchecked_get_u32_le(body)
 			fake_send_msg(c, cb, 0, {0})
 			fake_send_msg(c, 1, 1, {cb})
 			if !started && configured && dd_id != 0 && s.armed.load() {
 				started = true
-				fake_send_msg(c, dd_id, 0, {FAKE_OFFER_ID})                    // wl_data_device.data_offer
-				fake_send_string_msg(c, FAKE_OFFER_ID, 0, {}, "text/plain")      // wl_data_offer.offer
-				fake_send_msg(c, FAKE_OFFER_ID, 1, {SOURCE_ACTIONS})            // wl_data_offer.source_actions
-				fake_send_msg(c, dd_id, 1, {FAKE_ENTER_SERIAL, surface, 10 * 256, 10 * 256, FAKE_OFFER_ID})   // enter
+				if s.order == .Previous_Offer {
+					previous := first_offer
+					fake_send_msg(c, dd_id, 0, {previous})
+					fake_send_msg(c, previous, 2, {WL_DND_ACTION_MOVE})
+					fake_send_string_msg(c, previous, 0, {}, "text/plain")
+					fake_send_msg(c, dd_id, 1, {FAKE_ENTER_SERIAL - 1, surface, 0, 0, previous})
+					fake_send_msg(c, dd_id, 2, {}) // leave
+				}
+				fake_send_msg(c, dd_id, 0, {offer_id}) // wl_data_device.data_offer
+				fake_send_msg(c, offer_id, 1, {SOURCE_ACTIONS}) // wl_data_offer.source_actions
+				if s.order == .Before_Enter || s.order == .Revoked {
+					chosen = WL_DND_ACTION_MOVE
+					fake_send_msg(c, offer_id, 2, {chosen})
+				}
+				// GTK control targets must not win negotiation or trigger a second read.
+				fake_send_string_msg(c, offer_id, 0, {}, "DELETE")
+				fake_send_string_msg(c, offer_id, 0, {}, WL_MIME_URIS)
+				fake_send_msg(c, dd_id, 1, {FAKE_ENTER_SERIAL, surface, 10 * 256, 10 * 256, offer_id}) // enter
 			}
 		case obj == 1 && opcode == 1: // wl_display.get_registry(registry)
-			registry_id = fake_get_u32(body[:], 0)
+			registry_id = endian.unchecked_get_u32_le(body)
 			fake_send_global(c, registry_id, 1, "wl_compositor", 4)
 			fake_send_global(c, registry_id, 2, "wl_seat", 5)
 			fake_send_global(c, registry_id, 3, "wl_data_device_manager", 3)
 			fake_send_global(c, registry_id, 4, "xdg_wm_base", 4)
 		case obj == registry_id && opcode == 0: // wl_registry.bind(name, iface, ver, id)
-			name := fake_get_u32(body[:], 0)
-			slen := fake_get_u32(body[:], 4)
+			name   := endian.unchecked_get_u32_le(body)
+			slen   := endian.unchecked_get_u32_le(body[4:])
 			padded := int((slen + 3) &~ 3)
-			new_id := fake_get_u32(body[:], 8 + padded + 4)
+			new_id := endian.unchecked_get_u32_le(body[8 + padded + 4:])
 			switch name {
 			case 3: ddm_id = new_id
 			case 4: xdg_base_id = new_id
 			}
 		case obj == ddm_id && opcode == 1: // get_data_device(id, seat)
-			dd_id = fake_get_u32(body[:], 0)
+			dd_id = endian.unchecked_get_u32_le(body)
 		case obj == xdg_base_id && opcode == 2: // get_xdg_surface(id, surface)
-			if xdg_surface == 0 { xdg_surface, surface = fake_get_u32(body[:], 0), fake_get_u32(body[:], 4) }
+			if xdg_surface == 0 { xdg_surface, surface = endian.unchecked_get_u32_le(body), endian.unchecked_get_u32_le(body[4:]) }
 		case xdg_surface != 0 && obj == xdg_surface && opcode == 1: // xdg_surface.get_toplevel(id)
-			xdg_toplevel = fake_get_u32(body[:], 0)
+			xdg_toplevel = endian.unchecked_get_u32_le(body)
 		case surface != 0 && obj == surface && opcode == 6: // wl_surface.commit
 			if xdg_toplevel != 0 && !configured {
 				configured = true
 				fake_send_msg(c, xdg_toplevel, 0, {0, 0, 0})
 				fake_send_msg(c, xdg_surface, 0, {1})
 			}
-		case obj == FAKE_OFFER_ID && opcode == 0: // wl_data_offer.accept(serial, mime?)
-			typed = fake_get_u32(body[:], 4) != 0
-			fake_target_record(s, typed ? .Accept_Typed : .Accept_None)
-			if s.dropped { break }
+		case obj == offer_id && opcode == 0: // wl_data_offer.accept(serial, mime?)
+			typed = endian.unchecked_get_u32_le(body[4:]) != 0
+			if typed { s.accepted_uris = string(body[8:8 + int(endian.unchecked_get_u32_le(body[4:])) - 1]) == WL_MIME_URIS }
+			fake_target_record(s, typed ? .Accept_Typed: .Accept_None)
+			if s.dropped do continue
 			if !s.app_answers {
-				if chosen != 0 { send_drop(c, s, dd_id) }   // (smithay drops on a chosen action, accepted or not)
-			} else if typed && chosen != 0 {
+				if chosen != 0 { send_drop(c, s, dd_id) } // (smithay drops on a chosen action, accepted or not)
+			} else if typed {
+				s.typed_seen.store(true)
+				if s.refuse_late do continue
+				if s.order == .Revoked {
+					chosen = 0
+					fake_send_msg(c, offer_id, 2, {chosen})
+				}
 				send_drop(c, s, dd_id)
-			} else if !motion_sent {
-				// the app answers at its next poll: a motion asks again once it did
-				deadline := time.monotonic_now()
-				for !s.app_ready.load() && time.duration_seconds(time.monotonic_since(deadline)) < 5 { thread.yield() }
-				motion_sent = true
-				fake_send_msg(c, dd_id, 3, {0, 12 * 256, 12 * 256})   // wl_data_device.motion
+			} else if s.refuse_late && s.typed_seen.load() {
+				s.refusal_seen.store(true)
+				send_drop(c, s, dd_id)
 			}
-		case obj == FAKE_OFFER_ID && opcode == 1: // wl_data_offer.receive(mime, fd): the fd is dropped unread, the client reads an end
+		case obj == offer_id && opcode == 1: // wl_data_offer.receive(mime, fd): the fd is dropped unread, the client reads an end
+			s.received_uris = string(body[4:4 + int(endian.unchecked_get_u32_le(body)) - 1]) == WL_MIME_URIS
 			fake_target_record(s, .Receive)
-		case obj == FAKE_OFFER_ID && opcode == 2: // wl_data_offer.destroy
+		case obj == offer_id && opcode == 2: // wl_data_offer.destroy
 			fake_target_record(s, .Destroy)
-		case obj == FAKE_OFFER_ID && opcode == 3: // wl_data_offer.finish
+		case obj == offer_id && opcode == 3: // wl_data_offer.finish
 			fake_target_record(s, .Finish)
 			if !typed || chosen == 0 {
 				s.finish_error = true
-				fake_send_string_msg(c, 1, 0, {FAKE_OFFER_ID, 0}, "finish after accept(NULL) or with no action")   // wl_display.error invalid_finish
+				fake_send_string_msg(c, 1, 0, {offer_id, 0}, "finish after accept(NULL) or with no action") // wl_display.error invalid_finish
 			}
-		case obj == FAKE_OFFER_ID && opcode == 4: // wl_data_offer.set_actions(dnd_actions, preferred)
+		case obj == offer_id && opcode == 4: // wl_data_offer.set_actions(dnd_actions, preferred)
 			fake_target_record(s, .Set_Actions)
-			next := fake_choose_action(SOURCE_ACTIONS & fake_get_u32(body[:], 0), fake_get_u32(body[:], 4))
-			if next != chosen {
+			next := fake_choose_action(SOURCE_ACTIONS & endian.unchecked_get_u32_le(body), endian.unchecked_get_u32_le(body[4:]))
+			if s.order == .After_Enter && next != chosen {
 				chosen = next
-				fake_send_msg(c, FAKE_OFFER_ID, 2, {chosen})   // wl_data_offer.action
+				fake_send_msg(c, offer_id, 2, {chosen}) // wl_data_offer.action
 			}
 		}
 	}
@@ -502,35 +798,37 @@ fake_target_server_proc :: proc(data: rawptr) {
 @(private = "file")
 Fake_Target_Client :: struct {
 	srv:        ^Fake_Target_Server,
-	take:       bool,               // the app takes the drop (drop_set_effect at Drop_Enter)
+	take:       bool, // the app takes the drop (drop_set_effect at Drop_Enter)
 	kinds:      collections.Array(Event_Kind),
-	link_error: i32,                // wl_display_get_error after the drag (0: still connected)
+	link_error: i32, // wl_display_get_error after the drag (0: still connected)
+	queued:     bool,
+	other_target: bool,
 }
 
 @(private = "file")
-run_fake_wayland_drop :: proc(t: ^testing.T, take: bool) -> (srv: Fake_Target_Server, cli: Fake_Client_Target_Result) {
-	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock)   // (as run_fake_wayland_drag)
-	path := fmt.temp("/tmp/trame_xtd_drop_{}_{}", posix.getpid(), take ? 1 : 0)
+run_fake_wayland_drop :: proc(t: ^testing.T, take: bool, order: Fake_Action_Order = .After_Enter, refuse_late: bool = false) -> (srv: Fake_Target_Server, cli: Fake_Client_Target_Result) {
+	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock) // (as run_fake_wayland_drag)
+	path  := fmt.temp("/tmp/trame_xtd_drop_{}_{}", posix.getpid(), take ?1: 0)
 	cpath := (strings.clone_to_cstring(path, context.temp_allocator) or_else nil)
 	posix.unlink(cpath)
 	defer posix.unlink(cpath)
 
 	sock := posix.socket(.UNIX, .STREAM)
-	if !testing.expect(t, sock >= 0, "unix socket created") { return }
+	if !testing.expect(t, sock >= 0, "unix socket created") do return
 	defer posix.close(sock)
 	addr: posix.sockaddr_un
 	addr.sun_family = .UNIX
 	copy(addr.sun_path[:], path)
-	if !testing.expect(t, (proc "contextless" (_fd: posix.FD, _addr: ^posix.sockaddr, _len: posix.socklen_t) -> posix.Result { return .OK if linux.socket_bind(i32(_fd), rawptr(_addr), u32(_len)) == 0 else .FAIL })(sock, (^posix.sockaddr)(&addr), size_of(addr)) == .OK, "unix socket bound") { return }
-	if !testing.expect(t, (proc "contextless" (_fd: posix.FD, _bl: i32) -> posix.Result { return .OK if linux.socket_listen(i32(_fd), _bl) == 0 else .FAIL })(sock, 2) == .OK, "unix socket listening") { return }
+	if !testing.expect(t, (proc "contextless" (_fd: posix.FD, _addr: ^posix.sockaddr, _len: posix.socklen_t) -> posix.Result { return .OK if linux.socket_bind(_fd, rawptr(_addr), _len) == 0 else .FAIL })(sock, (^posix.sockaddr)(&addr), size_of(addr)) == .OK, "unix socket bound") { return }
+	if !testing.expect(t, (proc "contextless" (_fd: posix.FD, _bl: i32) -> posix.Result { return .OK if linux.socket_listen(_fd, _bl) == 0 else .FAIL })(sock, 2) == .OK, "unix socket listening") { return }
 
-	srv = Fake_Target_Server{listener = sock, app_answers = take}
+	srv     = Fake_Target_Server {listener = sock, app_answers = take, .order, .refuse_late}
 	server := thread.create_and_start_with_data(rawptr(&srv), fake_target_server_proc)
 
-	old_wl := posix.getenv("WAYLAND_DISPLAY")
-	old_copy := old_wl != nil ? (strings.clone(string(old_wl), context.temp_allocator) or_else "") : ""
-	had_old := old_wl != nil
-	_ = os.set_env(string("WAYLAND_DISPLAY"), string(cpath))
+	old_wl   := posix.getenv("WAYLAND_DISPLAY")
+	old_copy := old_wl != nil ? (strings.clone(string(old_wl), context.temp_allocator) or_else ""): ""
+	had_old  := old_wl != nil
+	_         = os.set_env(string("WAYLAND_DISPLAY"), string(cpath))
 	defer {
 		if had_old {
 			_ = os.set_env(string("WAYLAND_DISPLAY"), string((strings.clone_to_cstring(old_copy, context.temp_allocator) or_else nil)))
@@ -539,62 +837,84 @@ run_fake_wayland_drop :: proc(t: ^testing.T, take: bool) -> (srv: Fake_Target_Se
 		}
 	}
 
-	c := Fake_Target_Client{srv = &srv, take = take}
+	c := Fake_Target_Client {srv = &srv, .take}
 	client := thread.create_and_start_with_data(rawptr(&c), proc(data: rawptr) {
-		_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
-		c := (^Fake_Target_Client)(data)
-		c.kinds.allocator = os.heap_allocator()
-		w := open_window("drop target", {300, 200})
-		if w == nil { return }
-		show_window(w)
-		drop_target_enable(w, true)
-		c.srv.armed.store(true)
-		wl.display_roundtrip(wlc.display)   // (its sync starts the drag)
-		// the app's loop, until the drag over it ended (a bound, not a delay: each poll returns on an event)
-		start := time.monotonic_now()
-		loop: for time.duration_seconds(time.monotonic_since(start)) < 5 && wlc.link == .Connected {
-			for ev in poll_events(w, true, 50) {
-				#partial switch ev.kind {
-				case .Drop_Enter, .Drop_Over, .Drop_Leave, .Drop:
-					collections.append(&c.kinds, ev.kind)
-					if ev.kind == .Drop_Enter && c.take {
-						drop_set_effect(w, .Copy)
-						c.srv.app_ready.store(true)
+			_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+			c := (^Fake_Target_Client)(data)
+			c.kinds.allocator = os.heap_allocator()
+			w := open_window("drop target", {300, 200})
+			if w == nil do return
+			show_window(w)
+			drop_target_enable(w, true)
+			other: ^Window
+			if c.srv.refuse_late {
+				other = open_window("other drop target", {300, 200})
+				if other != nil && other.backend == .Wayland { c.other_target = drop_target_enable(other, true) }
+			}
+			c.srv.armed.store(true)
+			wl.display_roundtrip(wlc.display) // (its sync starts the drag)
+			// the app's loop, until the drag over it ended (a bound, not a delay: each poll returns on an event)
+			start   := time.monotonic_now()
+			refused := false
+
+			loop: for time.duration_seconds(time.monotonic_since(start)) < 5 && wlc.link == .Connected {
+				if c.srv.refuse_late && !refused && c.srv.typed_seen.load() {
+					if other != nil { drop_set_effect(other, .Move) }
+					drop_set_effect(w, nil)
+					refused = true
+				}
+
+				for ev in poll_events(w, true, 50) {
+					#partial switch ev.kind {
+					case .Drop_Enter, .Drop_Over, .Drop_Leave, .Drop:
+						_ = collections.append(&c.kinds, ev.kind)
+						if c.srv.order == .Previous_Offer && c.kinds.count <= 2 do continue
+						if ev.kind == .Drop_Enter && c.take {
+							drop_set_effect(w, .Copy)
+							drop_set_effect(w, .Copy)
+							c.queued = wlc.dnd_answer_pending && !wlc.dnd_typed
+						}
+						if ev.kind == .Drop || ev.kind == .Drop_Leave {
+							drop_set_effect(w, .Move)
+							break loop
+						}
 					}
-					if ev.kind == .Drop || ev.kind == .Drop_Leave { break loop }
 				}
 			}
-		}
-		wl.display_roundtrip(wlc.display)   // (the server has read every request: a protocol error has come back)
-		c.link_error = wl.display_get_error(wlc.display)
-		destroy_window(w)
-		if wlc.display != nil {
-			wl.display_disconnect(wlc.display)
-			wlc.display = nil
-		}
-		wlc.link = .Lost
-		collections.destroy(&wlc.windows)
-		collections.destroy(&wlc.outputs)
-		collections.destroy(&wlc.toplevels)
-		wl_free_mimes(&wlc.dnd_mimes)
-		collections.destroy(&wlc.dnd_mimes)
-		wl_free_mimes(&wlc.pending_offer_mimes)
-		collections.destroy(&wlc.pending_offer_mimes)
-		wlc = {}
-		mem.free_all(context.temp_allocator)
-	})
+
+			wl.display_roundtrip(wlc.display) // (the server has read every request: a protocol error has come back)
+			c.link_error = wl.display_get_error(wlc.display)
+			if other != nil { destroy_window(other) }
+			destroy_window(w)
+			if wlc.display != nil {
+				wl.display_disconnect(wlc.display)
+				wlc.display = nil
+			}
+			wlc.link = .Lost
+			collections.destroy(&wlc.windows)
+			collections.destroy(&wlc.outputs)
+			collections.destroy(&wlc.toplevels)
+			wl_free_mimes(&wlc.dnd_mimes)
+			collections.destroy(&wlc.dnd_mimes)
+			wl_free_mimes(&wlc.pending_offer_mimes)
+			collections.destroy(&wlc.pending_offer_mimes)
+			wlc = {}
+			mem.free_all(context.temp_allocator)
+		})
 	thread.join(client)
 	thread.destroy(client)
 	thread.join(server)
 	thread.destroy(server)
-	cli = {kinds = c.kinds, link_error = c.link_error}
+	cli = {kinds = c.kinds, link_error = c.link_error, queued = c.queued, other_target = c.other_target}
 	return
 }
 
 @(private = "file")
 Fake_Client_Target_Result :: struct {
-	kinds:      collections.Array(Event_Kind),
-	link_error: i32,
+	kinds:        collections.Array(Event_Kind),
+	link_error:   i32,
+	queued:       bool,
+	other_target: bool,
 }
 
 // A drop on a window that refused it (accept(NULL), set_actions with no preferred action): the compositor still sends
@@ -602,7 +922,7 @@ Fake_Client_Target_Result :: struct {
 // offer is only destroyed, and the client stays connected.
 @(test)
 wayland_drop_after_refusal_sends_no_finish :: proc(t: ^testing.T) {
-	if !wayland_lib().ok { return }
+	if !wayland_lib().ok do return
 	srv, cli := run_fake_wayland_drop(t, false)
 	defer collections.destroy(&cli.kinds)
 	reqs := srv.requests[:srv.request_count]
@@ -612,21 +932,62 @@ wayland_drop_after_refusal_sends_no_finish :: proc(t: ^testing.T) {
 	testing.expectf(t, len(reqs) > 0 && reqs[len(reqs) - 1] == .Destroy, "the offer is destroyed: {}", reqs)
 	testing.expect(t, !srv.finish_error, "no invalid_finish posted")
 	testing.expect_value(t, cli.link_error, i32(0))
-	testing.expectf(t, slice.equal(collections.to_slice(&cli.kinds), []Event_Kind{.Drop_Enter, .Drop_Leave}), "the app sees a leave, not a drop: {}", collections.to_slice(&cli.kinds))
+	testing.expectf(t, slice.equal(collections.to_slice(&cli.kinds), []Event_Kind {.Drop_Enter, .Drop_Leave}), "the app sees a leave, not a drop: {}", collections.to_slice(&cli.kinds))
+}
+
+@(test)
+wayland_drop_needs_a_current_action :: proc(t: ^testing.T) {
+	if !wayland_lib().ok do return
+	orders := []Fake_Action_Order {.Revoked, .Previous_Offer}
+
+	for order in orders {
+		srv, cli := run_fake_wayland_drop(t, true, order)
+		defer collections.destroy(&cli.kinds)
+		reqs   := srv.requests[:srv.request_count]
+		events := collections.to_slice(&cli.kinds)
+		one    := []Event_Kind {.Drop_Enter, .Drop_Leave}
+		two    := []Event_Kind {.Drop_Enter, .Drop_Leave, .Drop_Enter, .Drop_Leave}
+		testing.expectf(t, slice.equal(events, order == .Revoked ?one: two), "{}: {}", order, events)
+		testing.expect(t, cli.queued, "the setter queues the effect until the pump")
+		testing.expect(t, srv.dropped && slice.contains(reqs, Fake_Offer_Request.Accept_Typed))
+		testing.expect(t, !slice.contains(reqs, Fake_Offer_Request.Receive))
+		testing.expect(t, !slice.contains(reqs, Fake_Offer_Request.Finish))
+		testing.expect(t, len(reqs) > 0 && reqs[len(reqs) - 1] == .Destroy)
+		testing.expect_value(t, cli.link_error, i32(0))
+	}
 }
 
 // A drop the app took: the data is asked for, finish comes after the app's Drop and before destroy.
 @(test)
 wayland_drop_taken_finishes_then_destroys :: proc(t: ^testing.T) {
-	if !wayland_lib().ok { return }
-	srv, cli := run_fake_wayland_drop(t, true)
+	if !wayland_lib().ok do return
+	orders := []Fake_Action_Order {.After_Enter, .Before_Enter}
+
+	for order in orders {
+		srv, cli := run_fake_wayland_drop(t, true, order)
+		defer collections.destroy(&cli.kinds)
+		reqs := srv.requests[:srv.request_count]
+		testing.expect(t, srv.dropped, "the compositor sent the drop")
+		testing.expect(t, srv.accepted_uris && srv.received_uris, "accept and receive the file list")
+		want := []Fake_Offer_Request {.Set_Actions, .Accept_None, .Set_Actions, .Accept_Typed, .Receive, .Finish, .Destroy}
+		testing.expectf(t, slice.equal(reqs, want), "offer requests: got {}, want {}", reqs, want)
+		testing.expect(t, cli.queued, "the setter queues the effect until the pump")
+		testing.expect(t, !srv.finish_error, "no invalid_finish posted")
+		testing.expect_value(t, cli.link_error, i32(0))
+		testing.expectf(t, slice.equal(collections.to_slice(&cli.kinds), []Event_Kind {.Drop_Enter, .Drop}), "enter and drop without motion: {}", collections.to_slice(&cli.kinds))
+	}
+}
+
+@(test)
+wayland_late_refusal_updates_the_offer_without_motion :: proc(t: ^testing.T) {
+	if !wayland_lib().ok do return
+	srv, cli := run_fake_wayland_drop(t, true, refuse_late = true)
 	defer collections.destroy(&cli.kinds)
 	reqs := srv.requests[:srv.request_count]
-	testing.expect(t, srv.dropped, "the compositor sent the drop")
-	testing.expectf(t, slice.contains(reqs, Fake_Offer_Request.Receive), "the data is read: {}", reqs)
-	n := len(reqs)
-	testing.expectf(t, n >= 2 && reqs[n - 2] == .Finish && reqs[n - 1] == .Destroy, "finish, then destroy, last: {}", reqs)
-	testing.expect(t, !srv.finish_error, "no invalid_finish posted")
+	want := []Fake_Offer_Request {.Set_Actions, .Accept_None, .Set_Actions, .Accept_Typed, .Set_Actions, .Accept_None, .Destroy}
+	testing.expectf(t, slice.equal(reqs, want), "offer requests: got {}, want {}", reqs, want)
+	testing.expect(t, cli.other_target, "the second Wayland drop target was enabled")
+	testing.expect(t, cli.queued && srv.refusal_seen.load() && srv.dropped && !srv.finish_error)
 	testing.expect_value(t, cli.link_error, i32(0))
-	testing.expectf(t, slice.equal(collections.to_slice(&cli.kinds), []Event_Kind{.Drop_Enter, .Drop_Over, .Drop}), "enter, over, drop: {}", collections.to_slice(&cli.kinds))
+	testing.expectf(t, slice.equal(collections.to_slice(&cli.kinds), []Event_Kind {.Drop_Enter, .Drop_Leave}), "enter and leave without motion: {}", collections.to_slice(&cli.kinds))
 }

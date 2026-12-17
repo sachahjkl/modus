@@ -1,0 +1,74 @@
+#module draw
+
+#import "../render"
+#import "std:collections"
+
+@(private)
+Auto_Backdrop :: struct {
+	image:   render.Image_Ref,
+	full:    [2]int,
+	region:  Rect,
+	id, key: u64,
+	ops:     int,
+	inst:    int,
+	stored:  bool,
+}
+
+@(private)
+backdrop_cache_record :: proc(c: ^Context, r: Rect, radii: [4]f32, filters: []Filter) {
+	b := backdrop_capture(c, r, filters)
+	mutable_filter := false
+
+	for f in filters { mutable_filter ||= f.kind == .Lut }
+
+	if c.ops.count < 2 || mutable_filter {
+		backdrop_draw(c, b, r, radii)
+		return
+	}
+	// Keep the output reserved until the decision. A later effect can reuse its inputs, but cannot overwrite it.
+	b.kept = true
+	first := c.insts.count
+	backdrop_draw(c, b, r, radii)
+	if c.insts.count == first {
+		render.release_target(c.renderer, b.image.tex)
+		return
+	}
+	close_batch(c)
+	start_batch(c)
+	region := Rect {b.image.origin, b.image.origin + Vec2 {f32(b.full.x), f32(b.full.y)}}
+	span   := c.span_stack.count > 0 ?c.span_stack.data[c.span_stack.count - 1]: 0
+	id     := hash_mix(hash_mix(0x4155544f4244, u64(uintptr(c.auto_memory))), span)
+	key    := cache_full_key(c, 0, filters, top_transform(c), {}, region, blend_space(c))
+	c.auto_backdrop = {image = b.image, full = b.full, .region, .id, .key, ops = c.ops.count, inst = first}
+}
+
+@(private)
+backdrop_cache_finish :: proc(c: ^Context) {
+	a := &c.auto_backdrop
+	if a.ops == 0 do return
+	defer render.release_target(c.renderer, a.image.tex)
+	if c.auto_whole do return
+	copy_at, image_at := -1, -1
+
+	for b, i in collections.to_slice(&c.batches) {
+		if b.op == 1 { copy_at = i }
+		if b.op == 0 && b.replay == 0 && b.app == 0 && b.image == a.image.tex && b.first == a.inst && b.count == 1 { image_at = i }
+	}
+
+	if copy_at < 0 || image_at <= copy_at do return
+	key := backdrop_prefix_key(c, copy_at) or { return }
+	ask := cache_ask(c, a.id, hash_mix(a.key, key), {}, a.region)
+	if !ask.hit {
+		a.stored = cache_store(c, ask, a.image, a.full, a.region)
+		return
+	}
+	c.batches.data[image_at].image = ask.img.tex
+
+	// The candidate owns the first operations. Keep batch positions so the damage span cuts still refer to the same paint.
+	for &b in collections.to_slice(&c.batches) { b.op = max(0, b.op - a.ops) }
+
+	for i in a.ops..<c.ops.count { c.ops.data[i - a.ops] = c.ops.data[i] }
+
+	_     = collections.resize(&c.ops, c.ops.count - a.ops)
+	a.ops = 0
+}

@@ -1,0 +1,50 @@
+#+build windows
+#module render
+
+#import "std:testing"
+win :: #import "std:sys/windows"
+#import "vendor:directx/d3d12"
+
+#if HAS_D3D12 {
+	@(test)
+	d3d_fixed_surface_keeps_each_axis_and_grows_within_the_resize_slack :: proc(t: ^testing.T) {
+		limit :: d3d12.REQ_TEXTURE2D_U_OR_V_DIMENSION
+		monitor := [1920, 1080]
+
+		for size in ([4][2]int { { 320, 240 }, { 1920, 240 }, { 320, 1080 }, { 1920, 1080 } }) {
+			testing.expect_value(t, d12_fixed_surface_allocation(monitor, size, limit), monitor)
+		}
+
+		testing.expect_value(t, d12_fixed_surface_allocation(monitor, {1921, 720}, limit), [2]int {2048, 1080})
+		testing.expect_value(t, d12_fixed_surface_allocation(monitor, {1280, 1081}, limit), [2]int {1920, 1280})
+
+		buffers, client := monitor, monitor
+		reallocations   := 0
+
+		for _ in 0..<530 {
+			for axis in 0..<2 {
+				client[axis] += 1
+				want         := d12_fixed_surface_allocation(buffers, client, limit)
+				if want != buffers { reallocations += 1 }
+				buffers = want
+			}
+		}
+
+		testing.expect_value(t, reallocations, 6)
+		testing.expect_value(t, buffers, [2]int {2560, 1792})
+	}
+
+	@(test)
+	d3d_fixed_surface_growth_respects_the_texture_limit :: proc(t: ^testing.T) {
+		limit := 1000
+		testing.expect_value(t, d12_fixed_surface_allocation({900, 600}, {901, 450}, limit), [2]int {1000, 600})
+		r: Renderer
+		r.fixed_surface = true
+		r.size        = {900, 600}
+		r.d12.max_tex = limit
+		d12_resize(&r, {1001, 450})
+		testing.expect_value(t, r.size, [2]int {900, 600})
+		r.hwnd = win.HWND(rawptr(uintptr(1)))
+		testing.expect_value(t, d12_frame_allocation(&r, {900, 600}, {901, 450}), [2]int {1000, 600})
+	}
+}

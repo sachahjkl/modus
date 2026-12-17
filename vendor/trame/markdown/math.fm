@@ -1,0 +1,53 @@
+#module markdown
+
+#import "std:hash"
+#import "std:memory"
+#import "std:strings"
+#import "../draw"
+#import "../render"
+#import "../svg"
+#import "../ui"
+
+// The native engine returns a view box and an ascent in em. Its paths are independent of zoom and theme.
+Math_Layout :: proc(text: string, display: bool) -> (doc: svg.Document, ascent: f32, why: string)
+
+@(private)
+prose_runs :: proc(d: ^Doc, n: int, base: ui.Rich_Style, opts: Inline, ds: ^Diagrams, em: f32) -> []ui.Rich_Run {
+	opts     := opts
+	opts.math = ds != nil && ds.math_layout != nil
+	runs     := block_runs(d, n, base, opts)
+	if !d.blocks.data[n].has_math do return runs
+
+	// The document outlives the drawings. Only the frame can hold pointers into the drawing cache.
+	result := memory.make_slice(ui.Rich_Run, len(runs), ui.frame_allocator()) or_else nil
+	copy(result, runs)
+
+	for &r in result {
+		if r.math == .None do continue
+		display := r.math == .Display
+		mark    := r.text[0] == '$' && !display ?1: 2
+		text    := strings.trim_space(r.text[mark:len(r.text) - mark])
+		key     := hash.fnv64a(transmute([]u8) text) ~ (display ?HASH_MIX_B: HASH_MIX_B >> 1)
+		eq      := drawing_of(ds, key, text, .Program, false, r.math)
+		if eq.pending || eq.why != "" || eq.doc.view[2] <= 0 || eq.doc.view[3] <= 0 { continue }
+		scale    := em * (display ?1.35: 1.1)
+		r.object  = ui.frame_new(ui.Rich_Object)
+		r.object^ = {size = svg.size(&eq.doc, scale), ascent = eq.ascent * scale, user = &eq.doc, paint = paint_math, .display}
+	}
+
+	return result
+}
+
+@(private = "file")
+paint_math :: proc(dc: ^draw.Context, user: rawptr, pos, size: ui.Vec2, color: ui.Color) {
+	doc := (^svg.Document)(user)
+	ink := svg.Color {render.linear_to_srgb(color.r), render.linear_to_srgb(color.g), render.linear_to_srgb(color.b), color.a}
+	svg.draw_doc(dc, doc, pos, size.x / doc.view[2], {
+			user = &ink,
+			recolor = proc(c: svg.Color, data: rawptr) -> svg.Color {
+				col   := (^svg.Color)(data)^
+				col.a *= c.a
+				return col
+			},
+		})
+}

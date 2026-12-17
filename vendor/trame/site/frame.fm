@@ -13,14 +13,13 @@
 // The shop's own pages (licence_pages) list the same pages in their footer (SHOP_LINKS).
 
 #import "std:strings"
-#import "std:os"
 
-NAV_MARK    :: "<!-- site-nav -->"
+NAV_MARK :: "<!-- site-nav -->"
 FOOTER_MARK :: "<!-- site-footer -->"
 
 // The shop's pages, from the site's root, in the order every footer lists them (licence_pages makes them): Wren's order,
 // the pricing page first.
-SHOP_LINKS :: [5]Link{
+SHOP_LINKS :: [5]Link {
 	{"pricing/", "Pricing"},
 	{"privacy/", "Privacy"},
 	{"terms/", "Terms"},
@@ -34,7 +33,7 @@ NAV_BUY_CLASS :: "btn accent nav-buy"
 
 // The word of the source's link, in the bar and in every footer.
 SOURCE_LABEL :: "GitHub"
-DOCS_LABEL   :: "Docs"
+DOCS_LABEL :: "Docs"
 
 // The home page's nav: the sections every home page has (#features, #download), the changelog, the repository, and last
 // the pricing page as a button ("Buy license") when the site sells a licence.
@@ -50,7 +49,7 @@ nav_html :: proc(m: Meta) -> string {
 		"    <a href=\"", esc(m.repository), "\">", SOURCE_LABEL, "</a>\n")
 	if _, sells := m.shop.?; sells {
 		links := SHOP_LINKS
-		put(&b, "    <a href=\"", links[0].href, "\" class=\"", NAV_BUY_CLASS, "\">", BUY_LABEL, "</a>\n")   // (href first: nav_links reads it so)
+		put(&b, "    <a href=\"", links[0].href, "\" class=\"", NAV_BUY_CLASS, "\">", BUY_LABEL, "</a>\n") // (href first: nav_links reads it so)
 	}
 	put(&b, "  </nav>")
 	return strings.to_string(&b)
@@ -64,6 +63,7 @@ footer_html :: proc(m: Meta) -> string {
 	put(&b, `<a href="`, esc(m.author_url), `">`, esc(m.publisher), "</a></span></p>\n  <p class=\"small\">")
 	if _, sells := m.shop.?; sells {
 		links := SHOP_LINKS
+
 		for link in links { put(&b, `<a href="`, link.href, `">`, link.label, "</a> · ") }
 	}
 	put(&b, `<a href="`, esc(m.repository), `">`, SOURCE_LABEL, "</a></p>\n  <p class=\"small\">")
@@ -77,7 +77,7 @@ footer_html :: proc(m: Meta) -> string {
 // and no repository to link (Changelog_Options.meta not given).
 with_frame :: proc(index: string, m: Meta) -> (page: string, why: string) {
 	has_nav, has_footer := strings.contains(index, NAV_MARK), strings.contains(index, FOOTER_MARK)
-	if !has_nav && !has_footer { return index, "" }
+	if !has_nav && !has_footer do return index, ""
 	if m.repository == "" { return index, "a nav or footer mark, and no Meta to fill it (Changelog_Options.meta)" }
 	page = index
 	if has_nav { page, _ = strings.replace_all(page, NAV_MARK, nav_html(m), context.temp_allocator) }

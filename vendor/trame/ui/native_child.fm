@@ -16,8 +16,8 @@
 // Registers `b` as hosting a native child window for the current build. Call each frame while
 // the native child is visible inside `b`.
 native_child :: proc(b: ^Box) {
-	if b == nil { return }
-	collections.append(&gs().native_children, b.key)
+	if b == nil do return
+	_ = collections.append(&gs().native_children, b.key)
 }
 
 // Whether the last completed build registered at least one visible native child box.
@@ -33,26 +33,26 @@ has_native_overlay :: proc(s: ^State) -> bool {
 
 // Window-pixel rectangles of the visible native child boxes from the last completed build.
 native_child_rects :: proc(s: ^State) -> []Rect {
-	if s == nil { return nil }
+	if s == nil do return nil
 	return collections.to_slice(&s.native_rects)
 }
 
 // Window-pixel rectangles where interactive overlays need pointer input above a native child
 // (empty when idle or when only non-interactive overlays such as tooltips are shown).
 native_input_rects :: proc(s: ^State) -> []Rect {
-	if s == nil { return nil }
+	if s == nil do return nil
 	return collections.to_slice(&s.native_input_rects)
 }
 
 @(private = "file")
-NATIVE_DRAWN_FLAGS :: Box_Flags{
+NATIVE_DRAWN_FLAGS :: Box_Flags {
 	.Draw_Background, .Draw_Border, .Draw_Text, .Draw_Shadow,
 	.Draw_Side_Top, .Draw_Side_Bottom, .Draw_Side_Left, .Draw_Side_Right,
 	.Row, .Plate,
 }
 
 @(private = "file")
-NATIVE_INTERACTIVE_FLAGS :: Box_Flags{
+NATIVE_INTERACTIVE_FLAGS :: Box_Flags {
 	.Clickable, .Scroll_Self, .View_Scroll_X, .View_Scroll_Y, .Text_Input, .Selectable,
 }
 
@@ -61,12 +61,7 @@ rect_empty :: proc(r: Rect) -> bool {
 	return r.max.x <= r.min.x || r.max.y <= r.min.y
 }
 
-@(private = "file")
-rect_intersect :: proc(a, b: Rect) -> Rect {
-	return {{max(a.min.x, b.min.x), max(a.min.y, b.min.y)}, {min(a.max.x, b.max.x), min(a.max.y, b.max.y)}}
-}
-
-@(private = "file")
+@(private)
 rects_overlap :: proc(a, b: Rect) -> bool {
 	return a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y
 }
@@ -75,11 +70,13 @@ rects_overlap :: proc(a, b: Rect) -> bool {
 @(private = "file")
 root_child_of :: proc(root, b: ^Box) -> (host_root: ^Box, visible: bool) {
 	cur := b
+
 	for cur != nil && cur != root {
-		if cur.transparency >= 1 { return nil, false }
+		if cur.transparency >= 1 do return nil, false
 		if cur.parent == root { host_root = cur }
 		cur = cur.parent
 	}
+
 	return host_root, cur == root && host_root != nil
 }
 
@@ -87,10 +84,12 @@ root_child_of :: proc(root, b: ^Box) -> (host_root: ^Box, visible: bool) {
 @(private = "file")
 root_child_index :: proc(root, target: ^Box) -> int {
 	i := 0
+
 	for c := root.first; c != nil; c = c.next {
-		if c == target { return i }
+		if c == target do return i
 		i += 1
 	}
+
 	return -1
 }
 
@@ -98,35 +97,44 @@ root_child_index :: proc(root, target: ^Box) -> int {
 // overlaps any rectangle in `targets`.
 @(private = "file")
 subtree_overlaps_any :: proc(b: ^Box, targets: []Rect, shadow_pad: f32) -> bool {
-	if b == nil || b.transparency >= 1 { return false }
+	if b == nil || b.transparency >= 1 do return false
 	if !rect_empty(b.rect) && (b.flags & NATIVE_DRAWN_FLAGS != {} || b.custom != nil) {
 		r := b.rect
 		if .Draw_Shadow in b.flags && shadow_pad > 0 {
 			r = draw.rect_pad(r, shadow_pad)
 		}
+
 		for t in targets {
-			if rects_overlap(r, t) { return true }
+			if rects_overlap(r, t) do return true
 		}
 	}
+
 	for c := b.first; c != nil; c = c.next {
-		if subtree_overlaps_any(c, targets, shadow_pad) { return true }
+		if subtree_overlaps_any(c, targets, shadow_pad) do return true
 	}
+
 	return false
 }
 
 // Appends intersections of outermost visible interactive boxes in `b`'s subtree with `targets`.
 @(private = "file")
 collect_interactive_overlaps :: proc(b: ^Box, targets: []Rect, out: ^collections.Array(Rect)) {
-	if b == nil || b.transparency >= 1 { return }
+	if b == nil || b.transparency >= 1 do return
 	if !rect_empty(b.rect) && (b.flags & NATIVE_INTERACTIVE_FLAGS != {}) {
+		// The preceding target already shields the same area, as with a toast and its close button.
+		if prev := b.prev; prev != nil && b.parent != gs().root && prev.transparency < 1 && (prev.flags & NATIVE_INTERACTIVE_FLAGS != {}) &&
+		draw.rect_intersect(prev.rect, b.rect) == b.rect {return}
+
 		for t in targets {
-			if inter := rect_intersect(b.rect, t); !rect_empty(inter) {
-				collections.append(out, inter)
+			if inter := draw.rect_intersect(b.rect, t); !rect_empty(inter) {
+				_ = collections.append(out, inter)
 			}
 		}
+
 		// (an interactive container already shields its whole box; children inside it need no separate rects)
 		return
 	}
+
 	for c := b.first; c != nil; c = c.next {
 		collect_interactive_overlaps(c, targets, out)
 	}
@@ -138,34 +146,36 @@ collect_interactive_overlaps :: proc(b: ^Box, targets: []Rect, out: ^collections
 native_children_end_build :: proc(s: ^State) {
 	collections.clear(&s.native_rects)
 	collections.clear(&s.native_input_rects)
-	s.native_split = nil
+	s.native_split       = nil
 	s.native_has_overlay = false
-	if s.native_children.count == 0 || s.root == nil { return }
+	if s.native_children.count == 0 || s.root == nil do return
 
 	best_ord := -1
+
 	for k in collections.to_slice(&s.native_children) {
 		b := collections.get(&s.boxes, k) or_else nil
-		if b == nil || b.last_build != s.build_index || rect_empty(b.rect) { continue }
+		if b == nil || b.last_build != s.build_index || rect_empty(b.rect) do continue
 		host_root := root_child_of(s.root, b) or { continue }
-		ord := root_child_index(s.root, host_root)
-		if ord < 0 { continue }
-		collections.append(&s.native_rects, b.rect)
+		ord       := root_child_index(s.root, host_root)
+		if ord < 0 do continue
+		_ = collections.append(&s.native_rects, b.rect)
 		if ord > best_ord {
-			best_ord = ord
+			best_ord       = ord
 			s.native_split = host_root
 		}
 	}
-	if s.native_rects.count == 0 || s.native_split == nil { return }
 
-	shadow_pad := (DROP_SHADOW_SPREAD_PX + DROP_SHADOW_OFFSET_PX + DROP_SHADOW_SOFT_PX) * s.scale
+	if s.native_rects.count == 0 || s.native_split == nil do return
+
+	shadow_pad    := (DROP_SHADOW_SPREAD_PX + DROP_SHADOW_OFFSET_PX + DROP_SHADOW_SOFT_PX) * s.scale
 	modal_or_menu := s.menus.count > 0 || s.modals_built.count > 0
 	if modal_or_menu {
 		// (a click anywhere on a native child while a menu or modal is open must reach the owner to dismiss it)
-		for nr in collections.to_slice(&s.native_rects) { collections.append(&s.native_input_rects, nr) }
+		for nr in collections.to_slice(&s.native_rects) { _ = collections.append(&s.native_input_rects, nr) }
 	}
 
 	for c := s.native_split.next; c != nil; c = c.next {
-		if c.transparency >= 1 { continue }
+		if c.transparency >= 1 do continue
 		if !s.native_has_overlay && subtree_overlaps_any(c, collections.to_slice(&s.native_rects), shadow_pad) {
 			s.native_has_overlay = true
 		}

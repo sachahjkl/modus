@@ -12,7 +12,6 @@
 //   trash_call:   Loading -> Ready (a toast, with its undo when the source can restore; the folder read again) | Failed
 //   restore_call: Loading -> Ready | Failed (a toast); the folder read again either way
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:math"
 #import "std:strings"
@@ -33,12 +32,12 @@ file_row_menu :: proc(fp: ^File_Picker) -> string { return fmt.temp("###fb_row_m
 // The toolkit's acts the picker offers on `chosen` entries, as its source can do them and the program wants them.
 @(private)
 file_row_builtins :: proc(fp: ^File_Picker, chosen: int) -> (out: bit_set[platform.File_Row_Builtin; u8]) {
-	if chosen == 0 { return }
+	if chosen == 0 do return
 	out = {.Copy_Path, .Copy_Name, .Copy_Relative_Path}
 	// (one entry: a Ctrl+A is never three hundred windows, nor several names in one field)
-	if chosen == 1 && file_source_is_local(&fp.source) { out += {.Open, .Reveal} }
-	if chosen == 1 && fp.source.rename != nil { out += {.Rename} }
-	if fp.source.trash != nil { out += {.Trash} }
+	if chosen == 1 && file_source_is_local(&fp.source) { out += { .Open, .Reveal } }
+	if chosen == 1 && fp.source.rename != nil { out += { .Rename } }
+	if fp.source.trash != nil { out += { .Trash } }
 	return out - fp.d.row_actions_off
 }
 
@@ -52,14 +51,14 @@ file_row_opens_with :: proc(fp: ^File_Picker, offered: bit_set[platform.File_Row
 @(private = "file")
 file_row_builtin_words :: proc(b: platform.File_Row_Builtin) -> (text, glyph, shortcut: string) {
 	switch b {
-	case .Copy_Path:          return i18n.tr("Copy path"), lucide.COPY, ""
-	case .Copy_Name:          return i18n.tr("Copy name"), "", ""
+	case .Copy_Path: return i18n.tr("Copy path"), lucide.COPY, ""
+	case .Copy_Name: return i18n.tr("Copy name"), "", ""
 	case .Copy_Relative_Path: return i18n.tr("Copy relative path"), "", ""
-	// (not "Open": in an Open dialog that word is the dialog's own act, choosing the file)
-	case .Open:               return i18n.tr("Open with its program"), lucide.EXTERNAL_LINK, ""
-	case .Reveal:             return i18n.tr("Show in folder"), lucide.FOLDER_SEARCH, ""
-	case .Rename:             return i18n.tr("Rename"), lucide.PENCIL, "F2"
-	case .Trash:              return i18n.tr("Move to the trash"), lucide.TRASH_2, i18n.tr("key", "Delete")
+		// (not "Open": in an Open dialog that word is the dialog's own act, choosing the file)
+	case .Open: return i18n.tr("Open with its program"), lucide.EXTERNAL_LINK, ""
+	case .Reveal: return i18n.tr("Show in folder"), lucide.FOLDER_SEARCH, ""
+	case .Rename: return i18n.tr("Rename"), lucide.PENCIL, "F2"
+	case .Trash: return i18n.tr("Move to the trash"), lucide.TRASH_2, i18n.tr("key", "Delete")
 	}
 	return "", "", ""
 }
@@ -76,20 +75,24 @@ file_row_action_takes :: proc(x: platform.File_Row_Action, e: File_Entry) -> boo
 // act runs once per entry it takes, with the entry's path, and the dialog stays open.
 @(private)
 file_picker_row_menu :: proc(fp: ^File_Picker, ev: Table_Events, act: ^File_Action) {
-	list := file_rows_entries(fp)
-	chosen := file_picker_chosen(fp)
+	list    := file_rows_entries(fp)
+	chosen  := file_picker_chosen(fp)
 	offered := file_row_builtins(fp, len(chosen))
 	if ev.menu && len(chosen) > 0 && !fp.renaming {
 		programs := false
+
 		for x in fp.d.row_actions {
 			for k in chosen { if file_row_action_takes(x, list[k]) { programs = true } }
 		}
+
 		// (no `card` here: ui's card, the widget, hides the builtin)
 		if offered != {} || programs {
 			menu_open(file_row_menu(fp), ev.menu_at, from_keyboard = ev.keyboard)
 			if file_source_is_local(&fp.source) && fp.state != nil && fp.state.window != nil {
 				paths := collections.array_make(string, len(chosen), context.temp_allocator)
-				for k in chosen { collections.append(&paths, fsx.path_join(fp.folder, list[k].name, fp.sep, context.temp_allocator)) }
+
+				for k in chosen { _ = collections.append(&paths, fsx.path_join(fp.folder, list[k].name, fp.sep, context.temp_allocator)) }
+
 				excluded := SHELL_MENU_DEFAULT_EXCLUDE
 				shell_menu_query(&fp.shell, fp.state, {paths = collections.to_slice(&paths), exclude_verbs = excluded[:]})
 				fp.shell_was_open = true
@@ -107,22 +110,24 @@ file_picker_row_menu :: proc(fp: ^File_Picker, ev: Table_Events, act: ^File_Acti
 		fp.shell_was_open = false
 	}
 	picked_builtin: Maybe(platform.File_Row_Builtin)
-	picked := -1
+	picked      := -1
 	picked_with := false
 	if menu(file_row_menu(fp)) {
 		// (the groups, in their order: a separator between two that show)
-		groups := [3]bit_set[platform.File_Row_Builtin; u8]{
+		groups := [3]bit_set[platform.File_Row_Builtin; u8] {
 			{.Copy_Path, .Copy_Name, .Copy_Relative_Path},
 			{.Open, .Reveal},
 			{.Rename, .Trash},
 		}
 		shown := false
+
 		for group in groups {
-			if group & offered == {} { continue }
+			if group & offered == {} do continue
 			if shown { menu_separator() }
 			shown = true
+
 			for b in platform.File_Row_Builtin {
-				if b not_in group || b not_in offered { continue }
+				if b not_in group || b not_in offered do continue
 				text, glyph, shortcut := file_row_builtin_words(b)
 				if menu_item(fmt.temp("{}###fb_row_{}", text, (proc "contextless" (_v: platform.File_Row_Builtin) -> string { #partial switch _v { case .Copy_Path: return "Copy_Path"; case .Copy_Name: return "Copy_Name"; case .Copy_Relative_Path: return "Copy_Relative_Path"; case .Open: return "Open"; case .Reveal: return "Reveal"; case .Rename: return "Rename"; case .Trash: return "Trash"; }; return "" })(b)), shortcut, icon = glyph, icon_font = lucide_icons()).clicked { picked_builtin = b }
 				// (beside Open: the applications of the file, read when the menu opened)
@@ -133,14 +138,19 @@ file_picker_row_menu :: proc(fp: ^File_Picker, ev: Table_Events, act: ^File_Acti
 				}
 			}
 		}
+
 		separated := false
+
 		for x, i in fp.d.row_actions {
 			takes := false
+
 			for k in chosen { if file_row_action_takes(x, list[k]) { takes = true; break } }
-			if !takes { continue }
+
+			if !takes do continue
 			if shown && !separated { menu_separator(); separated = true }
 			if menu_item(fmt.temp("{}###fb_row_act_{}", x.label, i), icon = x.icon, icon_font = lucide_icons()).clicked { picked = i }
 		}
+
 		shell_menu_items(&fp.shell, "fb_shell", separator = shown || separated)
 	}
 	// (after the menu's block: an act runs once the menu is done)
@@ -151,20 +161,22 @@ file_picker_row_menu :: proc(fp: ^File_Picker, ev: Table_Events, act: ^File_Acti
 	if b, ok := picked_builtin.?; ok {
 		switch b {
 		case .Copy_Path, .Copy_Name, .Copy_Relative_Path: file_picker_copy(fp, b, chosen)
-		case .Open:   open(fsx.path_join(fp.folder, list[chosen[0]].name, fp.sep, context.temp_allocator), .Path)
+		case .Open: open(fsx.path_join(fp.folder, list[chosen[0]].name, fp.sep, context.temp_allocator), .Path)
 		case .Reveal: open(fsx.path_join(fp.folder, list[chosen[0]].name, fp.sep, context.temp_allocator), .Reveal)
 		case .Rename: act.kind = .Rename
-		case .Trash:  act.kind = .Trash
+		case .Trash: act.kind = .Trash
 		}
 		return
 	}
-	if picked < 0 { return }
+	if picked < 0 do return
 	// (the paths and the act copied first: an act may ask for another dialog, which frees these options and rows)
-	x := fp.d.row_actions[picked]
+	x     := fp.d.row_actions[picked]
 	paths := collections.array_make(string, 0, context.temp_allocator)
+
 	for k in chosen {
-		if file_row_action_takes(x, list[k]) { collections.append(&paths, fsx.path_join(fp.folder, list[k].name, fp.sep, context.temp_allocator)) }
+		if file_row_action_takes(x, list[k]) { _ = collections.append(&paths, fsx.path_join(fp.folder, list[k].name, fp.sep, context.temp_allocator)) }
 	}
+
 	for p in collections.to_slice(&paths) { x.act(x.user, p) }
 }
 
@@ -175,29 +187,31 @@ file_picker_row_menu :: proc(fp: ^File_Picker, ev: Table_Events, act: ^File_Acti
 // relative to the folder the dialog started in. (A copy writes the window's store: no wait.)
 @(private = "file")
 file_picker_copy :: proc(fp: ^File_Picker, what: platform.File_Row_Builtin, chosen: []int) {
-	s := gs()   // (the State it is built in: its window's clipboard)
-	if s.clipboard_set == nil { return }
+	s := gs() // (the State it is built in: its window's clipboard)
+	if s.clipboard_set == nil do return
 	list := file_rows_entries(fp)
-	b := strings.builder_make(0, context.temp_allocator)
+	b    := strings.builder_make(0, context.temp_allocator)
+
 	for k, i in chosen {
-		if i > 0 { strings.builder_write_byte(&b, '\n') }
+		if i > 0 { _ = strings.builder_write_byte(&b, '\n') }
 		path := fsx.path_join(fp.folder, list[k].name, fp.sep, context.temp_allocator)
 		#partial switch what {
-		case .Copy_Path:          strings.builder_write_string(&b, path)
-		case .Copy_Name:          strings.builder_write_string(&b, file_path_name(path, fp.sep))
-		case .Copy_Relative_Path: strings.builder_write_string(&b, file_path_relative(path, fp.start != "" ? fp.start : fp.folder, fp.sep))
+		case .Copy_Path: _, _ = strings.builder_write_string(&b, path)
+		case .Copy_Name: _, _ = strings.builder_write_string(&b, file_path_name(path, fp.sep))
+		case .Copy_Relative_Path: _, _ = strings.builder_write_string(&b, file_path_relative(path, fp.start != "" ?fp.start: fp.folder, fp.sep))
 		}
 	}
+
 	s.clipboard_set(strings.to_string(&b))
 }
 
 // `path` relative to `folder` ("docs/a.md"; "." for the folder itself); a path outside it, whole.
 @(private)
 file_path_relative :: proc(path, folder: string, sep: u8) -> string {
-	if !file_path_within(path, folder, sep) { return path }
+	if !file_path_within(path, folder, sep) do return path
 	p, f := file_path_trim(path, sep), file_path_trim(folder, sep)
-	rest := strings.trim_left(p[len(f):], string([]u8{sep}))
-	return rest == "" ? "." : rest
+	rest := strings.trim_left(p[len(f):], string([]u8 {sep}))
+	return rest == "" ?".": rest
 }
 
 ////////////////////////////////
@@ -208,7 +222,7 @@ file_path_relative :: proc(path, folder: string, sep: u8) -> string {
 @(private)
 file_picker_rename_start :: proc(fp: ^File_Picker) {
 	chosen := file_picker_chosen(fp)
-	if .Rename not_in file_row_builtins(fp, len(chosen)) { return }
+	if .Rename not_in file_row_builtins(fp, len(chosen)) do return
 	e := file_rows_entries(fp)[chosen[0]]
 	a := os.heap_allocator()
 	_ctx_0 := context; _ctx_0.allocator = a; context = _ctx_0
@@ -218,16 +232,16 @@ file_picker_rename_start :: proc(fp: ^File_Picker) {
 	line_edit_set(&fp.rename_edit, name)
 	line_edit_select_all(&fp.rename_edit)
 	if dot := strings.last_index_byte(name, '.'); dot > 0 && e.kind == .File { fp.rename_edit.mark, fp.rename_edit.cursor = 0, dot }
-	fp.renaming, fp.rename_commit, fp.rename_key = true, false, 0   // (the field takes the keyboard when it is built)
+	fp.renaming, fp.rename_commit, fp.rename_key = true, false, 0 // (the field takes the keyboard when it is built)
 	remote.reset(&fp.rename_call)
 	fp.table.editing, fp.table.edit_id, fp.table.edit = true, file_row_id(e.name), file_row_rename_field
 }
 
 // The field of a rename, in the row or the card (Table.edit). Enter asks the source after the build.
 @(private = "file")
-file_row_rename_field :: proc(t: ^Table, row: int) {
+file_row_rename_field :: proc(t: ^Table, _: int) {
 	fp := (^File_Picker)(t.lead_user)
-	s := gs()
+	s  := gs()
 	em := font_size()
 	next({width = fill(), height = px(math.round(em * 1.6))})
 	a11y({name = i18n.tr("The new name")})
@@ -244,7 +258,7 @@ file_row_rename_field :: proc(t: ^Table, row: int) {
 // After the dialog's build: Enter asks the source; the keyboard gone elsewhere (a press outside) gives the rename up.
 @(private)
 file_picker_rename_follow :: proc(fp: ^File_Picker) {
-	if !fp.renaming { return }
+	if !fp.renaming do return
 	if fp.rename_commit {
 		fp.rename_commit = false
 		file_picker_rename_ask(fp)
@@ -267,22 +281,22 @@ file_picker_rename_ask :: proc(fp: ^File_Picker) {
 		toast_add(.Warn, nil, nil, i18n.tr("A name has no separator in it."))
 		return
 	}
-	if fp.source.rename == nil { return }
+	if fp.source.rename == nil do return
 	a := os.heap_allocator()
 	_ctx_0 := context; _ctx_0.allocator = a; context = _ctx_0
 	// (a find's row is a path relative to the folder: the new one keeps its folder)
 	up := file_path_parent(fp.rename_name, fp.sep)
 	memory.free(fp.rename_to, a)
-	fp.rename_to = up == "" ? (strings.clone(name, a) or_else "") : fsx.path_join(up, name, fp.sep, a)
-	ticket := remote.begin(&fp.rename_call)
-	path := fsx.path_join(fp.folder, fp.rename_name, fp.sep, context.temp_allocator)
-	fp.source.rename(&fp.source, path, (strings.clone(name, context.temp_allocator) or_else ""), {state = fp.state, picker = fp.id, serial = fp.serial, ticket = ticket, kind = .Rename})
+	fp.rename_to = up == "" ? (strings.clone(name, a) or_else ""): fsx.path_join(up, name, fp.sep, a)
+	ticket      := remote.begin(&fp.rename_call)
+	path        := fsx.path_join(fp.folder, fp.rename_name, fp.sep, context.temp_allocator)
+	fp.source.rename(&fp.source, path, (strings.clone(name, context.temp_allocator) or_else ""), {state = fp.state, picker = fp.id, serial = fp.serial, .ticket, kind = .Rename})
 }
 
 @(private)
 file_picker_renamed :: proc(fp: ^File_Picker, ticket: u64) {
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
-	if !remote.answer(&fp.rename_call, ticket, .Ready) { return }
+	if !remote.answer(&fp.rename_call, ticket, .Ready) do return
 	to := (strings.clone(fp.rename_to, context.temp_allocator) or_else "")
 	file_picker_rename_end(fp)
 	file_picker_refresh(fp)
@@ -292,7 +306,7 @@ file_picker_renamed :: proc(fp: ^File_Picker, ticket: u64) {
 // The rename given up or done: the name again in its row, the keyboard back to the list.
 @(private)
 file_picker_rename_end :: proc(fp: ^File_Picker) {
-	if !fp.renaming { return }
+	if !fp.renaming do return
 	a := os.heap_allocator()
 	if current != nil && current.focus_key == fp.rename_key && fp.rename_key != 0 { current.focus_key = 0 }
 	fp.renaming, fp.rename_commit, fp.rename_key = false, false, 0
@@ -311,20 +325,22 @@ file_picker_rename_end :: proc(fp: ^File_Picker) {
 @(private)
 file_picker_trash :: proc(fp: ^File_Picker) {
 	chosen := file_picker_chosen(fp)
-	if .Trash not_in file_row_builtins(fp, len(chosen)) { return }
-	list := file_rows_entries(fp)
+	if .Trash not_in file_row_builtins(fp, len(chosen)) do return
+	list  := file_rows_entries(fp)
 	paths := (memory.make_slice(string, len(chosen), context.temp_allocator) or_else nil)
+
 	for k, i in chosen { paths[i] = fsx.path_join(fp.folder, list[k].name, fp.sep, context.temp_allocator) }
+
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
 	ticket := remote.begin(&fp.trash_call)
-	fp.source.trash(&fp.source, paths, {state = fp.state, picker = fp.id, serial = fp.serial, ticket = ticket, kind = .Trash})
+	fp.source.trash(&fp.source, paths, {state = fp.state, picker = fp.id, serial = fp.serial, .ticket, kind = .Trash})
 }
 
 @(private)
 file_picker_trashed :: proc(fp: ^File_Picker, ticket: u64, items: []File_Trashed, message: string) {
 	a := os.heap_allocator()
 	_ctx_0 := context; _ctx_0.allocator = a; context = _ctx_0
-	if !remote.answer(&fp.trash_call, ticket, .Ready) { return }
+	if !remote.answer(&fp.trash_call, ticket, .Ready) do return
 	file_picker_refresh(fp)
 	if len(items) == 0 {
 		toast_add(.Bad, nil, nil, message, i18n.tr("Nothing was moved to the trash"))
@@ -332,19 +348,22 @@ file_picker_trashed :: proc(fp: ^File_Picker, ticket: u64, items: []File_Trashed
 	}
 	// (this trash's undo: only its items that can come back, only the last trash)
 	file_trashed_clear(&fp.undo)
+
 	for it in items {
-		if it.token != "" { collections.append(&fp.undo, File_Trashed{path = (strings.clone(it.path, a) or_else ""), token = (strings.clone(it.token, a) or_else "")}) }
+		if it.token != "" { _ = collections.append(&fp.undo, File_Trashed { path = (strings.clone(it.path, a) or_else ""), token = (strings.clone(it.token, a) or_else "") }) }
 	}
-	fp.state.files.trash_serial += 1   // (counted by the State: a toast finds its picker among all of them)
+
+	fp.state.files.trash_serial   += 1 // (counted by the State: a toast finds its picker among all of them)
 	fp.undo_serial, fp.undo_dialog = fp.state.files.trash_serial, fp.serial
-	undo := fp.undo.count > 0 && fp.source.restore != nil
-	title := len(items) == 1 ? fmt.temp(i18n.tr("{} moved to the trash"), file_path_name(items[0].path, fp.sep)) : fmt.temp(i18n.tr(len(items), "{} item moved to the trash", "{} items moved to the trash"), len(items))
-	body := message
-	if undo { body = message != "" ? fmt.temp("{} {}", message, i18n.tr("Click to undo.")) : i18n.tr("Click to undo.") }
+	undo  := fp.undo.count > 0 && fp.source.restore != nil
+	title := len(items) == 1 ?fmt.temp(i18n.tr("{} moved to the trash"), file_path_name(items[0].path, fp.sep)): fmt.temp(i18n.tr(len(items), "{} item moved to the trash", "{} items moved to the trash"), len(items))
+	body  := message
+	if undo { body = message != "" ?fmt.temp("{} {}", message, i18n.tr("Click to undo.")): i18n.tr("Click to undo.") }
 	action: proc(user: rawptr)
 	if undo { action = file_picker_undo_clicked }
 	// (the toast's user is the trash's serial, not a pointer: an older toast finds another serial and does nothing)
-	toast_add(message != "" ? .Warn : .Info, action, rawptr(uintptr(fp.undo_serial)), body, title)
+	local := Announcer {mode = .Window}
+	announce(&local, message != "" ? .Warn: .Info, title, body, action, rawptr(uintptr(fp.undo_serial)))
 }
 
 // A click on the trash's toast: its items back, while the request that trashed them is open (another may read another
@@ -352,25 +371,29 @@ file_picker_trashed :: proc(fp: ^File_Picker, ticket: u64, items: []File_Trashed
 @(private = "file")
 file_picker_undo_clicked :: proc(user: rawptr) {
 	// (the toast is the owner's: the trash's answer came at its build)
-	if current == nil || current.files == nil { return }
+	if current == nil || current.files == nil do return
 	serial := u64(uintptr(user))
 	fp: ^File_Picker
+
 	for _me0 in current.files.live.entries { if _me0.state != .Occupied do continue; x := _me0.value; if x.undo_serial != 0 && x.undo_serial == serial { fp = x; break } }
-	if fp == nil || !fp.open || fp.undo_dialog != fp.serial { return }
-	if fp.undo.count == 0 || fp.source.restore == nil { return }
+
+	if fp == nil || !fp.open || fp.undo_dialog != fp.serial do return
+	if fp.undo.count == 0 || fp.source.restore == nil do return
 	items := (memory.make_slice(File_Trashed, fp.undo.count, context.temp_allocator) or_else nil)
-	for it, i in collections.to_slice(&fp.undo) { items[i] = {path = (strings.clone(it.path, context.temp_allocator) or_else ""), token = (strings.clone(it.token, context.temp_allocator) or_else "")} }
-	file_trashed_clear(&fp.undo)   // (once: a second click does nothing)
+
+	for it, i in collections.to_slice(&fp.undo) { items[i] = { path = (strings.clone(it.path, context.temp_allocator) or_else ""), token = (strings.clone(it.token, context.temp_allocator) or_else "") } }
+
+	file_trashed_clear(&fp.undo) // (once: a second click does nothing)
 	fp.undo_serial = 0
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
 	ticket := remote.begin(&fp.restore_call)
-	fp.source.restore(&fp.source, items, {state = fp.state, picker = fp.id, serial = fp.serial, ticket = ticket, kind = .Restore})
+	fp.source.restore(&fp.source, items, {state = fp.state, picker = fp.id, serial = fp.serial, .ticket, kind = .Restore})
 }
 
 @(private)
 file_picker_restored :: proc(fp: ^File_Picker, ticket: u64) {
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
-	if !remote.answer(&fp.restore_call, ticket, .Ready) { return }
+	if !remote.answer(&fp.restore_call, ticket, .Ready) do return
 	file_picker_refresh(fp)
 }
 
@@ -379,18 +402,18 @@ file_picker_restored :: proc(fp: ^File_Picker, ticket: u64) {
 @(private)
 file_picker_row_failed :: proc(fp: ^File_Picker, kind: File_Reply_Kind, ticket: u64, message: string, refused: bool) {
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
-	state: remote.State = refused ? .Refused : .Failed
+	state: remote.State = refused ? .Refused: .Failed
 	#partial switch kind {
 	case .Rename:
-		if !remote.answer(&fp.rename_call, ticket, state, message) { return }
-		fp.rename_key = 0   // (the field takes the keyboard again)
+		if !remote.answer(&fp.rename_call, ticket, state, message) do return
+		fp.rename_key = 0 // (the field takes the keyboard again)
 		toast_add(.Bad, nil, nil, message, i18n.tr("The name was not changed"))
 	case .Trash:
-		if !remote.answer(&fp.trash_call, ticket, state, message) { return }
+		if !remote.answer(&fp.trash_call, ticket, state, message) do return
 		toast_add(.Bad, nil, nil, message, i18n.tr("Nothing was moved to the trash"))
 		file_picker_refresh(fp)
 	case .Restore:
-		if !remote.answer(&fp.restore_call, ticket, state, message) { return }
+		if !remote.answer(&fp.restore_call, ticket, state, message) do return
 		toast_add(.Bad, nil, nil, message, i18n.tr("Not everything was put back"))
 		file_picker_refresh(fp)
 	}
@@ -399,15 +422,17 @@ file_picker_row_failed :: proc(fp: ^File_Picker, kind: File_Reply_Kind, ticket: 
 @(private)
 file_trashed_clear :: proc(list: ^collections.Array(File_Trashed)) {
 	a := os.heap_allocator()
+
 	for it in collections.to_slice(list) { memory.free(it.path, a); memory.free(it.token, a) }
+
 	collections.clear(list)
 }
 
 // The folder read again after a change of its entries (its listing is the truth); a find shown is asked again too.
 @(private)
 file_picker_refresh :: proc(fp: ^File_Picker) {
-	if !fp.open || fp.folder == "" { return }
-	if file_picker_finds(fp) { file_picker_find_drop(fp) }   // (find_follow asks it again: its query is not the one found)
+	if !fp.open || fp.folder == "" do return
+	if file_picker_finds(fp) { file_picker_find_drop(fp) } // (find_follow asks it again: its query is not the one found)
 	file_picker_go(fp, fp.folder, .Again)
 }
 

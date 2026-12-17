@@ -1,5 +1,62 @@
 # Views: one content, four presentations
 
+An external window can use its header tools as a tab strip. Keep the system caption and window buttons.
+Use the same baseline as an attached strip. A dark dialog header separates a tab from its content.
+Only the visible title gives way. The window and its accessibility tree still identify the view.
+
+When screen positions are unknown, an external panel's dedicated grip normally starts Trame's native drag.
+A program with its own drag can take over this grip. Pass its signal on every build so the program can track
+the whole gesture, including release. Keep one view handle and one data pointer for the grip and body in that build.
+The header still owns the grip box, so the layout and hit target stay the same.
+
+A program can also take over the drag of an attached panel. Pass the signal from each built tab,
+lone title grip or custom grip with that panel's instance and data. The program can then start a drag of
+its own content without also undocking the panel. Keep tab selection, close targets and menus in Trame.
+Under the drag lock, keep an existing gesture through release and prevent a new one.
+If the callback moves or closes the panel, stop using its old stack entry for this build.
+
+## Keep readable content beside panels
+
+Some programs need the content and the active panels at the same time. A rail alone hides a reading.
+Let the program specify a minimum for the content and one for each open side. Without this request,
+keep the existing automatic fold thresholds and manual overrides.
+
+Reserve the rails and their handles first. If the remaining width cannot hold the content, both open
+sides and their handles, nest the open sides with the content in a column. Left comes first, right last.
+Keep the top and bottom zones outside that column. Their spans still decide which corners the rails own.
+Only a horizontal split needs a width handle. A temporary column has equal heights.
+
+The fit belongs to this build. A resize is neither a fold nor a move. Do not write a temporary extent,
+change the active tab or reparent a built box. Keys still come from the space so focus and selection survive.
+
+## Keyboard return
+
+Ctrl+W on a panel must return keyboard focus to the control that led into it.
+Resolve that control after building the destination. Never focus a hidden, closed or disabled control.
+
+F6 remembers the page control by key. A return must resolve that key inside the visible page
+of this build. A disabled or missing editor gives way to the first stop. A folded body is no stop.
+The panel body gets Menu and Shift+F10 first. Otherwise the stack opens its title menu without
+adding chrome to Tab traversal. A dock command targets the live record, even when its box key changes.
+Keep the page target only in its owning window. Never reuse a key after the space changes windows.
+
+## Named workspaces
+
+A workspace owns layout, not documents. Match live records by kind and full instance name. Skip closed
+documents and leave new documents alone. Keep each builder, edit buffer and selection. A transient dialog
+does not belong in a workspace. Store each layout in one entry under `/workspace/`: no view key starts
+with a slash. JSON keeps paths, spaces and separators distinct. Reuse the view and space memory formats.
+Parse the whole entry before changing a view. A broken entry must leave the current layout usable.
+
+Take the position from the live window's last move notification. A kind's stored position can belong to
+another instance. On X11 only a synthetic configure event gives root coordinates after reparenting.
+Subtract the frame inset from that client position. Omit unknown positions rather than querying the server
+during a build. On Windows keep the outer position before default processing sends client move events.
+
+Restore the tab order and active tab before the dock builds. A panel that settles later must not select
+itself over that tab. Keep screen coordinates optional. Let the window backend move and resize the window
+between builds. Applications restore their documents first, then apply a workspace to them.
+
 Status: steps 1 to 4 are written (the model, the memory, the Dialog presentation, the ready-made views; the Internal
 presentation, the Detach icon, the drag of a dialog's header, the header's menu; the Panel presentation, the dock
 spaces, the drops on a dock target, the palette's commands; the External presentation and its windows; section 7.3). The rest is the plan for
@@ -19,6 +76,29 @@ owner window:
 
 Each view has a **home**: Dialog or Panel (with its dock place). A dialog's home is Dialog. A side pane's home is
 Panel. **Re-attach** brings a view back to its home. Re-attach is not a close: the view stays open.
+
+**Toggle uses the active tab, not the build order.** Tower handles the toolbar before it builds the dock.
+At that point even the front tab has no body in this frame. `view_toggle` reads `view_info.active` instead.
+It distinguishes raising a background tab from opening a view so a command can load data once per opening.
+The toolbar shows that same active state. Its button, shortcut and palette entry share the command.
+
+The focus key can still refer to the previous tab until the dock builds again. A covered tab no longer
+owns keyboard commands. All three focus queries must agree during that interval and when an external
+window loses activation. Test the transition before drawing another frame.
+
+Only a completed move into a new window produces a detach hint. Restoring a saved window at startup
+does not teach a gesture. A refused move has no window to bring back. Give a delayed action the serial
+of the move, never a record pointer or instance name. A later move or close invalidates the action.
+Keep acknowledgement in the application, which knows which preferences belong to the user.
+
+After a display is disconnected, the user must be able to recover detached views from the main window.
+Monitor coordinates are unavailable on some systems. Reattach open external views to their declared homes
+without closing their documents or resetting other stacks. Forget the position but keep the window size.
+The backend retires the old window later. It must not write the inaccessible position back on close.
+An ordinary system close still remembers the position.
+
+Locking prevents new drags by a tab or header. Let an existing drag finish so it can release its capture.
+Keep deliberate commands, resizing and recovery available. The system owns native window captions.
 
 The user changes the presentation with the small icons of the view's top area, its right-click menu, the palette's
 commands, by dragging its header or its tab, and with the dock targets. The docking machinery does not invade the
@@ -261,17 +341,12 @@ View_Options :: struct {
 	icon:           string,            // a glyph of icon_font before the title ("": none)
 	icon_font:      font.Font_Id,      // 0: the state's icon font
 	home:           View_Presentation, // .Dialog or .Panel: where re-attach brings it (default .Dialog)
-	home_place:     View_Place,        // with home .Panel (default: the frame's right edge)
-	first:          Maybe(View_Presentation),   // the presentation of its first opening, before the user chose (nil: home)
-	float_edge:     Maybe(View_Edge),  // an internal window of no rect of its own opens against this edge of the content,
-	                                   // MODAL_MARGIN_EM in (Right: top right, a tool window beside what it acts on); nil: centred
-	width_em:       f32,               // the first size of the dialog and of the windows (0: DIALOG_WIDTH_EM)
-	height_em:      f32,               // 0: as tall as what is in it
-	min_width_em:   f32,
-	min_height_em:  f32,
-	extent_em:      f32,               // a panel's width or height (0: width_em, or height_em at Top and Bottom)
-	resizable:      bool,              // the dialog has grips. The windows and the panels are always resizable.
-	top:            Maybe(f32),        // the dialog's top at this fraction of the window (a palette); nil: centred
+	first:          Maybe(View_Presentation),
+	panel:          View_Panel_Options,
+	dialog:         View_Dialog_Options,
+	floating:       View_Floating_Options,
+	panel_grip:     proc(v: ^View, data: rawptr, sig: Signal), // replaces the attached panel's native drag
+	backdrop:       proc(v: ^View, data: rawptr),
 	under_children: bool,              // its external window gets a native child window (host Open_Options)
 	moved:          proc(data: rawptr, win: ^platform.Window),   // it is now built in `win` (a native child follows); nil: none
 }
@@ -412,6 +487,8 @@ read and change the program's state through `data` with no lock. The rules:
    shows the toast in the window where the view is.
 4. **An unseen build takes no input** (`v.shown == false`). Its events are nil and its dt is 0. It only measures the
    layout. A build procedure acts on signals, and an unseen build has none.
+   Two equal label widths can both be estimates. A dialog that sizes itself to its content waits for label
+   measurements within the same 100 ms bound. A dialog of known size can show as soon as its content arrives.
 5. **A view does not keep a pointer to a box.** A view moves between States. Its boxes are found by key in the State
    of the frame.
 
@@ -431,13 +508,60 @@ answer with a bound (section 7.4).
 The type of the answer is an `int`. A program casts its own enum: `ui.view_end(v, int(Conflict.Replace))`. Values
 from 0 up are the program's. `VIEW_CANCELLED` is the toolkit's.
 
+### Registration by role
+
+The kind owns identity, home and first presentation. Reattach uses `panel.place`, never `first`.
+Memory and workspace moves keep their existing precedence. A panel gets one extent, fixed or fractional.
+Dialog sizes seed windows, never panel extents. A dialog minimum and a panel fold threshold answer
+different questions even when a program computes both from one label. See [side panels](side-panels.md).
+A kind has only role options. No renderer consults a different role for a dock extent. A single fixed
+extent applies on every edge. A pair (`panel.size_em`) instead gives width on a side and height
+above or below. Zero on one axis uses the zone default. A fraction excludes both fixed forms.
+
+The old width and height also sized a panel after a move to a different edge. Migration must preserve
+both axes, including for a dialog that has never been docked. Copy a stable minimum into both roles.
+Do not duplicate a call or guess the value of an options variable. The Formula migration scans complete
+registrations, filters by import and rejects ambiguous files before returning edits. Review helpers and
+computed sizes at the application boundary. Published revisions need migration in an isolated checkout.
+
+The migration keeps common options such as `panel_grip` at the top level, even when it groups legacy fields.
+A registration with only current options keeps its source text. An unknown top-level field stops the migration.
+
+The migration has two owners. CI already owns a disposable checkout, so its source pass needs no
+second clone. The interactive command previews the committed application revision. Only an explicit
+apply can touch a clean target. Build and test the patch in a separate clone first. Compare the
+application and toolkit revisions again, then hand the exact validated patch to Git. Never copy a
+test build, an unrelated change or a new file from the validation tree. A second source pass must
+produce no edits. A change to the tested patch, even from a test, invalidates the result.
+
+An import spelling alone cannot prove that a call uses it. Reject possible local bindings of the
+alias. Grouping fields can move a call across another read, including the implicit panel copy of a
+dialog dimension. Reject such moves and all duplicated calls. A callback body does not execute at
+registration. The imported `i18n.later` on a string literal is an identity, not an arbitrary call.
+
+The suite inventory counted registration sites, including platform variants and tests. Tower (13)
+uses explicit literals and a local `sized` helper in `src/window_views.fm`. Its `least.x` is a dialog
+minimum. Review the sidebar, preview, statistics, media, swarm, aside and terminal separately.
+Classeur (6) computes its settings minimum separately from the sidebar and inspector in `src/views.fm`.
+Cliche (2), Plume (3) and Galerie (5) also set side thresholds. Inspecteur (10) uses a placement table
+and opens the journal detached. Papier (1), Feuille (1), Socle (3), Ardoise (2) and Wren (13)
+use inferred or explicit literals. Atelier has no direct registration. No application stores a separate
+`ui.View_Options` variable. The similarly named Markdown and diff options belong to other packages.
+
 ### 2.5 The header, and the chrome rules
 
 The user's rule: the docking machinery must not invade the screens. A view at rest adds nothing to what the program
 draws, except the header that a dialog always had. The rules:
 
-1. **Every docked stack has one head** (`view_stack_head`, `VIEW_HEAD_EM`): a stack of one view and a stack of
-   several have the same bar, built by one procedure. It sits in the stack above the body, never over it. Two heads
+1. **Docking a window must leave a visible way back.** With `panel.header = .Auto`, a view whose home
+   is a dialog keeps a draggable header and its menu even when docked alone. The home survives layout restore.
+   A view whose home is a panel keeps its full height, as with explicit `.Menu`.
+   The first em is a fallback for right clicks, not a hit target. The body gets its own menus first.
+   With `.Hover` the same band reveals the head. It floats above the body so a pointer move never changes layout.
+   Keep it through a drag and across its full height so the controls stay reachable. Build the head before the body
+   for the tools slot, then raise it for painting and hit testing. With `.Always` the head reserves a row.
+   Tabs always reserve that row: hiding them hides the other views or the way to restore a minimised zone.
+   All visible heads share one builder (`view_stack_head`, `VIEW_HEAD_EM`). Two heads
    side by side line up to the pixel: the same height, the same ground, the same hairline along their bottom, their
    words in one size (`DENSE_FONT_SCALE` of the page's) on one baseline, the same controls at the same place. Left to
    right: the head's free part, holding the view's title (a stack of one) or its compact tabs (two views or more,
@@ -447,7 +571,7 @@ draws, except the header that a dialog always had. The rules:
    view's menu, and a drag of a title (a stack of one) takes the view out as a drag of a tab does. A side zone folded to
    its views' compact form (`rail_em`) adds no head: its view places `view_fold_button` in a row of its own (rule
    2b, Minimise).
-   - **A stack of one is its title, not a tab.** Its words stand where a tab's words stand (`DOCK_TAB_PAD_EM` from the
+   - **A lone head shows its title, not a tab.** Its words stand where a tab's words stand (`DOCK_TAB_PAD_EM` from the
      stack's edge, over the content's first column: `dock_content_inset`), in the colour of a chosen tab's words. A
      second view makes the title the first tab without moving it.
    - **The tabs are compact** (`Tab_Scope.compact`, `Tabs_Options.compact`, [tab-styles.md](tab-styles.md)): the
@@ -462,49 +586,10 @@ draws, except the header that a dialog always had. The rules:
    title (it put the title off the column of the tabs' words and the content's; the cursor and the drag say enough);
    the moves (Float, Open in a window, Re-attach) in the head (three more icons on every stack; the menu "…" beside them
    and the palette hold them); a "compact" flag a program sets on its views (the head is the views', one look).
-2. **Why a compact bar replaced the hover-only strip.** A hover-only strip (`view_hover_strip`, 300 ms dwell in a
-   0.6 em top band) forced the user to hunt for an invisible top edge just to close or move a docked panel, and pushed
-   the body down whenever it appeared. Keeping a discrete, non-overlapping compact header bar removes that state
-   machine, guarantees every docked panel has an always-reachable Close button and drag handle, and keeps the body's
-   controls stationary when the pointer crosses into the panel.
-   So the body never moves while the pointer only passes the band, and never moves up under a pointer inside the
-   panel. The fold button and the controls at the body's top stay where the pointer goes to them.
-   **Why the dwell, its own delay.** The tooltip delay (`Feel.tooltip_delay_ms`, 500 ms) is too long for an act, and
-   a person who makes it longer to see fewer tooltips would not mean a slower strip. The submenu delay
-   (`Feel.menu_hover_ms`, 280 ms) is close, but a person may set it to 0 for quick menus, and a dwell of 0 brings the
-   defect below back. So the strip has its constant.
-   **Why it changed (0.314).** The strip came on the first build in the band and went as soon as the pointer was
-   past `strip + VIEW_HOVER_KEEP_EM`. In opencode native the sidebar's fold button is 1 em under the panel's top,
-   under the title bar: a pointer going down to it crossed the band, the button dropped by the strip's height, and the
-   click landed on the strip's tab (a press and a small move detached the panel). Chasing the button down left the
-   keep reach: the strip went, the button jumped back up. The fold button could not be reached while the strip showed.
-   Refused: the strip over the body (0.267's defect, below: it covers the body's controls); a band kept for it at all
-   times (two ems taken from every lone panel, against rule 1); the strip only with a modifier held (Alt: no one finds
-   it); fading icons in the corner (the corner is the body's: its strips, its buttons).
-   The panel's menu (rule 3) holds the strip's acts too, for a person who does not wait: a right click on the free part
-   of the top band or on the fold button (`view_fold_button`) opens it, and it has Minimise and Maximise (or Restore)
-   for a panel.
-   **Why it changed (0.267).** Two small icons, Detach and Close, floated over the body's top right corner on the hover
-   of its top area. They took no room, so they lay over the body's own controls: the user could not click on purpose
-   either the panel's icon or the button under it (opencode native's browser panel), and the icons had no plate. The
-   rules below were patches over that overlap; they are kept for the record. The user chose the strip that pushes the
-   body, over a strip always shown (two ems taken from every lone panel, against rule 1) and over no hover control at
-   all (the moves only in the menu and the palette: hard to find).
-   *Before (refused since):* the icons never covered the control the pointer was on.
-   **They never cover the control the pointer is on.** Where the pointer is in their corner over a control of the body
-   (by the last layout, the icons apart), they do not show, and that control takes the press; elsewhere in the top area
-   they show as before. They stay while one of them is held, not while any box of the body is. Shown over a control, they
-   took the press meant for it: in opencode native the sidebar's server tabs fill its top area, and the click on their
-   strip's right arrow, under the Detach icon, floated the sidebar (a new box tree: the strip at its start again).
-   Refused: hiding them over any control of the top area (a field at its left would have hidden them for nothing), and
-   moving them (the corner is where a person looks for them).
-   **Never over a strip.** When a strip of the body (`ui.strip`, opencode native's server tabs) lies in their corner,
-   they do not show at all, wherever the pointer is in the top area: shown when the pointer came to the area's free
-   start, they covered the strip's right arrow, and the person had to go around them to reach it. The test is the
-   strip's box, not its arrows: the arrows come and go with the scroll, the icons would have come and gone with them.
-   The panel's menu (a right click on the area's free part, rule 3) and the palette still detach and close it. Refused: moving
-   them past the strip (a sidebar's row of tabs ends near the panel's edge: no room is left there) and putting them under
-   the strip's row (over the content that follows it, a "New session" button).
+2. **Why the menu is the default.** A permanent row cost Classeur's sidebar space even when nobody moved it.
+   The former hover strip pushed the fold button away from the pointer. A delay only postponed the jump.
+   An overlay keeps the layout stable but covers the first row, so only a view that can spare that row opts in.
+   Views with controls at the top use the menu or reserve a permanent row. The menu and palette keep the same actions.
 2b. **The head's tabs, left to right** (`view_stack_head`, rule 1): the tabs, in the look of every row of tabs
    (`tab_box`) in its compact size and on a strip ([strip.md](strip.md)): too many for the stack, they scroll with
    arrows over the faded edge, never a bar; the "+" of the shown view's kind (`new_tab`), right after the last tab
@@ -517,7 +602,7 @@ draws, except the header that a dialog always had. The rules:
    user: the caption buttons are a window's own title bar's (a view in a window of its own keeps them, rule 2c); every
    view in the window, docked or floating, has the small view controls. Refused: the caption buttons in a wide stack
    and small icons in a narrow one (two looks for one act).
-   - **"+"** calls `View_Options.new_tab(data)` with the shown view's data: the program opens a new instance
+   - **"+"** calls `View_Options.panel.new_tab(data)` with the shown view's data: the program opens a new instance
      (`view_open` with a new name), often later (ocn asks a server for a shell; it answers frames later). So the "+"
      leaves its stack waiting (`View_Kind.tab_place`, `tab_wanted`, `tab_until`): the next instance of that kind that
      opens, during the call or after it, within `NEW_TAB_WAIT_MS` (10 s), joins this stack, its tab last (where the
@@ -544,7 +629,7 @@ draws, except the header that a dialog always had. The rules:
        button at its top, then one button per view (its icon, its title as the tooltip), the stacks one after the
        other. A click on a view restores the zone with that view shown. A strip is no narrower than a side zone, so a
        side zone collapses to something else: a column of icons, as an editor's side bar.
-     - **A view's own compact form** (`View_Options.rail_em`, `View.rail`): a view that states a rail width keeps that
+     - **A view's own compact form** (`View_Options.panel.rail_em`, `View.rail`): a view that states a rail width keeps that
        column when its zone collapses (by Minimise or a narrow space), and is built in it with `View.rail` set: it
        draws its compact form itself (opencode native's sidebar: a column of the sessions' marks with rich tooltips).
        The toolkit draws nothing else in that column: the view places the zone's Restore itself (the fold button,
@@ -596,7 +681,7 @@ draws, except the header that a dialog always had. The rules:
        (0.313).** A Minimise was kept forever and a narrow fold was a second state outside the memory
        (`sp.folded`, `sp.unfolded`); see side-panels.md.
      - **Both side zones fit the space together** (side-panels.md, Two sides): the right zone narrows to its least
-       (the largest `min_width_em` of its views), then folds; then the left does the same. No zone passes the space's
+       (the largest `panel.fold_below_em` of its views), then folds; then the left does the same. No zone passes the space's
        edge. **Why.** Each zone read the rule alone: opencode native's sidebar and its /btw panel of 448 px each left
        the content its least, and together ran past a window under about 52 em.
    - **Close** closes every view of the stack (each ends with `VIEW_CANCELLED`): it is the stack's button, beside the
@@ -639,9 +724,9 @@ draws, except the header that a dialog always had. The rules:
    - **The free part of a panel's top area.** The strip's free part when the strip shows (two tabs, `tabs_always`, a
      zone minimised, a lone panel's hover), else the band at the body's top where a rest brings the strip
      (`VIEW_HOVER_EDGE_EM`). The top area is the body's too (ocn's sidebar has its server tabs there, each with its own
-     menu): the view's menu opens at the right press only when no clickable box lies under the press (the last
-     layout's hit: a tab, a body's button, whose menus open at the release), the press is on the stack with nothing
-     drawn over it, and nothing took it in that build (`context_take`: a body's block, a field's menu). It is read after
+     menu): free space opens the menu on press. Over clickable content without a header, wait for the click.
+     The body can claim the press with `context_take` or open a menu on release. Track the press across frames
+     so holding the button cannot transfer a claimed click to the panel. It is read after
      the stack's strip and body are built, so the body always asks first. Refused: opening it after any body's build
      regardless (it replaced the tab's menu, which opens at the release); a box of the band's own (it would cover the
      body's controls for clicks); the whole body (a right click in a list is the list's, and a body without a menu of
@@ -652,10 +737,13 @@ draws, except the header that a dialog always had. The rules:
    only additions are one small Detach icon and, on a resizable dialog, Maximise (section 2.9), next to the close
    cross, in the same weak colour. Dragging the header also detaches the dialog (it becomes Internal, section 2.6).
 
-The toolkit draws the header of a Dialog, of an Internal window and of an External window. The build procedure draws
-only the body. The header is built in two steps: its box is made before the body with empty slots, then the slots are
-filled after it. So `view_title` and `view_header_tools` in the body change this frame's header. The title is never
-cut (today's `dialog_header` rule).
+The toolkit draws the header of a Dialog, of an Internal window and of an External window.
+It starts the header before the body and adds the remaining buttons after the body.
+The body can add controls with `view_header_tools`. A call to `view_title` changes the title on the next build.
+
+A dialog title wraps by default. A viewer can set `View_Dialog_Options.single_line_title` at registration so a long
+file name does not increase the header height. The title gives way to the header controls and uses the standard
+text ellipsis. The accessible heading keeps the full title. Other presentations keep their own title layout.
 
 | Presentation | Where the header is | What it holds, in order |
 |---|---|---|
@@ -706,8 +794,14 @@ without a title has no grip (section 2.5, rule 4). The drag starts past `DOCK_DR
 | an Internal window's header | the owner window | it moves |
 | an Internal window's header, a Panel's tab | a dock target (the dock's squares, edges and strips) | Panel at that target |
 | a Panel's tab | the owner window, no target | Internal, under the pointer, as large as the panel was (at most `DOCK_FLOAT_DEFAULT_EM`) |
-| any | outside the owner window | Windows and X11: External, at the pointer's screen position. Wayland: Internal, kept inside the window (no release outside is reported). |
-| an External window's header | the owner window's dock targets | Windows and X11: Panel at that target. Wayland: not possible; the Dock menu does it. |
+| any | outside the owner window | Windows and X11: External, at the pointer's screen position. Wayland: use the window target inside the owner. |
+| an External window's header | the owner window's dock targets | Panel at that target. On Wayland a panel grip starts a local system drag. |
+
+Wayland gives no screen coordinates. A panel stays shown until a local drop succeeds.
+Tab_Out carries the pressed part of the strip. Its gap counts the faded source until release.
+The owner's stack key identifies the space, edge and rank. Apply the gap once, before the move settles.
+Use Present so that refusal restores the source and the destination receives its state.
+The compositor reports both an empty desktop and Escape as cancellation. Only an accepted drop on the window target detaches a panel.
 | any | Escape during the drag | nothing moves (the dock's rule) |
 
 The drop targets show in the owner window while something is dragged: the frame's edges, the stacks of the frame's
@@ -915,7 +1009,7 @@ Four rules make it come at once and whole:
 3. **The fade's step is bounded.** A late frame (the scheduler, a busy core) moved `tween` by its whole `dt`: one frame
    of 50 ms was a third of the fade. The dialog's fade advances by at most `MODAL_FADE_STEP_MAX_MS` (25 ms, a frame
    and a half at 60 Hz) a frame (`tween`'s `step_max_ms`). A dialog summoned by a key and left as fast
-   (`View_Options.quick`: the palette) fades in over `MODAL_QUICK_FADE_MS` (70 ms) instead of 120 ms.
+   (`View_Options.dialog.quick`: the palette) fades in over `MODAL_QUICK_FADE_MS` (70 ms) instead of 120 ms.
    The toolkit's own dialogs that a key summons are `quick` from their registration: the palette, the keyboard
    shortcuts' sheet (F1), a question to type (`prompt`: Rename, F2), the file browser (Ctrl+P) and the key recorder.
    A program cannot reach their options, and they open at a key every time. A confirmation keeps 120 ms: it interrupts,
@@ -1029,6 +1123,8 @@ after `views_init`.
 - The builds: `testkit/session` with a headless host (`Open_Options.headless`). Internal windows and panels are built
   in the owner's State. The External presentation uses a backend for tests: it opens offscreen windows
   (`open_window_offscreen`) with their own State. A flag of this backend says "no drop outside" to test Wayland's rule.
+- A layout-only window shares the renderer but owns no target. Reject capture requests during its
+  build. Otherwise the next frame of the owner can supply pixels from an unrelated document.
 - A program's own test (`session.attach` of an app on `trame:host`, its window offscreen) keeps the program's backend:
   `host.view_windows` opens its windows offscreen when the owner's is (section 4.1, decision 18), and
   `session.view_window` gives each one as a session of the attached app. Refused: a test backend per program (ocn's
@@ -1068,8 +1164,8 @@ View_Window_Ask :: struct { title: string, size: [2]int, at: Maybe([2]int), owne
 3. **Positions, at run time.** `platform.positions_known(w)` says whether the system gives a window its place and the
    pointer's (Windows, X11, offscreen: yes; Wayland: no). With it: a drag released outside the owner (its position
    outside the client area: the pointer is captured, or grabbed) opens the window there; a drag of an external
-   window's header moves it (`move_window`) and shows the owner's dock targets under the pointer. Without it: neither;
-   the Detach button and the menu do it, and the system's title bar moves the window.
+   window's header moves it (`move_window`) and shows the owner's dock targets under the pointer.
+   Without positions, the caption moves the window. A separate panel grip starts a system drag.
 4. **What follows the view.** Its data (the program's). Its box state: `state_carry(from, from_root, to, to_root)`
    pairs the named boxes of both subtrees by name (a name found twice in either is left alone) and copies the scroll
    and the focus. The presentations wrap the body differently (a dialog's body is its panel's children, an internal
@@ -1167,8 +1263,8 @@ ocn's `detached.fm`, inspecteur's `journal_window.fm` and `mission_window.fm`, a
 | What | Windows | X11 | Wayland |
 |---|---|---|---|
 | Place a window | `set_placement`: kept and given back | `move_window`, `set_placement`: kept and given back | Not possible. The compositor places it. `at` is not written. |
-| A drag released outside the owner | known (the pointer is captured) | known (the pointer is grabbed) | not reported: a drag out stays an Internal window |
-| An external window dragged onto the owner's targets | the toolkit reads the pointer during the system's move (`WM_MOVING`) | the toolkit moves the window itself and reads the pointer | not possible: the Dock menu does it |
+| A drag released outside the owner | known (the pointer is captured) | known (the pointer is grabbed) | not reported: use the window target inside the owner |
+| An external window dragged onto the owner's targets | the toolkit reads the pointer during the system's move (`WM_MOVING`) | the toolkit moves the window itself and reads the pointer | a panel grip starts a local system drag |
 | Parent hint | owner window (`GWLP_HWNDPARENT`) | `WM_TRANSIENT_FOR` | `xdg_toplevel.set_parent` (in `wl_protocol_linux.fm:305`) |
 | Least size | `WM_GETMINMAXINFO` | `WM_NORMAL_HINTS` | `xdg_toplevel.set_min_size` |
 | Activation | `SetForegroundWindow` with the input rules | `_NET_ACTIVE_WINDOW` | `xdg-activation-v1` with the owner's last input token |
@@ -1413,7 +1509,7 @@ zone**, while views are docked there.
   (nowhere to fold to), no handle (it is what the others leave).
 - **`view_show_main(vs, id, data, instance)`** opens the view in the frame's main zone, or moves it there when it is
   open elsewhere (its home stays its own); `views_main(vs, space) -> (id, instance, ok)` says which view the main
-  zone shows (its first stack's tab shown). A view registered with `home_place = {edge = .Center}` opens there by
+  zone shows (its first stack's tab shown). A view registered with `panel.place = {edge = .Center}` opens there by
   `view_open`; `view_reattach` brings it back.
 - **Remembered with the layout.** The view's line keeps its place (`dock=:center:...`), as any panel's: a view open in
   the main zone at the quit is there again when the program restores it (`view_restore`). Before it opens, the
@@ -1473,7 +1569,7 @@ A view docked in a space can be dragged to another space or to the frame's edges
 
 - A zone's extent (its width at the left and right, its height at the top and bottom) is the space's: the memory's
   line `#<space>` (`views_space_format`: `v1 left=18.0 right=20.0`, ems), else the first view's `extent_em`, else
-  `width_em` (left, right) or `height_em` (top, bottom), else `VIEW_ZONE_EM`.
+  the matching axis of `panel.size_em`, else `VIEW_ZONE_EM`.
 - The handle between a zone and the content is a `splitter`. The content keeps `DOCK_MIN_EM` at least. Its extent is
   written when the handle is let go (`Splitter_Result.finished`).
 - **Docked views meet edge to edge.** Every handle of a space (a zone's, a side zone's `side_handle`, the one between
@@ -1486,12 +1582,12 @@ A view docked in a space can be dragged to another space or to the frame's edges
   last takes the rest; a handle between two stacks moves the share of the one before it. The space's line keeps each
   zone's axis and shares: `v1 left=18.0 left.axis=y left.shares=0.400,0.350` (`views_space_format(View_Space_Memory)`).
 - **A zone's extent in ems or as a share of its space.** A zone sized by a share (`View_Dock_Options.extent_frac`
-  for a space's zone, `View_Options.extent_frac` for a view's) is a fraction of its space's width (left, right) or
+  for a space's zone, `View_Options.panel.extent_frac` for a view's) is a fraction of its space's width (left, right) or
   height (top, bottom): it follows the window. The user's drag is remembered in the zone's own unit: a share stays a
   share (`left.frac=0.300`), ems stay ems (`left=18.0`). Refused: always ems (Mission Control's zones would stop
   following the window), always shares (a sidebar of a fixed width would grow with the window). The order at first:
   the space's (`View_Dock_Options.extent_frac`, `extent_em`, per edge), then the first view's (`extent_frac`,
-  `extent_em`, `width_em`/`height_em`), then `VIEW_ZONE_EM`. A share is laid out as a strict percentage of the space
+  `extent_em` or `size_em`), then `VIEW_ZONE_EM`. A share is laid out as a strict percentage of the space
   (`pct(frac, 1)`): it follows a resize in the same layout, with no frame of lag; the handle converts the drag back
   to a share of the space's last rect. A share stays below 0.95 (the content keeps `DOCK_MIN_EM`).
 - **The layout as at first** (`views_space_reset(vs, name)`): the space's zones, axes, shares and tabs shown go back to
@@ -1613,7 +1709,7 @@ examples below use the program's shared Views, `app.views`, given to its windows
 window can use `ui.views()` instead.)
 
 ```formula
-ui.view_register(&app.views, "conflict", conflict_view, {title = i18n.later("A name is taken"), icon = lucide.FILES, width_em = CONFLICT_WIDTH_EM})
+ui.view_register(&app.views, "conflict", conflict_view, {title = i18n.later("A name is taken"), icon = lucide.FILES, dialog = {width_em = CONFLICT_WIDTH_EM}})
 
 conflict_view :: proc(v: ^ui.View, c: ^Conflict_View) {
 	ui.view_title(v, fmt.tprintf(i18n.tr("%s is already in %s"), ...))
@@ -1639,7 +1735,7 @@ if code, ok := ui.view_ended(&app.views, "conflict"); ok {
 **A typed answer (pattern B).** cliche `src/editor.fm:2133`, the size of the picture.
 
 ```formula
-ui.view_register(&app.views, "editor_size", editor_size_view, {title = i18n.later("Resize the picture"), icon = lucide.SCALING, width_em = 24})
+ui.view_register(&app.views, "editor_size", editor_size_view, {title = i18n.later("Resize the picture"), icon = lucide.SCALING, dialog = {width_em = 24}})
 
 editor_size_dialog_open :: proc(ed: ^Editor, margins: bool) {
 	ed.size_dialog = {margins = margins, ...}   // filled as today
@@ -1714,7 +1810,7 @@ New:
 
 ```formula
 ui.view_register(&app.views, "sidebar", sidebar_view, {title = i18n.later("Places"), icon = lucide.FOLDER_TREE,
-	home = .Panel, home_place = {edge = .Left}, extent_em = 16, min_width_em = SIDEBAR_MIN_EM})
+	home = .Panel, panel = {place = {edge = .Left}, extent_em = 16, fold_below_em = SIDEBAR_MIN_EM}})
 ui.view_restore(&app.views, "sidebar", app, first_start_open = true)   // at start-up: open at the first start, then as the user left it
 // the command "Show the sidebar": open it, or close it
 ```
@@ -1736,7 +1832,7 @@ right: its `ui.Pane` and `inspector.width` go, and it reads the current tab's se
 
 ```formula
 for p in Mission_Panel {
-	ui.view_register(&app.views, mission_view_id(p), mission_view, {title = MISSION_TITLES[p], home = .Panel, home_place = {space = "mission"}})
+	ui.view_register(&app.views, mission_view_id(p), mission_view, {title = MISSION_TITLES[p], home = .Panel, panel = {place = {space = "mission"}}})
 }
 // in build_mission, in place of dock_begin ... dock_end
 if ui.views_dock(&app.views, "mission", {}) {}
@@ -1749,7 +1845,7 @@ details pane (`services_view.fm:57`) is `"service"` in the space `"services"`, w
 
 - `Journal_Window` keeps its `Journal_View`, its manager and its name. It loses its `host.Host` and its title bar code.
 - `journal_window_open` becomes `ui.view_open(&app.views, "journal", w, instance = name)`, with
-  `home = .Panel, home_place = {edge = .Bottom}, first = .External`.
+  `home = .Panel, panel = {place = {edge = .Bottom}}, first = .External`.
 - Its system close re-attaches it at the bottom of the main window, as tabs per service.
 
 **Wren's developer tools.** `"devtools"`, an instance per browser window, home Panel at the bottom. The

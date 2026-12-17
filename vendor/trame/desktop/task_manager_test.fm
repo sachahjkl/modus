@@ -35,8 +35,8 @@ task_manager_on_keeps_the_debugger_before :: proc(t: ^testing.T) {
 	testing.expect(t, !k.previous.present, "nothing to give back")
 
 	// another program's Debugger, of the expanding kind: kept as it is
-	other := Registry_String{value = `%ProgramFiles%\Other\procexp.exe`, expand = true, present = true}
-	k = image_options_on({debugger = other}, ours, false)
+	other := Registry_String {value = `%ProgramFiles%\Other\procexp.exe`, expand = true, present = true}
+	k      = image_options_on({debugger = other}, ours, false)
 	testing.expect_value(t, k.previous, other)
 	testing.expect_value(t, k.debugger.value, ours)
 
@@ -51,9 +51,9 @@ task_manager_on_keeps_the_debugger_before :: proc(t: ^testing.T) {
 
 @(test)
 task_manager_off_gives_back_exactly :: proc(t: ^testing.T) {
-	ours := task_manager_debugger(`C:\Program Files\Sample\sample.exe`)
-	other := Registry_String{value = `%ProgramFiles%\Other\procexp.exe`, expand = true, present = true}
-	k := image_options_off(image_options_on({debugger = other}, ours, false), true)
+	ours  := task_manager_debugger(`C:\Program Files\Sample\sample.exe`)
+	other := Registry_String {value = `%ProgramFiles%\Other\procexp.exe`, expand = true, present = true}
+	k     := image_options_off(image_options_on({debugger = other}, ours, false), true)
 	testing.expect_value(t, k.debugger, other)
 	testing.expect(t, !k.marked && !k.previous.present, "no mark, nothing kept")
 
@@ -62,8 +62,8 @@ task_manager_off_gives_back_exactly :: proc(t: ^testing.T) {
 	testing.expect(t, !k.debugger.present && !k.marked && !k.previous.present, "the key holds nothing of ours")
 
 	// another program took the part after ours: its Debugger stays, only the marks go
-	later := Registry_String{value = `"C:\Tools\systeminformer.exe"`, present = true}
-	taken := image_options_on({debugger = other}, ours, false)
+	later         := Registry_String {value = `"C:\Tools\systeminformer.exe"`, present = true}
+	taken         := image_options_on({debugger = other}, ours, false)
 	taken.debugger = later
 	k = image_options_off(taken, false)
 	testing.expect_value(t, k.debugger, later)

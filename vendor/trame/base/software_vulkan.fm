@@ -32,22 +32,29 @@ software_vulkan_is :: proc(path: string) -> bool {
 	return arch == "" || arch == "." + SOFTWARE_VULKAN_ARCH
 }
 
-// lavapipe's manifest: `given` (VK_DRIVER_FILES as it is) when it names lavapipe alone, else the first in `folders`
-// (Vulkan's icd.d folders, in the loader's order). In temp memory. ok false: no lavapipe on this machine.
+// The shell's Mesa can live outside the loader's search path.
 @(private)
-software_vulkan_find :: proc(given: string, folders: []string) -> (path: string, ok: bool) {
-	if given != "" && !strings.contains_rune(given, ':') && software_vulkan_is(given) && os.exists(given) { return given, true }
+software_vulkan_find :: proc(given: string, folders: []string, pinned: string = "") -> (path: string, ok: bool) {
+	for manifest in ([2]string { given, pinned }) {
+		if manifest != "" && !strings.contains_rune(manifest, ':') && software_vulkan_is(manifest) && os.exists(manifest) {
+			return manifest, true
+		}
+	}
+
 	for folder in folders {
 		entries := os.read_directory(folder, context.temp_allocator) or { continue }
+
 		for e in entries {
 			if e.type != .Directory && software_vulkan_is(e.name) { return (strings.clone(e.fullpath, context.temp_allocator) or_else ""), true }
 		}
 	}
+
 	return "", false
 }
 
 // lavapipe's manifest on this machine (software_vulkan_folders), in temp memory.
 software_vulkan_driver :: proc() -> (path: string, ok: bool) {
-	given, _ := os.lookup_env(SOFTWARE_VULKAN_DRIVER_ENV, context.temp_allocator)
-	return software_vulkan_find(given, software_vulkan_folders())
+	given, _  := os.lookup_env(SOFTWARE_VULKAN_DRIVER_ENV, context.temp_allocator)
+	pinned, _ := os.lookup_env("TRAME_TEST_LAVAPIPE", context.temp_allocator)
+	return software_vulkan_find(given, software_vulkan_folders(), pinned)
 }

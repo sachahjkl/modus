@@ -1,6 +1,5 @@
 #module ui
 
-#import "base:runtime"
 #import "std:math"
 #import "../draw"
 #import "../font"
@@ -27,7 +26,7 @@ turn :: #import "../turn"
 // units above the card's, on the 440 wide design.
 @(private = "file") LICENCE_BACK_LOGO :: 196.0
 @(private = "file") LICENCE_BACK_LOGO_LIFT :: 8.0
-@(private = "file") BACK_BEVEL_R :: 4   // the box blur (radius, two passes) that makes the figure's bevel, texels (2 to a unit)
+@(private = "file") BACK_BEVEL_R :: 4 // the box blur (radius, two passes) that makes the figure's bevel, texels (2 to a unit)
 // How high the plateau of the silhouette stands, and how much higher its lightest parts go (the white of a mark on its tile).
 @(private = "file") BACK_PLATEAU :: 0.55
 
@@ -36,7 +35,7 @@ turn :: #import "../turn"
 @(private) LICENCE_BACK_TEXT_TRACK :: 0.28
 @(private) LICENCE_BACK_TEXT_BASELINE :: 252.0
 
-@(private = "file")
+@(private)
 smooth_step :: proc(a, b, x: f32) -> f32 {
 	t := clamp((x - a) / (b - a), 0, 1)
 	return t * t * (3 - 2 * t)
@@ -49,34 +48,40 @@ logo_height_field :: proc(rgba: []u8, w, h: int) -> []f32 {
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
 	W, H :: LICENCE_RELIEF_W, LICENCE_RELIEF_H
 	field := (memory.make_slice(f32, int(W * H), context.allocator) or_else nil)
-	if w <= 0 || h <= 0 || len(rgba) < w * h * 4 { return field }
+	if w <= 0 || h <= 0 || len(rgba) < w * h * 4 do return field
 	mask := (memory.make_slice(f32, w * h, context.allocator) or_else nil)
 	defer memory.free(mask, context.allocator)
-	for i in 0 ..< w * h {
+
+	for i in 0..<w * h {
 		r, g, b, a := f32(rgba[i * 4]), f32(rgba[i * 4 + 1]), f32(rgba[i * 4 + 2]), f32(rgba[i * 4 + 3])
-		light := smooth_step(0.45, 0.9, min(r, min(g, b)) / 255)
-		mask[i] = (a / 255) * (BACK_PLATEAU + (1 - BACK_PLATEAU) * light)
+		light      := smooth_step(0.45, 0.9, min(r, min(g, b)) / 255)
+		mask[i]     = (a / 255) * (BACK_PLATEAU + (1 - BACK_PLATEAU) * light)
 	}
+
 	texels_per_unit := f32(W) / 440
 	cx, cy := f32(440) / 2, 440 / f32(LICENCE_CARD_ASPECT) / 2 - LICENCE_BACK_LOGO_LIFT
 	// (the picture's pixels per unit of the design: the larger side fits the figure's room)
 	units_per_px := LICENCE_BACK_LOGO / f32(max(w, h))
 	at :: proc(mask: []f32, w, h, x, y: int) -> f32 {
-		if x < 0 || y < 0 || x >= w || y >= h { return 0 }
+		if x < 0 || y < 0 || x >= w || y >= h do return 0
 		return mask[y * w + x]
 	}
-	for y in 0 ..< H {
-		for x in 0 ..< W {
-			u := ((f32(x) + 0.5) / texels_per_unit - cx) / units_per_px + f32(w) / 2 - 0.5
-			v := ((f32(y) + 0.5) / texels_per_unit - cy) / units_per_px + f32(h) / 2 - 0.5
+
+	for y in 0..<H {
+		for x in 0..<W {
+			u      := ((f32(x) + 0.5) / texels_per_unit - cx) / units_per_px + f32(w) / 2 - 0.5
+			v      := ((f32(y) + 0.5) / texels_per_unit - cy) / units_per_px + f32(h) / 2 - 0.5
 			x0, y0 := int(math.floor(u)), int(math.floor(v))
 			fx, fy := u - f32(x0), v - f32(y0)
 			field[y * W + x] = (at(mask, w, h, x0, y0) * (1 - fx) + at(mask, w, h, x0 + 1, y0) * fx) * (1 - fy) +
-				(at(mask, w, h, x0, y0 + 1) * (1 - fx) + at(mask, w, h, x0 + 1, y0 + 1) * fx) * fy
+			(at(mask, w, h, x0, y0 + 1) * (1 - fx) + at(mask, w, h, x0 + 1, y0 + 1) * fx) * fy
 		}
 	}
+
 	licence_box_blur(field, W, H, BACK_BEVEL_R, 2)
+
 	for &v in field { v = clamp(v, 0, 1) }
+
 	return field
 }
 
@@ -154,12 +159,14 @@ seal_pack :: proc() -> (bits: Seal_Bits) {
 	heap := os.heap_allocator()
 	code := seal_encode(heap)
 	defer qr.destroy(&code, heap)
-	if code.modules == nil { return }
+	if code.modules == nil do return
+
 	for dark, i in code.modules {
-		if !dark { continue }
+		if !dark do continue
 		w := i / 24
 		bits[w / 4][w % 4] += f32(u32(1) << uint(i % 24))
 	}
+
 	return
 }
 
@@ -167,7 +174,7 @@ seal_pack :: proc() -> (bits: Seal_Bits) {
 @(private)
 seal_dark :: proc(bits: ^Seal_Bits, x, y: int) -> bool {
 	n :: LICENCE_CARD_SEAL_MODULES
-	if x < 0 || y < 0 || x >= n || y >= n { return false }
+	if x < 0 || y < 0 || x >= n || y >= n do return false
 	i := y * n + x
 	w := i / 24
 	return (u32(bits[w / 4][w % 4]) >> uint(i % 24)) & 1 != 0
@@ -198,7 +205,7 @@ seal_cosines :: proc() -> (whole, gone: f32) {
 // light modules polished silver on a brushed plate and its dark ones the foil's dark tone. The shader computes the same
 // ramp from what seal_params gives it. For a test or a tool.
 licence_card_seal_reveal :: proc(rx, ry: f32) -> f32 {
-	e, t := seal_eye(rx, ry), seal_eye(LICENCE_SEAL_RX, LICENCE_SEAL_RY)
+	e, t        := seal_eye(rx, ry), seal_eye(LICENCE_SEAL_RX, LICENCE_SEAL_RY)
 	whole, gone := seal_cosines()
 	return smooth_step(gone, whole, e.x * t.x + e.y * t.y + e.z * t.z)
 }
@@ -216,13 +223,13 @@ licence_card_seal_reveal :: proc(rx, ry: f32) -> f32 {
 seal_params :: proc(out: [][4]f32, px_per_unit: f32) {
 	t := seal_eye(LICENCE_SEAL_RX, LICENCE_SEAL_RY)
 	whole, gone := seal_cosines()
-	out[0] = {LICENCE_SEAL_X, LICENCE_SEAL_Y, LICENCE_SEAL_MODULE, LICENCE_CARD_SEAL_MODULES}
-	out[1] = {t.x, t.y, t.z, whole}
+	out[0]       = {LICENCE_SEAL_X, LICENCE_SEAL_Y, LICENCE_SEAL_MODULE, LICENCE_CARD_SEAL_MODULES}
+	out[1]       = {t.x, t.y, t.z, whole}
 	// (about three quarters of a pixel each side: smooth at 100 %, still sharp at 200 %)
 	out[2] = {gone, qr.QUIET_ZONE, 0.75 / max(px_per_unit, 0.25), LICENCE_SEAL_PLATE_R}
 	out[3] = {SEAL_DOT_HALF, SEAL_DOT_R, SEAL_RING_R, SEAL_HOLE_R}
 	out[4] = {SEAL_CENTRE_R, 0, 0, 0}
-	bits := kept_seal()
+	bits  := kept_seal()
 	copy(out[LICENCE_SEAL_HEAD:], bits^[:])
 }
 
@@ -241,7 +248,7 @@ seal_box :: proc(p: [2]f32, half, r: f32) -> f32 {
 @(private = "file")
 seal_ink :: proc(q: [2]f32, n: int, dark: proc(user: rawptr, x, y: int) -> bool, user: rawptr) -> f32 {
 	fn := f32(n)
-	o := [2]f32{-1, -1}
+	o  := [2]f32 {-1, -1}
 	if q.x < 7 && q.y < 7 {
 		o = {0, 0}
 	} else if q.x >= fn - 7 && q.y < 7 {
@@ -250,13 +257,13 @@ seal_ink :: proc(q: [2]f32, n: int, dark: proc(user: rawptr, x, y: int) -> bool,
 		o = {0, fn - 7}
 	}
 	if o.x >= 0 {
-		r := q - o - [2]f32{3.5, 3.5}
+		r    := q - o - [2]f32 {3.5, 3.5}
 		ring := max(seal_box(r, 3.5, SEAL_RING_R), -seal_box(r, 2.5, SEAL_HOLE_R))
 		return min(ring, seal_box(r, 1.5, SEAL_CENTRE_R))
 	}
 	x, y := int(q.x), int(q.y)
-	if !dark(user, x, y) { return 1 }
-	return seal_box(q - [2]f32{f32(x) + 0.5, f32(y) + 0.5}, SEAL_DOT_HALF, SEAL_DOT_R)
+	if !dark(user, x, y) do return 1
+	return seal_box(q - [2]f32 {f32(x) + 0.5, f32(y) + 0.5}, SEAL_DOT_HALF, SEAL_DOT_R)
 }
 
 // The code engraved in the back's height field (LICENCE_RELIEF_W x LICENCE_RELIEF_H, the grain included): the plate lifted
@@ -267,30 +274,31 @@ seal_engrave :: proc(hf: []f32) {
 	heap := os.heap_allocator()
 	code := seal_encode(heap)
 	defer qr.destroy(&code, heap)
-	if code.modules == nil { return }
+	if code.modules == nil do return
 	W :: LICENCE_RELIEF_W
 	texels_per_unit :: f32(W) / 440
-	n := code.size
-	m := f32(LICENCE_SEAL_MODULE)
-	quiet := f32(qr.QUIET_ZONE) * m
-	half := f32(n) * m * 0.5 + quiet
-	centre := [2]f32{LICENCE_SEAL_X, LICENCE_SEAL_Y} + f32(n) * m * 0.5
+	n      := code.size
+	m      := f32(LICENCE_SEAL_MODULE)
+	quiet  := f32(qr.QUIET_ZONE) * m
+	half   := f32(n) * m * 0.5 + quiet
+	centre := [2]f32 {LICENCE_SEAL_X, LICENCE_SEAL_Y} + f32(n) * m * 0.5
 	// (half a texel of smoothing on each side of an edge, in modules)
 	soft := 0.5 / texels_per_unit / m
 	module_of :: proc(user: rawptr, x, y: int) -> bool { return qr.module((^qr.Code)(user)^, x, y) }
 	lo_x, lo_y := int((centre.x - half - 2) * texels_per_unit), int((centre.y - half - 2) * texels_per_unit)
 	hi_x, hi_y := int((centre.x + half + 2) * texels_per_unit), int((centre.y + half + 2) * texels_per_unit)
-	for y in lo_y ..< hi_y {
-		for x in lo_x ..< hi_x {
-			p := [2]f32{(f32(x) + 0.5) / texels_per_unit, (f32(y) + 0.5) / texels_per_unit}
+
+	for y in lo_y..<hi_y {
+		for x in lo_x..<hi_x {
+			p  := [2]f32 {(f32(x) + 0.5) / texels_per_unit, (f32(y) + 0.5) / texels_per_unit}
 			dp := seal_box(p - centre, half, LICENCE_SEAL_PLATE_R)
-			if dp > 2 { continue }
+			if dp > 2 do continue
 			rim := (dp + 0.75) / 0.5
-			h := hf[y * W + x] + SEAL_PLATE_LIFT * (1 - smooth_step(-1, 0, dp)) + SEAL_RIM * math.exp(-rim * rim)
-			q := (p - [2]f32{LICENCE_SEAL_X, LICENCE_SEAL_Y}) / m
+			h   := hf[y * W + x] + SEAL_PLATE_LIFT * (1 - smooth_step(-1, 0, dp)) + SEAL_RIM * math.exp(-rim * rim)
+			q   := (p - [2]f32 {LICENCE_SEAL_X, LICENCE_SEAL_Y}) / m
 			if q.x >= 0 && q.y >= 0 && q.x < f32(n) && q.y < f32(n) {
 				ink := 1 - smooth_step(-soft, soft, seal_ink(q, n, module_of, &code))
-				h -= SEAL_DEPTH * ink
+				h   -= SEAL_DEPTH * ink
 			}
 			hf[y * W + x] = h
 		}
@@ -305,23 +313,26 @@ seal_draw_flat :: proc(dc: ^draw.Context) {
 	bits := kept_seal()
 	n :: LICENCE_CARD_SEAL_MODULES
 	m :: f32(LICENCE_SEAL_MODULE)
-	at := Vec2{LICENCE_SEAL_X, LICENCE_SEAL_Y}
+	at    := Vec2 {LICENCE_SEAL_X, LICENCE_SEAL_Y}
 	quiet := f32(qr.QUIET_ZONE) * m
 	draw.rect(dc, {at - quiet, at + n * m + quiet}, {1, 1, 1, 0.035}, LICENCE_SEAL_PLATE_R)
-	for o in ([3][2]int{{0, 0}, {n - 7, 0}, {0, n - 7}}) {
-		c := at + Vec2{f32(o.x), f32(o.y)} * m
+
+	for o in ([3][2]int { { 0, 0 }, { n - 7, 0 }, { 0, n - 7 } }) {
+		c := at + Vec2 {f32(o.x), f32(o.y)} * m
 		// (an outline is drawn inside its rectangle, as the card's edge is)
 		draw.rect(dc, {c, c + 7 * m}, SEAL_INK, SEAL_RING_R * m, m)
 		draw.rect(dc, {c + 2 * m, c + 5 * m}, SEAL_INK, SEAL_CENTRE_R * m)
 	}
+
 	finder :: proc(x, y: int) -> bool { return (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7) }
-	for y in 0 ..< n {
-		for x in 0 ..< n {
-			if finder(x, y) || !seal_dark(bits, x, y) { continue }
-			c := at + (Vec2{f32(x), f32(y)} + 0.5) * m
+
+	for y in 0..<n {
+		for x in 0..<n {
+			if finder(x, y) || !seal_dark(bits, x, y) do continue
+			c := at + (Vec2 {f32(x), f32(y)} + 0.5) * m
 			draw.rect(dc, {c - SEAL_DOT_HALF * m, c + SEAL_DOT_HALF * m}, SEAL_INK, SEAL_DOT_R * m)
 		}
 	}
 }
 
-@(private = "file") SEAL_INK := draw.Color{0, 0, 0, 0.1}
+@(private = "file") SEAL_INK := draw.Color {0, 0, 0, 0.1}

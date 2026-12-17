@@ -1,5 +1,9 @@
 # When a picture reaches the screen: the vblank timing
 
+Measure animation pacing over a fixed number of frames. A two-second window on a loaded software renderer
+once yielded only five frames. The cost estimator needs eight samples before it can schedule a delayed start.
+Include startup in the count and fail separately if the renderer cannot produce the sample within the deadline.
+
 The pacer and the frame statistics need two facts from the screen: the time of a recent vblank and the period between
 two. Windows reads them from the compositor (`DwmGetCompositionTimingInfo`, `display_win32.fm`; DXGI's frame
 statistics on Direct3D 11, `present_collect`). Linux read none: `measured_refresh_hz` was 0, `vblank_grid` said unknown,
@@ -92,8 +96,9 @@ replaced it before any repaint, or the surface was not shown).
 - **The answer ends no wait.** It changes nothing on screen and asks for no repaint: `wl_wait` returns only on what
   `wait_is_over` sees. A window at rest gets one answer for its last picture, then nothing.
 - **The time is moved to the toolkit's clock.** The compositor announces its clock (`clock_id`, CLOCK_MONOTONIC on
-  sway, KWin and Mutter); `std:temporal`'s ticks are CLOCK_MONOTONIC_RAW. The timestamp is moved by the distance of the two
-  clocks read at the answer. The two drift by parts per million (NTP's slew): nothing over the frames that use it.
+  sway, KWin and Mutter). Formula's `std:temporal` uses CLOCK_MONOTONIC. Preserve those timestamps exactly.
+  For another clock, sample its offset from CLOCK_MONOTONIC at the answer. An unconditional conversion to
+  CLOCK_MONOTONIC_RAW can put a completed presentation in the future and corrupt the next deadline.
 - **The period is the compositor's `refresh` when it gives one, else measured** from two answers' (counter, time) pairs,
   as `present_collect` measures DXGI's. A jump of the counter over a long rest is no sample. A compositor may give
   neither (sway's headless output answers with `refresh` 0 and `seq` 0): then the gap between two pictures shown is a

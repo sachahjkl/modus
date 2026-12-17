@@ -9,13 +9,12 @@ fmt :: #import "std:format"
 #import "std:text/ascii"
 i18n :: #import "../i18n"
 #import "../platform"
-#import "std:os"
 
 // The state in words, for the weak line under the shortcut ("": nothing to say).
 status_text :: proc(asked: string, st: Status, allocator: Allocator = context.temp_allocator) -> string {
 	#partial switch st.state {
 	case .Waiting:
-		if asked == "" { return "" }
+		if asked == "" do return ""
 		out, _ := strings.clone(i18n.tr("Waiting for the system's answer…"), allocator)
 		return out
 	case .Bound:
@@ -38,12 +37,12 @@ problem_text :: proc(asked: string, st: Status, allocator: Allocator = context.t
 		}
 	}
 	#partial switch st.state {
-	case .Taken:   return fmt.to_string(i18n.tr("Another program holds {}: choose other keys."), platform.key_text(st.trigger), allocator = allocator)
+	case .Taken: return fmt.to_string(i18n.tr("Another program holds {}: choose other keys."), platform.key_text(st.trigger), allocator = allocator)
 	case .Refused:
 		out, _ := strings.clone(i18n.tr("The system refused this shortcut."), allocator)
 		return out
 	case .Unavailable:
-		if asked == "" { return "" }
+		if asked == "" do return ""
 		out, _ := strings.clone(i18n.tr("This desktop gives programs no shortcuts of their own: bind the keys in its own settings."), allocator)
 		return out
 	}
@@ -54,6 +53,6 @@ problem_text :: proc(asked: string, st: Status, allocator: Allocator = context.t
 same_keys :: proc(a, b: string) -> bool {
 	ha, ok_a := platform.hotkey_parse(a)
 	hb, ok_b := platform.hotkey_parse(b)
-	if ok_a && ok_b { return ha == hb }
-	return ascii.equal_fold(a, b)   // (key names are ASCII)
+	if ok_a && ok_b do return ha == hb
+	return ascii.equal_fold(a, b) // (key names are ASCII)
 }

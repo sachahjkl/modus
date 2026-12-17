@@ -21,48 +21,50 @@ UPLOAD_BAND_BYTES :: 1 << 20
 
 // An upload in progress. Its fields are the renderer's but `texture` and `row` (how far it went) may be read.
 Upload :: struct {
-	texture: Texture,
-	pixels:  []u8,   // the caller's, straight RGBA8
-	w, h:    int,
-	stride:  int,    // bytes from a row to the next
-	row:     int,    // the rows written
-	mips:    bool,
+	texture:    Texture,
+	pixels:     []u8, // the caller's, straight RGBA8
+	w, h:       int,
+	stride:     int, // bytes from a row to the next
+	row:        int, // the rows written
+	mips:       bool,
 	generation: u64, // the device its rows were written on: a device recovered since lost them
 }
 
 // Makes the texture of a w x h picture (mipmapped when `mips`) for an upload in steps. ok is false when the renderer
 // makes no texture of that size (past max_texture_size). `stride` 0: w * 4.
 upload_begin :: proc(r: ^Renderer, pixels: []u8, w, h: int, stride: int = 0, mips: bool = true) -> (u: Upload, ok: bool) {
-	pitch := stride > 0 ? stride : w * 4
-	if w <= 0 || h <= 0 || len(pixels) < pitch * (h - 1) + w * 4 { return }
+	pitch := stride > 0 ?stride: w * 4
+	if w <= 0 || h <= 0 || len(pixels) < pitch * (h - 1) + w * 4 do return
 	t := create_texture_rgba(r, w, h, mips)
-	if t == 0 { return }
+	if t == 0 do return
 	// (every row will be written before a draw: Direct3D's zeroing of a texture never written, a whole upload of zeros
 	// in one frame, is not needed)
 	r.textures.data[int(t)].unfilled = false
-	return {texture = t, pixels = pixels, w = w, h = h, stride = pitch, mips = mips, generation = r.device_generation}, true
+	return {texture = t, .pixels, .w, .h, stride = pitch, .mips, generation = r.device_generation}, true
 }
 
 // Writes bands of rows until `budget` is spent (one band at least), on the interface's thread. True once every row is
 // written: the texture may be drawn (its mips are made before its first draw).
 upload_step :: proc(r: ^Renderer, u: ^Upload, budget := UPLOAD_BUDGET_DEFAULT) -> (done: bool) {
-	if u.texture == 0 || u.row >= u.h { return true }
+	if u.texture == 0 || u.row >= u.h do return true
 	if u.generation != r.device_generation {
 		// (the device was recovered: the texture came back empty, the bands written are gone; again from the top, with
 		// no zeroing as at the start)
 		u.row, u.generation = 0, r.device_generation
 		if int(u.texture) < r.textures.count { r.textures.data[int(u.texture)].unfilled = false }
 	}
-	band := max(1, UPLOAD_BAND_BYTES / (u.w * 4))
+	band  := max(1, UPLOAD_BAND_BYTES / (u.w * 4))
 	began := time.monotonic_now()
+
 	for u.row < u.h {
 		n := min(band, u.h - u.row)
 		update_texture_rgba(r, u.texture, 0, u.row, u.w, n, u.pixels[u.row * u.stride:], u.stride)
 		u.row += n
 		// (the mips are made once, from the whole picture: a band a frame would make them again each frame)
 		if u.row < u.h && int(u.texture) < r.textures.count { r.textures.data[int(u.texture)].mips_dirty = false }
-		if time.monotonic_since(began) >= budget { break }
+		if time.monotonic_since(began) >= budget do break
 	}
+
 	return u.row >= u.h
 }
 

@@ -4,18 +4,17 @@
 @(require) #import "std:strings"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // A filtered list, the same way everywhere: each item matched against the query, the hits kept, the best first. A picker,
 // a slash menu, a mention list and a palette differ only in how an item reads (Rank_Entry) and which matcher scores it.
 
 // One item as the ranking reads it.
 Rank_Entry :: struct {
-	label: string,     // what the query lights (the hit's ranges are in it)
-	group: string,     // its group: palette_match finds an item by it after its label; fuzzy_match reads "label  group" as one text
-	tags:  []string,   // other words it is found by (palette_match)
-	last:  string,     // a text that finds it when nothing else does (a setting's key, "appearance.system_title"): fuzzy_words, nothing lit
-	skip:  bool,       // not in the list whatever is typed (an item of another kind)
+	label: string, // what the query lights (the hit's ranges are in it)
+	group: string, // its group: palette_match finds an item by it after its label; fuzzy_match reads "label  group" as one text
+	tags:  []string, // other words it is found by (palette_match)
+	last:  string, // a text that finds it when nothing else does (a setting's key, "appearance.system_title"): fuzzy_words, nothing lit
+	skip:  bool, // not in the list whatever is typed (an item of another kind)
 }
 
 // A kept item: its index in the list, its score (higher first), what lights in its label.
@@ -62,7 +61,7 @@ rank_fuzzy :: proc(needle: Fuzzy_Needle, e: Rank_Entry, c: ^Fuzzy_Cache, first: 
 // `version`, with a cache: the items' version as the caller counts their changes (what they are, what the bonus reads).
 // A call with the query and the version (not 0) of the last one returns the hits that one found and reads no item: a list
 // shown at each frame costs nothing while neither changes. The hits are then the cache's, kept until its next rank.
-rank :: proc(query: string, items: []$T, entry: proc(it: ^T, user: rawptr) -> Rank_Entry, user: rawptr = nil,
+rank :: proc(query: string, items: [] $T, entry: proc(it: ^T, user: rawptr) -> Rank_Entry, user: rawptr = nil,
 	match: Rank_Match = rank_palette, bonus: proc(it: ^T, user: rawptr) -> f64 = nil, cache: ^Fuzzy_Cache = nil, version: u64 = 0) -> []Rank_Hit {
 	keep := cache != nil && version != 0
 	if keep && cache.ranked_version == version && cache.ranked_query == query { return cache.ranked }
@@ -73,7 +72,8 @@ rank :: proc(query: string, items: []$T, entry: proc(it: ^T, user: rawptr) -> Ra
 	defer if cache == nil { fuzzy_cache_destroy(c) }
 	if cache != nil { cache.ranked_version = 0 }
 	needle := fuzzy_cache_needle(c, query)
-	hits := collections.array_make(Rank_Hit, len(items), context.temp_allocator)
+	hits   := collections.array_make(Rank_Hit, len(items), context.temp_allocator)
+
 	for &it, i in items {
 		e := entry(&it, user)
 		if e.skip { continue }
@@ -81,20 +81,22 @@ rank :: proc(query: string, items: []$T, entry: proc(it: ^T, user: rawptr) -> Ra
 		score, ranges, ok := match(needle, e, c, RANK_SLOTS * i)
 		if !ok && e.last != "" {
 			score, _, ok = fuzzy_words(needle, fuzzy_cache_text(c, RANK_SLOTS * i + RANK_MATCH_SLOTS, e.last))
-			score -= RANK_LAST_PENALTY   // (after every hit of a label, tags or group: it is the last resort)
-			ranges = nil
+			score       -= RANK_LAST_PENALTY // (after every hit of a label, tags or group: it is the last resort)
+			ranges       = nil
 		}
 		if !ok { continue }
 		s := f64(score)
 		if bonus != nil { s += bonus(&it, user) }
-		collections.append(&hits, Rank_Hit{i, s, ranges})
+		_ = collections.append(&hits, Rank_Hit {i, s, ranges})
 	}
+
 	if cache != nil { fuzzy_cache_keep(cache, RANK_SLOTS * len(items)) }
 	slice.stable_sort_by(collections.to_slice(&hits), proc(a, b: Rank_Hit) -> bool { return a.score > b.score })
 	if !keep { return collections.to_slice(&hits) }
 	memory.growing_arena_clear(&c.ranked_arena)
-	a := ui_arena_allocator(&c.ranked_arena)
+	a    := ui_arena_allocator(&c.ranked_arena)
 	kept := (memory.make_slice(Rank_Hit, hits.count, a) or_else nil)
+
 	for h, i in collections.to_slice(&hits) {
 		kept[i] = h
 		if len(h.ranges) > 0 {
@@ -102,6 +104,7 @@ rank :: proc(query: string, items: []$T, entry: proc(it: ^T, user: rawptr) -> Ra
 			copy(kept[i].ranges, h.ranges)
 		}
 	}
+
 	c.ranked, c.ranked_query, c.ranked_version = kept, (strings.clone(query, a) or_else ""), version
 	return kept
 }

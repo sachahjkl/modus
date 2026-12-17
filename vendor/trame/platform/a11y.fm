@@ -67,48 +67,48 @@ A11y_Prop_Kind :: enum u32 {
 
 	Row_Count = 50, Column_Count, Row_Index, Column_Index, Row_Span, Column_Span, Level, Size_Of_Set, Position_In_Set,
 
-	Toggled = 60,         // A11y_Toggled
-	Live,                 // A11y_Live
-	Orientation,          // 0 horizontal, 1 vertical
-	Has_Popup,            // A11y_Popup
-	Aria_Current,         // A11y_Current
-	Invalid,              // 0 true, 1 grammar, 2 spelling
-	Sort_Direction,       // 0 ascending, 1 descending, 2 other
-	Text_Direction,       // 0 ltr, 1 rtl, 2 ttb, 3 btt
-	Auto_Complete,        // 0 inline, 1 list, 2 both
-	List_Style,           // 0 circle, 1 disc, 2 image, 3 numeric, 4 square, 5 other
-	Text_Align,           // 0 left, 1 right, 2 center, 3 justify
-	Vertical_Offset,      // 0 subscript, 1 superscript
+	Toggled = 60, // A11y_Toggled
+	Live, // A11y_Live
+	Orientation, // 0 horizontal, 1 vertical
+	Has_Popup, // A11y_Popup
+	Aria_Current, // A11y_Current
+	Invalid, // 0 true, 1 grammar, 2 spelling
+	Sort_Direction, // 0 ascending, 1 descending, 2 other
+	Text_Direction, // 0 ltr, 1 rtl, 2 ttb, 3 btt
+	Auto_Complete, // 0 inline, 1 list, 2 both
+	List_Style, // 0 circle, 1 disc, 2 image, 3 numeric, 4 square, 5 other
+	Text_Align, // 0 left, 1 right, 2 center, 3 justify
+	Vertical_Offset, // 0 subscript, 1 superscript
 
 	Controls = 80, Details, Described_By, Flow_To, Labelled_By, Owns, Radio_Group,
 
 	Active_Descendant = 90, Error_Message, In_Page_Link_Target, Member_Of, Popup_For, Next_On_Line, Previous_On_Line,
 
-	Character_Lengths = 100,   // bytes: the UTF-8 length of each character (grapheme) of a text run's value
-	Word_Starts,               // bytes: the index of the character each word starts at
-	Character_Positions,       // floats: each character's start along the run, in the run's coordinate space
-	Character_Widths,          // floats: each character's advance
-	Text_Selection,            // ids: anchor node, anchor character index, focus node, focus character index
-	Tree_Id,                   // bytes: 16, the subtree this node grafts (a document of its own: a web page, a frame)
-	Color_Value,               // 0xRRGGBBAA
+	Character_Lengths = 100, // bytes: the UTF-8 length of each character (grapheme) of a text run's value
+	Word_Starts, // bytes: the index of the character each word starts at
+	Character_Positions, // floats: each character's start along the run, in the run's coordinate space
+	Character_Widths, // floats: each character's advance
+	Text_Selection, // ids: anchor node, anchor character index, focus node, focus character index
+	Tree_Id, // bytes: 16, the subtree this node grafts (a document of its own: a web page, a frame)
+	Color_Value, // 0xRRGGBBAA
 	Background_Color,
 	Foreground_Color,
-	Transform,                 // floats: 6, an affine transform [a b c d e f] for the node and its descendants
+	Transform, // floats: 6, an affine transform [a b c d e f] for the node and its descendants
 }
 
 A11y_Toggled :: enum u8 { False, True, Mixed }
-A11y_Live    :: enum u8 { Off, Polite, Assertive }
-A11y_Popup   :: enum u8 { Menu, Listbox, Tree, Grid, Dialog }
+A11y_Live :: enum u8 { Off, Polite, Assertive }
+A11y_Popup :: enum u8 { Menu, Listbox, Tree, Grid, Dialog }
 A11y_Current :: enum u8 { False, True, Page, Step, Location, Date, Time }
 
 // One node of an update (the C layout the adapter reads).
 A11y_Node :: struct {
-	id:           u64,
-	role:         u32,
-	flags:        A11y_Flags,
-	actions:      A11y_Actions,
-	_:            u32,
-	bounds:       [4]f64,   // x0, y0, x1, y1 in physical pixels of the window's client area (Has_Bounds)
+	id:      u64,
+	role:    u32,
+	flags:   A11y_Flags,
+	actions: A11y_Actions,
+	_:       u32,
+	bounds:  [4]f64, // x0, y0, x1, y1 in physical pixels of the window's client area (Has_Bounds)
 	children_off: u32,
 	children_len: u32,
 	props_off:    u32,
@@ -137,7 +137,7 @@ A11y_Update :: struct {
 	root:      u64,
 	focus:     u64,
 	tree:      A11y_Tree_Id,
-	tree_info: bool,   // states the tree's root (a whole tree, the first update of a subtree, a new root)
+	tree_info: bool, // states the tree's root (a whole tree, the first update of a subtree, a new root)
 }
 
 a11y_update_clear :: proc(u: ^A11y_Update) {
@@ -152,12 +152,12 @@ a11y_update_destroy :: proc(u: ^A11y_Update) {
 
 // Starts a node; returns its index in u.nodes. Children and properties added next belong to it.
 a11y_node :: proc(u: ^A11y_Update, id: u64, role: A11y_Role, flags: A11y_Flags = {}, actions: A11y_Actions = {}) -> int {
-	collections.append(&u.nodes, A11y_Node{id = id, role = u32(role), flags = flags, actions = actions, children_off = u32(u.ids.count), props_off = u32(u.props.count)})
+	_ = collections.append(&u.nodes, A11y_Node {.id, role = u32(role), .flags, .actions, children_off = u32(u.ids.count), props_off = u32(u.props.count)})
 	return u.nodes.count - 1
 }
 
 a11y_bounds :: proc(u: ^A11y_Update, x0, y0, x1, y1: f64) {
-	n := &u.nodes.data[u.nodes.count - 1]
+	n       := &u.nodes.data[u.nodes.count - 1]
 	n.bounds = {x0, y0, x1, y1}
 	n.flags += {.Has_Bounds}
 }
@@ -166,44 +166,45 @@ a11y_bounds :: proc(u: ^A11y_Update, x0, y0, x1, y1: f64) {
 a11y_children :: proc(u: ^A11y_Update, children: []u64) {
 	n := &u.nodes.data[u.nodes.count - 1]
 	assert(n.props_len == 0 && int(n.children_off) == u.ids.count, "a11y_children: once per node, before its id properties")
-	collections.append_slice(&u.ids, children)
+	_ = collections.append_slice(&u.ids, children)
 	n.children_len = u32(len(children))
 }
 
 @(private)
 a11y_prop :: proc(u: ^A11y_Update, p: A11y_Prop) {
-	collections.append(&u.props, p)
+	_ = collections.append(&u.props, p)
 	u.nodes.data[u.nodes.count - 1].props_len += 1
 }
 
 // A string property; an empty one is left out unless `keep_empty` (a text run's value, which must be there).
 a11y_str :: proc(u: ^A11y_Update, kind: A11y_Prop_Kind, s: string, keep_empty: bool = false) {
-	if s == "" && !keep_empty { return }
+	if s == "" && !keep_empty do return
 	off := u.bytes.count
-	collections.append_slice(&u.bytes, transmute([]u8)(s))
-	a11y_prop(u, {kind = kind, len = u32(len(s)), a = u64(off)})
+	_    = collections.append_slice(&u.bytes, transmute([]u8)(s))
+	a11y_prop(u, {.kind, len = u32(len(s)), a = u64(off)})
 }
 
-a11y_num :: proc(u: ^A11y_Update, kind: A11y_Prop_Kind, v: f64) { a11y_prop(u, {kind = kind, f = v}) }
-a11y_int :: proc(u: ^A11y_Update, kind: A11y_Prop_Kind, v: u64) { a11y_prop(u, {kind = kind, a = v}) }
+a11y_num :: proc(u: ^A11y_Update, kind: A11y_Prop_Kind, v: f64) { a11y_prop(u, { .kind, f = v }) }
+
+a11y_int :: proc(u: ^A11y_Update, kind: A11y_Prop_Kind, v: u64) { a11y_prop(u, { .kind, a = v }) }
 
 a11y_ids :: proc(u: ^A11y_Update, kind: A11y_Prop_Kind, ids: []u64) {
-	if len(ids) == 0 { return }
+	if len(ids) == 0 do return
 	off := u.ids.count
-	collections.append_slice(&u.ids, ids)
-	a11y_prop(u, {kind = kind, len = u32(len(ids)), a = u64(off)})
+	_    = collections.append_slice(&u.ids, ids)
+	a11y_prop(u, {.kind, len = u32(len(ids)), a = u64(off)})
 }
 
 a11y_bytes :: proc(u: ^A11y_Update, kind: A11y_Prop_Kind, b: []u8) {
 	off := u.bytes.count
-	collections.append_slice(&u.bytes, b)
-	a11y_prop(u, {kind = kind, len = u32(len(b)), a = u64(off)})
+	_    = collections.append_slice(&u.bytes, b)
+	a11y_prop(u, {.kind, len = u32(len(b)), a = u64(off)})
 }
 
 a11y_floats :: proc(u: ^A11y_Update, kind: A11y_Prop_Kind, f: []f32) {
 	off := u.floats.count
-	collections.append_slice(&u.floats, f)
-	a11y_prop(u, {kind = kind, len = u32(len(f)), a = u64(off)})
+	_    = collections.append_slice(&u.floats, f)
+	a11y_prop(u, {.kind, len = u32(len(f)), a = u64(off)})
 }
 
 a11y_selection :: proc(u: ^A11y_Update, anchor_node: u64, anchor_index: int, focus_node: u64, focus_index: int) {
@@ -212,7 +213,7 @@ a11y_selection :: proc(u: ^A11y_Update, anchor_node: u64, anchor_index: int, foc
 
 a11y_graft :: proc(u: ^A11y_Update, tree: A11y_Tree_Id) {
 	t := ([A11Y_TREE_ID_BYTES]u8)(tree)
-	a11y_bytes(u, .Tree_Id, t[:])
+	a11y_bytes(u, .Tree_Id, t)
 }
 
 // The properties of node `i` of an update, and its children.
@@ -220,35 +221,53 @@ a11y_node_props :: proc(u: ^A11y_Update, i: int) -> []A11y_Prop {
 	n := u.nodes.data[i]
 	return collections.to_slice(&u.props)[n.props_off:][:n.props_len]
 }
+
 a11y_node_children :: proc(u: ^A11y_Update, i: int) -> []u64 {
 	n := u.nodes.data[i]
 	return collections.to_slice(&u.ids)[n.children_off:][:n.children_len]
 }
+
 a11y_prop_string :: proc(u: ^A11y_Update, p: A11y_Prop) -> string { return string(collections.to_slice(&u.bytes)[p.a:][:p.len]) }
 
 // A string property of node `i` ("" when it has none).
 a11y_node_string :: proc(u: ^A11y_Update, i: int, kind: A11y_Prop_Kind) -> string {
-	for p in a11y_node_props(u, i) { if p.kind == kind { return a11y_prop_string(u, p) } }
+	for p in a11y_node_props(u, i) { if p.kind == kind do return a11y_prop_string(u, p) }
+
 	return ""
 }
 
 // What the adapter needs now.
 A11y_State :: enum u8 {
-	Off,           // no assistive technology reads the window: build nothing
-	Full,          // one asked for the tree (or came back): send the whole tree
-	Incremental,   // send the nodes that changed
+	Off, // no assistive technology reads the window: build nothing
+	Full, // one asked for the tree (or came back): send the whole tree
+	Incremental, // send the nodes that changed
 }
 
 // The result of a11y_send.
 A11y_Send :: enum u8 {
 	Applied,
-	Inactive,   // nobody reads the window (nothing was applied)
-	Invalid,    // the update breaks the tree (a node no parent reaches, a missing child): nothing applied, send a whole tree
-	Failed,     // the adapter failed for good (a bug in it): the window stays unreadable
+	Inactive, // nobody reads the window (nothing was applied)
+	Invalid, // the update breaks the tree (a node no parent reaches, a missing child): nothing applied, send a whole tree
+	Failed, // the adapter failed for good (a bug in it): the window stays unreadable
+}
+
+// Convert an external offset without rounding a surrogate pair to a neighbouring character.
+a11y_text_byte :: proc(text: string, offset: int, utf16: bool = false) -> (int, bool) {
+	units := 0
+
+	for ch, i in text {
+		if units == offset do return i, true
+		if units > offset do return 0, false
+		units += utf16 && ch > 0xffff ?2: 1
+	}
+
+	return len(text), units == offset
 }
 
 // What the data of a request is.
-A11y_Request_Data :: enum u8 { None, Custom_Action, Value, Numeric_Value, Scroll_Unit, Scroll_Hint, Scroll_To_Point, Set_Scroll_Offset, Text_Selection }
+A11y_Request_Data :: enum u8 { None, Custom_Action, Value, Numeric_Value, Scroll_Unit, Scroll_Hint, Scroll_To_Point, Set_Scroll_Offset, Text_Selection, Text_Edit }
+
+A11y_Text_Edit :: enum u8 { Replace, Copy, Cut, Paste }
 
 // A request of an assistive technology (a11y_take_request): an action on a node of a tree.
 A11y_Request :: struct {
@@ -256,8 +275,9 @@ A11y_Request :: struct {
 	data:   A11y_Request_Data,
 	target: u64,
 	tree:   A11y_Tree_Id,
-	num:    f64,          // Custom_Action (its index), Numeric_Value, Scroll_Unit (0 item, 1 page), Scroll_Hint
-	point:  [2]f64,       // Scroll_To_Point (client pixels), Set_Scroll_Offset
-	value:  string,       // Value: valid until the next a11y_take_request
-	sel:    [4]u64,       // Text_Selection: anchor node, anchor index, focus node, focus index
+	num:    f64, // Custom_Action (its index), Numeric_Value, Scroll_Unit (0 item, 1 page), Scroll_Hint
+	point:  [2]f64, // Scroll_To_Point (client pixels), Set_Scroll_Offset
+	value:  string, // Value or Text_Edit: valid until the next a11y_take_request
+	edit:   A11y_Text_Edit, // Text_Edit: Set_Value replaces all, Replace_Selected_Text uses sel
+	sel:    [4]u64, // Text_Selection: anchor node, anchor index, focus node, focus index
 }

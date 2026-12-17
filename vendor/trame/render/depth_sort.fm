@@ -22,13 +22,13 @@
 // waiting for them.
 set_depth_pass :: proc(r: ^Renderer, on: bool) { r.depth_asked = on }
 
-@(private) DEPTH_MAX_CLIPS  :: 65535
-@(private) DEPTH_MAX_OPAQUE :: 32766   // 2 * 32766 + 1 = 65533 <= 65535
+@(private) DEPTH_MAX_CLIPS :: 65535
+@(private) DEPTH_MAX_OPAQUE :: 32766 // 2 * 32766 + 1 = 65533 <= 65535
 
 @(private)
 Depth_Mode :: enum u8 {
-	None,        // no depth attachment / test (layers, retained replays, app shaders, non-occluding runs)
-	Opaque,      // Pass 1: depth write on, Less, blending off
+	None, // no depth attachment / test (layers, retained replays, app shaders, non-occluding runs)
+	Opaque, // Pass 1: depth write on, Less, blending off
 	Translucent, // Pass 2: depth write off, Less, normal (or dual-source) blending
 }
 
@@ -37,7 +37,7 @@ Depth_Plan :: struct {
 	insts:        collections.Array(Rect_Inst),
 	batches:      collections.Array(Batch),
 	batch_mode:   collections.Array(Depth_Mode),
-	batch_run:    collections.Array(u32),   // 0 = non-depth batch; > 0 = distinct depth run id (a change clears depth to 1.0)
+	batch_run:    collections.Array(u32), // 0 = non-depth batch; > 0 = distinct depth run id (a change clears depth to 1.0)
 	slug_runs:    collections.Array([2]int),
 	opaque_count: int,
 	active:       bool,
@@ -57,11 +57,11 @@ depth_plan_destroy :: proc(p: ^Depth_Plan) {
 // discarding or blending).
 @(private)
 inst_is_opaque :: proc(inst: ^Rect_Inst) -> bool {
-	if (inst.flags & FLAG_PLAIN) == 0 { return false }
-	if u32(inst.use_tex + 0.5) != KIND_SHAPE { return false }
-	if (inst.flags & (FLAG_PROJECT | FLAG_BLEND)) != 0 { return false }
-	if inst.xform != 0 || inst.clip != 0 { return false }
-	if inst.border > 0 || inst.soft > 1 { return false }
+	if (inst.flags & FLAG_PLAIN) == 0 do return false
+	if u32(inst.use_tex + 0.5) != KIND_SHAPE do return false
+	if (inst.flags & (FLAG_PROJECT | FLAG_BLEND)) != 0 do return false
+	if inst.xform != 0 || inst.clip != 0 do return false
+	if inst.border > 0 || inst.soft > 1 do return false
 	return inst.colors[0].a >= 1 && inst.colors[1].a >= 1 && inst.colors[2].a >= 1 && inst.colors[3].a >= 1
 }
 
@@ -73,7 +73,7 @@ batch_is_empty :: proc(b: Batch) -> bool {
 
 @(private)
 batch_depth_eligible :: proc(b: Batch, n_insts: int) -> bool {
-	if batch_is_empty(b) { return true }
+	if batch_is_empty(b) do return true
 	return b.op == 0 && b.target == 0 && b.count > 0 && b.replay == 0 && b.app == 0 && b.backdrop == 0 && b.first >= 0 && b.first + b.count <= n_insts
 }
 
@@ -83,7 +83,7 @@ depth_slug_append :: proc(runs: ^collections.Array([2]int), idx: int) {
 	if n > 0 && runs.data[n - 1][0] + runs.data[n - 1][1] == idx {
 		runs.data[n - 1][1] += 1
 	} else {
-		_ = collections.append(runs, [2]int{idx, 1})
+		_ = collections.append(runs, [2]int {idx, 1})
 	}
 }
 
@@ -91,24 +91,29 @@ depth_slug_append :: proc(runs: ^collections.Array([2]int), idx: int) {
 // (with plan.active == false) when no run has any instance occluded by an opaque quad.
 @(private)
 depth_plan_build :: proc(p: ^Depth_Plan, f: Frame_Data) -> Frame_Data {
-	p.active = false
+	p.active       = false
 	p.opaque_count = 0
 	if len(f.insts) < 2 || len(f.batches) == 0 || len(f.clips) > DEPTH_MAX_CLIPS { return f }
 
 	// Quick scan: check whether any contiguous target-0 eligible run has at least one opaque quad with at least one
 	// earlier instance in the same run that it could occlude.
 	any_run := false
-	bi := 0
+	bi      := 0
+
 	for bi < len(f.batches) {
 		if !batch_depth_eligible(f.batches[bi], len(f.insts)) { bi += 1; continue }
 		run_lo := bi
+
 		for bi < len(f.batches) && batch_depth_eligible(f.batches[bi], len(f.insts)) { bi += 1 }
+
 		opaque, seen := 0, 0
-		can_occlude := false
-		for j in run_lo ..< bi {
+		can_occlude  := false
+
+		for j in run_lo..<bi {
 			b := f.batches[j]
-			if b.count == 0 { continue }
-			for k in b.first ..< b.first + b.count {
+			if b.count == 0 do continue
+
+			for k in b.first..<b.first + b.count {
 				if inst_is_opaque(&f.insts[k]) {
 					if seen > 0 { can_occlude = true }
 					opaque += 1
@@ -116,12 +121,14 @@ depth_plan_build :: proc(p: ^Depth_Plan, f: Frame_Data) -> Frame_Data {
 				seen += 1
 			}
 		}
+
 		if can_occlude && opaque > 0 && opaque <= DEPTH_MAX_OPAQUE {
 			any_run = true
 			break
 		}
 	}
-	if !any_run { return f }
+
+	if !any_run do return f
 
 	collections.clear(&p.insts)
 	collections.clear(&p.batches)
@@ -135,34 +142,41 @@ depth_plan_build :: proc(p: ^Depth_Plan, f: Frame_Data) -> Frame_Data {
 
 	next_run: u32 = 1
 	bi = 0
+
 	for bi < len(f.batches) {
 		if !batch_depth_eligible(f.batches[bi], len(f.insts)) {
 			b := f.batches[bi]
 			if b.op == 0 && b.replay == 0 && b.count > 0 && b.first >= 0 && b.first + b.count <= len(f.insts) {
 				new_first := p.insts.count
+
 				for inst in f.insts[b.first:][:b.count] {
 					if u32(inst.use_tex + 0.5) == KIND_SLUG { depth_slug_append(&p.slug_runs, p.insts.count) }
 					_ = collections.append(&p.insts, inst)
 				}
+
 				b.first = new_first
 			}
-			_ = collections.append(&p.batches, b)
-			_ = collections.append(&p.batch_mode, Depth_Mode.None)
-			_ = collections.append(&p.batch_run, 0)
+			_   = collections.append(&p.batches, b)
+			_   = collections.append(&p.batch_mode, Depth_Mode.None)
+			_   = collections.append(&p.batch_run, 0)
 			bi += 1
 			continue
 		}
 
 		run_lo := bi
+
 		for bi < len(f.batches) && batch_depth_eligible(f.batches[bi], len(f.insts)) { bi += 1 }
+
 		run_hi := bi
 
 		opaque, seen := 0, 0
-		can_occlude := false
-		for j in run_lo ..< run_hi {
+		can_occlude  := false
+
+		for j in run_lo..<run_hi {
 			b := f.batches[j]
-			if b.count == 0 { continue }
-			for k in b.first ..< b.first + b.count {
+			if b.count == 0 do continue
+
+			for k in b.first..<b.first + b.count {
 				if inst_is_opaque(&f.insts[k]) {
 					if seen > 0 { can_occlude = true }
 					opaque += 1
@@ -172,93 +186,102 @@ depth_plan_build :: proc(p: ^Depth_Plan, f: Frame_Data) -> Frame_Data {
 		}
 
 		if !can_occlude || opaque == 0 || opaque > DEPTH_MAX_OPAQUE {
-			for j in run_lo ..< run_hi {
+			for j in run_lo..<run_hi {
 				b := f.batches[j]
-				if b.count == 0 { continue }
+				if b.count == 0 do continue
 				new_first := p.insts.count
+
 				for inst in f.insts[b.first:][:b.count] {
 					if u32(inst.use_tex + 0.5) == KIND_SLUG { depth_slug_append(&p.slug_runs, p.insts.count) }
 					_ = collections.append(&p.insts, inst)
 				}
+
 				b.first = new_first
-				_ = collections.append(&p.batches, b)
-				_ = collections.append(&p.batch_mode, Depth_Mode.None)
-				_ = collections.append(&p.batch_run, 0)
+				_       = collections.append(&p.batches, b)
+				_       = collections.append(&p.batch_mode, Depth_Mode.None)
+				_       = collections.append(&p.batch_run, 0)
 			}
+
 			continue
 		}
 
-		run_id := next_run
+		run_id   := next_run
 		next_run += 1
 
 		// Pass 1: Opaque quads front-to-back (highest rank = 2*opaque down to 2). Coalesce consecutive opaque quads
 		// sharing the same scissor clip (opaque FLAG_PLAIN quads sample no textures).
 		p.opaque_count += opaque
-		rank := opaque * 2
+		rank     := opaque * 2
 		have_cur := false
 		cur_clip: [4]f32
 		cur_first := 0
+
 		for j := run_hi - 1; j >= run_lo; j -= 1 {
 			b := f.batches[j]
-			if b.count == 0 { continue }
+			if b.count == 0 do continue
+
 			for k := b.first + b.count - 1; k >= b.first; k -= 1 {
 				ip := &f.insts[k]
-				if !inst_is_opaque(ip) { continue }
+				if !inst_is_opaque(ip) do continue
 				if !have_cur {
-					have_cur = true
-					cur_clip = b.clip
+					have_cur  = true
+					cur_clip  = b.clip
 					cur_first = p.insts.count
 				} else if b.clip != cur_clip {
-					_ = collections.append(&p.batches, Batch{clip = cur_clip, first = cur_first, count = p.insts.count - cur_first, target = 0})
-					_ = collections.append(&p.batch_mode, Depth_Mode.Opaque)
-					_ = collections.append(&p.batch_run, run_id)
-					cur_clip = b.clip
+					_         = collections.append(&p.batches, Batch {clip = cur_clip, first = cur_first, count = p.insts.count - cur_first, target = 0})
+					_         = collections.append(&p.batch_mode, Depth_Mode.Opaque)
+					_         = collections.append(&p.batch_run, run_id)
+					cur_clip  = b.clip
 					cur_first = p.insts.count
 				}
-				inst := ip^
+				inst     := ip^
 				inst.clip = u32(rank) << 16
-				_ = collections.append(&p.insts, inst)
-				rank -= 2
+				_         = collections.append(&p.insts, inst)
+				rank     -= 2
 			}
 		}
+
 		if have_cur && p.insts.count > cur_first {
-			_ = collections.append(&p.batches, Batch{clip = cur_clip, first = cur_first, count = p.insts.count - cur_first, target = 0})
+			_ = collections.append(&p.batches, Batch {clip = cur_clip, first = cur_first, count = p.insts.count - cur_first, target = 0})
 			_ = collections.append(&p.batch_mode, Depth_Mode.Opaque)
 			_ = collections.append(&p.batch_run, run_id)
 		}
 
 		// Pass 2: Translucent primitives back-to-front in exact original painter order (odd ranks 1, 3, ..., 2*opaque+1).
 		tr_rank := 1
-		for j in run_lo ..< run_hi {
+
+		for j in run_lo..<run_hi {
 			b := f.batches[j]
-			if b.count == 0 { continue }
+			if b.count == 0 do continue
 			new_first := p.insts.count
-			for k in b.first ..< b.first + b.count {
+
+			for k in b.first..<b.first + b.count {
 				ip := &f.insts[k]
 				if inst_is_opaque(ip) {
 					tr_rank += 2
 					continue
 				}
-				inst := ip^
+				inst     := ip^
 				inst.clip = (inst.clip & 0xFFFF) | (u32(tr_rank) << 16)
 				if u32(inst.use_tex + 0.5) == KIND_SLUG { depth_slug_append(&p.slug_runs, p.insts.count) }
 				_ = collections.append(&p.insts, inst)
 			}
+
 			cnt := p.insts.count - new_first
 			if cnt > 0 {
-				nb := b
+				nb      := b
 				nb.first = new_first
 				nb.count = cnt
-				_ = collections.append(&p.batches, nb)
-				_ = collections.append(&p.batch_mode, Depth_Mode.Translucent)
-				_ = collections.append(&p.batch_run, run_id)
+				_        = collections.append(&p.batches, nb)
+				_        = collections.append(&p.batch_mode, Depth_Mode.Translucent)
+				_        = collections.append(&p.batch_run, run_id)
 			}
 		}
 	}
 
-	p.active = true
-	out := f
-	out.insts = collections.to_slice(&p.insts)
+	p.active    = true
+	out        := f
+	out.insts   = collections.to_slice(&p.insts)
 	out.batches = collections.to_slice(&p.batches)
 	out.slug_runs = collections.to_slice(&p.slug_runs)
 	return out

@@ -6,5 +6,4 @@
 // nothing is shown. macOS's port draws it on the dock tile (NSDockTile.badgeLabel, a progress view as its content view)
 // and asks requestUserAttention: src/md/features/taskbar.md.
 
-@(private) taskbar_apply :: proc(w: ^Window, parts: Taskbar_Parts) {}
-@(private) taskbar_detach :: proc(w: ^Window) {}
+@(private) taskbar_detach :: proc(w: ^Window) { _ = w }

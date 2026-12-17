@@ -1,0 +1,60 @@
+#module tasks
+
+#import "std:testing"
+
+@(test)
+a_cancel_request_does_not_decide_the_outcome :: proc(t: ^testing.T) {
+	ops: Operations
+	defer operations_destroy(&ops)
+	first, ok := operation_begin(&ops, 42, {kind = "file.copy", unit = "files", cancel_id = "copy.cancel", retry_id = "copy.retry"})
+	testing.expect(t, ok)
+	_, duplicate := operation_begin(&ops, 42, {kind = "file.copy"})
+	testing.expect(t, !duplicate)
+	testing.expect(t, operation_progress(&ops, first, {completed = 35, total = 100}))
+	testing.expect(t, operation_cancel(&ops, first))
+	testing.expect(t, !operation_cancel(&ops, first))
+	testing.expect(t, operation_progress(&ops, first, {completed = 36, total = 100}))
+	testing.expect_value(t, operation_find(&ops, 42).phase, Operation_Phase.Cancelling)
+	testing.expect(t, operation_finish(&ops, first, .Cancelled))
+	again, retried := operation_retry(&ops, first)
+	testing.expect(t, retried)
+	testing.expect(t, !operation_progress(&ops, first, {completed = 37}))
+	testing.expect(t, operation_progress(&ops, again, {status = "Counting"}))
+	testing.expect(t, operation_find(&ops, 42).progress.total == nil)
+	testing.expect(t, operation_finish(&ops, again, .Failed, "Full", "Destination"))
+	last, resumed := operation_retry(&ops, again)
+	testing.expect(t, resumed)
+	testing.expect_value(t, operation_find(&ops, 42).progress.details, "")
+	testing.expect(t, !operation_finish(&ops, again, .Failed))
+	testing.expect(t, operation_progress(&ops, last, {completed = 64, total = 64, committing = true}))
+	testing.expect(t, !operation_cancel(&ops, last))
+	testing.expect(t, !operation_progress(&ops, last, {completed = 64}))
+	testing.expect(t, operation_finish(&ops, last, .Succeeded))
+	testing.expect(t, !operation_finish(&ops, last, .Failed))
+	testing.expect_value(t, ops.recent.count, 1)
+	testing.expect_value(t, ops.active.count, 0)
+	testing.expect_value(t, operation_find(&ops, 42).phase, Operation_Phase.Succeeded)
+}
+
+@(test)
+completion_order_bounds_history_without_evicting_active_jobs :: proc(t: ^testing.T) {
+	ops := Operations {history_limit = 1}
+	defer operations_destroy(&ops)
+	a, _ := operation_begin(&ops, 0, {kind = "video.encode", cancel_id = "video.cancel"})
+	b, _ := operation_begin(&ops, 1, {kind = "video.encode"})
+	c, _ := operation_begin(&ops, 2, {kind = "video.encode"})
+	testing.expect(t, operation_progress(&ops, c, {total = 0}))
+	testing.expect_value(t, operation_find(&ops, 2).progress.total.? or_else 1, u64(0))
+	testing.expect(t, !operation_progress(&ops, c, {completed = 2, total = 1}))
+	testing.expect(t, !operation_cancel(&ops, b))
+	testing.expect(t, operation_finish(&ops, b, .Succeeded))
+	testing.expect(t, operation_cancel(&ops, a))
+	testing.expect(t, operation_finish(&ops, a, .Succeeded))
+	testing.expect(t, operation_find(&ops, 1) == nil)
+	testing.expect_value(t, operation_find(&ops, 0).phase, Operation_Phase.Succeeded)
+	testing.expect_value(t, operation_find(&ops, 2).phase, Operation_Phase.Running)
+	fresh, ok := operation_begin(&ops, 1, {kind = "video.encode"})
+	testing.expect(t, ok && fresh.serial != b.serial)
+	testing.expect(t, !operation_finish(&ops, b, .Failed))
+	testing.expect(t, operation_finish(&ops, fresh, .Succeeded))
+}

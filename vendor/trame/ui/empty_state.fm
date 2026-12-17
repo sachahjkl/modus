@@ -1,7 +1,6 @@
 #module ui
 
 fmt :: #import "std:format"
-#import "std:os"
 
 // What a view shows when it has nothing to show (an empty folder, a filter that hides every row, no result): in the middle
 // of the box it fills, an icon in the weak colour, a title, a note, and a button for each thing that can be done about it.
@@ -12,10 +11,10 @@ fmt :: #import "std:format"
 //   }
 
 Empty_State :: struct {
-	icon:    string,     // a glyph of the icon font (Lucide's): "" none
+	icon:    string, // a glyph of the icon font (Lucide's): "" none
 	title:   string,
-	note:    string,     // "" none
-	actions: []Empty_Action,   // the buttons, in their order
+	note:    string, // "" none
+	actions: []Empty_Action, // the buttons, in their order
 }
 
 // A button of an empty state, drawn as any button: its words, a Lucide glyph ("" none) and the soft pair of an intent.
@@ -28,12 +27,12 @@ Empty_Action :: struct {
 // Fills its parent (or what `next` says); returns the action clicked (-1: none).
 empty_state :: proc(id: string, e: Empty_State) -> (clicked: int) {
 	clicked = -1
-	em := font_size()
-	s := gs()
-	m := s.has_next ? s.next_mod : Style_Mod{}
+	em     := font_size()
+	s      := gs()
+	m      := s.has_next ?s.next_mod: Style_Mod {}
 	if m.width == nil { m.width = fill() }
 	if m.height == nil { m.height = fill() }
-	m.axis, m.cross = .Y, .Center
+	m.axis, m.cross        = .Y, .Center
 	s.next_mod, s.has_next = m, true
 	if parent(build_box({}, fmt.temp("###{}", id))) {
 		spacer(fill())
@@ -60,7 +59,7 @@ empty_state :: proc(id: string, e: Empty_State) -> (clicked: int) {
 			if row(.Center, {}, "###empty_actions") {
 				for a, i in e.actions {
 					if i > 0 { spacer(px(em * 0.6)) }
-					if button(fmt.temp("empty_action{}", i), a.text, a.icon, {icon_font = lucide_icons(), intent = a.intent}).clicked { clicked = i }
+					if button(fmt.temp("empty_action{}", i), a.text, a.icon, { icon_font = lucide_icons(), intent = a.intent }).clicked { clicked = i }
 				}
 			}
 		}

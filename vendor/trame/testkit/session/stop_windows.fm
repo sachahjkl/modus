@@ -1,7 +1,6 @@
 #+build windows
 #module session
 
-#import "base:runtime"
 #import "std:log"
 #import "std:testing"
 unwatched :: #import "../unwatched"

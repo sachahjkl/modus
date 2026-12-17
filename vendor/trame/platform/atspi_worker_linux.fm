@@ -1,0 +1,316 @@
+#+build linux
+#module platform
+
+#import "../dbus"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/posix"
+#import "std:threads"
+
+@(private) ATSPI_MAX_UPDATES :: 8
+@(private) Atspi_Flow :: enum u8 { Ready, Saturated, Need_Full }
+
+@(private)
+Atspi_Patch :: struct {
+	data: A11y_Update,
+	active, activation_only: bool,
+}
+
+// Only this mailbox crosses threads. Never apply a patch or call D-Bus under its lock.
+@(private)
+Atspi_Worker :: struct {
+	lock:         sync.Mutex,
+	address, bus: string,
+	input, output: i32,
+	position:      Maybe([2]int),
+	updates:       collections.Array(Atspi_Patch),
+	requests:      collections.Array(A11y_Request),
+	last_value:    string,
+	flow:         Atspi_Flow,
+	notified:     bool,
+	stop, failed: bool,
+}
+
+@(private)
+atspi_signal :: proc(fd: i32) {
+	one: u64 = 1
+
+	for sys_write(fd, &one, size_of(one)) < 0 && posix.errno() == .EINTR {}
+}
+
+@(private)
+atspi_mailbox :: proc(address: string) -> ^Atspi_Worker {
+	input := eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)
+	if input < 0 do return nil
+	output := eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)
+	if output < 0 { posix.close(posix.FD(input)); return nil }
+	heap := os.heap_allocator()
+	p := memory.new(Atspi_Worker, heap) or {
+		posix.close(posix.FD(input))
+		posix.close(posix.FD(output))
+		return nil
+	}
+	p.input, p.output = input, output
+	p.address         = strings.clone(address, heap) or { atspi_destroy(p); return nil }
+	p.updates         = collections.array_make(Atspi_Patch, 0, heap)
+	return p
+}
+
+@(private)
+atspi_destroy :: proc(p: ^Atspi_Worker) {
+	heap := os.heap_allocator()
+
+	for &patch in collections.to_slice(&p.updates) { a11y_update_destroy(&patch.data) }
+
+	collections.destroy(&p.updates)
+
+	for req in collections.to_slice(&p.requests) { memory.free(req.value, heap) }
+
+	memory.free(p.last_value, heap)
+	collections.destroy(&p.requests)
+	memory.free(p.address, heap)
+	memory.free(p.bus, heap)
+	posix.close(posix.FD(p.input))
+	posix.close(posix.FD(p.output))
+	memory.free(p, heap)
+}
+
+@(private)
+atspi_start :: proc(address: string) -> ^Atspi_Worker {
+	p := atspi_mailbox(address)
+	if p == nil do return nil
+	if threads.create_and_start_with_poly_data(p, atspi_run, self_cleanup = true) == nil {
+		atspi_destroy(p)
+		return nil
+	}
+	return p
+}
+
+@(private)
+atspi_stop :: proc(p: ^Atspi_Worker) {
+	sync.mutex_lock(&p.lock)
+	p.stop = true
+	atspi_signal(p.input)
+	sync.mutex_unlock(&p.lock)
+}
+
+@(private)
+atspi_state :: proc(p: ^Atspi_Worker) -> A11y_State {
+	sync.mutex_lock(&p.lock)
+	defer sync.mutex_unlock(&p.lock)
+	if p.stop || p.failed || p.flow == .Saturated do return .Off
+	return p.flow == .Need_Full ? .Full: .Incremental
+}
+
+// Only the window publishes. The worker can drain the queue but cannot fill it while the window copies.
+@(private)
+atspi_publish :: proc(p: ^Atspi_Worker, u: ^A11y_Update, position: Maybe([2]int), active: bool = false) -> A11y_Send {
+	{
+		sync.mutex_lock(&p.lock)
+		defer sync.mutex_unlock(&p.lock)
+		if p.stop || p.failed do return .Failed
+		if p.updates.count >= ATSPI_MAX_UPDATES { p.flow = .Saturated }
+		if p.flow == .Saturated || (p.flow == .Need_Full && (u == nil || !u.tree_info || u.tree != {})) { return .Invalid }
+		if u == nil {
+			_ = collections.append(&p.updates, Atspi_Patch {.active, activation_only = true})
+			atspi_signal(p.input)
+			return .Applied
+		}
+	}
+	heap       := os.heap_allocator()
+	copy       := A11y_Update {root = u.root, focus = u.focus, tree = u.tree, tree_info = u.tree_info}
+	copy.nodes  = collections.array_make(A11y_Node, 0, heap)
+	copy.ids    = collections.array_make(u64, 0, heap)
+	copy.props  = collections.array_make(A11y_Prop, 0, heap)
+	copy.bytes  = collections.array_make(u8, 0, heap)
+	copy.floats = collections.array_make(f32, 0, heap)
+	_ = collections.append_slice(&copy.nodes, collections.to_slice(&u.nodes))
+	_ = collections.append_slice(&copy.ids, collections.to_slice(&u.ids))
+	_ = collections.append_slice(&copy.props, collections.to_slice(&u.props))
+	_ = collections.append_slice(&copy.bytes, collections.to_slice(&u.bytes))
+	_ = collections.append_slice(&copy.floats, collections.to_slice(&u.floats))
+	sync.mutex_lock(&p.lock)
+	p.position = position
+	_      = collections.append(&p.updates, Atspi_Patch {data = copy, .active})
+	p.flow = .Ready
+	sync.mutex_unlock(&p.lock)
+	atspi_signal(p.input)
+	return .Applied
+}
+
+@(private)
+atspi_receive :: proc(b: ^A11y_Bridge) -> bool {
+	p := b.worker
+	sync.mutex_lock(&p.lock)
+	if p.stop { sync.mutex_unlock(&p.lock); return false }
+	b.position = p.position
+	if p.updates.count == 0 { sync.mutex_unlock(&p.lock); return true }
+	updates  := p.updates
+	p.updates = collections.array_make(Atspi_Patch, 0, os.heap_allocator())
+	sync.mutex_unlock(&p.lock)
+
+	for &patch in collections.to_slice(&updates) {
+		if patch.activation_only { patch.data.focus = atspi_address(b, b.window_focus).id }
+		atspi_apply(b, &patch.data, patch.active)
+		a11y_update_destroy(&patch.data)
+	}
+
+	collections.destroy(&updates)
+	sync.mutex_lock(&p.lock)
+	resume := !p.stop && p.flow == .Saturated && p.updates.count == 0
+	if resume { p.flow = .Need_Full }
+	sync.mutex_unlock(&p.lock)
+	if resume { atspi_signal(p.output) }
+	return true
+}
+
+@(private)
+atspi_run :: proc(p: ^Atspi_Worker) {
+	defer atspi_destroy(p)
+	conn := dbus.connect_bus_address(p.address)
+	if conn != nil {
+		atspi_serve(p, conn)
+		dbus.conn_close(conn)
+	}
+	// The window can still be polling output when the bus disappears. It owns the last release.
+	sync.mutex_lock(&p.lock)
+	stopped := p.stop
+	p.failed = true
+	sync.mutex_unlock(&p.lock)
+	if !stopped {
+		atspi_signal(p.output)
+
+		for {
+			_ = poll_fd_wait(p.input, -1)
+			value: u64
+			sys_read(p.input, &value, size_of(value))
+			sync.mutex_lock(&p.lock)
+			done := p.stop
+			sync.mutex_unlock(&p.lock)
+			if done do break
+		}
+	}
+}
+
+// A borrowed batch keeps its notification. The window can re-arm it if it tries to read during dispatch.
+@(private)
+atspi_begin_dispatch :: proc(b: ^A11y_Bridge) -> bool {
+	p := b.worker
+	sync.mutex_lock(&p.lock)
+	b.requests, p.requests = p.requests, {}
+	sync.mutex_unlock(&p.lock)
+	return atspi_receive(b)
+}
+
+@(private)
+atspi_end_dispatch :: proc(b: ^A11y_Bridge) {
+	p := b.worker
+	sync.mutex_lock(&p.lock)
+	p.requests, b.requests = b.requests, {}
+	if p.requests.count == 0 { p.notified = false }
+	notify := !p.stop && !p.notified && p.flow == .Ready && p.requests.count != 0 && p.updates.count == 0
+	if notify { p.notified = true }
+	sync.mutex_unlock(&p.lock)
+	if notify { atspi_signal(p.output) }
+}
+
+@(private)
+atspi_embedded :: proc(user: rawptr, status: dbus.Call_Status, _: ^dbus.Message) {
+	if status != .Ok do return
+	b         := (^A11y_Bridge)(user)
+	b.embedded = true
+	dbus.emit_signal(b.conn, ATSPI_CACHE_PATH, ATSPI_CACHE, "Ready", "", nil)
+	atspi_enter(b, 0, 0)
+}
+
+@(private)
+atspi_serve :: proc(p: ^Atspi_Worker, conn: ^dbus.Conn) {
+	b := A11y_Bridge {.conn, worker = p}
+	b.app.bridge, b.app.index = &b, -1
+	// conn_close frees all exports together. Removing each path would scan the list once per node.
+	defer { b.conn = nil; atspi_reset(&b); collections.destroy(&b.requests) }
+	defer {
+		if b.embedded && dbus.conn_alive(conn) {
+			last := A11y_Update {}
+			atspi_apply(&b, &last, false)
+			atspi_event(&b, b.root, "Destroy", "", 0, 0, "", ATSPI_WINDOW_EVENT)
+		}
+	}
+	dbus.export_object(conn, ATSPI_CACHE_PATH, atspi_cache_handler, &b)
+	dbus.export_object(conn, ATSPI_ROOT_PATH, atspi_object_handler, &b.app)
+	name := dbus.conn_name(conn)
+	sync.mutex_lock(&p.lock)
+	p.bus = strings.clone(name, os.heap_allocator()) or_else ""
+	sync.mutex_unlock(&p.lock)
+	embedding := false
+
+	for dbus.conn_alive(conn) {
+		defer memory.free_all(context.temp_allocator)
+		fds := [2]Pollfd {{fd = p.input, events = POLLIN}, {fd = dbus.conn_fd(conn), events = POLLIN}}
+		if poll(&fds[0], 2, -1) < 0 {
+			if posix.errno() == .EINTR do continue
+			return
+		}
+		value: u64
+		sys_read(p.input, &value, size_of(value))
+		if !atspi_begin_dispatch(&b) do return
+		if !embedding && b.root != 0 {
+			body := dbus.body_writer()
+			atspi_ref(&body, name, ATSPI_ROOT_PATH)
+			embedding = dbus.call_async(conn, ATSPI_REGISTRY, ATSPI_ROOT_PATH, "org.a11y.atspi.Socket", "Embed", "(so)", collections.to_slice(&body.buf), atspi_embedded, &b)
+		}
+		dbus.dispatch(conn)
+		atspi_end_dispatch(&b)
+	}
+}
+
+a11y_bus_name :: proc(w: ^Window) -> string {
+	if w.a11y == nil do return ""
+	p := (^Atspi_Worker)(w.a11y)
+	sync.mutex_lock(&p.lock)
+	defer sync.mutex_unlock(&p.lock)
+	return strings.clone(p.bus, context.temp_allocator) or_else ""
+}
+
+@(private)
+a11y_fd :: proc(w: ^Window) -> i32 {
+	return w.a11y == nil ? - 1: (^Atspi_Worker)(w.a11y).output
+}
+
+@(private)
+a11y_pump :: proc(w: ^Window) {
+	if w.a11y == nil do return
+	p := (^Atspi_Worker)(w.a11y)
+	value: u64
+	ready := sys_read(p.output, &value, size_of(value)) > 0
+	sync.mutex_lock(&p.lock)
+	p.position = w.outer_position
+	failed    := p.failed
+	sync.mutex_unlock(&p.lock)
+	if failed {
+		session.a11y = .Failed
+		a11y_detach(w)
+	} else if ready {
+		inject_event(w, Event {kind = .Accessibility})
+	}
+}
+
+a11y_take_request :: proc(w: ^Window) -> (r: A11y_Request, ok: bool) {
+	if w == nil || w.a11y == nil do return
+	p := (^Atspi_Worker)(w.a11y)
+	sync.mutex_lock(&p.lock)
+	defer sync.mutex_unlock(&p.lock)
+	if p.flow != .Ready || p.updates.count != 0 || p.requests.count == 0 {
+		p.notified = false
+		return
+	}
+	r = p.requests.data[0]
+	memory.free(p.last_value, os.heap_allocator())
+	p.last_value = r.value
+	collections.ordered_remove(&p.requests, 0)
+	if p.requests.count == 0 { p.notified = false }
+	return r, true
+}

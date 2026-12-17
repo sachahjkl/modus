@@ -1,0 +1,246 @@
+#+build linux
+#module platform
+
+#import "../dbus"
+#import "std:collections"
+#import "std:text/ascii"
+#import "std:text/strconv"
+
+@(private) ATSPI_COLLECTION :: "org.a11y.atspi.Collection"
+
+@(private)
+Atspi_Criterion :: struct {
+	bits:    u128,
+	mode:    i32,
+	unknown: bool,
+}
+
+@(private)
+Atspi_Rule :: struct {
+	states, attributes, roles, interfaces: Atspi_Criterion,
+	invert: bool,
+}
+
+@(private)
+atspi_criterion :: proc(c: Atspi_Criterion, actual: u128) -> bool {
+	if c.mode == 0 do return true
+	if c.bits == 0 && !c.unknown do return c.mode != 4 || actual == 0
+	switch c.mode {
+	case 1, 4: return !c.unknown && actual & c.bits == c.bits
+	case 2: return actual & c.bits != 0
+	case 3: return actual & c.bits == 0
+	}
+	return false
+}
+
+// A future role outside the mask still prevents an all-match.
+@(private)
+atspi_read_mask :: proc(r: ^dbus.Reader) -> (c: Atspi_Criterion) {
+	end := dbus.r_array_begin(r, "i")
+	shift: uint
+
+	for !r.err && r.pos < end {
+		word := dbus.r_u32(r)
+		if shift < 128 { c.bits |= u128(word) << shift } else if word != 0 { c.unknown = true }
+		shift += 32
+	}
+
+	if r.pos != end { r.err = true }
+	c.mode = dbus.r_i32(r)
+	return
+}
+
+@(private)
+atspi_read_rule :: proc(r: ^dbus.Reader) -> (rule: Atspi_Rule) {
+	dbus.r_align_entry(r)
+	rule.states = atspi_read_mask(r)
+	end        := dbus.r_array_begin(r, "{ss}")
+
+	// Accessible publishes an empty attribute set.
+	for !r.err && r.pos < end {
+		dbus.r_align_entry(r)
+		dbus.r_string(r)
+		dbus.r_string(r)
+		rule.attributes.unknown = true
+	}
+
+	if r.pos != end { r.err = true }
+	rule.attributes.mode = dbus.r_i32(r)
+	rule.roles = atspi_read_mask(r)
+	end        = dbus.r_array_begin(r, "s")
+
+	for !r.err && r.pos < end {
+		name := dbus.r_string(r)
+		prefix :: "org.a11y.atspi."
+		if len(name) >= len(prefix) && ascii.equal_fold(name[:len(prefix)], prefix) { name = name[len(prefix):] }
+		switch {
+		case ascii.equal_fold(name, "Accessible"), ascii.equal_fold(name, "Component"), ascii.equal_fold(name, "Collection"):
+			rule.interfaces.bits |= 1
+		case ascii.equal_fold(name, "Action"), ascii.equal_fold(name, "Action(click)"):
+			rule.interfaces.bits |= 2
+		case ascii.equal_fold(name, "Text"): rule.interfaces.bits |= 4
+		case ascii.equal_fold(name, "EditableText"): rule.interfaces.bits |= 8
+		case: rule.interfaces.unknown = true
+		}
+	}
+
+	if r.pos != end { r.err = true }
+	rule.interfaces.mode = dbus.r_i32(r)
+	rule.invert = dbus.r_bool(r)
+	criteria   := [4]Atspi_Criterion {rule.states, rule.attributes, rule.roles, rule.interfaces}
+
+	for c in criteria {
+		if c.mode < 0 || c.mode > 4 { r.err = true }
+	}
+
+	return
+}
+
+@(private)
+atspi_matches :: proc(n: ^Atspi_Node, rule: ^Atspi_Rule) -> bool {
+	node, _, _, _, click := atspi_metadata(n)
+	role := A11y_Role(node.role)
+	interfaces: u128 = 1
+	if click { interfaces |= 2 }
+	if atspi_has_text(role) { interfaces |= 4 }
+	if atspi_has_editable(node) { interfaces |= 8 }
+	match := atspi_criterion(rule.roles, u128(1) << uint(atspi_role(role))) &&
+	atspi_criterion(rule.interfaces, interfaces) && atspi_criterion(rule.attributes, 0) &&
+	atspi_criterion(rule.states, u128(atspi_states(n, node)))
+	return match != rule.invert
+}
+
+@(private)
+atspi_collection_parent :: proc(n: ^Atspi_Node) -> ^Atspi_Node {
+	if n == &n.bridge.app do return nil
+	if n.parent == 0 do return &n.bridge.app
+	return collections.get(&n.bridge.nodes, n.parent) or_else nil
+}
+
+// Validate each public edge. A text run can exist in the map without an exported path.
+@(private)
+atspi_cursor :: proc(root: ^Atspi_Node, path: string) -> ^Atspi_Node {
+	if path == ATSPI_ROOT_PATH && root == &root.bridge.app do return root
+	prefix :: "/org/a11y/atspi/accessible/"
+	if len(path) <= len(prefix) || path[:len(prefix)] != prefix do return nil
+	id := strconv.parse_u64(path[len(prefix):], 10) or { return nil }
+	if path != atspi_path(id) do return nil
+	cursor := collections.get(&root.bridge.nodes, id) or { return nil }
+
+	for n := cursor; n != root; {
+		parent := atspi_collection_parent(n)
+		if parent == nil do return nil
+		_, _, _, children, _ := atspi_metadata(parent)
+		if n.index < 0 || n.index >= len(children) || children[n.index] != n.data.nodes.data[0].id { return nil }
+		n = parent
+	}
+
+	return cursor
+}
+
+// Parent links let a reader page in either direction without flattening the tree for each request.
+@(private)
+atspi_step :: proc(root, cursor: ^Atspi_Node, backwards, traverse: bool) -> ^Atspi_Node {
+	n := cursor
+	if !backwards && (traverse || n == root) {
+		_, _, _, children, _ := atspi_metadata(n)
+		if len(children) > 0 { return collections.get(&n.bridge.nodes, children[0]) or_else nil }
+	}
+
+	for n != root {
+		parent := atspi_collection_parent(n)
+		if parent == nil do return nil
+		_, _, _, children, _ := atspi_metadata(parent)
+		if backwards {
+			if n.index == 0 do return parent == root ? nil: parent
+			n = collections.get(&n.bridge.nodes, children[n.index - 1]) or { return nil }
+
+			for traverse {
+				_, _, _, nested, _ := atspi_metadata(n)
+				if len(nested) == 0 do break
+				n = collections.get(&n.bridge.nodes, nested[len(nested) - 1]) or { return nil }
+			}
+
+			return n
+		}
+		if n.index + 1 < len(children) { return collections.get(&n.bridge.nodes, children[n.index + 1]) or_else nil }
+		n = parent
+	}
+
+	return nil
+}
+
+@(private)
+atspi_collection :: proc(n: ^Atspi_Node, msg: ^dbus.Message, w: ^dbus.Writer) -> string {
+	switch msg.member {
+	case "GetMatches": if msg.signature != "(aiia{ss}iaiiasib)uib" do return ""
+	case "GetMatchesFrom": if msg.signature != "o(aiia{ss}iaiiasib)uuib" do return ""
+	case "GetMatchesTo": if msg.signature != "o(aiia{ss}iaiiasib)uubib" do return ""
+	case "GetActiveDescendant":
+		if msg.signature != "" do return ""
+		if n.bridge.active && n.bridge.focus != 0 {
+			path  := atspi_path(n.bridge.focus)
+			child := atspi_cursor(n, path)
+			if child != nil && child != n {
+				atspi_ref(w, msg.destination, path)
+				return "(so)"
+			}
+		}
+		atspi_ref(w, "", "/org/a11y/atspi/null")
+		return "(so)"
+	case: return ""
+	}
+	r         := dbus.msg_reader(msg)
+	cursor    := n
+	relative  := msg.member != "GetMatches"
+	backwards := msg.member == "GetMatchesTo"
+	if relative {
+		cursor = atspi_cursor(n, dbus.r_string(&r))
+		if cursor == nil do return ""
+	}
+	rule  := atspi_read_rule(&r)
+	order := dbus.r_u32(&r)
+	tree: u32
+	if relative { tree = dbus.r_u32(&r) }
+	limited  := backwards && dbus.r_bool(&r)
+	count    := int(dbus.r_i32(&r))
+	traverse := dbus.r_bool(&r)
+	if r.err || r.pos != len(r.buf) || (order != 1 && order != 4) || tree > 2 || count < 0 { return "" }
+
+	root := n
+	if cursor != n {
+		if !backwards && tree == 0 {
+			root = cursor
+		} else if limited || tree == 1 {
+			root = atspi_collection_parent(cursor)
+		}
+	}
+	// A direct child that contains the cursor precedes it in public tree order.
+	include := false
+	if !traverse && cursor != root {
+		for atspi_collection_parent(cursor) != root {
+			cursor  = atspi_collection_parent(cursor)
+			include = backwards
+		}
+	}
+	found := collections.array_make(u64, 0, context.temp_allocator)
+	if !include { cursor = atspi_step(root, cursor, backwards, traverse) }
+
+	for cursor != nil {
+		if atspi_matches(cursor, &rule) {
+			_ = collections.append(&found, cursor.data.nodes.data[0].id)
+			if found.count == count do break
+		}
+		cursor = atspi_step(root, cursor, backwards, traverse)
+	}
+
+	a, z := dbus.w_array_begin(w, 8)
+
+	for i in 0..<found.count {
+		index := (order == 4) != backwards ?found.count - 1 - i: i
+		atspi_ref(w, msg.destination, atspi_path(found.data[index]))
+	}
+
+	dbus.w_array_end(w, a, z)
+	return "a(so)"
+}

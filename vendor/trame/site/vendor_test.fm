@@ -27,7 +27,7 @@ a_default_meta_has_the_vendors_fields :: proc(t: ^testing.T) {
 a_shop_says_the_shared_seller :: proc(t: ^testing.T) {
 	testing.expect(t, SELLER_FROMENT.name != "" && SELLER_FROMENT.email != "" && SELLER_FROMENT.vat != "", "the imprint's facts")
 	testing.expect(t, strings.has_prefix(NETWORK_UPDATES_ONLY, "It "), "no program's name in the shared sentence")
-	s := Shop{
+	s := Shop {
 		name = "App", icon = "../img/logo.png", product_title = "App User License", price = "15&nbsp;&euro;",
 		environment = "production", edition = "supporter", thanks = "https://app.example/thanks/",
 		help = "https://github.com/x/app/issues/new", extension = ".applicence", repository = "https://github.com/x/app",
@@ -35,10 +35,12 @@ a_shop_says_the_shared_seller :: proc(t: ^testing.T) {
 		stylesheet = "../style.css", home = "../", updated = "2026-11-13",
 	}
 	found := false
+
 	for p in licence_pages(s) {
-		if !strings.contains(p.path, "privacy") { continue }
+		if !strings.contains(p.path, "privacy") do continue
 		found = true
 		testing.expect(t, strings.contains(p.text, NETWORK_UPDATES_ONLY), "the privacy page says it")
 	}
+
 	testing.expect(t, found, "a privacy page")
 }

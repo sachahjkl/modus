@@ -1,7 +1,11 @@
 # Where a tooltip goes
 
-A tooltip (`src/ui/popups.fm`) is a floating box over everything, not clickable, measured on the frame it opens and
-shown on the next. Three calls place it; all keep it inside the window.
+A tooltip (`src/ui/popups.fm`) is a floating box that takes no clicks. Its contents determine its size.
+Measure it when the block ends to place it on the opening frame, even when the previous tooltip had another size.
+Only the top menu can show a tooltip while open. Resolve ownership after the build because a button can open
+a menu after it builds its tip. See [hover timing](menus.md#hover-timing).
+
+Three calls place the tooltip inside the window.
 
 - `tooltip()`: below the pointer, right of its arrow; above it when it does not fit below. For a box the pointer rests
   on.
@@ -16,6 +20,9 @@ shown on the next. Three calls place it; all keep it inside the window.
 
 ## Decisions
 
+- **Text tooltips set their own padding.** Use half an em at each side and a fifth of an em above and below the
+  line block, inside the frame. The anchor's style can set zero padding for an icon; it must not set the tooltip's
+  padding. Apply this to `tooltip_text` only. A custom tooltip controls its own layout.
 - **Cover is measured on the anchor, then on what the program names, in its order.** The toolkit does not know what
   else matters around `at`; a program that knows says it in `avoid`: lists of rectangles, the first list worth more
   than all the others. A curve is given as points (rectangles of no size), a title as its rectangle. A graph's link

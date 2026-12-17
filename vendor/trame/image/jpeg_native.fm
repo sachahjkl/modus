@@ -60,10 +60,12 @@ jpeg_native_available :: proc() -> bool { return IMAGE_JPEG }
 // The largest of 1, 2, 4, 8 by which a picture of `size` still has `need_side` pixels on its longer side (0: 1, the
 // whole picture).
 jpeg_scale_for :: proc(size: [2]int, need_side: int) -> int {
-	if need_side <= 0 { return 1 }
+	if need_side <= 0 do return 1
 	longest := max(size.x, size.y)
-	scale := 1
+	scale   := 1
+
 	for scale < 8 && (longest + 2 * scale - 1) / (2 * scale) >= need_side { scale *= 2 }
+
 	return scale
 }
 
@@ -73,7 +75,7 @@ jpeg_scale_for :: proc(size: [2]int, need_side: int) -> int {
 jpeg_native_decode :: proc(data: []u8, scale: int, allocator: Allocator = context.allocator) -> (img: Image, ok: bool) {
 	#if IMAGE_JPEG {
 		stored := file_dimensions(data) or { return }
-		s := scale >= 8 ? 8 : scale >= 4 ? 4 : scale >= 2 ? 2 : 1
+		s      := scale >= 8 ?8: scale >= 4 ?4: scale >= 2 ?2: 1
 		w, h: i32
 		if trame_jpeg_size(raw_data(data), uint(len(data)), i32(s), &w, &h) == 0 { return }
 		// (a crafted file whose decoder finds another frame than the header walk would have its pixels allocated at a size
@@ -85,7 +87,7 @@ jpeg_native_decode :: proc(data: []u8, scale: int, allocator: Allocator = contex
 			memory.free(pixels, allocator)
 			return
 		}
-		return {pixels = pixels, width = int(w), height = int(h)}, true
+		return {.pixels, width = int(w), height = int(h)}, true
 	} else {
 		return
 	}

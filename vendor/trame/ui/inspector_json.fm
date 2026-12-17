@@ -1,0 +1,244 @@
+#module ui
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+utf8 :: #import "std:text/utf8"
+#import "../tasks"
+
+JSON_Inspector :: struct {
+	using view: Inspector,
+	document:   ^JSON_Document,
+	slot:       Task_Slot,
+	ordering, loading: bool,
+}
+
+JSON_Document :: struct {
+	refs:  int,
+	text:  string,
+	tape:  json.Tape,
+	model: Inspector_Model,
+	order: Inspector_Order,
+	read:  ^Shared_Read,
+}
+
+@(private = "file")
+json_free :: proc(data: rawptr) {
+	doc := (^JSON_Document)(data)
+	ctx := context
+	ctx.allocator = os.heap_allocator()
+	context       = ctx
+	inspector_order_destroy(&doc.order)
+	inspector_model_destroy(&doc.model)
+	json.tape_destroy(&doc.tape)
+	memory.free(doc.text, context.allocator)
+	memory.free(doc, context.allocator)
+}
+
+json_release :: proc(doc: ^JSON_Document) {
+	if doc == nil || intrinsics.atomic_sub(&doc.refs, 1) != 1 do return
+	if !tasks.add(chores(), json_free, doc) { json_free(doc) }
+}
+
+json_inspector_destroy :: proc(v: ^JSON_Inspector) {
+	task_cancel(&v.slot)
+	inspector_destroy(&v.view)
+	json_release(v.document)
+	v^ = {}
+}
+
+// On success the document takes the heap string. A failed parse leaves it with the caller.
+json_parse_owned :: proc(text: string, read: ^Shared_Read, options: json.Parse_Options = {}) -> ^JSON_Document {
+	if read_cancelled(read) do return nil
+	ctx := context
+	ctx.allocator = os.heap_allocator()
+	context       = ctx
+	tape, err    := json.tape_parse(text, options)
+	if err.kind != .None do return nil
+	if read_cancelled(read) { json.tape_destroy(&tape); return nil }
+	doc  := memory.new(JSON_Document) or_else nil
+	doc^  = {refs = 1, .text, .tape}
+	root := json_field(doc, json.tape_root(&doc.tape), "JSON")
+	doc.model.source = {.root, children = json_children, data = doc}
+	doc.read         = read
+	doc.order        = inspector_order(&doc.model, {{id = 1, open = root.branch}})
+	// The model copied the root label from the worker's temporary allocator.
+	doc.model.source.root.label = doc.order.rows.data[0].label
+	doc.read = nil
+	return doc
+}
+
+json_attach :: proc(v: ^JSON_Inspector, doc: ^JSON_Document) {
+	json_inspector_destroy(v)
+	v.document = doc
+	if doc == nil do return
+	tree_set_open(&v.tree, 1, doc.model.source.root.branch)
+	tree_reveal(&v.tree, 1)
+}
+
+// A single string can fill the entire file. Bound both shaping and tooltip work per row.
+json_label :: proc(source: string) -> string {
+	text := source
+	if len(text) > 256 {
+		text = text[:256]
+		text = text[:utf8.validate_prefix(text)]
+		text = fmt.temp("{}…", text)
+	}
+	return text
+}
+
+@(private = "file")
+json_field :: proc(doc: ^JSON_Document, index: json.Value_Index, name: string) -> Inspector_Field {
+	node  := doc.tape.nodes.data[int(index)]
+	value := node.text
+	switch node.kind {
+	case .Object: value = node.count == 0 ?"{}": fmt.temp("{} · {}", "{}", node.count)
+	case .Array: value = node.count == 0 ?"[]": fmt.temp("[] · {}", node.count)
+	case .String: value, _ = json.quote(json_label(value), context.temp_allocator)
+	case .Bool: value = node.bool_value ?"true": "false"
+	case .Null: value = "null"
+	case .Number, .Invalid:
+	}
+	return {object = u64(index), label = fmt.temp("{}: {}", name, json_label(value)), branch = node.count > 0}
+}
+
+@(private = "file")
+json_children :: proc(data: rawptr, object: u64) -> []Inspector_Field {
+	doc    := (^JSON_Document)(data)
+	parent := doc.tape.nodes.data[int(object)]
+	fields := memory.make_slice(Inspector_Field, parent.count, context.temp_allocator) or_else nil
+	// A tape value points past its entire subtree. Closed descendants need no labels.
+	at := int(object) + 1
+
+	for &field, i in fields {
+		if read_cancelled(doc.read) do return nil
+		name := ""
+		if parent.kind == .Object {
+			name, _ = json.quote(json_label(doc.tape.nodes.data[at].text), context.temp_allocator)
+			at     += 1
+		} else { name = fmt.temp("[{}]", i) }
+		field = json_field(doc, json.Value_Index(at), name)
+		at    = int(doc.tape.nodes.data[at].next_index)
+	}
+
+	return fields
+}
+
+@(private = "file")
+JSON_Update :: struct {
+	doc:     ^JSON_Document,
+	text:    string,
+	options: json.Parse_Options,
+	changes: collections.Array(Tree_Expansion),
+	order:   Inspector_Order,
+}
+
+@(private = "file")
+json_run :: proc(data: rawptr, read: ^Shared_Read) {
+	update := (^JSON_Update)(data)
+	doc    := update.doc
+	if doc == nil {
+		update.doc = json_parse_owned(update.text, read, update.options)
+		if update.doc != nil { update.text = "" }
+		return
+	}
+	ctx := context
+	ctx.allocator = os.heap_allocator()
+	context       = ctx
+	doc.read      = read
+	update.order  = inspector_order(&doc.model, collections.to_slice(&update.changes))
+	doc.read      = nil
+}
+
+@(private = "file")
+json_done :: proc(user, data: rawptr) {
+	v      := (^JSON_Inspector)(user)
+	update := (^JSON_Update)(data)
+	if v.loading {
+		json_attach(v, update.doc)
+		update.doc = nil
+		return
+	}
+	v.ordering = false
+	if v.changes.count == 0 {
+		doc := v.document
+		doc.order, update.order = update.order, doc.order
+	}
+}
+
+@(private = "file")
+json_dispose :: proc(data: rawptr) {
+	update := (^JSON_Update)(data)
+	inspector_order_destroy(&update.order)
+	collections.destroy(&update.changes)
+	json_release(update.doc)
+	memory.free(update.text, os.heap_allocator())
+	memory.free(update, os.heap_allocator())
+}
+
+@(private = "file")
+json_submit :: proc(s: ^State, v: ^JSON_Inspector, update: ^JSON_Update) {
+	// Distinct views of the same text must never share a mutable model.
+	key := fmt.temp("ui.json.{:x}", uintptr(update))
+	task_shared(s, &v.slot, key, json_run, update, json_dispose, json_done, v, urgent = true)
+}
+
+json_load :: proc(s: ^State, v: ^JSON_Inspector, text: string, options: json.Parse_Options = {}) {
+	json_inspector_destroy(v)
+	update   := memory.new(JSON_Update, os.heap_allocator()) or_else nil
+	update^   = {text = strings.clone(text, os.heap_allocator()) or_else "", .options}
+	v.loading = true
+	json_submit(s, v, update)
+}
+
+json_apply :: proc(s: ^State, v: ^JSON_Inspector) {
+	if v.document == nil || v.ordering || v.changes.count == 0 do return
+	update   := memory.new(JSON_Update, os.heap_allocator()) or_else nil
+	_         = intrinsics.atomic_add(&v.document.refs, 1)
+	update^   = {doc = v.document, changes = v.changes}
+	v.changes = {}
+	v.ordering = true
+	json_submit(s, v, update)
+}
+
+json_path :: proc(view: ^JSON_Inspector, title: string) -> bool {
+	doc := view.document
+	if doc == nil do return false
+	order := &doc.order.tree
+	i     := collections.get(&order.positions, view.tree.cursor_id) or_else -1
+	if i <= 0 do return false
+	items: [json.MAXIMUM_DEPTH + 1]Breadcrumb_Item
+	ids: [json.MAXIMUM_DEPTH + 1]u64
+	start := len(items)
+
+	for i >= 0 && start > 0 {
+		start -= 1
+		p     := int(order.parents.data[i])
+		label := "JSON"
+		if p >= 0 {
+			if doc.tape.nodes.data[int(doc.order.objects.data[p])].kind == .Object {
+				label = json_label(doc.tape.nodes.data[int(doc.order.objects.data[i]) - 1].text)
+				if label == "" { label = `""` }
+			} else { label = fmt.temp("[{}]", order.places.data[i] - 1) }
+		}
+		ids[start]   = order.rows[i].id
+		items[start] = {id = fmt.temp("{}", ids[start]), .label}
+		i = p
+	}
+
+	ev := breadcrumb("###json_path", items[start:], title)
+	if ev.id != "" {
+		for item, j in items[start:] {
+			if item.id == ev.id {
+				tree_reveal(&view.tree, ids[start + j])
+				set_focus(view.tree.key)
+				return true
+			}
+		}
+	}
+	return false
+}

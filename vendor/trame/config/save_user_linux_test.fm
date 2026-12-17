@@ -1,0 +1,111 @@
+#+build linux
+#module config
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/posix"
+#import "std:testing"
+#import "../fsx"
+
+@(private = "file")
+Rename_Failure :: struct {
+	calls: int,
+	destination, temporary_text: string,
+	read_error: os.Error,
+}
+
+// Read the temporary file here because cleanup removes it before save_user returns.
+@(private = "file")
+fail_rename_entry :: proc(state: ^Rename_Failure, from, to: cstring) -> bool {
+	state.calls += 1
+	source, _   := strings.clone_from_cstring(from, context.temp_allocator)
+	state.destination, _ = strings.clone_from_cstring(to, context.temp_allocator)
+	data, err := os.read_entire_file(source, context.temp_allocator)
+	state.temporary_text = string(data)
+	state.read_error     = err
+	return false
+}
+
+@(private = "file")
+Directory_Sync_Failure :: struct {
+	calls: int,
+	interrupt_once:     bool,
+	path, profile_text: string,
+	read_error:         os.Error,
+	directory_status:   posix.result,
+	device, inode:      u64,
+}
+
+// Read the profile here to verify that the rename preceded the sync attempt.
+@(private = "file")
+fail_directory_sync :: proc(state: ^Directory_Sync_Failure, descriptor: posix.FD) -> posix.Errno {
+	state.calls += 1
+	if state.interrupt_once && state.calls == 1 do return .EINTR
+	directory: posix.stat_t
+	state.directory_status    = posix.fstat(descriptor, &directory)
+	state.device, state.inode = u64(directory.st_dev), u64(directory.st_ino)
+	data, err         := os.read_entire_file(state.path, context.temp_allocator)
+	state.profile_text = string(data)
+	state.read_error   = err
+	if state.interrupt_once do return fsx.sync_directory(descriptor)
+	return .EIO
+}
+
+@(test)
+save_user_rename_and_directory_sync_failures_leave_different_contents :: proc(t: ^testing.T) {
+	dir, err := os.make_directory_temp(fsx.temp_dir(context.temp_allocator), "trame-save-user-*", context.temp_allocator)
+	if !testing.expect(t, err == .None, "create the test directory") do return
+	defer fsx.remove_tree(dir)
+	path := fmt.temp("{}/prefs", dir)
+	old_text :: "wbprefs 1\nnet.max_conns\t7\n"
+	new_text :: "wbprefs 1\nnet.max_conns\t9\n"
+
+	prefs := prefs_make()
+	defer prefs_destroy(&prefs)
+	register(&prefs, []Def {{name = "net.max_conns", kind = .Int}})
+	testing.expect_value(t, set_from_string(&prefs, "net.max_conns", "7", .User), Set_Error.None)
+	if !testing.expect(t, save_user(&prefs, path), "save the previous profile with real disk operations") do return
+	testing.expect_value(t, set_from_string(&prefs, "net.max_conns", "9", .User), Set_Error.None)
+
+	Save_Case :: enum { Rename, Directory_Sync, Interrupted }
+	for scenario in ([3]Save_Case { .Rename, .Directory_Sync, .Interrupted }) {
+		fail_rename := scenario == .Rename
+		interrupted := scenario == .Interrupted
+		rename_state: Rename_Failure
+		sync_state := Directory_Sync_Failure {.path, interrupt_once = interrupted}
+		saved := {
+			replace fsx.sync_directory = fail_directory_sync(&sync_state)
+			if fail_rename {
+				replace fsx.rename_entry = fail_rename_entry(&rename_state)
+				save_user(&prefs, path)
+			} else {
+				save_user(&prefs, path)
+			}
+		}
+		testing.expect_value(t, saved, interrupted)
+		testing.expect_value(t, rename_state.calls, 1 if fail_rename else 0)
+		testing.expect_value(t, sync_state.calls, 0 if fail_rename else (2 if interrupted else 1))
+		if fail_rename {
+			testing.expect_value(t, rename_state.destination, path)
+			testing.expect_value(t, rename_state.read_error, os.Error.None)
+			testing.expect_value(t, rename_state.temporary_text, new_text)
+		} else {
+			c_directory, _ := strings.clone_to_cstring(dir, context.temp_allocator)
+			directory: posix.stat_t
+			testing.expect_value(t, posix.stat(c_directory, &directory), posix.result.OK)
+			testing.expect_value(t, sync_state.directory_status, posix.result.OK)
+			testing.expect_value(t, sync_state.device, u64(directory.st_dev))
+			testing.expect_value(t, sync_state.inode, u64(directory.st_ino))
+			testing.expect_value(t, sync_state.read_error, os.Error.None)
+			testing.expect_value(t, sync_state.profile_text, new_text)
+		}
+
+		data, read_error := os.read_entire_file(path, context.temp_allocator)
+		testing.expect_value(t, read_error, os.Error.None)
+		testing.expect_value(t, string(data), old_text if fail_rename else new_text)
+		entries, list_error := os.read_directory(dir, context.temp_allocator)
+		testing.expect_value(t, list_error, os.Error.None)
+		testing.expect_value(t, len(entries), 1)
+	}
+}

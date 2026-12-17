@@ -25,20 +25,20 @@ process :: #import "../process"
 
 // What start gives the child.
 Start_Options :: struct {
-	command:    []string,   // the program and its arguments; a bare name is found in PATH as process.start finds it
-	dir:        string,     // its working folder ("": this process's)
-	env:        []string,   // its whole environment, "NAME=value" (nil: this process's). TERM is the caller's to set
-	cols, rows: int,        // the terminal's size in cells (at least 1)
+	command:    []string, // the program and its arguments; a bare name is found in PATH as process.start finds it
+	dir:        string, // its working folder ("": this process's)
+	env:        []string, // its whole environment, "NAME=value" (nil: this process's). TERM is the caller's to set
+	cols, rows: int, // the terminal's size in cells (at least 1)
 }
 
 Error :: os.Error
 
 Pty :: struct {
-	tree:      process.Tree,
-	sys:       Sys,           // the system's terminal: Linux the primary end, Windows the pseudo console and its pipes
+	tree: process.Tree,
+	sys:  Sys, // the system's terminal: Linux the primary end, Windows the pseudo console and its pipes
 	// (stop's kill and wait's wait never share a field of the tree: one does not hold up the other)
-	kill_lock: sync.Mutex,    // guards stopped and the system's terminal against resize
-	wait_lock: sync.Mutex,    // guards the tree's end
+	kill_lock: sync.Mutex, // guards stopped and the system's terminal against resize
+	wait_lock: sync.Mutex, // guards the tree's end
 	stopped:   bool,
 }
 
@@ -49,7 +49,7 @@ STOP_BOUND :: process.TREE_CLOSE_BOUND
 // the end. Safe twice, and beside read, write and wait. A blocking call.
 stop :: proc(p: ^Pty, loc := #caller_location) {
 	base.blocking("pty.stop", loc)
-	if p == nil { return }
+	if p == nil do return
 	sync.mutex_lock(&p.kill_lock)
 	if !p.stopped {
 		p.stopped = true
@@ -64,23 +64,23 @@ stop :: proc(p: ^Pty, loc := #caller_location) {
 // and the signal's number when a signal ended it (a shell's $?). A blocking call.
 wait :: proc(p: ^Pty, timeout_ms: int, loc := #caller_location) -> (exited: bool, code: int) {
 	base.blocking("pty.wait", loc)
-	return wait_for(p, timeout_ms < 0 ? -1 : time.Duration(timeout_ms) * time.Millisecond)
+	return wait_for(p, timeout_ms < 0 ? - 1: time.Duration(timeout_ms) * time.Millisecond)
 }
 
 @(private)
 wait_for :: proc(p: ^Pty, timeout: time.Duration) -> (exited: bool, code: int) {
-	if p == nil { return }
+	if p == nil do return
 	sync.mutex_lock(&p.wait_lock)
 	defer sync.mutex_unlock(&p.wait_lock)
 	end := process.tree_wait(&p.tree, timeout) or { return }
-	return true, end.signaled ? 128 + end.code : end.code
+	return true, end.signaled ?128 + end.code: end.code
 }
 
 // Stops the child, then releases the terminal and the tree and frees `p`. Call it once, after the reader returned: a
 // read still running would read a closed descriptor. A blocking call.
 destroy :: proc(p: ^Pty, loc := #caller_location) {
 	base.blocking("pty.destroy", loc)
-	if p == nil { return }
+	if p == nil do return
 	stop(p, loc)
 	process.tree_close(&p.tree)
 	sys_release(p)

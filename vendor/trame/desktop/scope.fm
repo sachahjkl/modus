@@ -14,17 +14,17 @@ i18n :: #import "../i18n"
 #import "base:target"
 
 Scope :: enum u8 {
-	User,     // the person's profile: no administrator
-	System,   // the computer, for every account: an administrator allows its machine half
+	User, // the person's profile: no administrator
+	System, // the computer, for every account: an administrator allows its machine half
 }
 Scopes :: bit_set[Scope]
 
 // Why this computer cannot have an install for everyone from this program (None: it can).
 System_Refusal :: enum u8 {
 	None,
-	Unsupported,    // this system has no such install here
-	Nix,            // NixOS: the Nix package in the system's configuration is the install for every account
-	No_Elevation,   // no administrator can be asked: Windows refuses this account's prompts; Linux has no pkexec
+	Unsupported, // this system has no such install here
+	Nix, // NixOS: the Nix package in the system's configuration is the install for every account
+	No_Elevation, // no administrator can be asked: Windows refuses this account's prompts; Linux has no pkexec
 }
 
 // The elevated verb: `<exe> --system install <choices>` or `--system uninstall` (setup.command_of reads it). Its
@@ -37,7 +37,7 @@ System_Verb :: enum u8 { Install, Uninstall }
 // The word of a verb on the command line.
 system_verb_word :: proc(v: System_Verb) -> string {
 	switch v {
-	case .Install:   return "install"
+	case .Install: return "install"
 	case .Uninstall: return "uninstall"
 	}
 	return ""
@@ -45,13 +45,13 @@ system_verb_word :: proc(v: System_Verb) -> string {
 
 // The parts of a system install that every account shares, where the system has them (machine_parts): the menu entry
 // and the icons, the PATH, the registrations of the documents and of the browser, the thumbnailer, Task Manager.
-@(private) MACHINE_PARTS :: Parts{.Launcher, .Icons, .Path, .Registration, .Documents, .Thumbnails, .Task_Manager}
+@(private) MACHINE_PARTS :: Parts {.Launcher, .Icons, .Path, .Registration, .Documents, .Thumbnails, .Task_Manager}
 // The parts only an install for everyone has: the machine's, for every account.
-@(private) SYSTEM_ONLY_PARTS :: Parts{.Task_Manager}
+@(private) SYSTEM_ONLY_PARTS :: Parts {.Task_Manager}
 
 // The scopes this system has. Linux and Windows have both; any other, the person's alone.
 supported_scopes :: proc() -> Scopes {
-	#if target.OS == .Windows || target.OS == .Linux { return {.User, .System} }
+	#if target.OS == .Windows || target.OS == .Linux { return { .User, .System } }
 	return {.User}
 }
 
@@ -70,18 +70,18 @@ scope_parts :: proc(scope: Scope) -> Parts {
 // nothing refuses it. Reads the system: never on the interface's thread.
 system_refusal :: proc(o: ^Integration_Options, loc := #caller_location) -> System_Refusal {
 	base.blocking("desktop.system_refusal", loc)
-	if .System not_in supported_scopes() { return .Unsupported }
-	if machine_is_scratch(o) { return .None }
-	if is_nixos() { return .Nix }
+	if .System not_in supported_scopes() do return .Unsupported
+	if machine_is_scratch(o) do return .None
+	if is_nixos() do return .Nix
 	return system_refusal_here()
 }
 
 // What the dialog says under "For everyone" when it cannot be offered, in the language in use ("" for None).
 system_refusal_words :: proc(r: System_Refusal) -> string {
 	switch r {
-	case .None:         return ""
-	case .Unsupported:  return i18n.tr("This system has no install for everyone.")
-	case .Nix:          return i18n.tr("On NixOS, the install for everyone is the Nix package in the system's configuration.")
+	case .None: return ""
+	case .Unsupported: return i18n.tr("This system has no install for everyone.")
+	case .Nix: return i18n.tr("On NixOS, the install for everyone is the Nix package in the system's configuration.")
 	case .No_Elevation: return no_elevation_words()
 	}
 	return ""
@@ -90,19 +90,21 @@ system_refusal_words :: proc(r: System_Refusal) -> string {
 // This call writes or removes part `p`: every part of a user install; of a system install, the parts of its half.
 @(private)
 touches :: proc(o: ^Integration_Options, p: Part) -> bool {
-	if o.scope != .System { return true }
+	if o.scope != .System do return true
 	return (p in machine_parts()) == o.machine_half
 }
 
-// This call is in the machine's places: the machine half of a system install.
-@(private)
-in_machine :: proc(o: ^Integration_Options) -> bool { return o.scope == .System && o.machine_half }
+#if target.OS != .Modus {
+	// This call is in the machine's places: the machine half of a system install.
+	@(private)
+	in_machine :: proc(o: ^Integration_Options) -> bool { return o.scope == .System && o.machine_half }
+}
 
 // A test's stand-in for the machine's folders ("" = the system's). Never in a restricted process: a root comes from
 // the environment, which the user writes, and an elevated process must not write the machine's half elsewhere than in
 // the system's own places.
 @(private)
-machine_root_of :: proc(o: ^Integration_Options) -> string { return base.restricted() ? "" : o.machine_root }
+machine_root_of :: proc(o: ^Integration_Options) -> string { return base.restricted() ?"": o.machine_root }
 
 // The machine half and the record are a test's (its roots) and need no administrator: setup writes them in this process.
 machine_is_scratch :: proc(o: ^Integration_Options) -> bool { return machine_root_of(o) != "" }
@@ -110,26 +112,30 @@ machine_is_scratch :: proc(o: ^Integration_Options) -> bool { return machine_roo
 // The arguments of the elevated verb for `choices` (temp memory): "install 101", "uninstall".
 system_arguments :: proc(verb: System_Verb, choices: []bool) -> []string {
 	out := collections.array_make(string, 0, context.temp_allocator)
-	collections.append_slice(&out, []string{SYSTEM_FLAG, system_verb_word(verb)})
+	_    = collections.append_slice(&out, []string {SYSTEM_FLAG, system_verb_word(verb)})
 	if verb == .Install {
 		sb := strings.builder_make(0, context.temp_allocator)
-		for c in choices { strings.builder_write_byte(&sb, c ? '1' : '0') }
-		collections.append(&out, strings.to_string(&sb))
+
+		for c in choices { _ = strings.builder_write_byte(&sb, c ?'1': '0') }
+
+		_ = collections.append(&out, strings.to_string(&sb))
 	}
 	return collections.to_slice(&out)
 }
 
 // The choices of the elevated verb's argument ("101"), checked against their number: ok = false for anything else.
 system_choices :: proc(text: string, count: int, allocator: Allocator = context.temp_allocator) -> (choices: []bool, ok: bool) {
-	if len(text) != count { return nil, false }
+	if len(text) != count do return nil, false
 	choices = (memory.make_slice(bool, count, allocator) or_else nil)
-	for i in 0 ..< len(text) {
+
+	for i in 0..<len(text) {
 		switch text[i] {
 		case '0':
 		case '1': choices[i] = true
 		case: return nil, false
 		}
 	}
+
 	return choices, true
 }
 
@@ -138,13 +144,13 @@ system_choices :: proc(text: string, count: int, allocator: Allocator = context.
 // nothing, so a restricted process does it; the places are then the system's own (machine_root_of).
 machine_install :: proc(o: ^Integration_Options, version: string) -> Result {
 	b := platform_backend()
-	if b == nil { return {.Unsupported, error_text(.Unsupported)} }
+	if b == nil { return { .Unsupported, error_text(.Unsupported) } }
 	o.scope, o.machine_half = .System, true
 	if e := validate(o, need_exe = false); e.error != .None { return e }
 	dir := system_install_dir(o)
-	if dir == "" { return {.System, "the machine's program folder is unknown"} }
+	if dir == "" { return { .System, "the machine's program folder is unknown" } }
 	exe_name := exe_name_of(o.identity)
-	exe := fsx.path_join(dir, exe_name)
+	exe      := fsx.path_join(dir, exe_name)
 	if r := machine_prepare(o, dir); r.error != .None { return r }
 	// (the program: this process's own image, not the file at a path, which a user may have changed since the consent)
 	src := o.exe
@@ -152,7 +158,7 @@ machine_install :: proc(o: ^Integration_Options, version: string) -> Result {
 		if r := self_image_place(exe); r.error != .None { return r }
 		src = exe
 	}
-	plan := Install_Plan{identity = o.identity, src_exe = src, dir = dir, exe_name = exe_name, version = version, channel = "release"}
+	plan := Install_Plan {identity = o.identity, src_exe = src, .dir, .exe_name, .version, channel = "release"}
 	if r := files_install(plan); r.error != .None { return r }
 	o.exe = exe
 	if r := b.install(o); r.error != .None { return r }
@@ -166,16 +172,16 @@ machine_install :: proc(o: ^Integration_Options, version: string) -> Result {
 // now (Windows: the program that runs this) goes at the next restart.
 machine_remove :: proc(o: ^Integration_Options) -> Result {
 	b := platform_backend()
-	if b == nil { return {.Unsupported, error_text(.Unsupported)} }
+	if b == nil { return { .Unsupported, error_text(.Unsupported) } }
 	o.scope, o.machine_half = .System, true
 	if e := validate(o, need_exe = false); e.error != .None { return e }
 	dir := system_install_dir(o)
-	if dir == "" { return {.System, "the machine's program folder is unknown"} }
+	if dir == "" { return { .System, "the machine's program folder is unknown" } }
 	o.exe = fsx.path_join(dir, exe_name_of(o.identity))
 	// (the same folders as an install: root deletes what the manifest of the program's folder names)
 	if r := machine_prepare(o, dir); r.error != .None { return r }
 	res := b.remove(o)
-	if res.error != .None { return res }
+	if res.error != .None do return res
 	if b.unrecord != nil {
 		if r := b.unrecord(o); r.error != .None { res = r }
 	}
@@ -187,7 +193,9 @@ machine_remove :: proc(o: ^Integration_Options) -> Result {
 	if rm.leftovers.count > 0 {
 		// (the manifest goes now: the record is gone, and no install is read there any more; the files at the restart)
 		_ = os.remove(fsx.path_join(dir, o.identity.manifest_name))
+
 		for l in collections.to_slice(&rm.leftovers) { remove_at_restart(l) }
+
 		remove_at_restart(dir)
 	}
 	return res
@@ -199,8 +207,10 @@ system_install_dir :: proc(o: ^Integration_Options, allocator: Allocator = conte
 	return system_install_dir_here(o, machine_root_of(o), allocator)
 }
 
-// A folder name from the vendor's or the program's name: "" when it is not one (a separator, "..", a reserved character).
-@(private)
-folder_name_ok :: proc(name: string) -> bool {
-	return name != "" && !strings.contains_any(name, "\\/:*?\"<>|\x00") && !strings.contains(name, "..")
+#if target.OS != .Modus {
+	// A folder name from the vendor's or the program's name: "" when it is not one (a separator, "..", a reserved character).
+	@(private)
+	folder_name_ok :: proc(name: string) -> bool {
+		return name != "" && !strings.contains_any(name, "\\/:*?\"<>|\x00") && !strings.contains(name, "..")
+	}
 }

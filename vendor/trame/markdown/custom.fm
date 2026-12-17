@@ -1,0 +1,249 @@
+#module markdown
+
+#import "std:collections"
+#import "std:hash"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "../ui"
+
+@(private)
+Custom_Match :: struct {
+	at, length:  int,
+	ok, pending: bool,
+	block:       Custom_Block,
+	version:     u64,
+}
+
+@(private)
+Custom_Scan :: struct {
+	doc:   ^Doc,
+	src:   string,
+	block: ^Block,
+	lines: []string,
+	line, offset, previous: int,
+	old:     []Custom_Match,
+	results: collections.Array(Custom_Match),
+	scratch: Allocator,
+}
+
+@(private)
+drop_matches :: proc(d: ^Doc, first: int) {
+	for result in collections.to_slice(&d.matches)[first:] {
+		if result.pending do continue
+		memory.free(result.block.text, d.alloc)
+		memory.free(result.block.target, d.alloc)
+	}
+
+	_ = collections.resize(&d.matches, first)
+}
+
+@(private)
+read_custom :: proc(d: ^Doc, src: string, growing: bool) {
+	from, first := 0, 0
+	if growing {
+		from, first = d.resume_at, d.resume_block
+	} else {
+		drop_owned(d)
+		drop_matches(d, 0)
+	}
+
+	lines := first < d.blocks.count ?d.blocks.data[first].first: d.lines.count
+	saved := collections.array_make(Custom_Cache, 0, context.temp_allocator)
+	if growing {
+		for i in first..<max(first, d.blocks.count - 1) {
+			bl := d.blocks.data[i]
+			if bl.has_text || bl.runs_key != 0 || bl.table != nil {
+				_ = collections.append(&saved, {block = bl, last = last_line(d, bl)})
+			}
+		}
+	}
+	// The last retained block becomes final. Its cached data was in the reusable tail buffers.
+	if first > 0 && first == d.blocks.count {
+		bl := &d.blocks.data[first - 1]
+		bl.text, bl.has_text, bl.runs_key, bl.runs, bl.images, bl.table = "", false, 0, nil, nil, nil
+	}
+	_ = collections.resize(&d.blocks, first)
+	_ = collections.resize(&d.lines, lines)
+
+	// A custom block can split a paragraph. Keep the unextended Markdown boundary for later appends.
+	parse_blocks(d, src, from, resume = &d.resume_at)
+	match_first := d.matches.count
+
+	for match_first > 0 && d.matches.data[match_first - 1].at >= from { match_first -= 1 }
+
+	old   := collections.to_slice(&d.matches)[match_first:]
+	found := collect_matches(d, src, first, old)
+
+	for match in found {
+		if !match.ok do continue
+		_ = collections.resize(&d.blocks, first)
+		_ = collections.resize(&d.lines, lines)
+		parse_blocks(d, src, from, found)
+		break
+	}
+
+	restore_caches(d, first, collections.to_slice(&saved))
+	keep_matches(d, match_first, old, found)
+
+	d.resume_block = d.blocks.count
+
+	for d.resume_block > first && d.blocks.data[d.resume_block - 1].at >= d.resume_at { d.resume_block -= 1 }
+
+	finish_read(d, src)
+}
+
+@(private)
+keep_matches :: proc(d: ^Doc, first: int, old, found: []Custom_Match) {
+	memo := collections.array_make(Custom_Match, 0, context.temp_allocator)
+	i    := 0
+	save_old :: proc(memo: ^collections.Array(Custom_Match), match: ^Custom_Match) {
+		// A partial closing delimiter can hide a stable line and then reveal it again.
+		if match.pending do return
+		_ = collections.append(memo, match^)
+		match.block = {}
+	}
+
+	for match in found {
+		for i < len(old) && old[i].at < match.at {
+			save_old(&memo, &old[i])
+			i += 1
+		}
+
+		if i < len(old) && old[i].at == match.at { i += 1 }
+		_ = collections.append(&memo, match)
+	}
+
+	for i < len(old) {
+		save_old(&memo, &old[i])
+		i += 1
+	}
+
+	drop_matches(d, first)
+	_ = collections.append_slice(&d.matches, collections.to_slice(&memo))
+}
+
+@(private)
+Custom_Cache :: struct {
+	block: Block,
+	last:  string,
+}
+
+@(private)
+last_line :: proc(d: ^Doc, bl: Block) -> string {
+	return bl.count > 0 ?d.lines.data[bl.first + bl.count - 1]: ""
+}
+
+@(private)
+restore_caches :: proc(d: ^Doc, first: int, saved: []Custom_Cache) {
+	// A resolved match can split an open paragraph. Its unchanged pieces keep the caches from the last read.
+	i := first
+
+	for entry in saved {
+		old := entry.block
+
+		for i + 1 < d.blocks.count && d.blocks.data[i].at < old.at { i += 1 }
+
+		if i + 1 < d.blocks.count {
+			bl   := &d.blocks.data[i]
+			last := last_line(d, bl^)
+			if bl.at == old.at && bl.kind == old.kind && bl.count == old.count && bl.closed == old.closed &&
+			bl.custom_version == old.custom_version && len(last) == len(entry.last) && raw_data(last) == raw_data(entry.last) {
+				bl.text, bl.has_text, bl.runs, bl.images = old.text, old.has_text, old.runs, old.images
+				bl.runs_key, bl.has_math, bl.table       = old.runs_key, old.has_math, old.table
+				continue
+			}
+		}
+		drop_block_cache(old, d.alloc)
+	}
+}
+
+@(private)
+collect_matches :: proc(d: ^Doc, src: string, first: int, old: []Custom_Match) -> []Custom_Match {
+	scratch := memory.growing_arena_make(os.heap_allocator())
+	defer memory.growing_arena_destroy(&scratch)
+	scan := Custom_Scan {
+		doc     = d, .src, .old,
+		results = collections.array_make(Custom_Match, 0, context.temp_allocator),
+		scratch = memory.growing_arena_allocator(&scratch),
+	}
+
+	for n in first..<d.blocks.count {
+		bl := &d.blocks.data[n]
+		if bl.kind != .Para && bl.kind != .Quote && bl.kind != .Bullet && bl.kind != .Number { continue }
+		lines := block_lines(d, n)
+		scan.block, scan.lines, scan.line, scan.offset = bl, lines, 0, 0
+		inline_runs_joined(joined(lines), {}, nil, {math = true}, lines, scan = &scan)
+	}
+
+	return collections.to_slice(&scan.results)
+}
+
+@(private)
+custom_line_end :: proc(s: ^Custom_Scan, offset: int) -> int {
+	// A span that started on a previous line has already advanced past this line's start.
+	for s.line < len(s.lines) && s.offset <= offset {
+		line, i  := s.lines[s.line], s.line
+		start    := s.offset
+		s.line   += 1
+		s.offset += len(joined_line(line)) + 1
+		if start != offset do continue
+		if line == "" || (s.block.kind != .Para && i == 0) do continue
+
+		at := int(uintptr(raw_data(line)) - uintptr(raw_data(s.src)))
+
+		for at > s.block.at && s.src[at - 1] != '\n' { at -= 1 }
+
+		rest        := s.src[at:]
+		original, _ := strings.lines_iterator(&rest)
+		original     = strings.trim_right(original, "\r")
+		if s.block.kind == .Quote && strings.has_prefix(strings.trim_space(original), ">") { continue }
+
+		for s.previous < len(s.old) && s.old[s.previous].at < at { s.previous += 1 }
+
+		pending := len(rest) == 0 && s.src[len(s.src) - 1] != '\n'
+		result  := Custom_Match {.at, length = len(original), .pending}
+		if s.previous < len(s.old) && s.old[s.previous].at == at && s.old[s.previous].length == len(original) {
+			result = s.old[s.previous]
+			if result.pending && !pending && result.ok {
+				result.block, result.ok = keep_custom(s.doc, result.block, false)
+			}
+			result.pending = pending
+			s.old[s.previous].block = {}
+		} else {
+			block, ok := s.doc.match_block(original, s.scratch)
+			if ok {
+				result.block, result.ok = keep_custom(s.doc, block, pending)
+				if result.ok {
+					result.version = hash.fnv1a_64_string(block.text) ~ hash.fnv1a_64_string(block.target) * HASH_MIX_B | 1
+				}
+			}
+			memory.free_all(s.scratch)
+		}
+		_ = collections.append(&s.results, result)
+		if result.ok do return s.offset
+	}
+
+	return -1
+}
+
+@(private)
+keep_custom :: proc(d: ^Doc, block: Custom_Block, pending: bool) -> (Custom_Block, bool) {
+	if pending {
+		copy_text :: proc(bytes: ^collections.Array(u8), text: string) -> (string, bool) {
+			if collections.resize(bytes, len(text)) != .None do return "", false
+			copy(collections.to_slice(bytes), transmute([]u8) text)
+			return transmute(string) collections.to_slice(bytes), true
+		}
+		text, text_ok     := copy_text(&d.match_text, block.text)
+		target, target_ok := copy_text(&d.match_target, block.target)
+		if !text_ok || !target_ok do return {}, false
+		return {.text, .target}, true
+	}
+	text := strings.clone(block.text, d.alloc) or { return {}, false }
+	target := strings.clone(block.target, d.alloc) or {
+		memory.free(text, d.alloc)
+		return {}, false
+	}
+	return {.text, .target}, true
+}

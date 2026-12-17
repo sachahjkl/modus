@@ -7,8 +7,23 @@ fmt :: #import "std:format"
 #import "std:testing"
 
 @(test)
+only_the_phone_uses_the_default_download :: proc(t: ^testing.T) {
+	for browser in DOWNLOAD_BROWSERS {
+		first, second := download_suffixes(browser.system, .Windows, ".zip", ".tar.gz")
+		linux_first, linux_second := download_suffixes(browser.system, .Linux, ".zip", ".tar.gz")
+		if browser.system == "Android" {
+			testing.expect(t, first == ".zip" && second == ".tar.gz", "Windows default")
+			testing.expect(t, linux_first == ".tar.gz" && linux_second == ".zip", "Linux default")
+		} else {
+			testing.expect(t, first == linux_first && second == linux_second, browser.system)
+			testing.expect(t, first == (browser.system == "Windows" ?".zip": ".tar.gz") && first != second, browser.system)
+		}
+	}
+}
+
+@(test)
 a_path_is_a_file_of_the_folder :: proc(t: ^testing.T) {
-	cases := [8][2]string{
+	cases := [8][2]string {
 		{"/index.html", "R/index.html"},
 		{"/", "R/index.html"},
 		{"/classic/", "R/classic/index.html"},
@@ -18,6 +33,7 @@ a_path_is_a_file_of_the_folder :: proc(t: ^testing.T) {
 		{"img\\a.png", "R/img/a.png"},
 		{"/a b.png", "R/a b.png"},
 	}
+
 	for c in cases {
 		file, ok := site_file("R", c[0])
 		testing.expectf(t, ok && file == c[1], "{}: {}", c[0], file)
@@ -26,7 +42,7 @@ a_path_is_a_file_of_the_folder :: proc(t: ^testing.T) {
 
 @(test)
 a_path_never_leaves_the_folder :: proc(t: ^testing.T) {
-	cases := [12]string{
+	cases := [
 		"/..",
 		"/../secret",
 		"/a/../../secret",
@@ -39,7 +55,8 @@ a_path_never_leaves_the_folder :: proc(t: ^testing.T) {
 		"/index.html.",
 		"/index.html ",
 		"/a\x00.html",
-	}
+	]
+
 	for c in cases {
 		file, ok := site_file("R", c)
 		testing.expectf(t, !ok, "{:q} gave {}", c, file)
@@ -74,11 +91,11 @@ a_file_has_its_type :: proc(t: ^testing.T) {
 
 @(test)
 what_a_page_links_is_read :: proc(t: ^testing.T) {
-	v, err := json.parse(transmute([]byte)string(`[["/index.html",""],["/classic/","top"],["/a.css",""]]`), allocator = context.temp_allocator)
+	v, err := json.parse(transmute([]byte) string(`[["/index.html",""],["/classic/","top"],["/a.css",""]]`), allocator = context.temp_allocator)
 	testing.expect(t, err.kind == .None, "the page's answer")
 	links := site_links(v)
 	testing.expect_value(t, len(links), 3)
-	testing.expect_value(t, links[1], Site_Link{"/classic/", "top"})
+	testing.expect_value(t, links[1], Site_Link {"/classic/", "top"})
 	testing.expect_value(t, site_link_text(links[0]), "/index.html")
 	testing.expect_value(t, site_link_text(links[1]), "/classic/#top")
 	testing.expect_value(t, len(site_links(nil)), 0)
@@ -98,7 +115,7 @@ a_link_resolves_to_a_file_and_its_anchor :: proc(t: ^testing.T) {
 	testing.expect(t, err == .None, "a folder")
 	defer _ = os.remove_all(root)
 	text := `<p id="here">`
-	testing.expect(t, os.write_entire_file(fmt.temp("{}/index.html", root), transmute([]byte)text) == .None, "a page")
+	testing.expect(t, os.write_entire_file(fmt.temp("{}/index.html", root), transmute([]byte) text) == .None, "a page")
 	testing.expect(t, site_link_resolves(root, {"/index.html", ""}), "the page")
 	testing.expect(t, site_link_resolves(root, {"/", "here"}), "its anchor, by its folder")
 	testing.expect(t, !site_link_resolves(root, {"/index.html", "gone"}), "an anchor it does not have")
@@ -112,8 +129,10 @@ pages_are_found_at_every_depth_in_order :: proc(t: ^testing.T) {
 	testing.expect(t, err == .None, "a folder")
 	defer _ = os.remove_all(root)
 	testing.expect(t, os.make_directory_all(fmt.temp("{}/classic/img", root)) == .None, "folders")
-	names := [5]string{"index.html", "changelog.html", "style.css", "classic/index.html", "classic/img/a.png"}
-	for name in names { testing.expect(t, os.write_entire_file(fmt.temp("{}/{}", root, name), []byte{}) == .None, name) }
+	names := ["index.html", "changelog.html", "style.css", "classic/index.html", "classic/img/a.png"]
+
+	for name in names { testing.expect(t, os.write_entire_file(fmt.temp("{}/{}", root, name), []byte {}) == .None, name) }
+
 	pages, ok := site_pages(root)
 	testing.expect(t, ok, "listed")
 	joined, _ := strings.join(pages, " ", context.temp_allocator)

@@ -32,6 +32,16 @@ is one of three passes, decided by who runs it:
 - **Apply**: a tool sets a value or presses an act. The call whose path matches parses the value into the variable, or
   returns true for the act: the program's own code runs, on the interface thread, before the frame's build.
 
+Only the panel body starts a Build pass, inside the view's active frame. Each Build branch enters an active
+renderer for its own widgets. The shared callback must also run outside a frame for List and Apply.
+Making the pass runner active hides invalid widget calls in those passes. Calling widgets directly in the
+shared callback makes Formula require an active frame even when the tool only reads a value.
+
+An application can draw a custom row through `debug.widget`. Dispatch the typed callback only in an
+unfiltered Build pass. Checking the current UI state is insufficient: a tool can list a panel while
+another window is being built. Plume's ring meters and event log need a parent only in the debug window.
+Keep the corresponding values in ordinary watch rows so the tools can still read them.
+
 Why: when nothing shows a panel it costs nothing, not even a branch per panel per frame; a pointer is used only while
 the procedure runs, never kept across frames; a tool reaches a panel that is closed. Sections are open in List and
 Apply, so every value has its path.
@@ -70,7 +80,7 @@ right. The views float it, dock it, send it to a window of its own, resize it an
   word typed (ASCII case ignored). The sections' headers go and their names show before the label, the words found
   lit as every filtered list lights them (`ui.word_ranges`, `matched_label`): a match in a section's name shows why a
   row is there.
-- Floating, its tabs share its dense header bar (`View_Options.dense`): a dedicated, rigid drag handle grip
+- Floating, its tabs share its dense header bar (`View_Options.floating.dense`): a dedicated, rigid drag handle grip
   (`VIEW_DRAG_GRIP_EM`) on the left so tabs never eat the draggable area, the tabs inside a bounded `fill()` slot
   that narrows and scrolls before the Pin button and the reserved right-side moves (re-attach, window, close), on the
   well's colour as the sections' headers. All controls stay visible, non-overlapping, and inside the header at any
@@ -196,6 +206,11 @@ chose it: a slider clicked in a page of settings). It is the toolkit's rule for 
 in a page of settings is the same trap.
 
 ### Values
+
+The panel and Designer use Formula's public type descriptors. Resolve field and element IDs only when visiting
+their values. Keep the declared identity for special editors and printed names. Follow distinct types to their
+storage for scalar access. Enum choices use declaration order for display and the declared value for storage:
+negative and sparse values are not indices. Only the panel interprets the raw `debug` field tag.
 
 - Numbers (`int`, `f32`, `f64`, and any integer or float through `value`), with bounds and a step; vectors (`[N]f32`,
   N up to 4); a bool; an enum (its names by reflection); a string; a colour (a swatch and its four channels).

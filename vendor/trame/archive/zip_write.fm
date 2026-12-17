@@ -9,11 +9,11 @@
 //	archive.zip_add(&w, "papier/papier", data, mode = 0o755)
 //	err := archive.zip_end(&w)
 //
-// Each file is deflated unless that makes it larger (then stored). Sizes and offsets stay under 4 GiB (no ZIP64 is
-// written): past that, Too_Large.
+// The writer stores or deflates each file. Sizes and offsets stay under 4 GiB (no ZIP64 is written): past that, Too_Large.
 
 #import "std:hash"
 #import "std:os"
+#import "std:strings"
 time :: #import "std:temporal"
 flate :: #import "../flate"
 #import "std:collections"
@@ -22,90 +22,129 @@ flate :: #import "../flate"
 Zip_Writer :: struct {
 	f:       os.File,
 	has_f:   bool,
-	at:      i64,            // where the next local header goes
-	central: collections.Array(u8),    // the central directory, built as the files come
+	at:      i64, // where the next local header goes
+	central: collections.Array(u8), // the central directory, built as the files come
 	count:   int,
-	err:     Error,          // the first error: every later call does nothing and zip_end returns it
+	err:     Error, // the first error: every later call does nothing and zip_end returns it
 }
 
-@(private = "file") LIMIT :: i64(0xFFFFFFFF)
+Zip_Compression :: enum {
+	Auto, // Use Deflate only if it reduces the size.
+	Store, // Write the original bytes without calling Deflate.
+	Fast,
+	Normal,
+	Maximum,
+}
+
+@(private) ZIP32_LIMIT :: i64(0xFFFFFFFF)
 
 @(private = "file")
-put16 :: proc(b: ^collections.Array(u8), v: int) { collections.append_slice(b, []u8{u8(v), u8(v >> 8)}) }
+put16 :: proc(b: ^collections.Array(u8), v: int) { _ = collections.append_slice(b, []u8 { u8(v), u8(v >> 8) }) }
+
 @(private = "file")
 put32 :: proc(b: ^collections.Array(u8), v: i64) { put16(b, int(v)); put16(b, int(v >> 16)) }
 
 // Opens `path` for writing (made or emptied). `after`: a file whose bytes come first, copied as they are ("": none).
 zip_begin :: proc(w: ^Zip_Writer, path: string, after: string = "") -> Error {
-	w^ = {}
+	w^        = {}
 	w.central = collections.array_make(u8, 0, context.allocator)
-	f := os.open(path, {.Write, .Create, .Trunc}, os.Permissions_Default_File) or { w.err = .Unreadable; return w.err }
-	w.f = f
-	w.has_f = true
+	f        := os.open(path, { .Write, .Create, .Trunc }, os.Permissions_Default_File) or { w.err = .Unreadable; return w.err }
+	w.f       = f
+	w.has_f   = true
 	if after != "" {
 		head := os.read_entire_file(after, context.allocator) or { w.err = .Unreadable; return w.err }
 		defer memory.free(head, context.allocator)
-		if !write_all(w, head) { return w.err }
+		if !write_all(w, head) do return w.err
 	}
 	return .None
 }
 
 // Adds a file named `name` ('/' between its parts) holding `data`. `mode`: its Unix permissions (0o755 for a program).
-zip_add :: proc(w: ^Zip_Writer, name: string, data: []u8, mode: u32 = 0o644) -> Error {
-	if w.err != .None { return w.err }
+zip_add :: proc(w: ^Zip_Writer, name: string, data: []u8, mode: u32 = 0o644, compression: Zip_Compression = .Auto) -> Error {
+	return zip_entry(w, name, data, mode, false, compression)
+}
+
+// A directory needs its own entry when no file names it as a parent.
+zip_add_directory :: proc(w: ^Zip_Writer, name: string) -> Error {
+	return zip_entry(w, name, nil, 0o755, true, .Store)
+}
+
+@(private = "file")
+zip_entry :: proc(w: ^Zip_Writer, name: string, data: []u8, mode: u32, directory: bool, compression: Zip_Compression) -> Error {
+	if w.err != .None do return w.err
+	if i64(len(data)) >= ZIP32_LIMIT || w.at >= ZIP32_LIMIT || w.count >= 0xFFFE {
+		w.err = .Too_Large
+		return w.err
+	}
 	n := clean_name(name)
 	if !safe_name(n) { w.err = .Unsafe_Name; return w.err }
-	packed := flate.deflate(.Raw, data)
+	if directory { n = strings.concatenate([]string { n, "/" }, context.temp_allocator) or_else "" }
+	if len(n) == 0 || len(n) > 0xFFFF { w.err = .Too_Large; return w.err }
+	packed: []u8
+	method := 0
+	body   := data
+	if compression != .Store && len(data) > 0 {
+		level: flate.Deflate_Level = .Normal
+		switch compression {
+		case .Fast: level = .Fast
+		case .Maximum: level = .Maximum
+		case .Auto, .Store, .Normal:
+		}
+		packed = flate.deflate(.Raw, data, level = level)
+		if compression != .Auto || len(packed) < len(data) { method, body = 8, packed }
+	}
 	defer memory.free(packed, context.allocator)
-	method := 8
-	body := packed
-	if len(packed) >= len(data) { method, body = 0, data }   // (already compressed: stored costs nothing to read)
-	if i64(len(data)) > LIMIT || i64(len(body)) > LIMIT || w.at > LIMIT { w.err = .Too_Large; return w.err }
+	if i64(len(body)) >= ZIP32_LIMIT { w.err = .Too_Large; return w.err }
 	crc := hash.crc32(data)
 	dos_time, dos_date := dos_now()
 
 	local := collections.array_make(u8, 30 + len(n), context.temp_allocator)
-	put32(&local, 0x04034b50); put16(&local, 20); put16(&local, 0x0800); put16(&local, method)   // (bit 11: UTF-8 name)
+	put32(&local, 0x04034b50); put16(&local, 20); put16(&local, 0x0800); put16(&local, method) // (bit 11: UTF-8 name)
 	put16(&local, dos_time); put16(&local, dos_date)
 	put32(&local, i64(crc)); put32(&local, i64(len(body))); put32(&local, i64(len(data)))
 	put16(&local, len(n)); put16(&local, 0)
-	collections.append_slice(&local, transmute([]u8)n)
+	_ = collections.append_slice(&local, transmute([]u8) n)
 	header_at := w.at
 	if !write_all(w, collections.to_slice(&local)) || !write_all(w, body) { return w.err }
 
 	c := &w.central
-	put32(c, 0x02014b50); put16(c, 3 << 8 | 20); put16(c, 20); put16(c, 0x0800); put16(c, method)   // (made by Unix: the mode below is read)
+	put32(c, 0x02014b50); put16(c, 3 << 8 | 20); put16(c, 20); put16(c, 0x0800); put16(c, method) // (made by Unix: the mode below is read)
 	put16(c, dos_time); put16(c, dos_date)
 	put32(c, i64(crc)); put32(c, i64(len(body))); put32(c, i64(len(data)))
 	put16(c, len(n)); put16(c, 0); put16(c, 0); put16(c, 0); put16(c, 0)
-	put32(c, i64(0o100000 | mode) << 16)   // (a regular file and its permissions, as Info-ZIP keeps them)
+	// Some readers use the DOS directory bit instead of the Unix file type.
+	attributes := i64(0o100000 | mode) << 16
+	if directory { attributes = (i64(0o040000 | mode) << 16) | 0x10 }
+	put32(c, attributes)
 	put32(c, header_at)
-	collections.append_slice(c, transmute([]u8)n)
+	_        = collections.append_slice(c, transmute([]u8) n)
 	w.count += 1
 	return .None
 }
 
 // Writes the central directory and its end, and closes the file. Returns the first error of the whole writing.
-zip_end :: proc(w: ^Zip_Writer) -> Error {
+zip_end :: proc(w: ^Zip_Writer, comment: string = "") -> Error {
 	defer {
 		collections.destroy(&w.central)
 		if w.has_f { _ = os.close(w.f) }
 		w.has_f = false
 	}
-	if w.err != .None { return w.err }
-	if w.count > 0xFFFF { w.err = .Too_Large; return w.err }
+	if w.err != .None do return w.err
+	if !w.has_f { w.err = .Unreadable; return w.err }
+	if len(comment) > 0xFFFF || w.count >= 0xFFFF || w.at >= ZIP32_LIMIT ||
+	i64(w.central.count) >= ZIP32_LIMIT {w.err = .Too_Large; return w.err}
 	cd_at := w.at
-	if !write_all(w, collections.to_slice(&w.central)) { return w.err }
+	if !write_all(w, collections.to_slice(&w.central)) do return w.err
 	end := collections.array_make(u8, 22, context.temp_allocator)
 	put32(&end, 0x06054b50); put16(&end, 0); put16(&end, 0); put16(&end, w.count); put16(&end, w.count)
-	put32(&end, i64(w.central.count)); put32(&end, cd_at); put16(&end, 0)
-	if !write_all(w, collections.to_slice(&end)) { return w.err }
+	put32(&end, i64(w.central.count)); put32(&end, cd_at); put16(&end, len(comment))
+	if !write_all(w, collections.to_slice(&end)) || !write_all(w, transmute([]u8) comment) { return w.err }
 	return .None
 }
 
-@(private = "file")
+@(private)
 write_all :: proc(w: ^Zip_Writer, b: []u8) -> bool {
-	if len(b) == 0 { return true }
+	if len(b) == 0 do return true
 	n, err := os.write(w.f, b)
 	if err != .None || n != len(b) { w.err = .Unreadable; return false }
 	w.at += i64(n)

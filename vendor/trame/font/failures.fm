@@ -14,11 +14,11 @@ Forced_Failure :: enum u8 { D2d_Device, D2d_Context, D2d_Brush, Colr_Stops, Colr
 
 	@(private)
 	failing :: proc "contextless" (f: Forced_Failure) -> bool {
-		if f not_in forced_failures { return false }
+		if f not_in forced_failures do return false
 		forced_failures -= {f}
 		return true
 	}
 } else {
 	@(private)
-	failing :: #force_inline proc "contextless" (f: Forced_Failure) -> bool { return false }
+	failing :: #force_inline proc "contextless" (_: Forced_Failure) -> bool { return false }
 }

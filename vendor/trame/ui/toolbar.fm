@@ -7,7 +7,6 @@ fmt :: #import "std:format"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "std:collections"
-#import "std:os"
 
 // A tool bar: groups of items, declared once, that the bar shows whatever the window's width (src/md/features/toolbar.md):
 //
@@ -36,20 +35,20 @@ lucide :: #import "../lucide"
 // the pointer is over it, but a tool in words of intent .Primary (Done, Send): its `face` says otherwise.
 
 Toolbar_Overflow :: enum u8 {
-	Fold,   // one line; what does not fit goes into the "…" button's menu
-	Wrap,   // as many lines as it needs; each group moves whole
+	Fold, // one line; what does not fit goes into the "…" button's menu
+	Wrap, // as many lines as it needs; each group moves whole
 }
 
 // The words of a tool bar (zero: toolbar_default_labels).
-Toolbar_Labels :: struct { more: string }   // the "…" button's tooltip and name to a screen reader
+Toolbar_Labels :: struct { more: string } // the "…" button's tooltip and name to a screen reader
 // The toolkit's words of a tool bar, in the language in use.
-toolbar_default_labels :: proc() -> Toolbar_Labels { return {more = i18n.tr("More tools")} }
+toolbar_default_labels :: proc() -> Toolbar_Labels { return { more = i18n.tr("More tools") } }
 
 // Where a bar's groups stand along its line (the pinned groups stay at its end).
 Toolbar_Align :: enum u8 {
-	Start,    // from the bar's start, as a menu bar's (the default)
-	Center,   // centred: .Wrap each line in the bar's room, .Fold the groups left in the bar in the room before the "…"
-	          // button and the pinned groups (an editor's bars, under and over a picture)
+	Start, // from the bar's start, as a menu bar's (the default)
+	Center, // centred: .Wrap each line in the bar's room, .Fold the groups left in the bar in the room before the "…"
+	// button and the pinned groups (an editor's bars, under and over a picture)
 }
 
 Toolbar_Options :: struct {
@@ -61,81 +60,83 @@ Toolbar_Options :: struct {
 // What a group of a tool bar is.
 // The groups are built in this order: the others, then the `end` ones, then the pinned ones.
 Toolbar_Group_Options :: struct {
-	title:     string,   // its section's heading in the "…" menu, its name to a screen reader ("" none)
-	priority:  int,      // .Fold: the lower folds first
-	pinned:    bool,     // at the bar's end; never folds, never wraps away from the end (Cancel, Done)
+	title:    string, // its section's heading in the "…" menu, its name to a screen reader ("" none)
+	priority: int, // .Fold: the lower folds first
+	pinned:   bool, // at the bar's end; never folds, never wraps away from the end (Cancel, Done)
 	// at the bar's end, before the "…" button and the pinned groups (a terminal, a stop beside Send); .Fold folds it as
 	// any group, .Wrap keeps it with the pinned groups at the end of the last line
 	end:       bool,
-	separator: bool,     // a line before it in the bar (a separator between sections in the menu, whatever this says)
+	separator: bool, // a line before it in the bar (a separator between sections in the menu, whatever this says)
 }
 
 // A tool: an act, built by the toolkit as a button of the bar or as a row of the "…" menu.
 Toolbar_Tool :: struct {
-	label:     string,         // its words: the menu row's, the bar's tooltip (or its words, `words`)
-	icon:      string,         // a glyph of `icon_font`
-	shortcut:  string,         // its key's text ("Ctrl+Z"): the menu row's, in the bar's tooltip
-	command:   Command,        // a command: its label, icon and first key, for what the fields above leave ""
-	priority:  Maybe(int),     // .Fold: its own priority (nil: its group's)
-	words:     bool,           // in the bar, a button with its words (and its icon), not its icon alone
+	label:    string, // its words: the menu row's, the bar's tooltip (or its words, `words`)
+	icon:     string, // a glyph of `icon_font`
+	shortcut: string, // its key's text ("Ctrl+Z"): the menu row's, in the bar's tooltip
+	command:  Command, // a command: its label, icon and first key, for what the fields above leave ""
+	priority: Maybe(int), // .Fold: its own priority (nil: its group's)
+	words:    bool, // in the bar, a button with its words (and its icon), not its icon alone
 	// its words in the bar when they are shorter than `label` ("high" for "Thinking: high"; "": `label`): `label` stays
 	// the menu row's, the tooltip's and a screen reader's
 	bar_label: string,
-	on:        bool,           // the tool chosen, a mode that is on: held down in the bar, checked in the menu
+	on:        bool, // the tool chosen, a mode that is on: held down in the bar, checked in the menu
 	disabled:  bool,
-	intent:    Intent,         // what the act means (Done: Primary)
+	intent:    Intent, // what the act means (Done: Primary)
 	// how it sits in the bar: .Ghost, .Raised or .Link (nil: .Ghost, no face until the pointer is over it; .Raised for
 	// words of intent .Primary, the act the bar exists for). `on` holds it down whatever this says
-	face:      Maybe(Button_Face),
-	lit:       bool,           // its face shown, as under the pointer (a picker it opened, not a `menu`, is open)
-	icon_font: font.Font_Id,   // 0: State.icon_font
+	face:        Maybe(Button_Face),
+	lit:         bool, // its face shown, as under the pointer (a picker it opened, not a `menu`, is open)
+	icon_font:   font.Font_Id, // 0: State.icon_font
 	icon_intent: Maybe(Intent), // its glyph in that intent's hue, in the bar (a mode it shows: a shield yellow); nil: its words'
-	badge:     int,            // a count on its corner in the bar (ui.badge: running work); 0 none
-	dot:       Badge_Dot,      // a dot on its corner in the bar (ui.badge_dot), when it has no count
-	badge_intent: Intent,      // the count's and the dot's hue (Neutral: the accent's)
+	badge:       int, // a count on its corner in the bar (ui.badge: running work); 0 none
+	dot:         Badge_Dot, // a dot on its corner in the bar (ui.badge_dot), when it has no count
+	badge_intent: Intent, // the count's and the dot's hue (Neutral: the accent's)
 	// the id of a menu the program builds as always (`if ui.menu(id) { ... }`, outside the bar): the tool opens it, under
 	// itself in the bar (lit while it is open), as its submenu when it is a row of the "…" menu ("": an act)
-	menu:      string,
+	menu: string,
 	// its tooltip in the bar, whatever it shows ("": the command's tooltip when it has a command, else its label and its
 	// shortcut for a glyph, or for words with a shortcut; words alone have none)
-	tip:       string,
+	tip: string,
 }
 
 // A control: a property with a widget of the program (a slider, swatches, a toggle), which the block builds.
 Toolbar_Control :: struct {
-	label:    string,       // the menu row's left column, its name to a screen reader
-	priority: Maybe(int),   // .Fold: its own priority (nil: its group's)
-	labelled: bool,         // in the bar too, its label before its widget
+	label:    string, // the menu row's left column, its name to a screen reader
+	priority: Maybe(int), // .Fold: its own priority (nil: its group's)
+	labelled: bool, // in the bar too, its label before its widget
 }
 
 // What a tool bar keeps between builds (State.toolbars, by toolbar_key).
 @(private)
 Toolbar_Memory :: struct {
-	groups: collections.Array(Toolbar_Group_Memory),   // in the order the last build built them
-	fixed:  f32,   // the width of what is in the bar besides its groups and the "…" button (spacers, words)
-	more:   Key,   // the "…" button's box (the last build's)
+	groups: collections.Array(Toolbar_Group_Memory), // in the order the last build built them
+	fixed:  f32, // the width of what is in the bar besides its groups and the "…" button (spacers, words)
+	more:   Key, // the "…" button's box (the last build's)
+	focus_tool, focus_group, focus_item: Key,
+	focus_next, focus_previous: Key,
 }
 
 @(private)
 Toolbar_Group_Memory :: struct {
 	key:      Key,
-	width:    f32,    // what is in it, natural (0: not measured yet), as last built in the bar (its folded items not in it)
-	rest:     f32,    // the part of `width` that is not an item
-	lead:     f32,    // its gap and its separator before it in the bar (0: none)
+	width:    f32, // what is in it, natural (0: not measured yet), as last built in the bar (its folded items not in it)
+	rest:     f32, // the part of `width` that is not an item
+	lead:     f32, // its gap and its separator before it in the bar (0: none)
 	priority: int,
 	pinned:   bool,
-	folded:   bool,   // in this build
-	seen:     u64,    // the build that last built it
-	items:    collections.Array(Toolbar_Item_Memory),   // in the order the last build built them
+	folded:   bool, // in this build
+	seen:     u64, // the build that last built it
+	items:    collections.Array(Toolbar_Item_Memory), // in the order the last build built them
 }
 
 // An item of a group (toolbar_tool, toolbar_control): it folds on its own.
 @(private)
 Toolbar_Item_Memory :: struct {
 	key:      Key,
-	width:    f32,    // natural, as last built in the bar (0: never built there)
-	priority: int,    // its own, else its group's (as last built)
-	folded:   bool,   // in this build
+	width:    f32, // natural, as last built in the bar (0: never built there)
+	priority: int, // its own, else its group's (as last built)
+	folded:   bool, // in this build
 	seen:     u64,
 }
 
@@ -150,34 +151,36 @@ Toolbar_Where :: enum u8 { None, Bar, Hidden, Menu }
 // The tool bar being built (State.toolbar).
 @(private)
 Toolbar_Build :: struct {
-	active:     bool,
-	key:        Key,
-	overflow:   Toolbar_Overflow,
-	align:      Toolbar_Align,
-	bar:        ^Box,
-	line:       f32,      // a line's height: the items' (.Wrap) and the separators'
-	side:       f32,      // a tool's side, the "…" button's
-	labels:     Toolbar_Labels,
-	folded:     bool,     // .Fold: a part is folded in this build
-	ended:      bool,     // the bar's end began: the `end` and pinned groups follow
-	ends:       int,      // the `end` groups built so far
-	pinned:     int,      // the pinned groups built so far
-	more:       ^Box,     // the "…" button, once built
-	menu_name:  string,
-	menu:       Toolbar_Menu,
-	menu_panel: ^Box,
-	sections:   int,      // the menu's sections so far
-	order:      int,      // the groups built so far
-	group:      int,      // the group being built (its index in the memory)
+	active:      bool,
+	key:         Key,
+	overflow:    Toolbar_Overflow,
+	align:       Toolbar_Align,
+	bar:         ^Box,
+	line:        f32, // a line's height: the items' (.Wrap) and the separators'
+	side:        f32, // a tool's side, the "…" button's
+	labels:      Toolbar_Labels,
+	folded:      bool, // .Fold: a part is folded in this build
+	ended:       bool, // the bar's end began: the `end` and pinned groups follow
+	ends:        int, // the `end` groups built so far
+	pinned:      int, // the pinned groups built so far
+	more:        ^Box, // the "…" button, once built
+	menu_name:   string,
+	menu:        Toolbar_Menu,
+	menu_panel:  ^Box,
+	sections:    int, // the menu's sections so far
+	order:       int, // the groups built so far
+	group:       int, // the group being built (its index in the memory)
 	group_where: Toolbar_Where,
 	group_title: string,
-	group_section: bool,  // ...its section of the menu is begun
-	inner:      ^Box,     // ...its box of items
-	items:      int,      // ...its items built so far
-	item:       int,      // the item being built (its index in its group's memory)
-	item_box:   ^Box,
-	item_where: Toolbar_Where,
-	flow_lines: ^Toolbar_Flow_Lines,   // .Wrap: the separators the flow draws (this build's frame memory)
+	group_section: bool, // ...its section of the menu is begun
+	inner:         ^Box, // ...its box of items
+	items:         int, // ...its items built so far
+	item:         int, // the item being built (its index in its group's memory)
+	item_box:     ^Box,
+	last_tool:    Key,
+	focus_folded: bool,
+	item_where:   Toolbar_Where,
+	flow_lines:   ^Toolbar_Flow_Lines, // .Wrap: the separators the flow draws (this build's frame memory)
 }
 
 // The separators of a .Wrap bar's flow: before each of these groups, when the group is not the first of its line.
@@ -232,9 +235,9 @@ toolbar_menu_open :: proc(id: string) -> bool { return menu_is_open(toolbar_menu
 // False: the bar shows no "…" button (nothing is folded, or it was not laid out yet): nothing opens. A program that opens
 // it at its start (a picture, a tour) calls it until it is true.
 toolbar_menu_show :: proc(id: string) -> bool {
-	s := gs()
+	s       := gs()
 	mem, ok := collections.get(&s.toolbars, toolbar_key(id))
-	if !ok || mem.more == 0 { return false }
+	if !ok || mem.more == 0 do return false
 	more := collections.get(&s.boxes, mem.more) or_else nil
 	if more == nil || more.first_build == s.build_index || more.rect.max.x <= more.rect.min.x { return false }
 	name := toolbar_menu_name(id)
@@ -247,29 +250,34 @@ toolbar_in_menu :: proc() -> bool { return gs().toolbar.item_where == .Menu }
 
 // `if toolbar(id, o) { ...its groups... }`: a tool bar. `next` gives its size: in .Fold its height is its line's; in
 // .Wrap a height in pixels is a line's, and the bar is as tall as its lines.
-toolbar :: proc(id: string, o: Toolbar_Options = Toolbar_Options{}) -> bool #expand {
+@(scoped)
+toolbar :: proc(id: string, o: Toolbar_Options = Toolbar_Options {}) -> bool #expand {
 	__deferred_r0 := __toolbar_impl(id, o)
 	defer toolbar_end()
 	return __deferred_r0
 }
 
 @(private = "file")
-__toolbar_impl :: proc(id: string, o: Toolbar_Options = Toolbar_Options{}) -> bool {
+__toolbar_impl :: proc(id: string, o: Toolbar_Options = Toolbar_Options {}) -> bool {
 	s := gs()
 	assert(!s.toolbar.active, "toolbar: a tool bar in a tool bar")
 	key := toolbar_key(id)
-	if !collections.has(&s.toolbars, key) { collections.set(&s.toolbars, key, {}) }
+	if !collections.has(&s.toolbars, key) { _ = collections.set(&s.toolbars, key, {}) }
 	mem := collections.get_ptr(&s.toolbars, key)
-	em := font_size()
-	tb := Toolbar_Build{active = true, key = key, overflow = o.overflow, align = o.align, side = math.round(em * CONTROL_HEIGHT_EM), menu_name = toolbar_menu_name(id)}
-	tb.labels = o.labels == {} ? toolbar_default_labels() : o.labels
-	given: f32   // the height `next` gives in pixels (0: none)
+	if s.focus_key == 0 || (s.focus_key != mem.focus_tool && s.focus_key != mem.more) {
+		mem.focus_tool, mem.focus_group, mem.focus_item = 0, 0, 0
+		mem.focus_next, mem.focus_previous = 0, 0
+	}
+	em       := font_size()
+	tb       := Toolbar_Build {active = true, .key, overflow = o.overflow, align = o.align, side = math.round(em * CONTROL_HEIGHT_EM), menu_name = toolbar_menu_name(id)}
+	tb.labels = o.labels == {}?toolbar_default_labels(): o.labels
+	given: f32 // the height `next` gives in pixels (0: none)
 	if s.has_next {
 		if h, ok := s.next_mod.height.?; ok && h.kind == .Pixels { given = h.value }
 	}
 	switch o.overflow {
 	case .Fold:
-		tb.line = given > 0 ? given : tb.side
+		tb.line = given > 0 ?given: tb.side
 		set_next_axis(.X, .Center)
 		// (it folds what does not fit: its groups ask its parent for no width, or it would never be narrow enough to fold)
 		tb.bar = build_box({.Clip, .Fits_Width}, fmt.temp("###{}", id))
@@ -283,22 +291,22 @@ __toolbar_impl :: proc(id: string, o: Toolbar_Options = Toolbar_Options{}) -> bo
 		// reads the same widths)
 		if o.align == .Center { spacer(fill()) }
 	case .Wrap:
-		tb.line = given > 0 ? given : tb.side + 2 * math.round(em * TOOLBAR_LINE_PAD_EM)
-		m := s.has_next ? s.next_mod : Style_Mod{}
+		tb.line = given > 0 ?given: tb.side + 2 * math.round(em * TOOLBAR_LINE_PAD_EM)
+		m      := s.has_next ?s.next_mod: Style_Mod {}
 		if m.width == nil { m.width = fill() }
-		h := children_sum()
-		h.least = tb.line
+		h       := children_sum()
+		h.least  = tb.line
 		m.height = h
-		m.axis = .X
-		m.cross = .End   // (the pinned groups at the end of the last line)
+		m.axis   = .X
+		m.cross  = .End // (the pinned groups at the end of the last line)
 		s.next_mod, s.has_next = m, true
 		tb.bar = build_box({}, fmt.temp("###{}", id))
 		push_parent(tb.bar)
 		// (the room between two groups is the flow's gap: a gap stands only between two groups of one line, so a group
 		// that starts a line has none; the flow draws the separators in it, between two groups of one line only)
 		// (centred: the flow centres each of its lines, the last too, in its room)
-		next({width = fill(), height = children_sum(), axis = .X, cross = o.align == .Center ? .Center : .Start, gap = Vec2{toolbar_separator_width(em), 0}})
-		flow := build_box({.Wrap}, "###flow")
+		next({width = fill(), height = children_sum(), axis = .X, cross = o.align == .Center ? .Center: .Start, gap = Vec2 {toolbar_separator_width(em), 0}})
+		flow         := build_box({.Wrap}, "###flow")
 		tb.flow_lines = frame_new(Toolbar_Flow_Lines)
 		tb.flow_lines^ = {groups = collections.array_make(^Box, 0, frame_allocator()), color = color("border"), height = math.round(tb.line * TOOLBAR_SEPARATOR_HEIGHT), width = max(math.round(s.scale), 1)}
 		flow.custom, flow.custom_user = toolbar_flow_draw, tb.flow_lines
@@ -316,45 +324,56 @@ __toolbar_impl :: proc(id: string, o: Toolbar_Options = Toolbar_Options{}) -> bo
 toolbar_fold :: proc(mem: ^Toolbar_Memory, bar: ^Box, more_w: f32) -> bool {
 	for &g in collections.to_slice(&mem.groups) {
 		g.folded = false
+
 		for &it in collections.to_slice(&g.items) { it.folded = false }
 	}
+
 	avail := bar.size.x - 2 * border_inset(bar)
-	if bar.first_build == gs().build_index || avail <= 0 { return false }
+	if bar.first_build == gs().build_index || avail <= 0 do return false
 	need := mem.fixed
+
 	for g in collections.to_slice(&mem.groups) { need += toolbar_group_need(g) }
-	if need <= avail + 0.5 { return false }
+
+	if need <= avail + 0.5 do return false
 	// (what folds, one part at a time: each item, then the rest of its group once its items are all folded (its priority
 	// the highest of them and the group's). The later group first, a group's last item first, then by priority, lowest
 	// first: an insertion sort keeps the order of equals, so an item of another priority folds among another group's)
-	Part :: struct { group, item, priority: int }   // item -1: the group's rest
+	Part :: struct { group, item, priority: int } // item -1: the group's rest
 	parts := collections.array_make(Part, mem.groups.count * 2, context.temp_allocator)
+
 	#reverse for g, gi in collections.to_slice(&mem.groups) {
-		if g.pinned { continue }
+		if g.pinned do continue
 		top := g.priority
+
 		#reverse for it, ii in collections.to_slice(&g.items) {
-			collections.append(&parts, Part{gi, ii, it.priority})
+			_   = collections.append(&parts, Part {gi, ii, it.priority})
 			top = max(top, it.priority)
 		}
-		collections.append(&parts, Part{gi, -1, top})
+
+		_ = collections.append(&parts, Part {gi, -1, top})
 	}
-	for i in 1 ..< parts.count {
+
+	for i in 1..<parts.count {
 		for j := i; j > 0 && parts.data[j].priority < parts.data[j - 1].priority; j -= 1 {
 			parts.data[j], parts.data[j - 1] = parts.data[j - 1], parts.data[j]
 		}
 	}
+
 	folded := false
+
 	for p in collections.to_slice(&parts) {
-		if need <= avail + 0.5 { break }
+		if need <= avail + 0.5 do break
 		g := &mem.groups.data[p.group]
 		if p.item >= 0 {
 			g.items.data[p.item].folded = true
 			need -= g.items.data[p.item].width
 		} else {
 			g.folded = true
-			need -= g.rest + g.lead
+			need    -= g.rest + g.lead
 		}
 		if !folded { need += more_w; folded = true }
 	}
+
 	return folded
 }
 
@@ -362,31 +381,36 @@ toolbar_fold :: proc(mem: ^Toolbar_Memory, bar: ^Box, more_w: f32) -> bool {
 @(private = "file")
 toolbar_group_need :: proc(g: Toolbar_Group_Memory) -> f32 {
 	need := g.lead + g.rest
+
 	for it in collections.to_slice(&g.items) { need += it.width }
+
 	return need
 }
 
 // `if toolbar_group(id, o) { ...its items... }`: a group of the tool bar being built. Its block builds its items
 // (toolbar_tool, toolbar_control); each is shown in the bar or in the "…" menu. False: folded whole, the menu closed.
-toolbar_group :: proc(id: string, o: Toolbar_Group_Options = Toolbar_Group_Options{}) -> bool #expand {
+@(scoped)
+toolbar_group :: proc(id: string, o: Toolbar_Group_Options = Toolbar_Group_Options {}) -> bool #expand {
 	__deferred_r0 := __toolbar_group_impl(id, o)
 	defer toolbar_group_end(__deferred_r0)
 	return __deferred_r0
 }
 
 @(private = "file")
-__toolbar_group_impl :: proc(id: string, o: Toolbar_Group_Options = Toolbar_Group_Options{}) -> bool {
-	s := gs()
+__toolbar_group_impl :: proc(id: string, o: Toolbar_Group_Options = Toolbar_Group_Options {}) -> bool {
+	s  := gs()
 	tb := &s.toolbar
 	assert(tb.active && tb.group_where == .None, "toolbar_group: outside a tool bar, or in a group")
-	mem := collections.get_ptr(&s.toolbars, tb.key)
-	em := font_size()
+	mem  := collections.get_ptr(&s.toolbars, tb.key)
+	em   := font_size()
 	gkey := key_from_string(tb.key, id)
 	// (kept in the order the caller builds them: the fold's "the later first" is that order)
 	idx := -1
+
 	for g, i in collections.to_slice(&mem.groups) { if g.key == gkey { idx = i; break } }
+
 	if idx < 0 {
-		collections.append(&mem.groups, Toolbar_Group_Memory{key = gkey})
+		_   = collections.append(&mem.groups, Toolbar_Group_Memory {key = gkey})
 		idx = mem.groups.count - 1
 	}
 	if idx != tb.order && tb.order < mem.groups.count {
@@ -402,17 +426,17 @@ __toolbar_group_impl :: proc(id: string, o: Toolbar_Group_Options = Toolbar_Grou
 	assert(at_end || !tb.ended, "toolbar_group: a group after the bar's end or pinned groups")
 	in_flow := tb.overflow == .Wrap && !at_end
 	leads: bool = switch {
-	case in_flow:               false
-	case tb.overflow == .Wrap:  true   // (after the flow, at the end of its last line)
-	// (.Fold: the first end group stands after the spacer; the first pinned one after the "…" button, else after the
-	// end groups, which it must not touch)
-	case o.pinned:              tb.pinned > 0 || tb.ends > 0
-	case o.end:                 tb.ends > 0
-	case:                       tb.order > 0
+	case in_flow: false
+	case tb.overflow == .Wrap: true // (after the flow, at the end of its last line)
+		// (.Fold: the first end group stands after the spacer; the first pinned one after the "…" button, else after the
+		// end groups, which it must not touch)
+	case o.pinned: tb.pinned > 0 || tb.ends > 0
+	case o.end: tb.ends > 0
+	case: tb.order > 0
 	}
-	room: f32 = leads ? toolbar_separator_width(em) : 0
+	room: f32 = leads ?toolbar_separator_width(em): 0
 	tb.order += 1
-	g := &mem.groups.data[idx]
+	g        := &mem.groups.data[idx]
 	g.priority, g.pinned, g.seen = o.priority, o.pinned, s.build_index
 	g.lead = room
 	tb.group, tb.items, tb.group_title, tb.group_section = idx, 0, o.title, false
@@ -424,24 +448,28 @@ __toolbar_group_impl :: proc(id: string, o: Toolbar_Group_Options = Toolbar_Grou
 	if o.end { tb.ends += 1 }
 	if tb.overflow == .Wrap || !g.folded {
 		tb.group_where = .Bar
-		next({width = children_sum(), height = tb.overflow == .Fold ? pct(1) : children_sum(), axis = .X, cross = .Center})
+		next({width = children_sum(), height = tb.overflow == .Fold ?pct(1): children_sum(), axis = .X, cross = .Center})
 		gb := build_box({}, fmt.temp("###tg_{}", id))
-		if o.title != "" { a11y_default(gb, {role = .Group, name = o.title}) }
+		if o.title != "" { a11y_default(gb, { role = .Group, name = o.title }) }
 		push_parent(gb)
 		if room > 0 { toolbar_room(room, o.separator, tb.line) }
-		if in_flow && o.separator { collections.append(&tb.flow_lines.groups, gb) }
+		if in_flow && o.separator { _ = collections.append(&tb.flow_lines.groups, gb) }
 		if tb.overflow == .Fold {
 			next({width = children_sum(), height = pct(1), axis = .X, cross = .Center})
 			tb.inner = build_box({}, "###in")
 		} else {
 			// (its items wrap in it, each whole, once it is wider than a line on its own)
-			next({width = children_sum(), height = children_sum(), axis = .X, cross = tb.align == .Center ? .Center : .Start, gap = Vec2{dense(em * TOOLBAR_ITEM_GAP_EM), 0}})
+			next({width = children_sum(), height = children_sum(), axis = .X, cross = tb.align == .Center ? .Center: .Start, gap = Vec2 {dense(em * TOOLBAR_ITEM_GAP_EM), 0}})
 			tb.inner = build_box({.Wrap}, "###in")
 		}
 		push_parent(tb.inner)
 		return true
 	}
-	if tb.menu == .Closed { return false }
+	if tb.menu == .Closed {
+		// A fully folded group skips its item declarations until the menu opens.
+		if g.key == mem.focus_group { tb.focus_folded = true }
+		return false
+	}
 	// (folded whole, the menu open: its items go to the menu; what the block builds besides them, nowhere to be seen)
 	tb.group_where = .Hidden
 	next({width = px(0), height = px(0)})
@@ -453,24 +481,26 @@ __toolbar_group_impl :: proc(id: string, o: Toolbar_Group_Options = Toolbar_Grou
 
 @(private)
 toolbar_group_end :: proc(built: bool) {
-	if !built { return }
-	s := gs()
-	tb := &s.toolbar
+	if !built do return
+	s   := gs()
+	tb  := &s.toolbar
 	mem := collections.get_ptr(&s.toolbars, tb.key)
-	pop_parent()   // its box of items
+	pop_parent() // its box of items
 	g := &mem.groups.data[tb.group]
 	// (measured as the layout will lay it out: the bar's room for it is that and its lead; what is not an item is that
 	// less the items built in it)
 	inside: f32
+
 	for i := g.items.count - 1; i >= 0; i -= 1 {
 		it := g.items.data[i]
 		if it.seen != s.build_index { collections.ordered_remove(&g.items, i); continue }
 		if !it.folded { inside += it.width }
 	}
+
 	if tb.group_where == .Bar {
 		g.width = natural_width(tb.inner)
-		g.rest = max(0, g.width - inside)
-		pop_parent()   // the group
+		g.rest  = max(0, g.width - inside)
+		pop_parent() // the group
 	}
 	tb.inner, tb.group_where = nil, .None
 }
@@ -481,7 +511,7 @@ toolbar_group_end :: proc(built: bool) {
 toolbar_end_begins :: proc(tb: ^Toolbar_Build) {
 	tb.ended = true
 	switch tb.overflow {
-	case .Wrap: pop_parent()   // the flow (the first end group's room follows it)
+	case .Wrap: pop_parent() // the flow (the first end group's room follows it)
 	case .Fold: spacer(fill())
 	}
 }
@@ -496,33 +526,56 @@ toolbar_more_once :: proc(s: ^State, tb: ^Toolbar_Build, mem: ^Toolbar_Memory, e
 // built forgotten, the menu's level ended.
 @(private)
 toolbar_end :: proc() {
-	s := gs()
-	tb := &s.toolbar
+	s   := gs()
+	tb  := &s.toolbar
 	mem := collections.get_ptr(&s.toolbars, tb.key)
-	em := font_size()
+	em  := font_size()
 	if !tb.ended {
 		switch tb.overflow {
-		case .Wrap: pop_parent()   // the flow
+		case .Wrap: pop_parent() // the flow
 		case .Fold:
-			if tb.align == .Center { spacer(fill()) }   // (the other end of the room the groups are centred in)
+			if tb.align == .Center { spacer(fill()) } // (the other end of the room the groups are centred in)
 		}
 	}
 	if tb.overflow == .Fold { toolbar_more_once(s, tb, mem, em) }
-	pop_parent()   // the bar
+	pop_parent() // the bar
+
 	for i := mem.groups.count - 1; i >= 0; i -= 1 {
 		if mem.groups.data[i].seen != s.build_index {
 			collections.destroy(&mem.groups.data[i].items)
 			collections.ordered_remove(&mem.groups, i)
 		}
 	}
+
 	if tb.overflow == .Fold {
 		total, groups: f32
+
 		for c := tb.bar.first; c != nil; c = c.next {
 			if !is_floating(c, .X) { total += natural_width(c) }
 		}
+
 		for g in collections.to_slice(&mem.groups) { if !g.folded { groups += g.width + g.lead } }
-		more: f32 = tb.more != nil ? tb.side + 2 * math.round(em * TOOLBAR_MORE_GAP_EM) : 0
+
+		more: f32 = tb.more != nil ?tb.side + 2 * math.round(em * TOOLBAR_MORE_GAP_EM): 0
 		mem.fixed = max(0, total - groups - more)
+	}
+	lost_tool := mem.focus_tool != 0 && s.focus_key == mem.focus_tool && box_gone(s, mem.focus_tool)
+	lost_more := mem.more != 0 && s.focus_key == mem.more && (tb.more == nil || (mem.focus_item != 0 && !tb.focus_folded))
+	if lost_tool && tb.more != nil && tb.focus_folded {
+		focus_by_keys(tb.more.key)
+	} else if lost_tool || lost_more {
+		target: Key
+
+		for key in ([]Key { mem.focus_next, mem.focus_previous }) {
+			b := box_from_key(key)
+			if b != nil && b.last_build == s.build_index && .Focusable in b.flags && .Disabled not_in b.flags && is_descendant(b, tb.bar) {
+				target = key
+				break
+			}
+		}
+
+		if target == 0 { target = view_first_stop(tb.bar) }
+		focus_by_keys(target)
 	}
 	if tb.more == nil { mem.more = 0 }
 	if tb.menu == .Left && toolbar_menu_enter(s, tb) { menu_end() }
@@ -533,34 +586,36 @@ toolbar_end :: proc() {
 // toolbar_item_finish; in the menu the menu's level is entered, in the section of the item's group.
 @(private = "file")
 toolbar_item_begin :: proc(id: string, priority: Maybe(int)) -> Toolbar_Where {
-	s := gs()
+	s  := gs()
 	tb := &s.toolbar
 	assert(tb.active && tb.group_where != .None && tb.item_where == .None, "toolbar item: outside a tool bar's group, or in an item")
-	mem := collections.get_ptr(&s.toolbars, tb.key)
-	g := &mem.groups.data[tb.group]
+	mem  := collections.get_ptr(&s.toolbars, tb.key)
+	g    := &mem.groups.data[tb.group]
 	ikey := key_from_string(g.key, id)
 	// (kept in the order the caller builds them: the fold's "the last first" is that order)
 	idx := -1
+
 	for it, i in collections.to_slice(&g.items) { if it.key == ikey { idx = i; break } }
+
 	if idx < 0 {
-		collections.append(&g.items, Toolbar_Item_Memory{key = ikey})
+		_   = collections.append(&g.items, Toolbar_Item_Memory {key = ikey})
 		idx = g.items.count - 1
 	}
 	if idx != tb.items && tb.items < g.items.count {
 		g.items.data[idx], g.items.data[tb.items] = g.items.data[tb.items], g.items.data[idx]
 		idx = tb.items
 	}
-	tb.items += 1
-	it := &g.items.data[idx]
-	it.seen = s.build_index
+	tb.items   += 1
+	it         := &g.items.data[idx]
+	it.seen     = s.build_index
 	it.priority = priority.? or_else g.priority
-	tb.item = idx
+	tb.item     = idx
 	if tb.overflow == .Wrap || (tb.group_where == .Bar && !it.folded) {
 		// (centred in its line: in .Fold the bar's line; in .Wrap a line at least, taller with a taller control, and the
 		// flow centres each item in its line's height)
-		tall := children_sum()
+		tall      := children_sum()
 		tall.least = tb.line
-		next({width = children_sum(), height = tb.overflow == .Wrap ? tall : pct(1), axis = .X, cross = .Center})
+		next({width = children_sum(), height = tb.overflow == .Wrap ?tall: pct(1), axis = .X, cross = .Center})
 		tb.item_box = build_box({}, fmt.temp("###ti_{}", id))
 		// (never measured: not shown until the bar places it)
 		if tb.overflow == .Fold && it.width == 0 && tb.bar.first_build != s.build_index {
@@ -573,7 +628,8 @@ toolbar_item_begin :: proc(id: string, priority: Maybe(int)) -> Toolbar_Where {
 		tb.item_where = .Bar
 		return .Bar
 	}
-	if !toolbar_menu_enter(s, tb) { return .None }
+	if ikey == mem.focus_item { tb.focus_folded = true }
+	if !toolbar_menu_enter(s, tb) do return .None
 	toolbar_menu_section(tb)
 	tb.item_where = .Menu
 	return .Menu
@@ -582,11 +638,11 @@ toolbar_item_begin :: proc(id: string, priority: Maybe(int)) -> Toolbar_Where {
 // An item's end: its box measured in the bar, or the menu's level left for the bar's code.
 @(private = "file")
 toolbar_item_finish :: proc() {
-	s := gs()
+	s  := gs()
 	tb := &s.toolbar
 	switch tb.item_where {
 	case .Bar:
-		pop_parent()   // the item
+		pop_parent() // the item
 		(collections.get(&s.toolbars, tb.key) or_else {}).groups.data[tb.group].items.data[tb.item].width = natural_width(tb.item_box)
 		tb.item_box = nil
 	case .Menu:
@@ -609,11 +665,20 @@ toolbar_tool :: proc(id: string, t: Toolbar_Tool) -> bool {
 	case .None, .Hidden: return false
 	case .Bar: clicked = toolbar_tool_button(id, t, label, icon, shortcut)
 	case .Menu:
-		row := fmt.temp("{}###{}", label, id)
+		s   := gs()
+		tb  := &s.toolbar
+		mem := collections.get_ptr(&s.toolbars, tb.key)
+		lv  := &s.menus.data[0]
+		// Seed this overflow menu once. Later navigation belongs to the menu.
+		if lv.from_keyboard && lv.sel < 0 && !t.disabled && s.disabled_depth == 0 && mem.focus_item == mem.groups.data[tb.group].items.data[tb.item].key {
+			lv.sel, lv.reveal, lv.from_keyboard = lv.items.count, true, false
+		}
+		row    := fmt.temp("{}###{}", label, id)
+		reason := t.disabled || s.disabled_depth > 0 ?t.tip: ""
 		if t.menu != "" {
-			menu_submenu_of(row, icon, t.menu, t.disabled, t.icon_font)
+			menu_submenu_of(row, icon, t.menu, t.disabled, t.icon_font, reason)
 		} else {
-			clicked = menu_item(row, shortcut, t.on, icon, t.disabled, icon_font = t.icon_font).clicked
+			clicked = menu_item_ex(row, shortcut, t.on, icon, t.disabled, icon_font = t.icon_font, reason = reason).clicked
 		}
 	}
 	toolbar_item_finish()
@@ -625,40 +690,47 @@ toolbar_tool :: proc(id: string, t: Toolbar_Tool) -> bool {
 // while it is open.
 @(private = "file")
 toolbar_tool_button :: proc(id: string, t: Toolbar_Tool, label, icon, shortcut: string) -> bool {
-	side := gs().toolbar.side
+	side  := gs().toolbar.side
 	words := t.words || icon == ""
-	shown := t.bar_label != "" ? t.bar_label : label
-	tip := t.tip
-	if tip == "" {
-		switch {
-		case t.command.label != "": tip = command_tip(t.command)
-		case shortcut != "": tip = fmt.temp("{} ({})", label, shortcut)
-		// (the bar's words are not all of it: the tooltip says the rest)
-		case !words || shown != label: tip = label
-		}
-	}
+	shown := t.bar_label != "" ?t.bar_label: label
+	tip   := t.tip
+	if tip == "" && (t.command.label != "" || !words || shown != label) { tip = label }
 	open := t.menu != "" && menu_is_open(t.menu)
 	rest := toolbar_tool_face(t, words)
-	o := Button_Options{face = t.on ? .Toggled : rest, intent = t.on ? .Primary : t.intent, disabled = t.disabled, icon_font = t.icon_font, lit = open || t.lit, tip = tip}
+	o    := Button_Options {face = t.on ? .Toggled: rest, intent = t.on ? .Primary: t.intent, disabled = t.disabled, icon_font = t.icon_font, lit = open || t.lit, .tip, .shortcut}
 	if it, ok := t.icon_intent.?; ok { o.icon_color = button_ink(it) }
 	sig: Signal
 	if words {
 		// (no face at rest: the room beside its words is a ghost glyph's, not a raised button's, or the words of a bar
 		// stand apart as if their boxes were still there. Of its face at rest, not of `on`: a mode turned on keeps its
 		// width, the bar does not shift)
-		if rest == .Ghost { next({width = text_size(math.round(font_size() * TOOLBAR_WORDS_PAD_EM)), text_pad = 0}) }
+		if rest == .Ghost { next({ width = text_size(math.round(font_size() * TOOLBAR_WORDS_PAD_EM)), text_pad = 0 }) }
 		sig = button(id, shown, icon, o)
 	} else {
 		next({width = px(side), height = px(side), radius = math.round(side * 0.22), font_size = math.round(side * 0.5)})
 		sig = button(id, icon = icon, o = o)
 	}
 	if sig.box != nil {
+		s    := gs()
+		tb   := &s.toolbar
+		mem  := collections.get_ptr(&s.toolbars, tb.key)
+		item := mem.groups.data[tb.group].items.data[tb.item].key
+		if .Disabled not_in sig.box.flags {
+			if mem.more != 0 && s.focus_key == mem.more && mem.focus_item == item { focus_by_keys(sig.box.key) }
+			if s.focus_key == sig.box.key {
+				mem.focus_tool, mem.focus_group, mem.focus_item = sig.box.key, mem.groups.data[tb.group].key, item
+				mem.focus_previous, mem.focus_next = tb.last_tool, 0
+			} else if tb.last_tool != 0 && tb.last_tool == s.focus_key {
+				mem.focus_next = sig.box.key
+			}
+			tb.last_tool = sig.box.key
+		}
 		if a := sig.box.a11y; a != nil {
 			// (a screen reader hears the whole name, as the menu row says it, and not twice: the tooltip is that name)
-			if shown != label {
-				a.name = label
-				if a.description == label { a.description = "" }
+			if (!words || shown != label) && label != "" {
+				a11y_set(sig.box, {name = label, description = tip != label ?tip: ""})
 			}
+			if a.description == label { a.description = "" }
 			// (the count, which ui.badge gives a box with no description, after the description it has)
 			if t.badge > 0 && a.description != "" { a.description = fmt.temp("{}, {}", a.description, badge_text(t.badge)) }
 			// (the picker it opened is open)
@@ -674,10 +746,10 @@ toolbar_tool_button :: proc(id: string, t: Toolbar_Tool, label, icon, shortcut: 
 	// writes it)
 	act_command(sig.box, t.command.id)
 	clicked := sig.clicked && !t.disabled
-	if t.menu == "" || sig.box == nil { return clicked }
+	if t.menu == "" || sig.box == nil do return clicked
 	if sig.box.a11y != nil { sig.box.a11y.popup = .Menu; sig.box.a11y.expanded = open }
 	if clicked {
-		if open { menu_close() } else { menu_open(t.menu, sig.box.rect, anchor = sig.box.key) }
+		if open { menu_close() } else { menu_open(t.menu, sig.box.rect, anchor = sig.box.key, from_keyboard = keyboard_focused(sig)) }
 	}
 	return false
 }
@@ -687,12 +759,13 @@ toolbar_tool_button :: proc(id: string, t: Toolbar_Tool, label, icon, shortcut: 
 @(private = "file")
 toolbar_tool_face :: proc(t: Toolbar_Tool, words: bool) -> Button_Face {
 	if f, ok := t.face.?; ok { return f }
-	return words && t.intent == .Primary ? .Raised : .Ghost
+	return words && t.intent == .Primary ? .Raised: .Ghost
 }
 
 // `if toolbar_control(id, c) { ...a widget... }`, in a toolbar_group's block: a property whose widget the block builds,
 // in the bar (its label before it with `c.labelled`), or in a row of the "…" menu, its label at the left, the widget at
 // the right, in a column with the other control rows. False: folded, the menu closed (nothing to build).
+@(scoped)
 toolbar_control :: proc(id: string, c: Toolbar_Control) -> bool #expand {
 	__deferred_r0 := __toolbar_control_impl(id, c)
 	defer toolbar_control_end(__deferred_r0)
@@ -715,8 +788,8 @@ __toolbar_control_impl :: proc(id: string, c: Toolbar_Control) -> bool {
 		}
 		return true
 	case .Menu:
-		if menu_control_begin(c.label, id) { return true }
-		toolbar_item_finish()   // (a search that its label does not match)
+		if menu_control_begin(c.label, id) do return true
+		toolbar_item_finish() // (a search that its label does not match)
 		return false
 	}
 	return false
@@ -724,7 +797,7 @@ __toolbar_control_impl :: proc(id: string, c: Toolbar_Control) -> bool {
 
 @(private)
 toolbar_control_end :: proc(built: bool) {
-	if !built { return }
+	if !built do return
 	switch gs().toolbar.item_where {
 	case .Menu: menu_control_end(true)
 	case .Bar: spacer(px(dense(font_size() * TOOLBAR_CONTROL_PAD_EM)))
@@ -749,7 +822,7 @@ toolbar_menu_enter :: proc(s: ^State, tb: ^Toolbar_Build) -> bool {
 			tb.menu = .Closed
 			return false
 		}
-		next_drop(s)   // (what the program said with `next` was for its widget, not for the menu's panel)
+		next_drop(s) // (what the program said with `next` was for its widget, not for the menu's panel)
 		if !menu_level_begin(0, 0) {
 			(collections.pop(&s.popup_stack) or_else {})
 			tb.menu = .Closed
@@ -761,10 +834,10 @@ toolbar_menu_enter :: proc(s: ^State, tb: ^Toolbar_Build) -> bool {
 		// (as menu_level_begin left it: the root, the menu's tags and the window's style, the panel)
 		push_parent(s.root)
 		push_tags_isolated("floating")
-		collections.append(&s.style_stack, s.style_stack.data[0])
+		_ = collections.append(&s.style_stack, s.style_stack.data[0])
 		push_parent(tb.menu_panel)
-		collections.append(&s.popup_stack, true)
-		collections.append(&s.menu_build, 0)
+		_ = collections.append(&s.popup_stack, true)
+		_ = collections.append(&s.menu_build, 0)
 	}
 	tb.menu = .Entered
 	return true
@@ -773,10 +846,10 @@ toolbar_menu_enter :: proc(s: ^State, tb: ^Toolbar_Build) -> bool {
 // The bar's code goes on outside the menu's level: what toolbar_menu_enter pushed, taken back.
 @(private = "file")
 toolbar_menu_leave :: proc(s: ^State, tb: ^Toolbar_Build) {
-	pop_parent()   // the panel
+	pop_parent() // the panel
 	(collections.pop(&s.style_stack) or_else {})
 	pop_tags_isolated()
-	pop_parent()   // the root
+	pop_parent() // the root
 	(collections.pop(&s.popup_stack) or_else {})
 	(collections.pop(&s.menu_build) or_else {})
 	tb.menu = .Left
@@ -787,7 +860,7 @@ toolbar_menu_leave :: proc(s: ^State, tb: ^Toolbar_Build) {
 // "Insert" over "Insert"), and the separators keep it apart from the others.
 @(private = "file")
 toolbar_menu_section :: proc(tb: ^Toolbar_Build) {
-	if tb.group_section { return }
+	if tb.group_section do return
 	tb.group_section = true
 	if tb.sections > 0 { menu_separator() }
 	alone := (collections.get(&gs().toolbars, tb.key) or_else {}).groups.data[tb.group].items.count == 1
@@ -797,18 +870,18 @@ toolbar_menu_section :: proc(tb: ^Toolbar_Build) {
 
 // The "…" button: a click opens the menu of what is folded under it, or closes it.
 @(private = "file")
-toolbar_more :: proc(s: ^State, tb: ^Toolbar_Build, mem: ^Toolbar_Memory, em: f32) {
-	gap := math.round(em * TOOLBAR_MORE_GAP_EM)
+toolbar_more :: proc(_: ^State, tb: ^Toolbar_Build, mem: ^Toolbar_Memory, em: f32) {
+	gap  := math.round(em * TOOLBAR_MORE_GAP_EM)
 	open := menu_is_open(tb.menu_name)
 	spacer(px(gap))
 	next({width = px(tb.side), height = px(tb.side), radius = math.round(tb.side * 0.22), font_size = math.round(tb.side * 0.5)})
 	sig := button("###toolbar_more", icon = lucide.ELLIPSIS, o = {tip = tb.labels.more, icon_font = lucide_icons(), lit = open})
 	spacer(px(gap))
-	tb.more = sig.box
-	mem.more = sig.box != nil ? sig.box.key : 0
+	tb.more  = sig.box
+	mem.more = sig.box != nil ?sig.box.key: 0
 	if sig.box != nil && sig.box.a11y != nil { sig.box.a11y.popup = .Menu; sig.box.a11y.expanded = open }
 	if sig.clicked && sig.box != nil {
-		if open { menu_close() } else { menu_open(tb.menu_name, sig.box.rect, anchor = sig.box.key) }
+		if open { menu_close() } else { menu_open(tb.menu_name, sig.box.rect, anchor = sig.box.key, from_keyboard = keyboard_focused(sig)) }
 	}
 }
 
@@ -826,7 +899,7 @@ toolbar_room :: proc(room: f32, separator: bool, line: f32) {
 	// to a distant ancestor, the page, which made the group, and the bar, as tall as the page)
 	next({width = px(room), height = px(line)})
 	b := build_box({}, "")
-	if !separator { return }
+	if !separator do return
 	d := frame_new(Toolbar_Line)
 	d^ = {color = color("border"), height = math.round(line * TOOLBAR_SEPARATOR_HEIGHT), width = max(math.round(gs().scale), 1)}
 	b.custom, b.custom_user = toolbar_line_draw, d
@@ -836,26 +909,31 @@ toolbar_room :: proc(room: f32, separator: bool, line: f32) {
 // in the bar may all be folded: then its group starts the bar, and a line never starts one).
 @(private = "file")
 toolbar_line_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Toolbar_Line)(user)
+	d     := (^Toolbar_Line)(user)
 	group := b.parent
-	if group == nil { return }
+	if group == nil do return
 	seen := false
+
 	for p := group.prev; p != nil; p = p.prev {
 		if p.rect.max.x > p.rect.min.x { seen = true; break }
 	}
-	if !seen { return }
+
+	if !seen do return
 	toolbar_line_at(dc, (b.rect.min.x + b.rect.max.x) * 0.5, (group.rect.min.y + group.rect.max.y) * 0.5, d.color, d.height, d.width)
 }
 
 // The separators of a .Wrap bar's flow, each in the gap before its group when the group stands on the line of the group
 // before it: a group that starts a line has no gap there (layout_wrap_positions), and no line.
 @(private = "file")
-toolbar_flow_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+toolbar_flow_draw :: proc(_: ^Box, user: rawptr, dc: ^draw.Context) {
 	d := (^Toolbar_Flow_Lines)(user)
+
 	for g in collections.to_slice(&d.groups) {
 		prev := g.prev
+
 		for prev != nil && is_floating(prev, .X) { prev = prev.prev }
-		if prev == nil || prev.wrap_line != g.wrap_line { continue }
+
+		if prev == nil || prev.wrap_line != g.wrap_line do continue
 		toolbar_line_at(dc, (prev.rect.max.x + g.rect.min.x) * 0.5, (g.rect.min.y + g.rect.max.y) * 0.5, d.color, d.height, d.width)
 	}
 }
@@ -871,11 +949,11 @@ toolbar_line_at :: proc(dc: ^draw.Context, cx, cy: f32, c: Color, height, width:
 // (a height in pixels) or a button's line. In a tool bar, a group's `separator` puts one before the group; in the "…"
 // menu this builds nothing (its sections have their own).
 toolbar_separator :: proc() {
-	s := gs()
+	s  := gs()
 	tb := &s.toolbar
-	if tb.active && tb.item_where == .Menu { return }
+	if tb.active && tb.item_where == .Menu do return
 	em := font_size()
-	h := math.round(em * CONTROL_HEIGHT_EM)
+	h  := math.round(em * CONTROL_HEIGHT_EM)
 	if tb.active {
 		h = tb.line
 	} else if p := parent_box(); p.pref[.Y].kind == .Pixels {

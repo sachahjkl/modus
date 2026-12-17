@@ -22,21 +22,21 @@
 // Opens an offscreen target of `size` pixels. False (nothing to close): recording a picture, an empty or too large
 // size, or the renderer refused a target.
 offscreen_begin :: proc(c: ^Context, size: [2]int) -> bool {
-	if c.rec != nil || size.x <= 0 || size.y <= 0 { return false }
+	if c.rec != nil || size.x <= 0 || size.y <= 0 do return false
 	tex := render.acquire_target(c.renderer, size.x, size.y)
-	if tex == 0 { return false }
+	if tex == 0 do return false
 	// (never composited, only read back: what is drawn into it damages no pixel of the window)
-	id := layer_add(c, render.Layer{tex = tex, origin = {0, 0}, size = size, space = blend_space(c)}, {parent = c.target, shows = .Never})
-	ol := Open_Layer{id = id, alpha = 1, parent = c.target, xform = AFFINE_IDENTITY, kind = .Offscreen, planes = c.planes.count, pending0 = c.glyphs_pending}
-	add_op(c, render.Op{kind = .Clear, dst = tex})
+	id := layer_add(c, render.Layer {.tex, origin = {0, 0}, .size, space = blend_space(c)}, {parent = c.target, shows = .Never})
+	ol := Open_Layer {.id, alpha = 1, parent = c.target, xform = AFFINE_IDENTITY, kind = .Offscreen, planes = c.planes.count, pending0 = c.glyphs_pending}
+	add_op(c, render.Op {kind = .Clear, dst = tex})
 	close_batch(c)
 	c.target = id
-	collections.append(&c.clips, Clip{rect = {{0, 0}, {f32(size.x), f32(size.y)}}})
-	collections.append(&c.xforms, Transform{m = AFFINE_IDENTITY, simple = true})
+	_        = collections.append(&c.clips, Clip {rect = {{0, 0}, {f32(size.x), f32(size.y)}}})
+	_        = collections.append(&c.xforms, Transform {m = AFFINE_IDENTITY, simple = true})
 	start_batch(c)
-	collections.append(&c.alphas, 1)
+	_        = collections.append(&c.alphas, 1)
 	ol.floor = floor_raise(c)
-	collections.append(&c.open_layers, ol)
+	_        = collections.append(&c.open_layers, ol)
 	return true
 }
 
@@ -44,13 +44,17 @@ offscreen_begin :: proc(c: ^Context, size: [2]int) -> bool {
 // goes back to the pool. 0: no offscreen target is open.
 offscreen_end :: proc(c: ^Context) -> render.Readback_Id {
 	at := c.open_layers.count - 1
+
 	for at >= 0 && c.open_layers.data[at].kind != .Offscreen { at -= 1 }
-	if at < 0 { return 0 }
+
+	if at < 0 do return 0
+
 	for c.open_layers.count > at + 1 { pop_layer(c) }
+
 	ol := offscreen_close(c)
 	ly := c.layers.data[ol.id - 1]
 	id := render.readback_new(c.renderer)
-	if id != 0 { add_op(c, render.Op{kind = .Read, source = ol.id, box = {0, 0, i32(ly.size.x), i32(ly.size.y)}, readback = id}) }
+	if id != 0 { add_op(c, render.Op { kind = .Read, source = ol.id, box = { 0, 0, i32(ly.size.x), i32(ly.size.y) }, readback = id }) }
 	render.release_target(c.renderer, ly.tex)
 	return id
 }
@@ -59,7 +63,7 @@ offscreen_end :: proc(c: ^Context) -> render.Readback_Id {
 @(private = "file")
 offscreen_close :: proc(c: ^Context) -> Open_Layer {
 	layer_settle(c)
-	ol := (collections.pop(&c.open_layers) or_else {})
+	ol     := (collections.pop(&c.open_layers) or_else {})
 	c.floor = ol.floor
 	(collections.pop(&c.alphas) or_else {})
 	close_batch(c)

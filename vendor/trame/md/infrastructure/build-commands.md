@@ -1,9 +1,23 @@
 # A program's build, test and check commands
 
+Trame's Linux test jobs use prebuilt native archives. Their shell needs Formula, the C linker and
+the runtime libraries. Downloading the Rust and LLVM toolchains on each runner can cost more than
+the entire test run. Keep those tools and the commit hooks in the developer shell. Run the three
+virtual desktops independently so one backend does not delay the start of another.
+
+On Windows, schedule whole test packages by measured WARP cost. The compiler runs all tests in
+a package together. Counting a fraction of that cost puts several long graphics runs on the same
+machine. Keep the Linux weights separate because lavapipe has a different cost profile.
+
+The program can override Trame's Formula input. CI must use the program's lock first so it builds with the same compiler as Nix.
+
 Every program's tool had its own `run_build`, `run_test` and `run_check`: the same steps, written five times, and the
 copies drifted (one did not check macOS, one did not check its console launcher nor build its release without a console,
 one built its debug build otherwise, each ran the checks in another order). `toolbox.build_commands(o)` gives the three
 commands from the program's `Project` and a `Build_Options`; the program keeps only what is its own.
+
+An application that displays a dependency's licence must use the same source as the dependency.
+Lucide embeds its licence beside the font. A relative path from Atelier to a submodule can select a different revision or no file.
 
 ## The steps
 

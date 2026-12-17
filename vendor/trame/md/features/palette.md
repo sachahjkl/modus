@@ -1,5 +1,9 @@
 # The command palette: intent
 
+A view action identifies the action first, then the same kind and instance as the view store.
+Both names can contain a vertical bar. Joining them with bars can close the wrong document.
+Only the kind excludes a slash. Leave the entire path after that slash intact.
+
 One palette for every program: the same look, the same keys, the same prefixes. The palette is `ui.Command_Palette`
 (`src/ui/palette.fm`), its commands and moves sources are in `src/ui/palette_sources.fm`, its settings source in
 `src/prefs_page/palette.fm`. It ranks with `ui.rank` (`src/ui/rank.fm`) and remembers with `ui.Choice_Memory`
@@ -208,6 +212,10 @@ and the last letter's ranking waits behind them all (the day-one test 6 failed o
   is dropped: no row of the list points at it.
 
 ## The usage memory
+
+Independent choice memories opened on the same state and path share one in-flight snapshot.
+Each merges its own notes. Closing one cancels only its subscription. A later open after delivery
+reads the file again. Palettes that share writes still acquire the same memory and writer.
 
 The usage memory is `ui.Choice_Memory`. The palette owns it. The program gives the path of its file
 (`palette_choices.txt` in its state folder; "" in a test or a demo). A choice's key is `<source>:<id>`

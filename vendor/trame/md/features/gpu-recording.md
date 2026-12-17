@@ -1,5 +1,9 @@
 # Recording on the GPU
 
+For shared-memory frames, the scalar conversion defines the exact bytes for both SIMD widths and the tail.
+Select the red and blue coefficients before the vector converts them to `i16`. With a cast on each branch of
+`#if IS_RGBA`, Formula 0.16 emits `4` for both coefficients instead of `2032` and `5983` for BGRA luma.
+
 A recording takes frames from the compositor and gives them to the encoder without a pass through the processor. The path
 through shared memory stays, for a system that has no other and for every failure in the middle.
 

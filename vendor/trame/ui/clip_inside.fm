@@ -17,7 +17,7 @@
 // inside it, .Draw_Border: a line in; a rim drawn outside it, as a machined well's: none, what it holds meets the rim), its
 // corners as drawn less that (the two curves concentric).
 clip_inside_push :: proc(dc: ^draw.Context, frame: ^Box) {
-	in_by := border_inset(frame)
+	in_by  := border_inset(frame)
 	radius := max(box_drawn_radius(gs(), frame) - in_by, 0)
 	draw.push_clip_rounded(dc, draw.rect_pad(frame.rect, -in_by), box_radii(radius, frame.square_corners))
 }
@@ -34,6 +34,6 @@ clip_inside_open :: proc() {
 // The end of the frame's clip, built last in it.
 clip_inside_close :: proc() {
 	next({fixed_x = 0, fixed_y = 0, width = pct(1), height = pct(1)})
-	b := build_box({}, "###clip_inside_close")
+	b       := build_box({}, "###clip_inside_close")
 	b.custom = proc(_: ^Box, _: rawptr, dc: ^draw.Context) { draw.pop_clip(dc) }
 }

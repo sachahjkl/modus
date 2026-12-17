@@ -58,11 +58,11 @@ TRAME_NATIVE_LIB :: #config(TRAME_NATIVE_LIB, "../../build/native/trame_native.l
 
 	@(private = "file")
 	C_Open :: struct {
-		root:             [^]u8,
-		root_len:         uint,
-		frecency_dir:     [^]u8,
+		root:         [^]u8,
+		root_len:     uint,
+		frecency_dir: [^]u8,
 		frecency_dir_len: uint,
-		flags:            u32,
+		flags: u32,
 	}
 
 	@(private, default_calling_convention = "c")
@@ -82,37 +82,37 @@ Index :: distinct u32
 
 Error :: enum u8 {
 	None,
-	Invalid_Path,   // root is empty or not an existing directory
-	Failed,         // the search engine failed or the handle is invalid
-	Unavailable,    // this build was compiled without TRAME_FILESEARCH
+	Invalid_Path, // root is empty or not an existing directory
+	Failed, // the search engine failed or the handle is invalid
+	Unavailable, // this build was compiled without TRAME_FILESEARCH
 }
 
 Open_Options :: struct {
-	root:            string,   // directory to index
-	frecency_dir:    string,   // optional LMDB folder shared across programs for frecency ranking ("": none)
-	watch:           bool,     // keep the index updated via a background filesystem watcher
+	root:         string, // directory to index
+	frecency_dir: string, // optional LMDB folder shared across programs for frecency ranking ("": none)
+	watch:        bool, // keep the index updated via a background filesystem watcher
 	follow_symlinks: bool,
-	allow_home:      bool,     // required when root is the user's home directory
+	allow_home:      bool, // required when root is the user's home directory
 }
 
 Search_Options :: struct {
-	offset: int,    // pagination offset (0: from top)
-	limit:  int,    // maximum results to return (0: 50)
-	dirs:   bool,   // include directories interleaved with files (false: files only, with match ranges)
+	offset: int, // pagination offset (0: from top)
+	limit:  int, // maximum results to return (0: 50)
+	dirs:   bool, // include directories interleaved with files (false: files only, with match ranges)
 }
 
 // Byte range [start, end) of a matched span inside Hit.path.
 Match_Range :: [2]int
 
 Hit :: struct {
-	path:   string,        // relative to Open_Options.root (owned by Page)
+	path:   string, // relative to Open_Options.root (owned by Page)
 	dir:    bool,
 	score:  i32,
 	ranges: []Match_Range, // matched byte spans in path (files-only search; nil in mixed mode)
 }
 
 Page :: struct {
-	hits:          []Hit,
+	hits: []Hit,
 	total_matched: int,
 	total_indexed: int,
 }
@@ -123,9 +123,9 @@ State :: struct {
 	scanned:  int,
 }
 
-@(private = "file") FLAG_WATCH           :: u32(1 << 0)
+@(private = "file") FLAG_WATCH :: u32(1 << 0)
 @(private = "file") FLAG_FOLLOW_SYMLINKS :: u32(1 << 1)
-@(private = "file") FLAG_ALLOW_HOME      :: u32(1 << 2)
+@(private = "file") FLAG_ALLOW_HOME :: u32(1 << 2)
 
 // Whether this build links the file search engine (TRAME_FILESEARCH).
 available :: proc() -> bool {
@@ -141,16 +141,16 @@ open :: proc(o: Open_Options) -> (idx: Index, err: Error) {
 		if o.watch { flags |= FLAG_WATCH }
 		if o.follow_symlinks { flags |= FLAG_FOLLOW_SYMLINKS }
 		if o.allow_home { flags |= FLAG_ALLOW_HOME }
-		c := C_Open{
+		c := C_Open {
 			root = raw_data(o.root), root_len = uint(len(o.root)),
 			frecency_dir = raw_data(o.frecency_dir), frecency_dir_len = uint(len(o.frecency_dir)),
-			flags = flags,
+			.flags,
 		}
 		id: u32
 		switch trame_filesearch_open(&c, &id) {
 		case 0: return Index(id), .None
 		case 1: return 0, .Invalid_Path
-		case:   return 0, .Failed
+		case: return 0, .Failed
 		}
 	}
 }
@@ -167,7 +167,7 @@ wait_ready :: proc(idx: Index, timeout_ms: int) -> bool {
 	#if !TRAME_FILESEARCH {
 		return false
 	} else {
-		if idx == 0 { return false }
+		if idx == 0 do return false
 		return trame_filesearch_wait(u32(idx), u32(max(timeout_ms, 0)))
 	}
 }
@@ -175,7 +175,7 @@ wait_ready :: proc(idx: Index, timeout_ms: int) -> bool {
 // Current scan and watcher state of the index.
 state :: proc(idx: Index) -> (st: State) {
 	#if TRAME_FILESEARCH {
-		if idx == 0 { return }
+		if idx == 0 do return
 		sc, wa: u8
 		n: uint
 		if trame_filesearch_state(u32(idx), &sc, &wa, &n) {
@@ -186,19 +186,19 @@ state :: proc(idx: Index) -> (st: State) {
 }
 
 // Queries the index. Call page_destroy on the returned Page when done.
-search :: proc(idx: Index, query: string, o: Search_Options = Search_Options{}, allocator: Allocator = context.allocator) -> (page: Page, err: Error) {
+search :: proc(idx: Index, query: string, o: Search_Options = Search_Options {}, allocator: Allocator = context.allocator) -> (page: Page, err: Error) {
 	#if !TRAME_FILESEARCH {
 		return {}, .Unavailable
 	} else {
-		if idx == 0 { return {}, .Failed }
+		if idx == 0 do return {}, .Failed
 		ptr: [^]u8
 		n: uint
 		rc := trame_filesearch_search(
 			u32(idx), raw_data(query), uint(len(query)),
-			uint(max(o.offset, 0)), uint(max(o.limit, 0)), o.dirs ? 1 : 0,
+			uint(max(o.offset, 0)), uint(max(o.limit, 0)), o.dirs ?1: 0,
 			&ptr, &n,
 		)
-		if rc != 0 { return {}, .Failed }
+		if rc != 0 do return {}, .Failed
 		defer trame_filesearch_free(ptr, n)
 		return decode_page(ptr[:n], allocator)
 	}
@@ -209,7 +209,7 @@ note_opened :: proc(idx: Index, path: string) -> bool {
 	#if !TRAME_FILESEARCH {
 		return false
 	} else {
-		if idx == 0 || len(path) == 0 { return false }
+		if idx == 0 || len(path) == 0 do return false
 		return trame_filesearch_note_opened(u32(idx), raw_data(path), uint(len(path)))
 	}
 }
@@ -219,58 +219,64 @@ page_destroy :: proc(p: ^Page, allocator: Allocator = context.allocator) {
 		memory.free(h.path, allocator)
 		memory.free(h.ranges, allocator)
 	}
+
 	memory.free(p.hits, allocator)
 	p^ = {}
 }
 
 @(private = "file")
 decode_page :: proc(buf: []u8, allocator: Allocator = context.allocator) -> (page: Page, err: Error) {
-	if len(buf) < 12 { return {}, .Failed }
+	if len(buf) < 12 do return {}, .Failed
 	pos := 0
 	read_u16 :: proc(b: []u8, pos: ^int) -> (u16, bool) {
-		if pos^ + 2 > len(b) { return 0, false }
+		if pos^ + 2 > len(b) do return 0, false
 		v, ok := endian.get_u16(b[pos^:pos^ + 2], .Little)
-		pos^ += 2
+		pos^  += 2
 		return v, ok
 	}
+
 	read_u32 :: proc(b: []u8, pos: ^int) -> (u32, bool) {
-		if pos^ + 4 > len(b) { return 0, false }
+		if pos^ + 4 > len(b) do return 0, false
 		v, ok := endian.get_u32(b[pos^:pos^ + 4], .Little)
-		pos^ += 4
+		pos^  += 4
 		return v, ok
 	}
+
 	read_i32 :: proc(b: []u8, pos: ^int) -> (i32, bool) {
-		if pos^ + 4 > len(b) { return 0, false }
+		if pos^ + 4 > len(b) do return 0, false
 		v, ok := endian.get_i32(b[pos^:pos^ + 4], .Little)
-		pos^ += 4
+		pos^  += 4
 		return v, ok
 	}
 	total_matched, ok1 := read_u32(buf, &pos)
 	total_indexed, ok2 := read_u32(buf, &pos)
-	count, ok3 := read_u32(buf, &pos)
-	if !ok1 || !ok2 || !ok3 { return {}, .Failed }
+	count, ok3         := read_u32(buf, &pos)
+	if !ok1 || !ok2 || !ok3 do return {}, .Failed
 	hits := (memory.make_slice(Hit, int(count), allocator) or_else nil)
-	page = {hits = hits, total_matched = int(total_matched), total_indexed = int(total_indexed)}
-	for i in 0 ..< int(count) {
+	page  = {.hits, total_matched = int(total_matched), total_indexed = int(total_indexed)}
+
+	for i in 0..<int(count) {
 		if pos >= len(buf) { page_destroy(&page, allocator); return {}, .Failed }
 		flags := buf[pos]; pos += 1
 		score, ok_s := read_i32(buf, &pos)
-		plen, ok_p := read_u32(buf, &pos)
+		plen, ok_p  := read_u32(buf, &pos)
 		if !ok_s || !ok_p || pos + int(plen) > len(buf) { page_destroy(&page, allocator); return {}, .Failed }
-		path := (strings.clone(string(buf[pos:pos + int(plen)]), allocator) or_else "")
-		pos += int(plen)
+		path     := (strings.clone(string(buf[pos:pos + int(plen)]), allocator) or_else "")
+		pos      += int(plen)
 		rc, ok_r := read_u16(buf, &pos)
 		if !ok_r || pos + int(rc) * 8 > len(buf) { memory.free(path, allocator); page_destroy(&page, allocator); return {}, .Failed }
 		ranges: []Match_Range
 		if rc > 0 {
 			ranges = (memory.make_slice(Match_Range, int(rc), allocator) or_else nil)
-			for k in 0 ..< int(rc) {
-				s, _ := read_u32(buf, &pos)
-				e, _ := read_u32(buf, &pos)
+
+			for k in 0..<int(rc) {
+				s, _     := read_u32(buf, &pos)
+				e, _     := read_u32(buf, &pos)
 				ranges[k] = {int(s), int(e)}
 			}
 		}
-		hits[i] = {path = path, dir = (flags & 1) != 0, score = score, ranges = ranges}
+		hits[i] = {.path, dir = (flags & 1) != 0, .score, .ranges}
 	}
+
 	return page, .None
 }

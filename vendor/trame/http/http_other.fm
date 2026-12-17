@@ -21,7 +21,11 @@ events_system :: proc(url: string, req: Request, parser: ^Event_Parser, on_event
 Socket :: struct {}
 
 ws_connect_system :: proc(url, http_url: string, req: Request) -> (^Socket, Error) { return nil, .No_Client }
+
 ws_recv_system :: proc(s: ^Socket, wait: time.Duration) -> (Message, Error) { return {}, .No_Client }
+
 ws_send_system :: proc(s: ^Socket, data: []u8, kind: Message_Kind) -> Error { return .No_Client }
+
 ws_stop_system :: proc(s: ^Socket) {}
+
 ws_close_system :: proc(s: ^Socket) {}

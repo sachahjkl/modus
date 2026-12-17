@@ -1,0 +1,67 @@
+#module ui
+
+#import "std:math"
+#import "../draw"
+#import "../lucide"
+
+@(private = "file") SHORTCUT_INSET_EM :: 1.0
+
+// Add the localized shortcut after the body of an open tooltip. An empty shortcut leaves the body as it is.
+tooltip_shortcut :: proc(shortcut: string) {
+	if shortcut == "" do return
+	panel := parent_box()
+	if panel.name != "tooltip" do return
+	push_style_copy()
+	defer pop_style()
+	top_style().extra_flags = {}
+
+	em     := panel.font_size
+	height := math.round(em * KEYCAP_HEIGHT_EM)
+	inset  := math.round(em * SHORTCUT_INSET_EM)
+	icon   := math.round(em)
+	gap    := math.round(em * SHORTCUT_KEY_GAP_EM)
+	leader := 2 * inset + icon + gap
+	border := border_inset(panel)
+	// Reserve the width below, then fill the panel's final width without depending on the window's width as a share.
+	ground := relief_darken(panel.bg, machined() ?0.17: 0.12)
+	next({fixed_x = border, width = fill(), height = children_sum(), radius = 0, bg = ground})
+	footer := custom("###shortcut_footer", tooltip_shortcut_draw, nil, {.Draw_Background, .Custom_Ground})
+	a11y_default(footer, {role = .Label, name = shortcut, no_children = true})
+	flow: ^Box
+	if parent(footer) {
+		pad := math.round(em * 0.4)
+		spacer(px(pad + max(1, math.round(scale()))), exact = true)
+		next({width = fill(), height = children_sum(), axis = .X})
+		if parent(build_box({}, "###shortcut_row")) {
+			spacer(px(inset))
+			next({width = px(icon), height = px(height), font = lucide_icons(), font_size = em, text_pad = 0,
+					text_align = .Center, fg = color("weak text")})
+			build_box({.Draw_Text, .No_Text_Trunc}, lucide.KEYBOARD + "###shortcut_keyboard")
+			spacer(px(gap))
+			flow = shortcut_keys_box(shortcut, em, fill(), .End)
+			spacer(px(inset))
+		}
+		spacer(px(pad), exact = true)
+	}
+
+	widest: f32
+
+	for b := flow.first; b != nil; b = b.next { widest = max(widest, natural_width(b)) }
+
+	limit := min(em * TOOLTIP_MAX_WIDTH_EM, gs().window_size.x - 2 * border)
+	room  := max(min(leader + natural_width(flow), limit), leader + widest)
+	panel.pref[.X].least = max(panel.pref[.X].least, room + 2 * border)
+}
+
+@(private = "file")
+tooltip_shortcut_draw :: proc(b: ^Box, _: rawptr, dc: ^draw.Context) {
+	panel  := b.parent
+	ground := b.bg
+	outer  := box_drawn_radii(gs(), panel)
+	inset  := border_inset(panel)
+	left   := concentric_radius(outer[int(Corner.Bottom_Left)], inset)
+	right  := concentric_radius(outer[int(Corner.Bottom_Right)], inset)
+	draw.rect_corners(dc, b.rect, colors4(ground), {0, left, 0, right})
+	line := max(1, math.round(scale()))
+	draw.rect(dc, {b.rect.min, {b.rect.max.x, b.rect.min.y + line}}, srgb_step(ground, b.text_color, 0.13))
+}

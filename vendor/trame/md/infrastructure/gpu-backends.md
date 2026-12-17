@@ -122,8 +122,9 @@ leave open:
   `TRANSFER_DST` swap chain (it faulted the same way; the draw alone did not end the faults); a frame image freed at its
   serial (the fault).
 - **The present names the region** (`VK_KHR_incremental_present` when the device offers it): the compositor composes only it.
-- **The image is acquired at `frame_begin`**, before the frame reads its input: in FIFO the acquire paces the frames. An image a
-  frame does not present (a region of nothing) stays acquired for the next one.
+- **Vulkan acquires the image at `frame_end`**, after the damage decision. A frame with no damage leaves the swap chain free to
+  follow a resize before the next present. An explicit `wait_for_frame` still reserves an image early. An unchanged frame can keep
+  that reservation, but a resize invalidates it if the next frame needs a different size.
 - **Semaphores and acquire fences**: an acquire signals both a semaphore and a fence from a ring; the semaphore is reused once the
   submit that waited for it has run, and the fence ensures the presentation engine finished signalling before teardown. The submit
   signals the image's own present semaphore, waited on by its present. Before `vk_submit` signals `present_sems[image]`, the backend
@@ -137,8 +138,8 @@ leave open:
   used for outgrown sized images too so one busy window never collects another window's resources early). Before
   `vkDestroySurfaceKHR`, every retired swap chain matching that surface is collected and destroyed. `vkDeviceWaitIdle` is no answer:
   an idle queue says nothing of the presentation engine, which may still wait for a present's semaphores (NVIDIA's Wayland WSI does,
-  and lost the device when a resize destroyed them). A swap chain is never made again while one of its images is acquired: that
-  image is presented first.
+  and lost the device when a resize destroyed them). If a resize invalidates an explicit reservation, the acquire fence proves
+  that the semaphore signal is complete. Vulkan retires the old chain without presenting its unused image.
 - **Per-window capture buffers**: each window's Vulkan capture host buffer (`capture_vbuf`) lives in `Vk_Window` and retires through
   `Vk_Garbage`, so device teardown releases every window's capture buffer before `vkDestroyDevice` and an in-flight capture on device
   loss is never freed while the copy command runs.
@@ -269,6 +270,10 @@ capture), `d12_window.fm` (swap chains, DirectComposition, present, latency, sur
 `d12_profile.fm`, `d12_pipeline_cache.fm`. It takes Vulkan's shape (steps 1 to 3) wherever the APIs allow; where it
 differs:
 
+- **Fixed composition surfaces keep their initial monitor capacity.** If the client outgrows one axis, round only
+  that axis to the next 256-pixel boundary. Keep the other axis. Use the actual buffer size to decide whether to
+  resize again. This additive reserve limits extra memory on large monitors. The texture dimension limit caps the
+  reserve for both the back buffers and the retained frame image.
 - **Shaders come from Bento and Shokado** (DXIL and SPIR-V written directly, the real validator hash, shader model
   6.9). Refused: naga's HLSL compiled by DXC, and SPIR-V to DXIL (Mesa's `spirv_to_dxil`): two translators more, when
   Shokado writes both targets. `d12_shader_code` (`d12_shaders.fm`) gives a module's DXIL: Shokado's blobs in
@@ -284,7 +289,9 @@ differs:
   unordered access, read in `UNORDERED_ACCESS` (the instance heap as a vertex buffer). A buffer decays to `COMMON`
   after `ExecuteCommandLists`: each submit forgets the tracked state of every heap and ring.
 - **The Agility SDK, compressed inside the program**: no DLL stands beside a released program. `tk fetch_d3d12` compresses
-  `D3D12Core.dll` with `trame:flate` (zlib) into `build/D3D12/D3D12Core.dll.zlib`, and `d12_agility.fm` embeds that compressed
+  `D3D12Core.dll` with `trame:flate` (zlib) into the program's `build/D3D12/D3D12Core.dll.zlib`.
+  The build passes its absolute path as `TRAME_AGILITY_FILE`. Resolving it relative to the renderer
+  source selects another build or a read-only toolkit. The renderer embeds that compressed
   blob (`#load`, pinned by the raw DLL's SHA-256). On the first device of a process, on the device's thread, it checks an
   existing `%LOCALAPPDATA%\trame\d3d12\<sha256>\D3D12Core.dll` by SHA-256 directly (zero decompression on warm starts,
   freeing the read buffer immediately from the heap). On a cold start or mismatch, it decompresses the embedded blob, verifies
@@ -334,8 +341,18 @@ differs:
   for a translucent window in linear light; `CreateSwapChainForComposition` on the queue and DirectComposition (made
   without a device) for a translucent window; `fixed_size`, `under_children` and the alpha mode that follows the
   frames as Direct3D 11 did. `ResizeBuffers` wants every back buffer idle and unreferenced: the queue is waited for
-  first; the resize slack (`SetSourceSize`) keeps that rare. A chain replaced (an alpha mode) waits on the retired list
-  for its last submit and `D12_RETIRED_PRESENTS` presents of the device.
+  first; the resize slack (`SetSourceSize`) keeps that rare.
+- **Composition replacement**: keep the old chain attached until the replacement queues a frame (`Present1` returns
+  `S_OK`) and DirectComposition accepts both its content and the commit. Until that switch, a rejected present or
+  transaction invalidates the redraw baseline. If the current chain needs no switch, `DXGI_STATUS_OCCLUDED` leaves
+  the frame image valid for partial redraw. It still invalidates the DXGI baseline. The next frame presents the
+  whole image, even if no pixels changed. This preserves the pixels outside the damage region while the window
+  cannot present. The old chain goes to the retired list only after the switch. It waits there for its last submit
+  and `D12_RETIRED_PRESENTS` presents of the device. If a composition commit fails, restore the old pending content
+  before another transaction can commit it.
+- **Present diagnostics**: keep the final `Present1` result for the frame, including the result of a full retry.
+  Clear it before each frame ends. Tests can distinguish a skipped present from `S_OK`, `DXGI_STATUS_OCCLUDED`,
+  and errors that also leave the present counter unchanged.
 - **Latency**: the waitable object and its count (`frame-latency-object.md`), as Direct3D 11 had them.
 - **Loss**: `DXGI_ERROR_DEVICE_REMOVED` / `RESET` from a present, a fence that reads `UINT64_MAX`, or
   `GetDeviceRemovedReason` after a submit: `r.lost`, then the recovery of Vulkan's shape (the new device first, the old

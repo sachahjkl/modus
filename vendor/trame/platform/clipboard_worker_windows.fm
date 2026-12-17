@@ -1,0 +1,132 @@
+#+build windows
+#module platform
+
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "../tasks"
+
+@(private = "file") CLIPBOARD_SUBMISSIONS :: 1024
+
+// Keep a retired pool until its worker exits so that a new worker cannot overtake its writes.
+@(private = "file")
+Clipboard_Worker :: struct {
+	lock:     sync.Mutex,
+	active:   Atomic(^tasks.Pool),
+	retired:  ^tasks.Pool,
+	stopping: bool,
+}
+
+@(private = "file") clipboard_worker: Clipboard_Worker
+
+// Prepare admission outside frame callbacks. Opening a platform window does this without UI.
+clipboard_worker_start :: proc() {
+	if clipboard_worker.active.load(.Acquire) != nil do return
+	sync.mutex_lock(&clipboard_worker.lock)
+	defer sync.mutex_unlock(&clipboard_worker.lock)
+	if clipboard_worker.stopping || clipboard_worker.active.load(.Acquire) != nil do return
+	if retired := clipboard_worker.retired; retired != nil {
+		if !tasks.stop(retired, bound = time.Nanosecond) do return
+		clipboard_worker.retired = nil
+	}
+	heap   := os.heap_allocator()
+	pool   := memory.new(tasks.Pool, heap) or { return }
+	context = Context {allocator = heap, temp_allocator = heap}
+	tasks.start(pool, {threads = 1, submission_capacity = CLIPBOARD_SUBMISSIONS})
+	clipboard_worker.active.store(pool, .Release)
+}
+
+// Only the offscreen test driver can wait between actions. Keep the queue open for the next copy.
+@(blocking)
+clipboard_worker_wait :: proc(bound: time.Duration) -> bool {
+	pool := clipboard_worker.active.load(.Acquire)
+	return pool == nil || tasks.wait_rest(pool, bound)
+}
+
+// Close admission and drain accepted requests. Zero waits until the worker ends.
+clipboard_worker_stop :: proc(bound: time.Duration) -> (all: bool) {
+	sync.mutex_lock(&clipboard_worker.lock)
+	if clipboard_worker.stopping {
+		sync.mutex_unlock(&clipboard_worker.lock)
+		return false
+	}
+	pool := clipboard_worker.active.exchange(nil, .Acq_Rel)
+	if pool == nil { pool = clipboard_worker.retired }
+	if pool == nil {
+		sync.mutex_unlock(&clipboard_worker.lock)
+		return true
+	}
+	clipboard_worker.stopping = true
+	sync.mutex_unlock(&clipboard_worker.lock)
+
+	all = tasks.stop(pool, bound = bound)
+
+	sync.mutex_lock(&clipboard_worker.lock)
+	clipboard_worker.retired  = all ? nil: pool
+	clipboard_worker.stopping = false
+	sync.mutex_unlock(&clipboard_worker.lock)
+	// A caller that already loaded the pool still needs its closed ring to refuse admission.
+	return
+}
+
+@(private = "file")
+Clipboard_Worker_Write :: struct {
+	offscreen: bool,
+	content:   Clipboard_Content,
+}
+
+@(private, nonblocking)
+clipboard_write_later :: proc(offscreen: bool, content: Clipboard_Content) -> bool {
+	pool := clipboard_worker.active.load(.Acquire)
+	if pool == nil do return false
+	heap      := os.heap_allocator()
+	request   := memory.new(Clipboard_Worker_Write, heap) or { return false }
+	owned, ok := clip_content_clone(content)
+	if !ok {
+		memory.free(request, heap)
+		return false
+	}
+	request^ = {.offscreen, content = owned}
+	work :: proc(data: rawptr) {
+		request := (^Clipboard_Worker_Write)(data)
+		clipboard_worker_copy(request.offscreen, request.content)
+		clip_content_free(request.content)
+		memory.free(request, os.heap_allocator())
+	}
+	if tasks.submit(pool, work, request) do return true
+	clip_content_free(owned)
+	memory.free(request, heap)
+	return false
+}
+
+@(private = "file")
+Clipboard_Worker_Read :: struct {
+	offscreen: bool,
+	format:    Clipboard_Format,
+	answer:    proc(user: rawptr, reply: Clipboard_Reply),
+	user:      rawptr,
+}
+
+// Queue a Windows read with deferred writes. The worker calls answer once and transfers ownership of its reply.
+// False leaves user with the caller and does not call answer.
+@(nonblocking)
+clipboard_read_later :: proc(w: ^Window, format: Clipboard_Format, answer: proc(user: rawptr, reply: Clipboard_Reply), user: rawptr) -> bool {
+	pool := clipboard_worker.active.load(.Acquire)
+	if w == nil || answer == nil || pool == nil do return false
+	heap    := os.heap_allocator()
+	request := memory.new(Clipboard_Worker_Read, heap) or { return false }
+	request^ = {offscreen = w.offscreen, .format, .answer, .user}
+	work :: proc(data: rawptr) {
+		request := (^Clipboard_Worker_Read)(data)
+		window: Window
+		window.offscreen = request.offscreen
+		reply := Clipboard_Reply {format = request.format}
+		clipboard_read_reply(&window, &reply)
+		request.answer(request.user, reply)
+		memory.free(request, os.heap_allocator())
+	}
+	if tasks.submit(pool, work, request) do return true
+	memory.free(request, heap)
+	return false
+}

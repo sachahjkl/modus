@@ -124,7 +124,8 @@ lexicon {
     formula_compiler = github("sachahjkl/formula", path = "src", commit = "f7f5bb6689fd5ec82c8676d293acd0a12e13aaca"),
     lexpkgs = github("sachahjkl/lexpkgs", branch = "main"),
     std = github("sachahjkl/formula", path = "library", commit = "f7f5bb6689fd5ec82c8676d293acd0a12e13aaca"),
-    trame = github("sachahjkl/trame", path = "src", commit = "89aead351660a62f1bffe991a212290c12e61188"),
+    trame = github("sachahjkl/trame", path = "src", commit = "962aff95ad6618c7928ebc949f68aa6320bf4006"),
+    trame_vendor = github("sachahjkl/trame", path = "vendor", commit = "962aff95ad6618c7928ebc949f68aa6320bf4006"),
   },
   outputs       = {
     catalog = described({

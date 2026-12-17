@@ -7,7 +7,6 @@
 #import "std:strings"
 #import "std:text/ascii"
 #import "std:collections"
-#import "std:os"
 
 INSTALLER_COMPAT_TOKEN :: "DetectorsAppHealth"
 
@@ -15,13 +14,15 @@ INSTALLER_COMPAT_TOKEN :: "DetectorsAppHealth"
 // `__COMPAT_LAYER` value, preserving order and casing of all other tokens.
 strip_compat_layer_value :: proc(value: string, token := INSTALLER_COMPAT_TOKEN, allocator: Allocator = context.temp_allocator) -> string {
 	fields, _ := strings.fields(value, context.temp_allocator)
-	if len(fields) == 0 { return "" }
+	if len(fields) == 0 do return ""
 	kept := collections.array_make(string, len(fields), context.temp_allocator)
+
 	for f in fields {
-		if ascii.equal_fold(f, token) { continue }
+		if ascii.equal_fold(f, token) do continue
 		_ = collections.append(&kept, f)
 	}
-	if kept.count == 0 { return "" }
+
+	if kept.count == 0 do return ""
 	joined, _ := strings.join(collections.to_slice(&kept), " ", allocator)
 	return joined
 }
@@ -31,6 +32,7 @@ strip_compat_layer_value :: proc(value: string, token := INSTALLER_COMPAT_TOKEN,
 // all other variables and compatibility tokens stay intact.
 env_strip_compat_token :: proc(env: []string, token := INSTALLER_COMPAT_TOKEN, allocator: Allocator = context.temp_allocator) -> []string {
 	out := collections.array_make(string, len(env), allocator)
+
 	for entry in env {
 		eq := strings.index_byte(entry, '=')
 		if eq <= 0 || !ascii.equal_fold(entry[:eq], "__COMPAT_LAYER") {
@@ -38,9 +40,10 @@ env_strip_compat_token :: proc(env: []string, token := INSTALLER_COMPAT_TOKEN, a
 			continue
 		}
 		rest := strip_compat_layer_value(entry[eq + 1:], token, context.temp_allocator)
-		if rest == "" { continue }
-		joined, _ := strings.concatenate([]string{entry[:eq], "=", rest}, allocator)
+		if rest == "" do continue
+		joined, _ := strings.concatenate([]string {entry[:eq], "=", rest}, allocator)
 		_ = collections.append(&out, joined)
 	}
+
 	return collections.to_slice(&out)
 }

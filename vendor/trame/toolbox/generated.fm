@@ -12,20 +12,22 @@ fmt :: #import "std:format"
 // which differ. A file written is said on the standard output.
 generated_files :: proc(root: string, files: [][2]string, check: bool, command: string = "") -> string {
 	differ := collections.array_make(string, 0, context.temp_allocator)
+
 	for f in files {
-		path := fmt.temp("{}/{}", root, f[0])
+		path      := fmt.temp("{}/{}", root, f[0])
 		have, err := os.read_entire_file(path, context.temp_allocator)
-		if err == .None && string(have) == f[1] { continue }
+		if err == .None && string(have) == f[1] do continue
 		if check {
-			collections.append(&differ, f[0])
+			_ = collections.append(&differ, f[0])
 			continue
 		}
 		if dir := dir_of(path); dir != "" { _ = os.make_directory_all(dir) }
-		if os.write_entire_file(path, transmute([]u8)f[1]) != .None { return fmt.temp("cannot write {}", path) }
+		if os.write_entire_file(path, transmute([]u8) f[1]) != .None { return fmt.temp("cannot write {}", path) }
 		_ = os.write_standard_output(fmt.temp("wrote {}\n", f[0]))
 	}
+
 	if differ.count > 0 {
-		how := command != "" ? fmt.temp(" ({})", command) : ""
+		how       := command != "" ?fmt.temp(" ({})", command): ""
 		joined, _ := strings.join(collections.to_slice(&differ), ", ", context.temp_allocator)
 		return fmt.temp("not what the declarations make{}: {}", how, joined)
 	}

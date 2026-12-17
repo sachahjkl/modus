@@ -1,7 +1,6 @@
 #module signing
 
 #import "std:testing"
-#import "std:os"
 
 // "wren-dev-license-test-seed-0001!" and the public key Wren's licences are checked with.
 @(private = "file") SEED_TEXT :: "d3Jlbi1kZXYtbGljZW5zZS10ZXN0LXNlZWQtMDAwMSE"
@@ -12,8 +11,8 @@ a_key_reads_and_writes_back :: proc(t: ^testing.T) {
 	seed, ok := key_decode("  " + SEED_TEXT + "\n")
 	testing.expect(t, ok, "white space around a key is no part of it")
 	testing.expect_value(t, string(seed[:]), "wren-dev-license-test-seed-0001!")
-	testing.expect_value(t, key_encode(seed[:], context.temp_allocator), SEED_TEXT)
-	public, made := public_key_of(seed[:], context.temp_allocator)
+	testing.expect_value(t, key_encode(seed, context.temp_allocator), SEED_TEXT)
+	public, made := public_key_of(seed, context.temp_allocator)
 	testing.expect(t, made)
 	testing.expect_value(t, public, PUBLIC_TEXT)
 }
@@ -26,6 +25,6 @@ a_key_of_another_length_or_alphabet_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, !ok, "padding")
 	_, ok = key_decode("not a key!")
 	testing.expect(t, !ok, "not base64url")
-	_, made := public_key_of([]byte{1, 2, 3}, context.temp_allocator)
+	_, made := public_key_of([]byte {1, 2, 3}, context.temp_allocator)
 	testing.expect(t, !made, "a seed is 32 bytes")
 }

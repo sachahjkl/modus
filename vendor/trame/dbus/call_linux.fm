@@ -22,9 +22,9 @@ time :: #import "std:temporal"
 // `interactive`: the service may ask the user first (ALLOW_INTERACTIVE_AUTHORIZATION: polkit shows its password dialog);
 // give such a call a timeout long enough for a person to answer.
 call :: proc(c: ^Conn, destination, path, iface, member, signature: string, body: []u8, timeout_ms := DEFAULT_CALL_TIMEOUT_MS, interactive: bool = false) -> (msg: Message, ok: bool) {
-	if !conn_open(c) { return {}, false }
+	if !conn_open(c) do return {}, false
 	serial := send_message(c, .Method_Call, call_flags(interactive), path, iface, member, destination, "", 0, signature, body)
-	if serial == 0 { return {}, false }
+	if serial == 0 do return {}, false
 	return call_wait(c, serial, timeout_ms)
 }
 
@@ -32,23 +32,24 @@ call :: proc(c: ^Conn, destination, path, iface, member, signature: string, body
 @(private)
 call_wait :: proc(c: ^Conn, serial: u32, timeout_ms: int) -> (msg: Message, ok: bool) {
 	deadline := time.monotonic_now()
-	limit := timeout_ms > 0 ? timeout_ms : DEFAULT_CALL_TIMEOUT_MS
-	depth := c.waiters.count
+	limit    := timeout_ms > 0 ?timeout_ms: DEFAULT_CALL_TIMEOUT_MS
+	depth    := c.waiters.count
 	if depth == c.reply_arenas.count {
 		a := (memory.new(memory.Growing_Arena, c.allocator) or_else nil)
 		a^ = memory.growing_arena_make(os.page_allocator())
-		collections.append(&c.reply_arenas, a)
+		_  = collections.append(&c.reply_arenas, a)
 	}
 	memory.clear(c.reply_arenas.data[depth])
-	collections.append(&c.waiters, Waiter{serial = serial})
+	_ = collections.append(&c.waiters, Waiter {.serial})
 	defer (collections.pop(&c.waiters) or_else {})
+
 	for {
 		// (what an outer call read and had not routed yet, when this is a call in a handler: the socket has nothing more to say)
 		route_buffered(c)
 		// (an index: a call in a handler may have moved the list)
 		if w := c.waiters.data[depth]; w.done { return w.msg, w.msg.type == .Method_Return }
-		if c.state == .Lost { return {}, false }
-		if remaining_ms(deadline, limit) <= 0 { return {}, false }
+		if c.state == .Lost do return {}, false
+		if remaining_ms(deadline, limit) <= 0 do return {}, false
 		pump(c, remaining_ms(deadline, limit))
 	}
 }
@@ -58,12 +59,12 @@ call_wait :: proc(c: ^Conn, serial: u32, timeout_ms: int) -> (msg: Message, ok: 
 // dispatch: a loop that sleeps on conn_fd with no timeout of its own hears of it at the next thing the bus says.
 // `interactive`: as for `call`.
 call_async :: proc(c: ^Conn, destination, path, iface, member, signature: string, body: []u8, handler: Reply_Handler, user: rawptr, deadline_ms := DEFAULT_CALL_TIMEOUT_MS, interactive: bool = false) -> bool {
-	if !conn_open(c) { return false }
+	if !conn_open(c) do return false
 	serial := send_message(c, .Method_Call, call_flags(interactive), path, iface, member, destination, "", 0, signature, body)
-	if serial == 0 { return false }
-	dl: i64 = 0
+	if serial == 0 do return false
+	dl: i64
 	if deadline_ms > 0 { dl = i64(time.monotonic_now()) + i64(deadline_ms) * NS_PER_MS }
-	collections.append(&c.pending, Pending{serial = serial, handler = handler, user = user, deadline = dl})
+	_ = collections.append(&c.pending, Pending {.serial, .handler, .user, deadline = dl})
 	return true
 }
 
@@ -71,31 +72,32 @@ call_async :: proc(c: ^Conn, destination, path, iface, member, signature: string
 // asked for them (connect_bus's `unix_fds`) and the bus agreed (conn_unix_fds); else ok is false and nothing is sent.
 // The descriptors stay the caller's: the bus has its own copies once the call is sent.
 call_with_fds :: proc(c: ^Conn, destination, path, iface, member, signature: string, body: []u8, fds: []i32, timeout_ms := DEFAULT_CALL_TIMEOUT_MS) -> (msg: Message, ok: bool) {
-	if !conn_open(c) || (len(fds) > 0 && !c.unix_fds) { return {}, false }
+	if !conn_open(c) || (len(fds) > 0 && !c.unix_fds) do return {}, false
 	serial := send_message(c, .Method_Call, 0, path, iface, member, destination, "", 0, signature, body, fds)
-	if serial == 0 { return {}, false }
+	if serial == 0 do return {}, false
 	return call_wait(c, serial, timeout_ms)
 }
 
 // Sends a method call expecting no reply (NO_REPLY_EXPECTED), fire and forget.
 call_noreply :: proc(c: ^Conn, destination, path, iface, member, signature: string, body: []u8) -> bool {
-	if !conn_open(c) { return false }
+	if !conn_open(c) do return false
 	return send_message(c, .Method_Call, FLAG_NO_REPLY_EXPECTED, path, iface, member, destination, "", 0, signature, body) != 0
 }
 
 // Emits a signal from this connection (a service we export, such as the StatusNotifierItem's NewIcon).
 emit_signal :: proc(c: ^Conn, path, iface, member, signature: string, body: []u8) -> bool {
-	if !conn_open(c) { return false }
+	if !conn_open(c) do return false
 	return send_message(c, .Signal, 0, path, iface, member, "", "", 0, signature, body) != 0
 }
 
 // Replies to a method call we received (a return with a body, or an error).
 reply_return :: proc(c: ^Conn, to: ^Message, signature: string, body: []u8) -> bool {
-	if !conn_open(c) { return false }
+	if !conn_open(c) do return false
 	return send_message(c, .Method_Return, 0, "", "", "", to.sender, "", to.serial, signature, body) != 0
 }
+
 reply_error :: proc(c: ^Conn, to: ^Message, error_name, message: string) -> bool {
-	if !conn_open(c) { return false }
+	if !conn_open(c) do return false
 	w := writer_make(context.temp_allocator)
 	w_string(&w, message)
 	return send_message(c, .Error, 0, "", "", "", to.sender, error_name, to.serial, "s", collections.to_slice(&w.buf)) != 0
@@ -108,7 +110,7 @@ conn_open :: proc(c: ^Conn) -> bool { return c != nil && c.state != .Lost }
 // The message's serial; 0 when it could not be sent, which is why no message has that one (the spec forbids it too).
 @(private)
 send_message :: proc(c: ^Conn, type: Msg_Type, flags: u8, path, iface, member, destination, error_name: string, reply_serial: u32, signature: string, body: []u8, fds: []i32 = nil) -> u32 {
-	serial := c.serial
+	serial   := c.serial
 	c.serial += 1
 	if c.serial == 0 { c.serial = 1 }
 	bytes := build_message(serial, type, flags, path, iface, member, destination, error_name, reply_serial, signature, body, context.temp_allocator, u32(len(fds)))
@@ -119,8 +121,8 @@ send_message :: proc(c: ^Conn, type: Msg_Type, flags: u8, path, iface, member, d
 @(private)
 remaining_ms :: proc(start: time.Monotonic_Instant, limit_ms: int) -> int {
 	el := int(time.duration_milliseconds(time.monotonic_since(start)))
-	r := limit_ms - el
-	return r < 0 ? 0 : r
+	r  := limit_ms - el
+	return max(r, 0)
 }
 
 ////////////////////////////////
@@ -131,7 +133,7 @@ remaining_ms :: proc(start: time.Monotonic_Instant, limit_ms: int) -> int {
 // signals to subscribers; method calls to the exported-object handler. On a lost connection, what was
 // whole when it went is routed, what was not is dropped, and the calls that wait hear of it.
 dispatch :: proc(c: ^Conn) {
-	if c == nil { return }
+	if c == nil do return
 	if c.state != .Lost { drain_socket(c) }
 	route_buffered(c)
 	if c.state == .Lost { collections.clear(&c.in_buf) }
@@ -141,7 +143,7 @@ dispatch :: proc(c: ^Conn) {
 // Blocks up to timeout_ms waiting for the socket to be readable, then dispatches once. Used by the synchronous call.
 @(private)
 pump :: proc(c: ^Conn, timeout_ms: int) {
-	pfd := Pollfd_C{fd = c.fd, events = POLLIN_C}
+	pfd := Pollfd_C {fd = c.fd, events = POLLIN_C}
 	poll_c(&pfd, 1, i32(timeout_ms))
 	dispatch(c)
 }
@@ -149,19 +151,20 @@ pump :: proc(c: ^Conn, timeout_ms: int) {
 @(private)
 drain_socket :: proc(c: ^Conn) {
 	buf: [RECV_CHUNK_BYTES]u8
+
 	for {
 		n := recv(c.fd, &buf[0], len(buf), 0)
 		if n > 0 {
-			collections.append_slice(&c.in_buf, buf[:n])
-			if n < len(buf) { break }   // likely drained; a full read loops to catch backlog
+			_ = collections.append_slice(&c.in_buf, buf[:n])
+			if n < len(buf) do break // likely drained; a full read loops to catch backlog
 			continue
 		}
 		if n == 0 { conn_lost(c); break }
 		#partial switch posix.errno() {
 		case .EINTR:
 			continue
-		case .EAGAIN:   // on the non-blocking socket: nothing more right now
-		case:           // (ECONNRESET: the bus went away with something of ours unread)
+		case .EAGAIN: // on the non-blocking socket: nothing more right now
+		case: // (ECONNRESET: the bus went away with something of ours unread)
 			conn_lost(c)
 		}
 		break
@@ -173,7 +176,7 @@ route_buffered :: proc(c: ^Conn) {
 	for c.in_buf.count >= MIN_MESSAGE_BYTES {
 		// (back to where it was, not emptied: a handler that calls comes here again under its own message)
 		temp := memory.mark(&c.msg_arena)
-		msg, total, ok := parse_message(collections.to_slice(&c.in_buf), mem_arena_allocator(c))
+		msg, total, ok := parse_message(collections.to_slice(&c.in_buf), memory.allocator(&c.msg_arena))
 		if !ok {
 			memory.reset(&c.msg_arena, temp)
 			// no message can be told from the next in what follows: the connection is over
@@ -195,25 +198,26 @@ route_one :: proc(c: ^Conn, msg: ^Message) {
 	#partial switch msg.type {
 	case .Method_Return, .Error:
 		for &w, i in collections.to_slice(&c.waiters) {
-			if w.done || w.serial != msg.reply_serial { continue }
+			if w.done || w.serial != msg.reply_serial do continue
 			// a copy of its own (msg's memory goes back when it is routed)
-			w.msg = message_clone(msg^, memory.allocator(c.reply_arenas.data[i]))
+			w.msg  = message_clone(msg^, memory.allocator(c.reply_arenas.data[i]))
 			w.done = true
 			return
 		}
+
 		for &p, i in collections.to_slice(&c.pending) {
 			if p.serial == msg.reply_serial {
 				h, u := p.handler, p.user
 				collections.unordered_remove(&c.pending, i)
-				if h != nil { h(u, msg.type == .Method_Return ? .Ok : .Error, msg) }
+				if h != nil { h(u, msg.type == .Method_Return ? .Ok: .Error, msg) }
 				return
 			}
 		}
 	case .Signal:
 		for &s in collections.to_slice(&c.subs) {
-			if s.iface != "" && s.iface != msg.iface { continue }
-			if s.member != "" && s.member != msg.member { continue }
-			if s.path != "" && s.path != msg.path { continue }
+			if s.iface != "" && s.iface != msg.iface do continue
+			if s.member != "" && s.member != msg.member do continue
+			if s.path != "" && s.path != msg.path do continue
 			if s.handler != nil { s.handler(s.user, msg) }
 		}
 	case .Method_Call:
@@ -225,17 +229,19 @@ route_one :: proc(c: ^Conn, msg: ^Message) {
 @(private)
 expire_pending :: proc(c: ^Conn) {
 	now := i64(time.monotonic_now())
+
 	outer: for {
 		for p, i in collections.to_slice(&c.pending) {
-			if c.state != .Lost && (p.deadline == 0 || now < p.deadline) { continue }
+			if c.state != .Lost && (p.deadline == 0 || now < p.deadline) do continue
 			collections.unordered_remove(&c.pending, i)
 			if p.handler != nil {
 				c.running += 1
-				p.handler(p.user, c.state == .Lost ? .Disconnected : .Timeout, nil)
+				p.handler(p.user, c.state == .Lost ? .Disconnected: .Timeout, nil)
 				c.running -= 1
 			}
 			continue outer
 		}
+
 		return
 	}
 }
@@ -247,24 +253,24 @@ expire_pending :: proc(c: ^Conn) {
 // dispatch(). Any of iface / member / path may be "" to match all of that kind. Returns a subscription id for
 // unsubscribe (0 on failure).
 subscribe :: proc(c: ^Conn, sender, path, iface, member: string, handler: Signal_Handler, user: rawptr) -> u32 {
-	if !conn_open(c) { return 0 }
+	if !conn_open(c) do return 0
 	rule := match_rule(sender, path, iface, member)
-	w := writer_make(context.temp_allocator)
+	w    := writer_make(context.temp_allocator)
 	w_string(&w, rule)
 	if !call_noreply(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s", collections.to_slice(&w.buf)) {
 		return 0
 	}
 	c.next_sub_id += 1
-	collections.append(&c.subs, Subscription{
-		rule = (strings.clone(rule, c.allocator) or_else ""), iface = (strings.clone(iface, c.allocator) or_else ""), member = (strings.clone(member, c.allocator) or_else ""),
-		path = (strings.clone(path, c.allocator) or_else ""), handler = handler, user = user, id = c.next_sub_id,
-	})
+	_ = collections.append(&c.subs, Subscription {
+			rule = (strings.clone(rule, c.allocator) or_else ""), iface = (strings.clone(iface, c.allocator) or_else ""), member = (strings.clone(member, c.allocator) or_else ""),
+			path = (strings.clone(path, c.allocator) or_else ""), .handler, .user, id = c.next_sub_id,
+		})
 	return c.next_sub_id
 }
 
 unsubscribe :: proc(c: ^Conn, id: u32) {
 	for &s, i in collections.to_slice(&c.subs) {
-		if s.id != id { continue }
+		if s.id != id do continue
 		w := writer_make(context.temp_allocator)
 		w_string(&w, s.rule)
 		call_noreply(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RemoveMatch", "s", collections.to_slice(&w.buf))
@@ -276,15 +282,15 @@ unsubscribe :: proc(c: ^Conn, id: u32) {
 
 @(private)
 match_rule :: proc(sender, path, iface, member: string) -> string {
-	b := strings.builder_make(0, context.temp_allocator)
-	strings.builder_write_string(&b, "type='signal'")
+	b   := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&b, "type='signal'")
 	add :: proc(b: ^strings.Builder, key, val: string) {
-		if val == "" { return }
-		strings.builder_write_byte(b, ',')
-		strings.builder_write_string(b, key)
-		strings.builder_write_string(b, "='")
-		strings.builder_write_string(b, val)
-		strings.builder_write_byte(b, '\'')
+		if val == "" do return
+		_    = strings.builder_write_byte(b, ',')
+		_, _ = strings.builder_write_string(b, key)
+		_, _ = strings.builder_write_string(b, "='")
+		_, _ = strings.builder_write_string(b, val)
+		_    = strings.builder_write_byte(b, '\'')
 	}
 	add(&b, "sender", sender)
 	add(&b, "interface", iface)
@@ -292,3 +298,7 @@ match_rule :: proc(sender, path, iface, member: string) -> string {
 	add(&b, "path", path)
 	return strings.to_string(&b)
 }
+
+// The flags of a method call.
+@(private)
+call_flags :: proc "contextless" (interactive: bool) -> u8 { return interactive ?FLAG_ALLOW_INTERACTIVE_AUTHORIZATION: 0 }

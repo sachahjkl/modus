@@ -1,7 +1,7 @@
 #module host
 
-// A program's start: its log (trame:log) and its crash handler (trame:crash), in the one order that works, before any thread
-// and any window. Every program wrote the same five lines; their order matters twice: the crash handler takes the log's
+// A program's start: its log (trame:log) and its crash handler (trame:crash), before the program starts its threads
+// or opens its windows. Their order matters twice: the crash handler takes the log's
 // tail, so the log comes first, and the session begins before the last report is read, because begin_session is what
 // turns a session that ended with no report (a kill, a power cut) into the "unclean" report last_report then gives.
 //
@@ -13,12 +13,10 @@
 //	...
 //	host.restart_after_exit(&p)   // "Restart now" after an update: program_end starts the program again
 //
-// It reads and writes the report folder on the calling thread: call it in main, before the interface's loop.
+// Call it in main. It joins the crash-session worker before the program opens a window.
 
-#import "base:runtime"
 #import "std:log"
 #import "std:os"
-filepath :: #import "std:path"
 #import "std:strings"
 base :: #import "../base"
 crash :: #import "../crash"
@@ -26,18 +24,19 @@ tk_log :: #import "../log"
 process :: #import "../process"
 #import "../render"
 setup :: #import "../setup"
+#import "../tasks"
 #import "std:memory"
 fmt :: #import "std:format"
 
 Program_Start_Options :: struct {
-	name:    string,   // the technical name: the log's file and the reports' "program" line
-	folder:  string,   // the program's folder in its vendor's (platform.user_dir's name): where the log and the reports go
+	name:    string, // the technical name: the log's file and the reports' "program" line
+	folder:  string, // the program's folder in its vendor's (platform.user_dir's name): where the log and the reports go
 	version: string,
 	// the state folder that holds logs/ and crashes/ ("": platform.user_dir(.State, folder)); a test's or a portable
 	// profile's
-	dir:     string,
-	quiet:   bool,           // the log's lines are not echoed on standard error (a program with no terminal to read them)
-	settings: crash.Source,  // the settings that differ from their default, for a report (nil: none)
+	dir:      string,
+	quiet:    bool, // the log's lines are not echoed on standard error (a program with no terminal to read them)
+	settings: crash.Source, // the settings that differ from their default, for a report (nil: none)
 	// a process that is not the program's session (a torn-off window's own process, whose end is its tab's): no session
 	// mark, and no last report read (the main process says it)
 	no_session: bool,
@@ -49,44 +48,59 @@ Program_Start_Options :: struct {
 // end cleanly.
 Program_Start :: struct {
 	logger:     Logger,
-	last_crash: string,   // owned ("": none)
-	session:    bool,     // a session began: program_end ends it
+	last_crash: string, // owned ("": none)
+	session:    bool, // a session began: program_end ends it
 	// the running executable, read at the start: after an update the running file can be <exe>.old, and the new
 	// program is at the path the program started from (owned; "": the system could not say)
-	executable: string,
-	restart:    bool,       // restart_after_exit was asked: program_end starts `executable` again
+	executable:   string,
+	restart:      bool, // restart_after_exit was asked: program_end starts `executable` again
 	restart_args: []string, // owned, each string too
-	launch:     proc(exe: string, args: []string) -> bool,
-	allocator:  Allocator,
+	launch:       proc(exe: string, args: []string) -> bool,
+	allocator:    Allocator,
 }
 
 program_start :: proc(o: Program_Start_Options, allocator: Allocator = context.allocator) -> (p: Program_Start) {
-	base.dll_search_restrict()   // (first: a library loaded by name after this never comes from the working folder or the PATH)
-	base.restrict_if_elevated()   // (a program with a window: elevated, it starts nothing that a user can change)
+	base.dll_search_restrict() // (first: a library loaded by name after this never comes from the working folder or the PATH)
+	base.restrict_if_elevated() // (a program with a window: elevated, it starts nothing that a user can change)
 	// (after the two above: the driver is a library loaded by name)
 	if early_device_wanted(os.get_env("TOOLKIT_EARLY_DEVICE", context.temp_allocator)) { render.preload_device() }
-	p.allocator = allocator
+	p.allocator  = allocator
 	p.executable = (strings.clone(process.executable_path(), allocator) or_else "")
-	p.launch = o.launch
+	p.launch     = o.launch
 	log_dir, report_dir: string
 	if o.dir != "" {
-		log_dir, _ = strings.join([]string{o.dir, "logs"}, "/", context.temp_allocator)
-		report_dir, _ = strings.join([]string{o.dir, "crashes"}, "/", context.temp_allocator)
+		log_dir, _    = strings.join([]string {o.dir, "logs"}, "/", context.temp_allocator)
+		report_dir, _ = strings.join([]string {o.dir, "crashes"}, "/", context.temp_allocator)
 	} else {
-		log_dir = tk_log.default_dir(o.folder, context.temp_allocator)
+		log_dir    = tk_log.default_dir(o.folder, context.temp_allocator)
 		report_dir = crash.default_report_dir(o.folder, context.temp_allocator)
 	}
 	p.logger = tk_log.install({program = o.name, dir = log_dir, echo = !o.quiet}, allocator)
 	_ctx_0 := context; _ctx_0.logger = p.logger; context = _ctx_0
-	crash.install({program = o.name, version = o.version, report_dir = report_dir, log_tail = {tk_log.tail, p.logger.data}, settings = o.settings})
-	if o.no_session { return }
-	crash.begin_session()
+	crash.install({program = o.name, version = o.version, .report_dir, log_tail = {tk_log.tail, p.logger.data}, settings = o.settings})
+	if o.no_session do return
+	path: string
+	if !tasks.run_startup(start_crash_session, &path) {
+		message := fmt.temp("{}: crash session startup worker did not complete", o.name)
+		log.error(message)
+		// The logger's worker can also be unavailable when the system cannot start a thread.
+		_ = os.write_standard_error(fmt.temp("{}\n", message))
+		os.exit(1)
+	}
+	defer memory.free(path, os.heap_allocator())
 	p.session = true
-	if path, crashed := crash.last_report(context.temp_allocator); crashed {
+	if path != "" {
 		p.last_crash = (strings.clone(path, allocator) or_else "")
 		log.warn(fmt.to_string("the last session did not end cleanly: {}", path))
 	}
 	return
+}
+
+@(private = "file")
+start_crash_session :: proc(data: rawptr) {
+	crash.begin_session()
+	// The caller copies the path after the worker's temporary allocator is gone.
+	(^string)(data)^, _ = crash.last_report(os.heap_allocator())
 }
 
 // The graphics device asked for by program_start (src/md/infrastructure/cpu-first-frames.md): its adapter answers while the
@@ -99,7 +113,7 @@ EARLY_DEVICE :: #config(TOOLKIT_EARLY_DEVICE, true)
 
 @(private = "file")
 early_device_wanted :: proc(env: string) -> bool {
-	if !EARLY_DEVICE || env == "0" { return false }
+	if !EARLY_DEVICE || env == "0" do return false
 	return !#config(TEST, false) || env == "1"
 }
 
@@ -111,7 +125,7 @@ early_device_wanted :: proc(env: string) -> bool {
 program_end :: proc(p: ^Program_Start) {
 	if p.session { crash.end_session() }
 	if p.restart {
-		launch := p.launch != nil ? p.launch : proc(exe: string, args: []string) -> bool { return setup.launch(exe, args) }
+		launch := p.launch != nil ?p.launch: proc(exe: string, args: []string) -> bool { return setup.launch(exe, args) }
 		if p.executable == "" || !launch(p.executable, p.restart_args) { log.error(fmt.to_string("the program does not start again: {:q}", p.executable)) }
 	}
 	if p.logger.data != nil { tk_log.close(p.logger) }
@@ -128,14 +142,16 @@ program_end :: proc(p: ^Program_Start) {
 restart_after_exit :: proc(p: ^Program_Start, args: []string = nil) {
 	restart_args_free(p)
 	p.restart = true
-	if len(args) == 0 { return }
+	if len(args) == 0 do return
 	p.restart_args = (memory.make_slice(string, len(args), p.allocator) or_else nil)
+
 	for a, i in args { p.restart_args[i] = (strings.clone(a, p.allocator) or_else "") }
 }
 
 @(private = "file")
 restart_args_free :: proc(p: ^Program_Start) {
 	for a in p.restart_args { memory.free(a, p.allocator) }
+
 	memory.free(p.restart_args, p.allocator)
 	p.restart_args = nil
 }

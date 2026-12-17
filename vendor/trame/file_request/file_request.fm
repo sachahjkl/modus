@@ -11,7 +11,6 @@
 #import "std:text/ascii"
 #import "../platform"
 #import "std:collections"
-#import "std:os"
 
 // The exit codes of a picker's command line: what a caller acts on.
 EXIT_CHOSEN :: 0
@@ -20,17 +19,17 @@ EXIT_ERROR :: 2
 
 // What a command line asks.
 Mode :: enum u8 {
-	Pick,     // a request served once (its kind as a word, or --json with the request on stdin)
-	Portal,   // the XDG portal's FileChooser backend (Linux)
+	Pick, // a request served once (its kind as a word, or --json with the request on stdin)
+	Portal, // the XDG portal's FileChooser backend (Linux)
 	Help,
 }
 
 Command :: struct {
 	mode:    Mode,
-	request: platform.File_Request,   // Pick: what the words gave (stdin: none yet)
-	stdin:   bool,                    // Pick: the request is JSON on stdin (--json with no kind)
-	json:    bool,                    // Pick: the answer as JSON
-	theme:   string,                  // --theme: "NAME" or "NAME:light|dark|system" ("": the program's default)
+	request: platform.File_Request, // Pick: what the words gave (stdin: none yet)
+	stdin:   bool, // Pick: the request is JSON on stdin (--json with no kind)
+	json:    bool, // Pick: the answer as JSON
+	theme:   string, // --theme: "NAME" or "NAME:light|dark|system" ("": the program's default)
 }
 
 // The usage, as --help prints it.
@@ -60,18 +59,19 @@ The chosen paths go to stdout, one per line. Exit code: 0 chosen, 1 cancelled, 2
 // request's strings are in `allocator` (an arena: platform.file_dialog_free frees the request's options too).
 parse_args :: proc(args: []string, allocator: Allocator = context.allocator) -> (c: Command, why: string) {
 	_ctx_0 := context; _ctx_0.allocator = allocator; context = _ctx_0
-	filters := collections.array_make(platform.File_Filter, 0, context.allocator)
+	filters  := collections.array_make(platform.File_Filter, 0, context.allocator)
 	kind_set := false
-	i := 0
+	i        := 0
 	// (an option's value: "--title=T" or "--title T")
 	value :: proc(args: []string, i: ^int, inline: Maybe(string)) -> (string, bool) {
 		if v, ok := inline.?; ok { return v, true }
-		if i^ + 1 >= len(args) { return "", false }
+		if i^ + 1 >= len(args) do return "", false
 		i^ += 1
 		return args[i^], true
 	}
-	for ; i < len(args); i += 1 {
-		a := args[i]
+
+	for; i < len(args); i += 1 {
+		a    := args[i]
 		name := a
 		inline: Maybe(string)
 		if strings.has_prefix(a, "--") {
@@ -80,33 +80,34 @@ parse_args :: proc(args: []string, allocator: Allocator = context.allocator) -> 
 		switch name {
 		case "open", "save", "folder":
 			if kind_set { return c, "one kind only: open, save or folder" }
-			kind_set = true
-			c.request.kind = name == "open" ? .Open : (name == "save" ? .Save : .Folder)
-		case "--multiple":  c.request.dialog.multiple = true
+			kind_set       = true
+			c.request.kind = name == "open" ? .Open: (name == "save" ? .Save: .Folder)
+		case "--multiple": c.request.dialog.multiple = true
 		case "--all-files": c.request.dialog.all_files = true
-		case "--json":      c.json = true
-		case "--portal":    c.mode = .Portal
+		case "--json": c.json = true
+		case "--portal": c.mode = .Portal
 		case "--help", "-h": c.mode = .Help
 		case "--theme":
 			v := value(args, &i, inline) or { return c, "--theme needs a value" }
-			if _, _, tok := parse_theme(v); !tok { return c, (strings.concatenate([]string{"a theme is NAME or NAME:light, NAME:dark, NAME:system (", v, ")"}, context.allocator) or_else "") }
+			if _, _, tok := parse_theme(v); !tok { return c, (strings.concatenate([]string { "a theme is NAME or NAME:light, NAME:dark, NAME:system (", v, ")" }, context.allocator) or_else "") }
 			c.theme = (strings.clone(v, context.allocator) or_else "")
 		case "--title", "--folder", "--filter", "--name", "--accept", "--remember":
-			v := value(args, &i, inline) or { return c, (strings.concatenate([]string{name, " needs a value"}, context.allocator) or_else "") }
+			v := value(args, &i, inline) or { return c, (strings.concatenate([]string { name, " needs a value" }, context.allocator) or_else "") }
 			switch name {
-			case "--title":    c.request.dialog.title = (strings.clone(v, context.allocator) or_else "")
-			case "--folder":   c.request.dialog.start_dir = (strings.clone(v, context.allocator) or_else "")
-			case "--name":     c.request.dialog.suggested_name = (strings.clone(v, context.allocator) or_else "")
-			case "--accept":   c.request.dialog.act = (strings.clone(v, context.allocator) or_else "")
+			case "--title": c.request.dialog.title = (strings.clone(v, context.allocator) or_else "")
+			case "--folder": c.request.dialog.start_dir = (strings.clone(v, context.allocator) or_else "")
+			case "--name": c.request.dialog.suggested_name = (strings.clone(v, context.allocator) or_else "")
+			case "--accept": c.request.dialog.act = (strings.clone(v, context.allocator) or_else "")
 			case "--remember": c.request.dialog.remember_id = (strings.clone(v, context.allocator) or_else "")
 			case "--filter":
-				f := parse_filter(v) or { return c, (strings.concatenate([]string{"a filter is NAME:PATTERNS or PATTERNS (", v, ")"}, context.allocator) or_else "") }
-				collections.append(&filters, f)
+				f := parse_filter(v) or { return c, (strings.concatenate([]string { "a filter is NAME:PATTERNS or PATTERNS (", v, ")" }, context.allocator) or_else "") }
+				_  = collections.append(&filters, f)
 			}
 		case:
-			return c, (strings.concatenate([]string{"unknown argument: ", a}, context.allocator) or_else "")
+			return c, (strings.concatenate([]string {"unknown argument: ", a}, context.allocator) or_else "")
 		}
 	}
+
 	c.request.dialog.filters = collections.to_slice(&filters)
 	switch c.mode {
 	case .Help, .Portal: return c, ""
@@ -126,8 +127,8 @@ parse_args :: proc(args: []string, allocator: Allocator = context.allocator) -> 
 parse_theme :: proc(text: string) -> (name, mode: string, ok: bool) {
 	name = text
 	if colon := strings.index_byte(text, ':'); colon >= 0 { name, mode = text[:colon], text[colon + 1:] }
-	if name == "" { return "", "", false }
-	switch (ascii.lower(mode, context.temp_allocator) or_else "") {   // (a word of the command line: ASCII)
+	if name == "" do return "", "", false
+	switch (ascii.lower(mode, context.temp_allocator) or_else "") { // (a word of the command line: ASCII)
 	case "", "light", "dark", "system": return name, mode, true
 	}
 	return "", "", false
@@ -139,20 +140,22 @@ parse_filter :: proc(text: string) -> (f: platform.File_Filter, ok: bool) {
 	name, list := "", text
 	if colon := strings.index_byte(text, ':'); colon >= 0 { name, list = text[:colon], text[colon + 1:] }
 	patterns := collections.array_make(string, 0, context.allocator)
-	rest := list
+	rest     := list
+
 	for p in strings.split_iterator(&rest, ";") {
 		q := strings.trim_space(p)
-		if q != "" { collections.append(&patterns, (strings.clone(q, context.allocator) or_else "")) }
+		if q != "" { _ = collections.append(&patterns, (strings.clone(q, context.allocator) or_else "")) }
 	}
-	if patterns.count == 0 { return {}, false }
+
+	if patterns.count == 0 do return {}, false
 	return {name = (strings.clone(strings.trim_space(name), context.allocator) or_else ""), patterns = collections.to_slice(&patterns)}, true
 }
 
 // The words of a kind in a request's JSON and on a command line.
 kind_word :: proc(k: platform.File_Dialog_Kind) -> string {
 	switch k {
-	case .Open:   return "open"
-	case .Save:   return "save"
+	case .Open: return "open"
+	case .Save: return "save"
 	case .Folder: return "folder"
 	}
 	return "open"
@@ -168,36 +171,40 @@ kind_word :: proc(k: platform.File_Dialog_Kind) -> string {
 parse_request_json :: proc(text: string, allocator: Allocator = context.allocator) -> (r: platform.File_Request, why: string) {
 	_ctx_0 := context; _ctx_0.allocator = allocator; context = _ctx_0
 	v, err := json.parse(transmute([]u8)(text), {}, context.temp_allocator)
-	if err.kind != .None { return r, "the request is no JSON" }
+	if err.kind != .None do return r, "the request is no JSON"
 	switch json.text(v, "kind") {
-	case "open":   r.kind = .Open
-	case "save":   r.kind = .Save
+	case "open": r.kind = .Open
+	case "save": r.kind = .Save
 	case "folder": r.kind = .Folder
-	case:          return r, "the request's kind is open, save or folder"
+	case: return r, "the request's kind is open, save or folder"
 	}
-	d := &r.dialog
+	d      := &r.dialog
 	d.title = (strings.clone(json.text(v, "title"), context.allocator) or_else "")
-	d.start_dir = (strings.clone(json.text(v, "folder"), context.allocator) or_else "")
+	d.start_dir      = (strings.clone(json.text(v, "folder"), context.allocator) or_else "")
 	d.suggested_name = (strings.clone(json.text(v, "name"), context.allocator) or_else "")
-	d.act = (strings.clone(json.text(v, "accept"), context.allocator) or_else "")
+	d.act         = (strings.clone(json.text(v, "accept"), context.allocator) or_else "")
 	d.remember_id = (strings.clone(json.text(v, "remember"), context.allocator) or_else "")
-	d.multiple = json.boolean(v, "multiple") && r.kind == .Open
-	d.all_files = json.boolean(v, "all_files")
-	d.filter_index = int(json.integer(v, "filter"))
+	d.multiple    = json.boolean(v, "multiple") && r.kind == .Open
+	d.all_files   = json.boolean(v, "all_files")
+	d.filter_index     = int(json.integer(v, "filter"))
 	d.overwrite_prompt = r.kind == .Save && json.boolean(v, "overwrite_prompt", default = true)
 	filters := collections.array_make(platform.File_Filter, 0, context.allocator)
 	_ra_0 := json.array(v, "filters"); for f in json.array_slice(&_ra_0) {
 		patterns := collections.array_make(string, 0, context.allocator)
-		_ra_1 := json.array(f, "patterns"); for p in json.array_slice(&_ra_1) { if s := json.text(p); s != "" { collections.append(&patterns, (strings.clone(s, context.allocator) or_else "")) } }
-		if patterns.count > 0 { collections.append(&filters, platform.File_Filter{name = (strings.clone(json.text(f, "name"), context.allocator) or_else ""), patterns = collections.to_slice(&patterns)}) }
+		_ra_1 := json.array(f, "patterns"); for p in json.array_slice(&_ra_1) { if s := json.text(p); s != "" { _ = collections.append(&patterns, (strings.clone(s, context.allocator) or_else "")) } }
+
+		if patterns.count > 0 { _ = collections.append(&filters, platform.File_Filter { name = (strings.clone(json.text(f, "name"), context.allocator) or_else ""), patterns = collections.to_slice(&patterns) }) }
 	}
+
 	d.filters = collections.to_slice(&filters)
-	choices := collections.array_make(platform.File_Choice, 0, context.allocator)
+	choices  := collections.array_make(platform.File_Choice, 0, context.allocator)
 	_ra_2 := json.array(v, "choices"); for ch in json.array_slice(&_ra_2) {
 		options := collections.array_make(platform.File_Choice_Option, 0, context.allocator)
-		_ra_3 := json.array(ch, "options"); for o in json.array_slice(&_ra_3) { collections.append(&options, platform.File_Choice_Option{id = (strings.clone(json.text(o, "id"), context.allocator) or_else ""), label = (strings.clone(json.text(o, "label"), context.allocator) or_else "")}) }
-		collections.append(&choices, platform.File_Choice{id = (strings.clone(json.text(ch, "id"), context.allocator) or_else ""), label = (strings.clone(json.text(ch, "label"), context.allocator) or_else ""), options = collections.to_slice(&options), initial = (strings.clone(json.text(ch, "initial"), context.allocator) or_else "")})
+		_ra_3 := json.array(ch, "options"); for o in json.array_slice(&_ra_3) { _ = collections.append(&options, platform.File_Choice_Option { id = (strings.clone(json.text(o, "id"), context.allocator) or_else ""), label = (strings.clone(json.text(o, "label"), context.allocator) or_else "") }) }
+
+		_ = collections.append(&choices, platform.File_Choice {id = (strings.clone(json.text(ch, "id"), context.allocator) or_else ""), label = (strings.clone(json.text(ch, "label"), context.allocator) or_else ""), options = collections.to_slice(&options), initial = (strings.clone(json.text(ch, "initial"), context.allocator) or_else "")})
 	}
+
 	d.choices = collections.to_slice(&choices)
 	return r, ""
 }
@@ -207,60 +214,68 @@ request_json :: proc(r: platform.File_Request, allocator: Allocator = context.al
 	b := strings.builder_make(0, allocator)
 	w := json.writer_make(&b)
 	d := r.dialog
-	json.write_object_begin(&w)
-	json.write_key(&w, "kind"); json.write_string(&w, kind_word(r.kind))
-	if d.title != "" { json.write_key(&w, "title"); json.write_string(&w, d.title) }
-	if d.start_dir != "" { json.write_key(&w, "folder"); json.write_string(&w, d.start_dir) }
-	if d.suggested_name != "" { json.write_key(&w, "name"); json.write_string(&w, d.suggested_name) }
-	if d.act != "" { json.write_key(&w, "accept"); json.write_string(&w, d.act) }
-	if d.remember_id != "" { json.write_key(&w, "remember"); json.write_string(&w, d.remember_id) }
-	if d.multiple { json.write_key(&w, "multiple"); json.write_bool(&w, true) }
-	if d.all_files { json.write_key(&w, "all_files"); json.write_bool(&w, true) }
-	if r.kind == .Save && !d.overwrite_prompt { json.write_key(&w, "overwrite_prompt"); json.write_bool(&w, false) }
-	if d.filter_index != 0 { json.write_key(&w, "filter"); json.write_int(&w, i64(d.filter_index)) }
+	_  = json.write_object_begin(&w)
+	_ = json.write_key(&w, "kind"); _ = json.write_string(&w, kind_word(r.kind))
+	if d.title != "" { _ = json.write_key(&w, "title"); _ = json.write_string(&w, d.title) }
+	if d.start_dir != "" { _ = json.write_key(&w, "folder"); _ = json.write_string(&w, d.start_dir) }
+	if d.suggested_name != "" { _ = json.write_key(&w, "name"); _ = json.write_string(&w, d.suggested_name) }
+	if d.act != "" { _ = json.write_key(&w, "accept"); _ = json.write_string(&w, d.act) }
+	if d.remember_id != "" { _ = json.write_key(&w, "remember"); _ = json.write_string(&w, d.remember_id) }
+	if d.multiple { _ = json.write_key(&w, "multiple"); _ = json.write_bool(&w, true) }
+	if d.all_files { _ = json.write_key(&w, "all_files"); _ = json.write_bool(&w, true) }
+	if r.kind == .Save && !d.overwrite_prompt { _ = json.write_key(&w, "overwrite_prompt"); _ = json.write_bool(&w, false) }
+	if d.filter_index != 0 { _ = json.write_key(&w, "filter"); _ = json.write_int(&w, i64(d.filter_index)) }
 	if len(d.filters) > 0 {
-		json.write_key(&w, "filters")
-		json.write_array_begin(&w)
+		_ = json.write_key(&w, "filters")
+		_ = json.write_array_begin(&w)
+
 		for f in d.filters {
-			json.write_object_begin(&w)
-			json.write_key(&w, "name"); json.write_string(&w, f.name)
-			json.write_key(&w, "patterns")
-			json.write_array_begin(&w)
-			for p in f.patterns { json.write_string(&w, p) }
-			json.write_array_end(&w)
-			json.write_object_end(&w)
+			_ = json.write_object_begin(&w)
+			_ = json.write_key(&w, "name"); _ = json.write_string(&w, f.name)
+			_ = json.write_key(&w, "patterns")
+			_ = json.write_array_begin(&w)
+
+			for p in f.patterns { _ = json.write_string(&w, p) }
+
+			_ = json.write_array_end(&w)
+			_ = json.write_object_end(&w)
 		}
-		json.write_array_end(&w)
+
+		_ = json.write_array_end(&w)
 	}
 	if len(d.choices) > 0 {
-		json.write_key(&w, "choices")
-		json.write_array_begin(&w)
+		_ = json.write_key(&w, "choices")
+		_ = json.write_array_begin(&w)
+
 		for ch in d.choices {
-			json.write_object_begin(&w)
-			json.write_key(&w, "id"); json.write_string(&w, ch.id)
-			json.write_key(&w, "label"); json.write_string(&w, ch.label)
-			json.write_key(&w, "initial"); json.write_string(&w, ch.initial)
-			json.write_key(&w, "options")
-			json.write_array_begin(&w)
+			_ = json.write_object_begin(&w)
+			_ = json.write_key(&w, "id"); _ = json.write_string(&w, ch.id)
+			_ = json.write_key(&w, "label"); _ = json.write_string(&w, ch.label)
+			_ = json.write_key(&w, "initial"); _ = json.write_string(&w, ch.initial)
+			_ = json.write_key(&w, "options")
+			_ = json.write_array_begin(&w)
+
 			for o in ch.options {
-				json.write_object_begin(&w)
-				json.write_key(&w, "id"); json.write_string(&w, o.id)
-				json.write_key(&w, "label"); json.write_string(&w, o.label)
-				json.write_object_end(&w)
+				_ = json.write_object_begin(&w)
+				_ = json.write_key(&w, "id"); _ = json.write_string(&w, o.id)
+				_ = json.write_key(&w, "label"); _ = json.write_string(&w, o.label)
+				_ = json.write_object_end(&w)
 			}
-			json.write_array_end(&w)
-			json.write_object_end(&w)
+
+			_ = json.write_array_end(&w)
+			_ = json.write_object_end(&w)
 		}
-		json.write_array_end(&w)
+
+		_ = json.write_array_end(&w)
 	}
-	json.write_object_end(&w)
+	_ = json.write_object_end(&w)
 	return strings.to_string(&b)
 }
 
 // The exit code of an answer: EXIT_CHOSEN, EXIT_CANCELLED, else EXIT_ERROR.
 exit_code :: proc(r: platform.Dialog_Result) -> int {
 	#partial switch r.status {
-	case .Chosen:    return EXIT_CHOSEN
+	case .Chosen: return EXIT_CHOSEN
 	case .Cancelled: return EXIT_CANCELLED
 	}
 	return EXIT_ERROR
@@ -268,22 +283,24 @@ exit_code :: proc(r: platform.Dialog_Result) -> int {
 
 // An answer as the command line prints it: the paths chosen, one per line (nothing when cancelled), in `allocator`.
 answer_text :: proc(r: platform.Dialog_Result, allocator: Allocator = context.allocator) -> string {
-	if r.status != .Chosen { return "" }
+	if r.status != .Chosen do return ""
 	b := strings.builder_make(0, allocator)
+
 	for p in r.paths {
-		strings.builder_write_string(&b, p)
-		strings.builder_write_byte(&b, '\n')
+		_, _ = strings.builder_write_string(&b, p)
+		_    = strings.builder_write_byte(&b, '\n')
 	}
+
 	return strings.to_string(&b)
 }
 
 // The word of a status in an answer's JSON.
 status_word :: proc(s: platform.Dialog_Status) -> string {
 	switch s {
-	case .Chosen:      return "chosen"
-	case .Cancelled:   return "cancelled"
+	case .Chosen: return "chosen"
+	case .Cancelled: return "cancelled"
 	case .Unsupported: return "unsupported"
-	case .Failed:      return "failed"
+	case .Failed: return "failed"
 	}
 	return "failed"
 }
@@ -293,27 +310,31 @@ status_word :: proc(s: platform.Dialog_Status) -> string {
 answer_json :: proc(r: platform.Dialog_Result, why: string = "", allocator: Allocator = context.allocator) -> string {
 	b := strings.builder_make(0, allocator)
 	w := json.writer_make(&b)
-	json.write_object_begin(&w)
-	json.write_key(&w, "status"); json.write_string(&w, status_word(r.status))
-	json.write_key(&w, "paths")
-	json.write_array_begin(&w)
-	for p in r.paths { json.write_string(&w, p) }
-	json.write_array_end(&w)
-	json.write_key(&w, "filter"); json.write_int(&w, i64(r.filter))
+	_  = json.write_object_begin(&w)
+	_ = json.write_key(&w, "status"); _ = json.write_string(&w, status_word(r.status))
+	_ = json.write_key(&w, "paths")
+	_ = json.write_array_begin(&w)
+
+	for p in r.paths { _ = json.write_string(&w, p) }
+
+	_ = json.write_array_end(&w)
+	_ = json.write_key(&w, "filter"); _ = json.write_int(&w, i64(r.filter))
 	if len(r.choices) > 0 {
-		json.write_key(&w, "choices")
-		json.write_array_begin(&w)
+		_ = json.write_key(&w, "choices")
+		_ = json.write_array_begin(&w)
+
 		for c in r.choices {
-			json.write_object_begin(&w)
-			json.write_key(&w, "id"); json.write_string(&w, c.id)
-			json.write_key(&w, "value"); json.write_string(&w, c.value)
-			json.write_object_end(&w)
+			_ = json.write_object_begin(&w)
+			_ = json.write_key(&w, "id"); _ = json.write_string(&w, c.id)
+			_ = json.write_key(&w, "value"); _ = json.write_string(&w, c.value)
+			_ = json.write_object_end(&w)
 		}
-		json.write_array_end(&w)
+
+		_ = json.write_array_end(&w)
 	}
-	if why != "" { json.write_key(&w, "error"); json.write_string(&w, why) }
-	json.write_object_end(&w)
-	strings.builder_write_byte(&b, '\n')
+	if why != "" { _ = json.write_key(&w, "error"); _ = json.write_string(&w, why) }
+	_ = json.write_object_end(&w)
+	_ = strings.builder_write_byte(&b, '\n')
 	return strings.to_string(&b)
 }
 
@@ -322,19 +343,21 @@ answer_json :: proc(r: platform.Dialog_Result, why: string = "", allocator: Allo
 parse_answer_json :: proc(text: string, allocator: Allocator = context.allocator) -> (r: platform.Dialog_Result) {
 	_ctx_0 := context; _ctx_0.allocator = allocator; context = _ctx_0
 	v, err := json.parse(transmute([]u8)(text), {}, context.temp_allocator)
-	if err.kind != .None { return {status = .Failed} }
+	if err.kind != .None do return { status = .Failed }
 	switch json.text(v, "status") {
-	case "chosen":      r.status = .Chosen
-	case "cancelled":   r.status = .Cancelled
+	case "chosen": r.status = .Chosen
+	case "cancelled": r.status = .Cancelled
 	case "unsupported": r.status = .Unsupported
-	case:               r.status = .Failed
+	case: r.status = .Failed
 	}
 	paths := collections.array_make(string, 0, context.allocator)
-	_ra_0 := json.array(v, "paths"); for p in json.array_slice(&_ra_0) { collections.append(&paths, (strings.clone(json.text(p), context.allocator) or_else "")) }
-	r.paths = collections.to_slice(&paths)
+	_ra_0 := json.array(v, "paths"); for p in json.array_slice(&_ra_0) { _ = collections.append(&paths, (strings.clone(json.text(p), context.allocator) or_else "")) }
+
+	r.paths  = collections.to_slice(&paths)
 	r.filter = int(json.integer(v, "filter"))
 	choices := collections.array_make(platform.File_Choice_Answer, 0, context.allocator)
-	_ra_1 := json.array(v, "choices"); for c in json.array_slice(&_ra_1) { collections.append(&choices, platform.File_Choice_Answer{id = (strings.clone(json.text(c, "id"), context.allocator) or_else ""), value = (strings.clone(json.text(c, "value"), context.allocator) or_else "")}) }
+	_ra_1 := json.array(v, "choices"); for c in json.array_slice(&_ra_1) { _ = collections.append(&choices, platform.File_Choice_Answer { id = (strings.clone(json.text(c, "id"), context.allocator) or_else ""), value = (strings.clone(json.text(c, "value"), context.allocator) or_else "") }) }
+
 	r.choices = collections.to_slice(&choices)
 	return
 }

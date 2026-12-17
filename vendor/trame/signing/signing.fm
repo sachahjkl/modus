@@ -11,31 +11,31 @@ base64 :: #import "std:encoding/base"
 // A key (public, or the seed of a private one) of base64url text: its 32 bytes. White space around it is ignored.
 key_decode :: proc(text: string) -> (key: [32]byte, ok: bool) {
 	trimmed := strings.trim_space(text)
-	if strings.index_byte(trimmed, '=') >= 0 { return {}, false }
-	n, n_err := base64.base64url_decoded_length(transmute([]u8)trimmed)
-	if n_err != .None || n != len(key) { return {}, false }
+	if strings.index_byte(trimmed, '=') >= 0 do return {}, false
+	n, n_err := base64.base64url_decoded_length(transmute([]u8) trimmed)
+	if n_err != .None || n != len(key) do return {}, false
 	decoded, err := base64.base64url_decode_into(key[:], trimmed)
-	if err != .None || len(decoded) != len(key) { return {}, false }
+	if err != .None || len(decoded) != len(key) do return {}, false
 	return key, true
 }
 
 // The base64url text of a key (no padding).
 key_encode :: proc(key: []byte, allocator: Allocator = context.allocator) -> string {
-	n := base64.base64url_encoded_length(len(key), false)
+	n   := base64.base64url_encoded_length(len(key), false)
 	buf := memory.allocate_bytes_non_zeroed(n, 1, allocator) or { return "" }
 	written := base64.base64url_encode_into(buf, key, false) or {
 		memory.free(buf, allocator)
 		return ""
 	}
-	return transmute(string)written
+	return transmute(string) written
 }
 
 // The public key (base64url) of a private key's 32-byte seed. False: `seed` is not 32 bytes.
 public_key_of :: proc(seed: []byte, allocator: Allocator = context.allocator) -> (key: string, ok: bool) {
-	if len(seed) != ed25519.SEED_SIZE { return "", false }
+	if len(seed) != ed25519.SEED_SIZE do return "", false
 	private_key: ed25519.Seed
 	copy(private_key[:], seed)
 	defer private_key = {}
 	public_bytes := ed25519.public_key(private_key)
-	return key_encode(public_bytes[:], allocator), true
+	return key_encode(public_bytes, allocator), true
 }

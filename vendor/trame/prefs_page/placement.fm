@@ -18,7 +18,7 @@ PLACEMENT_PREF :: "window.placement"
 PLACEMENT_CHECK_MS :: 2000
 
 Placement_Keeper :: struct {
-	seen:       string,   // the placement as last kept (owned)
+	seen:       string, // the placement as last kept (owned)
 	checked_ms: f64,
 }
 
@@ -38,9 +38,9 @@ placement_restore :: proc(k: ^Placement_Keeper, prefs: ^config.Prefs, win: ^plat
 placement_track :: proc(k: ^Placement_Keeper, prefs: ^config.Prefs, win: ^platform.Window, now_ms: f64) -> (changed: bool) {
 	if win == nil || now_ms - k.checked_ms < PLACEMENT_CHECK_MS || platform.is_minimized(win) { return false }
 	k.checked_ms = now_ms
-	if config.ref_of(prefs, PLACEMENT_PREF) == config.NO_REF { return false }
+	if config.ref_of(prefs, PLACEMENT_PREF) == config.NO_REF do return false
 	text := platform.placement_text(platform.get_placement(win))
-	if text == k.seen { return false }
+	if text == k.seen do return false
 	placement_seen(k, text)
 	return config.set_string(prefs, PLACEMENT_PREF, text) == .None
 }

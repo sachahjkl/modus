@@ -21,14 +21,13 @@ fmt :: #import "std:format"
 #import "../platform"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // An entry of the last build or this one.
 @(private)
 Menu_Bar_Entry :: struct {
-	box:      Key,    // the entry's box
-	menu:     Key,    // its menu (menu_key)
-	mnemonic: rune,   // its access letter, lower case (0: none)
+	box:      Key, // the entry's box
+	menu:     Key, // its menu (menu_key)
+	mnemonic: rune, // its access letter, lower case (0: none)
 }
 
 // How long Alt must be held alone before access letters underline (ms): stops quick Alt+arrow chords from blinking.
@@ -37,13 +36,13 @@ MENU_BAR_ALT_DELAY_MS :: 150
 @(private)
 Menu_Bar_State :: struct {
 	entries, entries_prev: collections.Array(Menu_Bar_Entry),
-	focus:      Key,    // Lit: the entry lit (its box), 0: none
-	open:       Key,    // an entry whose menu opens by the keyboard when it is built next (its box)
-	keyboard:   bool,   // a menu of the bar was opened by the keyboard: the access letters show while it is open
-	read_build: u64,    // the build whose first entry read the bar's keys
-	alt_alone:  bool,   // Alt is down and nothing was pressed since
-	alt_since:  f64,    // State.time_ms when Alt went down alone
-	alt_tapped: bool,   // this build's input let Alt go with nothing pressed while it was down
+	focus:      Key, // Lit: the entry lit (its box), 0: none
+	open:       Key, // an entry whose menu opens by the keyboard when it is built next (its box)
+	keyboard:   bool, // a menu of the bar was opened by the keyboard: the access letters show while it is open
+	read_build: u64, // the build whose first entry read the bar's keys
+	alt_alone:  bool, // Alt is down and nothing was pressed since
+	alt_since:  f64, // State.time_ms when Alt went down alone
+	alt_tapped: bool, // this build's input let Alt go with nothing pressed while it was down
 }
 
 // An entry's words without the "&" that marks its access letter ("&&" is an "&"), the letter in lower case and where it
@@ -51,27 +50,30 @@ Menu_Bar_State :: struct {
 @(private)
 menu_bar_mnemonic :: proc(id: string) -> (shown: string, mnemonic: rune, at: int) {
 	words := display_part(id)
-	at = -1
+	at     = -1
 	if strings.index_byte(words, '&') < 0 {
 		for r, i in words {
 			if k := menu_bar_access(r); k != 0 { return words, k, i }
 		}
+
 		return words, 0, -1
 	}
-	b := strings.builder_make(0, frame_allocator())
+	b      := strings.builder_make(0, frame_allocator())
 	marked := false
+
 	for i := 0; i < len(words); i += 1 {
 		c := words[i]
 		if c == '&' && i + 1 < len(words) {
-			if words[i + 1] == '&' { strings.builder_write_byte(&b, '&'); i += 1; continue }
+			if words[i + 1] == '&' { _ = strings.builder_write_byte(&b, '&'); i += 1; continue }
 			if !marked {
 				r, _ := utf8.decode_rune_in_string(words[i + 1:])
 				mnemonic, at, marked = menu_bar_access(r), strings.builder_len(&b), true
 			}
 			continue
 		}
-		strings.builder_write_byte(&b, c)
+		_ = strings.builder_write_byte(&b, c)
 	}
+
 	return strings.to_string(&b), mnemonic, at
 }
 
@@ -80,8 +82,8 @@ menu_bar_mnemonic :: proc(id: string) -> (shown: string, mnemonic: rune, at: int
 @(private = "file")
 menu_bar_access :: proc(r: rune) -> rune {
 	switch r {
-	case 'a' ..= 'z', '0' ..= '9': return r
-	case 'A' ..= 'Z':             return r - 'A' + 'a'
+	case 'a'..='z', '0'..='9': return r
+	case 'A'..='Z': return r - 'A' + 'a'
 	}
 	return 0
 }
@@ -90,8 +92,8 @@ menu_bar_access :: proc(r: rune) -> rune {
 @(private = "file")
 menu_bar_key_rune :: proc(k: platform.Key) -> rune {
 	#partial switch k {
-	case .A ..= .Z:   return 'a' + rune(int(k) - int(platform.Key.A))
-	case .N0 ..= .N9: return '0' + rune(int(k) - int(platform.Key.N0))
+	case .A..=.Z: return 'a' + rune(int(k) - int(platform.Key.A))
+	case .N0..=.N9: return '0' + rune(int(k) - int(platform.Key.N0))
 	}
 	return 0
 }
@@ -100,22 +102,27 @@ menu_bar_key_rune :: proc(k: platform.Key) -> rune {
 @(private = "file")
 menu_bar_find :: proc(s: ^State, k: platform.Key) -> int {
 	r := menu_bar_key_rune(k)
-	if r == 0 { return -1 }
-	for e, i in collections.to_slice(&s.bar.entries_prev) { if e.mnemonic == r { return i } }
+	if r == 0 do return -1
+
+	for e, i in collections.to_slice(&s.bar.entries_prev) { if e.mnemonic == r do return i }
+
 	return -1
 }
 
 @(private = "file")
 menu_bar_index :: proc(s: ^State, box: Key) -> int {
-	for e, i in collections.to_slice(&s.bar.entries_prev) { if e.box == box { return i } }
+	for e, i in collections.to_slice(&s.bar.entries_prev) { if e.box == box do return i }
+
 	return -1
 }
 
 // The menu of the bar open now: its entry's index in the last build (-1: none).
 @(private)
 menu_bar_open_index :: proc(s: ^State) -> int {
-	if s.menus.count == 0 { return -1 }
-	for e, i in collections.to_slice(&s.bar.entries_prev) { if e.menu == s.menus.data[0].key { return i } }
+	if s.menus.count == 0 do return -1
+
+	for e, i in collections.to_slice(&s.bar.entries_prev) { if e.menu == s.menus.data[0].key do return i }
+
 	return -1
 }
 
@@ -123,21 +130,22 @@ menu_bar_open_index :: proc(s: ^State) -> int {
 // build: Alt+letter, F10 and Alt alone, and the keys of a lit bar.
 @(private = "file")
 menu_bar_read_keys :: proc(s: ^State) {
-	if s.bar.read_build == s.build_index { return }
+	if s.bar.read_build == s.build_index do return
 	s.bar.read_build = s.build_index
 	n := s.bar.entries_prev.count
 	if menu_bar_open_index(s) < 0 { s.bar.keyboard = false }
 	if s.bar.focus != 0 && menu_bar_index(s, s.bar.focus) < 0 { s.bar.focus = 0 }
-	if n == 0 || s.menus.count > 0 || keys_held_by_dialog(s) { return }
+	if n == 0 || s.menus.count > 0 || keys_held_by_dialog(s) do return
 	if s.pressed_any[.Left] || s.pressed_any[.Right] || s.pressed_any[.Middle] { s.bar.focus = 0 }
 	// (a widget that claims the keys, a shortcut recorder or a terminal, keeps Alt alone, F10 and Alt+letter: the bar
 	// takes them only once it is lit)
-	toggle := s.bar.alt_tapped && (s.bar.focus != 0 || !keys_claimed(s, Chord{.Alt, {}}))
+	toggle := s.bar.alt_tapped && (s.bar.focus != 0 || !keys_claimed(s, Chord {.Alt, {}}))
+
 	for e, i in collections.to_slice(&s.events.list) {
-		if s.events.consumed.data[i] || e.kind != .Key_Press { continue }
+		if s.events.consumed.data[i] || e.kind != .Key_Press do continue
 		lit := s.bar.focus != 0
-		if !lit && keys_claimed(s, Chord{e.key, e.mods}) { continue }
-		at := menu_bar_index(s, s.bar.focus)
+		if !lit && keys_claimed(s, Chord { e.key, e.mods }) do continue
+		at    := menu_bar_index(s, s.bar.focus)
 		taken := true
 		switch {
 		case e.key == .F10 && e.mods == {}:
@@ -146,10 +154,10 @@ menu_bar_read_keys :: proc(s: ^State) {
 			if k := menu_bar_find(s, e.key); k >= 0 { s.bar.open, s.bar.focus = s.bar.entries_prev.data[k].box, 0 } else { taken = false }
 		case lit && e.mods == {}:
 			#partial switch e.key {
-			case .Left:   s.bar.focus = s.bar.entries_prev.data[(at + n - 1) % n].box
-			case .Right:  s.bar.focus = s.bar.entries_prev.data[(at + 1) % n].box
-			case .Home:   s.bar.focus = s.bar.entries_prev.data[0].box
-			case .End:    s.bar.focus = s.bar.entries_prev.data[n - 1].box
+			case .Left: s.bar.focus = s.bar.entries_prev.data[(at + n - 1) % n].box
+			case .Right: s.bar.focus = s.bar.entries_prev.data[(at + 1) % n].box
+			case .Home: s.bar.focus = s.bar.entries_prev.data[0].box
+			case .End: s.bar.focus = s.bar.entries_prev.data[n - 1].box
 			case .Down, .Up, .Return, .Space: s.bar.open, s.bar.focus = s.bar.focus, 0
 			case .Escape: s.bar.focus = 0
 			case:
@@ -160,7 +168,8 @@ menu_bar_read_keys :: proc(s: ^State) {
 		}
 		if taken { s.events.consumed.data[i] = true }
 	}
-	if toggle { s.bar.focus = s.bar.focus == 0 ? s.bar.entries_prev.data[0].box : 0 }
+
+	if toggle { s.bar.focus = s.bar.focus == 0 ?s.bar.entries_prev.data[0].box: 0 }
 	if s.bar.focus != 0 { s.anim_busy = true }
 }
 
@@ -170,15 +179,15 @@ menu_bar_read_keys :: proc(s: ^State) {
 @(private)
 menu_bar_menu_key :: proc(s: ^State, e: platform.Event, submenu: bool) -> bool {
 	at := menu_bar_open_index(s)
-	if at < 0 { return false }
-	n := s.bar.entries_prev.count
+	if at < 0 do return false
+	n  := s.bar.entries_prev.count
 	to := -1
 	switch {
-	case e.mods == {} && e.key == .Left:              to = (at + n - 1) % n
+	case e.mods == {} && e.key == .Left: to = (at + n - 1) % n
 	case e.mods == {} && e.key == .Right && !submenu: to = (at + 1) % n
-	case e.mods == {.Alt}:                            to = menu_bar_find(s, e.key)
+	case e.mods == {.Alt}: to = menu_bar_find(s, e.key)
 	}
-	if to < 0 || to == at { return false }
+	if to < 0 || to == at do return false
 	s.bar.open = s.bar.entries_prev.data[to].box
 	return true
 }
@@ -193,23 +202,23 @@ menu_bar_escaped :: proc(s: ^State) {
 // while another menu of the bar is open, the pointer over this entry opens this one. `id`'s words may mark the access
 // letter with "&" ("&File"; "&&" is an "&"); without one, the first letter is it. The keys: see the head of this file.
 menu_bar_button :: proc(id: string) -> string {
-	s := gs()
+	s  := gs()
 	em := font_size()
 	menu_bar_read_keys(s)
-	key := key_from_string(parent_box().key, id)
-	menu_id := fmt.temp("###menu_bar_{:x}", u64(key))
-	open := menu_is_open(menu_id)
+	key        := key_from_string(parent_box().key, id)
+	menu_id    := fmt.temp("###menu_bar_{:x}", u64(key))
+	open       := menu_is_open(menu_id)
 	bar_active := menu_bar_open_index(s) >= 0
 	shown, mnemonic, at := menu_bar_mnemonic(id)
 	// (the entry keeps the caller's name, what follows ### or its words: a test finds it by that)
 	words := fmt.temp("{}###{}", shown, hash_part(id))
-	lit := s.bar.focus == key_from_string(parent_box().key, words)
+	lit   := s.bar.focus == key_from_string(parent_box().key, words)
 
-	push_tags(open || lit ? "selected" : "ghost_button")
+	push_tags(open || lit ?"selected": "ghost_button")
 	next({width = px(font_text_width(shown) + em * 1.6), height = px(dense(em * 1.9)), text_align = .Center, radius = em * 0.4})
 	b := build_box({.Clickable, .Draw_Text, .Draw_Hot_Effects, .Draw_Background}, words)
 	pop_tags()
-	collections.append(&s.bar.entries, Menu_Bar_Entry{box = b.key, menu = menu_key(menu_id), mnemonic = mnemonic})
+	_ = collections.append(&s.bar.entries, Menu_Bar_Entry {box = b.key, menu = menu_key(menu_id), .mnemonic})
 	// (the access letter underlined when the bar is lit, a menu of it opened by the keyboard, or Alt is held alone past
 	// MENU_BAR_ALT_DELAY_MS so quick chords like Alt+Up/Alt+Down never blink; Ctrl+Alt is AltGr on Windows)
 	show_mnemonic := s.bar.focus != 0 || s.bar.keyboard
@@ -222,10 +231,10 @@ menu_bar_button :: proc(id: string) -> string {
 		}
 	}
 	if at >= 0 && show_mnemonic {
-		_, w := utf8.decode_rune_in_string(shown[at:])
-		d := frame_new(Fuzzy_Draw)
+		_, w    := utf8.decode_rune_in_string(shown[at:])
+		d       := frame_new(Fuzzy_Draw)
 		d.ranges = (memory.make_slice(Fuzzy_Range, 1, frame_allocator()) or_else nil)
-		d.ranges[0] = {at, at + w}
+		d.ranges[0]         = {at, at + w}
 		d.text, d.underline = b.text, true
 		b.custom, b.custom_user = fuzzy_draw, d
 	}

@@ -4,29 +4,28 @@
 
 // "Open with" where the toolkit does not read the system's associations: no handler, nothing opened.
 
-#import "base:runtime"
 #import "std:memory"
 
 @(private)
-type_name_native :: proc(name: string, allocator: Allocator) -> string { return "" }
+type_name_native :: proc(name: string, allocator: Allocator) -> string { _ = name; _ = allocator; return "" }
 
 @(private)
-handlers_for_file_native :: proc(path: string, allocator: Allocator) -> []Handler { return (memory.make_slice(Handler, 0, allocator) or_else nil) }
+handlers_for_file_native :: proc(path: string, allocator: Allocator) -> []Handler { _ = path; return (memory.make_slice(Handler, 0, allocator) or_else nil) }
 
 @(private)
-open_with_native :: proc(path: string, id: string) -> bool { return false }
+open_with_native :: proc(path: string, id: string) -> bool { _ = path; _ = id; return false }
 
 @(private)
 applications_native :: proc(allocator: Allocator) -> []Handler { return (memory.make_slice(Handler, 0, allocator) or_else nil) }
 
 @(private)
-set_default_handler_native :: proc(path, id: string) -> bool { return false }
+set_default_handler_native :: proc(path, id: string) -> bool { _ = path; _ = id; return false }
 
 @(private)
-can_set_default_handler_native :: proc(path: string) -> bool { return false }
+can_set_default_handler_native :: proc(path: string) -> bool { _ = path; return false }
 
 @(private)
-open_with_dialog_native :: proc(path: string, owner: rawptr) -> bool { return false }
+open_with_dialog_native :: proc(path: string, owner: rawptr) -> bool { _ = path; _ = owner; return false }
 
 @(private)
-handler_icon_native :: proc(icon: string, size: int, allocator: Allocator) -> (File_Icon, bool) { return {}, false }
+handler_icon_native :: proc(icon: string, size: int, allocator: Allocator) -> (File_Icon, bool) { _ = icon; _ = size; _ = allocator; return {}, false }

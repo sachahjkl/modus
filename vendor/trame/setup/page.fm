@@ -16,23 +16,23 @@ fmt :: #import "std:format"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../ui"
-#import "std:os"
 
 page :: proc(d: ^Dialog, o: Setup_Options, em: f32) -> (ev: Event) {
 	if !d.open {
-		start(d, o)
+		start_with_state(d, o, ui.current_state())
 		d.in_page = true
 	}
 	if s := ui.current_state(); s != nil { d.page_build = s.build_index }
-	ev = update(d, o)
-	f := &d.facts
+	ev       = update(d, o)
+	f       := &d.facts
 	is_busy := busy(d)
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
 	if ui.column(id = "###setup_page") {
 		// the program, what the page offers and the state in a word
 		title, badge := i18n.tr("Reading the install…"), ""
+		if !d.known && d.note != "" { title = o.identity.name }
 		if d.known { title, badge = headline(f^, o) }
-		page_line()
+		line_next()
 		if ui.row(.Center, id = "###setup_page_head") {
 			ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.8)), font_size = math.round(em * 1.15), text_pad = 0})
 			ui.label(fmt.temp("{}###setup_page_title", title))
@@ -48,7 +48,7 @@ page :: proc(d: ^Dialog, o: Setup_Options, em: f32) -> (ev: Event) {
 		by_line(o, d.vendor_mark, em, "###setup_page_by")
 		if d.known {
 			words, tone := state_words(f^, o)
-			if ui.tags(tone == "accent" ? "" : tone) {
+			if ui.tags(tone == "accent" ?"": tone) {
 				ui.next({width = ui.fill(), text_pad = 0})
 				ui.paragraph(fmt.temp("{}###setup_page_state", words))
 			}
@@ -56,7 +56,7 @@ page :: proc(d: ^Dialog, o: Setup_Options, em: f32) -> (ev: Event) {
 			// where everything is
 			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, radius = rad(o, em, 0.4)})
 			well: ^ui.Box
-			if ui.tags("input") { well = ui.build_box({.Draw_Background, .Draw_Border}, "###setup_page_where") }
+			if ui.tags("input") { well = ui.build_box({ .Draw_Background, .Draw_Border }, "###setup_page_where") }
 			if ui.parent(well) {
 				// (a well's inset: INNER_PAD above and under; where_row puts it at the sides)
 				ui.space(ui.INNER_PAD)
@@ -64,20 +64,20 @@ page :: proc(d: ^Dialog, o: Setup_Options, em: f32) -> (ev: Event) {
 				// (one column for the keys, as wide as the widest in the language in use)
 				kw := keys_width(em, i18n.tr("Installed program"), i18n.tr("Installed for"), i18n.tr("Version installed"), i18n.tr("This copy"),
 					i18n.tr("Location of this copy"), words_menu(), words_record(), i18n.tr("With the session"), i18n.tr("On the PATH"))
-				where_row(d, "###p_exe", i18n.tr("Installed program"), installed ? f.exe : "-", installed, kw, em)
+				where_row(d, "###p_exe", i18n.tr("Installed program"), installed ?f.exe: "-", installed, kw, em)
 				if installed && card(offered_scopes(o)) == 2 {
-					where_row(d, "###p_scope", i18n.tr("Installed for"), f.scope == .System ? i18n.tr("Every account") : i18n.tr("You"), false, kw, em)
+					where_row(d, "###p_scope", i18n.tr("Installed for"), f.scope == .System ?i18n.tr("Every account"): i18n.tr("You"), false, kw, em)
 				}
-				where_row(d, "###p_version", i18n.tr("Version installed"), installed && f.version != "" ? f.version : "-", false, kw, em)
-				here := f.running_it ? fmt.temp(i18n.tr("{} (the installed copy)"), o.version) : o.version
+				where_row(d, "###p_version", i18n.tr("Version installed"), installed && f.version != "" ?f.version: "-", false, kw, em)
+				here := f.running_it ?fmt.temp(i18n.tr("{} (the installed copy)"), o.version): o.version
 				where_row(d, "###p_this_version", i18n.tr("This copy"), here, false, kw, em)
 				if !f.running_it { where_row(d, "###p_this", i18n.tr("Location of this copy"), f.running, true, kw, em) }
-				yes_no :: proc(on: bool) -> string { return on ? i18n.tr("yes") : "-" }
+				yes_no :: proc(on: bool) -> string { return on ?i18n.tr("yes"): "-" }
 				where_row(d, "###p_menu", words_menu(), yes_no(f.start_lnk), false, kw, em)
 				#if SYSTEM_RECORD { where_row(d, "###p_record", words_record(), yes_no(f.record), false, kw, em) }
 				where_row(d, "###p_autostart", i18n.tr("With the session"), yes_no(f.autostart), false, kw, em)
 				#if PATH_LAUNCHER {
-					where_row(d, "###p_path", i18n.tr("On the PATH"), f.on_path ? i18n.tr("yes (with its console launcher)") : "-", false, kw, em)
+					where_row(d, "###p_path", i18n.tr("On the PATH"), f.on_path ?i18n.tr("yes (with its console launcher)"): "-", false, kw, em)
 				} else {
 					where_row(d, "###p_path", i18n.tr("On the PATH"), yes_no(f.on_path), false, kw, em)
 				}
@@ -98,7 +98,8 @@ page :: proc(d: ^Dialog, o: Setup_Options, em: f32) -> (ev: Event) {
 				ui.space(ui.ITEM_GAP)
 				ui.next({width = ui.fill()})
 				ui.checkbox("###setup_page_shortcut", i18n.tr("Shortcut on the Desktop"), &d.shortcut, wrap = true)
-				for i in 0 ..< min(len(o.choices), d.choices.count) {
+
+				for i in 0..<min(len(o.choices), d.choices.count) {
 					ui.next({width = ui.fill()})
 					note := choice_note(o.choices[i], d.scope)
 					if note != "" {
@@ -120,20 +121,15 @@ page :: proc(d: ^Dialog, o: Setup_Options, em: f32) -> (ev: Event) {
 		}
 		if d.note != "" || is_busy {
 			ui.space(ui.LINE_GAP)
-			if ui.tags(is_busy ? "weak" : d.note_good ? "good" : "bad") {
+			if ui.tags(is_busy ?"weak": d.note_good ?"good": "bad") {
 				ui.next({width = ui.fill(), text_pad = 0})
-				ui.paragraph(fmt.temp("{}###setup_page_note", is_busy ? i18n.tr("Working…") : d.note))
+				ui.paragraph(fmt.temp("{}###setup_page_note", is_busy ?i18n.tr("Working…"): d.note))
 			}
 		}
 		ui.space(ui.ITEM_GAP)
 		if bev := page_buttons(d, o, em); bev != .None { ev = bev }
 	}
 	return
-}
-
-@(private = "file")
-page_line :: proc() {
-	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
 }
 
 // The install folder and the system's picker, before the first install.
@@ -144,7 +140,7 @@ page_folder :: proc(d: ^Dialog, o: Setup_Options, em: f32, is_busy: bool) {
 		ui.next({width = ui.fill(), text_pad = 0})
 		ui.label(fmt.temp("{}###setup_page_loc", i18n.tr("Install location")))
 	}
-	page_line()
+	line_next()
 	if ui.row(.Center, id = "###setup_page_folder_row") {
 		ui.next({width = ui.fill(), height = ui.px(math.round(em * 2.1)), radius = rad(o, em, 0.3)})
 		_ = ui.line_edit("###setup_page_folder", &d.folder)
@@ -158,7 +154,7 @@ page_folder :: proc(d: ^Dialog, o: Setup_Options, em: f32, is_busy: bool) {
 page_buttons :: proc(d: ^Dialog, o: Setup_Options, em: f32) -> (ev: Event) {
 	d.at = {}
 	mark :: proc(d: ^Dialog, role: Button_Role, id: string) { if b := ui.prev_box(id); b != nil { d.at[role] = b.rect } }
-	page_line()
+	line_next()
 	if ui.row(.Center, id = "###setup_page_buttons") {
 		if label := install_label(d, o); label != "" {
 			if button(o, "###setup_install", label, install_glyph(d), .Success, em) && !busy(d) { start_install(d, o) }
@@ -172,8 +168,8 @@ page_buttons :: proc(d: ^Dialog, o: Setup_Options, em: f32) -> (ev: Event) {
 		}
 		ui.spacer(ui.fill())
 		if can_uninstall(d) {
-			nix := d.facts.state == .Nix_Package
-			words := d.confirm ? (nix ? i18n.tr("Click again to remove") : i18n.tr("Click again to uninstall")) : (nix ? i18n.tr("Remove what is left") : i18n.tr("Uninstall"))
+			nix   := d.facts.state == .Nix_Package
+			words := d.confirm ? (nix ?i18n.tr("Click again to remove"): i18n.tr("Click again to uninstall")): (nix ?i18n.tr("Remove what is left"): i18n.tr("Uninstall"))
 			if button(o, "###setup_uninstall", words, lucide.TRASH_2, .Danger, em) && !busy(d) {
 				if d.confirm { start_uninstall(d, o) } else { d.confirm = true }
 			}

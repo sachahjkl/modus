@@ -17,9 +17,9 @@ System_Encoder :: union {
 @(private)
 system_available :: proc() -> Backends {
 	found: Backends
-	if nvenc_probe() { found += {.Nvenc} }
-	if vaapi_probe() { found += {.Vaapi} }
-	if openh264_probe() { found += {.Openh264} }
+	if nvenc_probe() { found += { .Nvenc } }
+	if vaapi_probe() { found += { .Vaapi } }
+	if openh264_probe() { found += { .Openh264 } }
 	return found
 }
 
@@ -47,8 +47,8 @@ system_open :: proc(e: ^Encoder) -> Error {
 @(private)
 system_encode :: proc(e: ^Encoder, frame: Frame, timestamp: time.Duration, keyframe: bool) -> Error {
 	switch s in e.system {
-	case ^Nvenc_Encoder:    return nvenc_encode(e, s, frame, timestamp, keyframe)
-	case ^Vaapi_Encoder:    return vaapi_encode(e, s, frame, timestamp, keyframe)
+	case ^Nvenc_Encoder: return nvenc_encode(e, s, frame, timestamp, keyframe)
+	case ^Vaapi_Encoder: return vaapi_encode(e, s, frame, timestamp, keyframe)
 	case ^Openh264_Encoder: return openh264_encode(e, s, frame, timestamp, keyframe)
 	}
 	return .Failed
@@ -71,8 +71,8 @@ system_flush :: proc(e: ^Encoder) -> Error {
 @(private)
 system_close :: proc(e: ^Encoder) {
 	switch s in e.system {
-	case ^Nvenc_Encoder:    nvenc_close(e, s)
-	case ^Vaapi_Encoder:    vaapi_close(e, s)
+	case ^Nvenc_Encoder: nvenc_close(e, s)
+	case ^Vaapi_Encoder: vaapi_close(e, s)
 	case ^Openh264_Encoder: openh264_close(e, s)
 	}
 	e.system = nil

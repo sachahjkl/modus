@@ -10,18 +10,18 @@
 #import "../render"
 
 Ahead :: struct {
-	done: bool,   // the window was asked for: never again (a window that cannot open is not asked at every turn)
+	done: bool, // the window was asked for: never again (a window that cannot open is not asked at every turn)
 }
 
 // Each turn of the loop while the program wants a window ahead: true once, when it can open it now (hidden). Before
 // that, with no window yet, the driver is made on a thread; `wake(user)` is called on that thread when it is made.
 ahead_due :: proc(a: ^Ahead, sh: ^Shared, wake: proc(user: rawptr) = nil, user: rawptr = nil) -> bool {
-	if a.done { return false }
+	if a.done do return false
 	if sh.main == nil {
 		#partial switch render.device_preload_state() {
 		case .Not_Started: render.preload_device(done = wake, user = user); return false
-		// (asked by program_start already: its end wakes the loop too)
-		case .Creating:    render.preload_when_done(wake, user); return false
+			// (asked by program_start already: its end wakes the loop too)
+		case .Creating: render.preload_when_done(wake, user); return false
 		}
 	}
 	a.done = true

@@ -18,28 +18,27 @@ fmt :: #import "std:format"
 #import "../i18n"
 #import "../lucide"
 #import "std:collections"
-#import "std:os"
 
 // What a click on an arrow moves: the next hidden choice fully in view (Item), or the clear part of the view (Page: a
 // long strip of small choices).
 Strip_Step :: enum u8 { Item, Page }
 
 Strip_Options :: struct {
-	axes: bit_set[Axis],   // the axes it scrolls along: {.X} (also {}), {.Y}, or {.X, .Y} (a block of choices)
+	axes: bit_set[Axis], // the axes it scrolls along: {.X} (also {}), {.Y}, or {.X, .Y} (a block of choices)
 	step: Strip_Step,
-	fade: f32,             // how far the content fades out beyond an arrow, ems (0: STRIP_FADE_EM)
-	edge: f32,             // frame px along the strip's bottom (its right side for {.Y}) its arrows leave showing: a line drawn there under them (a Folder's)
+	fade: f32, // how far the content fades out beyond an arrow, ems (0: STRIP_FADE_EM)
+	edge: f32, // frame px along the strip's bottom (its right side for {.Y}) its arrows leave showing: a line drawn there under them (a Folder's)
 }
 
 // How far the content fades out beyond an arrow, ems: the choice that comes out from under it does not start hard.
 STRIP_FADE_EM :: 1.0
-@(private = "file") STRIP_ARROW_EM :: 1.6         // an arrow button's thickness along its axis
-@(private = "file") STRIP_GLYPH_EM :: 0.9         // its chevron's size
-@(private = "file") STRIP_ARROW_RADIUS_EM :: 0.3  // its plate's corners (its hover shows them)
+@(private = "file") STRIP_ARROW_EM :: 1.6 // an arrow button's thickness along its axis
+@(private = "file") STRIP_GLYPH_EM :: 0.9 // its chevron's size
+@(private = "file") STRIP_ARROW_RADIUS_EM :: 0.3 // its plate's corners (its hover shows them)
 // Between an arrow's plate and the first pixel of content, nothing but the strip's surface: a choice cut at the arrow
 // (a raised plate's tail, its glyph) never looks glued to it, the fade only begins past this gap.
 STRIP_GAP_EM :: 0.3
-@(private = "file") STRIP_HIDDEN_PX :: 0.5        // an offset this close to an end is that end
+@(private = "file") STRIP_HIDDEN_PX :: 0.5 // an offset this close to an end is that end
 // A choice cut by an arrow's band that shows less than this (ems) before it is held whole: its sliver would show its
 // outline and none of its words.
 STRIP_SLIVER_EM :: 1.5
@@ -49,13 +48,13 @@ STRIP_SLIVER_EM :: 1.5
 Strip_Build :: struct {
 	outer, view: Key,
 	axes:        bit_set[Axis],
-	shown:       [Axis][2]bool,   // the arrows that show, by the layout drawn (strips_place)
-	arrows:      [Axis][2]Key,    // their boxes, all built: strips_place puts each on its edge, or hides it
-	arrow, gap, fade: f32,       // an arrow's thickness, the clear gap beyond it, the fade beyond that
-	edge:        f32,             // Strip_Options.edge
-	step:        Strip_Step,
-	reveal:      Key,             // a choice to bring into view this build (strip_reveal)
-	nudges:      collections.Array(Strip_Nudge),   // choices drawn away from their place in the layout (strip_nudge; the frame's memory)
+	shown:       [Axis][2]bool, // the arrows that show, by the layout drawn (strips_place)
+	arrows:      [Axis][2]Key, // their boxes, all built: strips_place puts each on its edge, or hides it
+	arrow, gap, fade: f32, // an arrow's thickness, the clear gap beyond it, the fade beyond that
+	edge:   f32, // Strip_Options.edge
+	step:   Strip_Step,
+	reveal: Key, // a choice to bring into view this build (strip_reveal)
+	nudges: collections.Array(Strip_Nudge), // choices drawn away from their place in the layout (strip_nudge; the frame's memory)
 }
 
 // A choice drawn and hit `by` from where the layout puts it, over the other choices when `over` (strip_nudge).
@@ -70,24 +69,25 @@ Strip_Nudge :: struct {
 // choices and the first to give way in a parent that is short, never under its largest choice and an arrow; a size given
 // is kept. Across, as large as its parent: give the row (the column) a size of its own. Its choices are the clickable
 // boxes built in it, at any depth (a choice's own parts are not choices); none clickable: the boxes built directly in it.
-strip :: proc(id: string, o: Strip_Options = Strip_Options{}) -> bool #expand {
+@(scoped)
+strip :: proc(id: string, o: Strip_Options = Strip_Options {}) -> bool #expand {
 	__deferred_r0 := __strip_impl(id, o)
 	defer strip_end()
 	return __deferred_r0
 }
 
 @(private = "file")
-__strip_impl :: proc(id: string, o: Strip_Options = Strip_Options{}) -> bool {
-	s := gs()
-	em := font_size()
-	axes := o.axes == bit_set[Axis]{} ? bit_set[Axis]{.X} : o.axes
-	m := s.has_next ? s.next_mod : Style_Mod{}
-	if m.width == nil { m.width = .X in axes ? children_sum(0) : pct(1) }
-	if m.height == nil { m.height = .Y in axes ? children_sum(0) : pct(1) }
+__strip_impl :: proc(id: string, o: Strip_Options = Strip_Options {}) -> bool {
+	s    := gs()
+	em   := font_size()
+	axes := o.axes == bit_set[Axis] {}? bit_set[Axis] {.X}: o.axes
+	m    := s.has_next ?s.next_mod: Style_Mod {}
+	if m.width == nil { m.width = .X in axes ?children_sum(0): pct(1) }
+	if m.height == nil { m.height = .Y in axes ?children_sum(0): pct(1) }
 	// (its choices in a row on X alone, else in a column: a block's rows one under the other)
-	lay := m.axis.? or_else (axes == bit_set[Axis]{.X} ? Axis.X : Axis.Y)
-	cross := m.cross.? or_else Cross_Align.Center
-	m.axis = lay
+	lay    := m.axis.? or_else (axes == bit_set[Axis] {.X}?Axis.X: Axis.Y)
+	cross  := m.cross.? or_else Cross_Align.Center
+	m.axis  = lay
 	m.cross = cross
 	s.next_mod, s.has_next = m, true
 	// (its key only: a strip shows no words of its own, whatever the id says)
@@ -95,20 +95,20 @@ __strip_impl :: proc(id: string, o: Strip_Options = Strip_Options{}) -> bool {
 	push_parent(outer)
 	// (the view takes the strip's size: its choices' when the strip hugs them, which it then gives up first)
 	size :: proc(outer: ^Box, a: Axis, scrolled: bool) -> Size {
-		return outer.pref[a].kind == .Children_Sum ? children_sum(scrolled ? 0 : 1) : pct(1)
+		return outer.pref[a].kind == .Children_Sum ?children_sum(scrolled ?0: 1): pct(1)
 	}
-	flags := Box_Flags{.Clip, .Scrollbar_None, .Strip_Wheel}
-	if .X in axes { flags += {.View_Scroll_X, .Allow_Overflow_X} }
-	if .Y in axes { flags += {.View_Scroll_Y, .Allow_Overflow_Y} }
-	next({width = size(outer, .X, .X in axes), height = size(outer, .Y, .Y in axes), axis = lay, cross = cross})
-	view := build_box(flags, "###strip_view")
-	_ = signal(view)
-	sb := Strip_Build{outer = outer.key, view = view.key, axes = axes, step = o.step, edge = max(o.edge, 0)}
+	flags := Box_Flags {.Clip, .Scrollbar_None, .Strip_Wheel}
+	if .X in axes { flags += { .View_Scroll_X, .Allow_Overflow_X } }
+	if .Y in axes { flags += { .View_Scroll_Y, .Allow_Overflow_Y } }
+	next({width = size(outer, .X, .X in axes), height = size(outer, .Y, .Y in axes), axis = lay, .cross})
+	view    := build_box(flags, "###strip_view")
+	_        = signal(view)
+	sb      := Strip_Build {outer = outer.key, view = view.key, .axes, step = o.step, edge = max(o.edge, 0)}
 	sb.arrow = math.round(em * STRIP_ARROW_EM)
-	sb.gap = math.round(em * STRIP_GAP_EM)
-	sb.fade = math.round((o.fade > 0 ? o.fade : STRIP_FADE_EM) * em)
-	view.strip_arrow = sb.arrow   // (the layout keeps its least: strip_least)
-	collections.append(&s.strip_stack, sb)
+	sb.gap   = math.round(em * STRIP_GAP_EM)
+	sb.fade  = math.round((o.fade > 0 ?o.fade: STRIP_FADE_EM) * em)
+	view.strip_arrow = sb.arrow // (the layout keeps its least: strip_least)
+	_ = collections.append(&s.strip_stack, sb)
 	push_parent(view)
 	return true
 }
@@ -120,7 +120,7 @@ __strip_impl :: proc(id: string, o: Strip_Options = Strip_Options{}) -> bool {
 // The keyboard's focus reveals its choice by itself.
 strip_reveal :: proc(b: ^Box) {
 	s := gs()
-	if b == nil || s.strip_stack.count == 0 { return }
+	if b == nil || s.strip_stack.count == 0 do return
 	s.strip_stack.data[s.strip_stack.count - 1].reveal = b.key
 }
 
@@ -131,26 +131,28 @@ strip_reveal :: proc(b: ^Box) {
 // is done: box_raise, the popups' mechanism), whatever its offset: the tab held, and while it glides into its slot.
 strip_nudge :: proc(b: ^Box, by: Vec2, over: bool = false) {
 	s := gs()
-	if b == nil || (by == {} && !over) || s.strip_stack.count == 0 { return }
+	if b == nil || (by == {} && !over) || s.strip_stack.count == 0 do return
 	sb := &s.strip_stack.data[s.strip_stack.count - 1]
 	if sb.nudges.capacity == 0 { sb.nudges = collections.array_make(Strip_Nudge, 8, frame_allocator()) }
-	collections.append(&sb.nudges, Strip_Nudge{b.key, by, over})
+	_ = collections.append(&sb.nudges, Strip_Nudge {b.key, by, over})
 }
 
 @(private)
 strip_end :: proc() {
 	s := gs()
-	pop_parent()   // (the view)
-	sb := (collections.pop(&s.strip_stack) or_else {})
-	view := (collections.get(&s.boxes, sb.view) or_else {})
-	outer := (collections.get(&s.boxes, sb.outer) or_else {})
+	pop_parent() // (the view)
+	sb      := (collections.pop(&s.strip_stack) or_else {})
+	view    := (collections.get(&s.boxes, sb.view) or_else {})
+	outer   := (collections.get(&s.boxes, sb.outer) or_else {})
 	choices := strip_choices_of(view)
+
 	// (every arrow, every build: which show is the layout's to say, strips_place)
 	for a in sb.axes {
-		for end in 0 ..< 2 { strip_arrow(&sb, view, outer, choices, a, end) }
+		for end in 0..<2 { strip_arrow(&sb, view, outer, choices, a, end) }
 	}
-	collections.append(&s.strips, sb)
-	pop_parent()   // (the strip)
+
+	_ = collections.append(&s.strips, sb)
+	pop_parent() // (the strip)
 }
 
 // The choices of a strip's view: the clickable boxes in it, not those inside a choice, nor what floats; none clickable:
@@ -159,15 +161,15 @@ strip_end :: proc() {
 strip_choices_of :: proc(view: ^Box) -> []^Box {
 	walk :: proc(b: ^Box, out: ^collections.Array(^Box)) {
 		for c := b.first; c != nil; c = c.next {
-			if is_floating(c, .X) || is_floating(c, .Y) { continue }
-			if .Clickable in c.flags { collections.append(out, c); continue }
+			if is_floating(c, .X) || is_floating(c, .Y) do continue
+			if .Clickable in c.flags { _ = collections.append(out, c); continue }
 			walk(c, out)
 		}
 	}
 	choices := collections.array_make(^Box, 16, context.temp_allocator)
 	walk(view, &choices)
 	if choices.count == 0 {
-		for c := view.first; c != nil; c = c.next { if !is_floating(c, .X) && !is_floating(c, .Y) { collections.append(&choices, c) } }
+		for c := view.first; c != nil; c = c.next { if !is_floating(c, .X) && !is_floating(c, .Y) { _ = collections.append(&choices, c) } }
 	}
 	return collections.to_slice(&choices)
 }
@@ -181,19 +183,23 @@ strip_choices_of :: proc(view: ^Box) -> []^Box {
 @(private)
 strip_least :: proc(view: ^Box, a: Axis) {
 	outer := view.parent
-	if outer == nil || outer.pref[a].kind == .Pixels { return }
+	if outer == nil || outer.pref[a].kind == .Pixels do return
 	i := int(a)
 	largest, content: f32
+
 	for c in strip_choices_of(view) { largest = max(largest, c.size[i] - shrinkable(c, a)) }
+
 	for c := view.first; c != nil; c = c.next {
-		if is_floating(c, a) { continue }
+		if is_floating(c, a) do continue
 		keep := c.size[i] - shrinkable(c, a)
 		if view.layout_axis == a { content += keep } else { content = max(content, keep) }
 	}
+
 	least := min(content, largest + view.strip_arrow)
-	for b in ([2]^Box{view, outer}) {
+
+	for b in ([2]^Box { view, outer }) {
 		b.pref[a].least = max(b.pref[a].least, least)
-		b.size[i] = max(b.size[i], least)
+		b.size[i]       = max(b.size[i], least)
 	}
 }
 
@@ -205,37 +211,45 @@ strip_least :: proc(view: ^Box, a: Axis) {
 // nothing.
 @(private)
 strip_give :: proc(view: ^Box, a: Axis) {
-	i := int(a)
+	i     := int(a)
 	avail := view.size[i] - content_pad(view, a) - stack_gaps(view, a)
 	total, budget: f32
+
 	for c := view.first; c != nil; c = c.next {
-		if is_floating(c, a) { continue }
-		total += c.size[i]
+		if is_floating(c, a) do continue
+		total  += c.size[i]
 		budget += shrinkable(c, a)
 	}
+
 	violation := total - avail
-	if violation <= STRIP_HIDDEN_PX || budget <= 0 { return }
+	if violation <= STRIP_HIDDEN_PX || budget <= 0 do return
 	// the cap: the sizes it leaves, each between what the choice keeps and its own size, sum to what the view holds (or
 	// every choice at what it keeps, when even that is too long). Found by halving: a strip holds a few dozen choices.
 	sum_under :: proc(view: ^Box, a: Axis, cap: f32) -> (sum: f32) {
 		i := int(a)
+
 		for c := view.first; c != nil; c = c.next {
-			if is_floating(c, a) { continue }
+			if is_floating(c, a) do continue
 			keep := c.size[i] - shrinkable(c, a)
-			sum += max(keep, min(c.size[i], cap))
+			sum  += max(keep, min(c.size[i], cap))
 		}
+
 		return
 	}
 	lo, hi: f32 = 0, 0
+
 	for c := view.first; c != nil; c = c.next { if !is_floating(c, a) { hi = max(hi, c.size[i]) } }
-	for _ in 0 ..< 40 {
+
+	for _ in 0..<40 {
 		mid := (lo + hi) * 0.5
 		if sum_under(view, a, mid) > avail { hi = mid } else { lo = mid }
 	}
+
 	cap := lo
+
 	for c := view.first; c != nil; c = c.next {
-		if is_floating(c, a) { continue }
-		keep := c.size[i] - shrinkable(c, a)
+		if is_floating(c, a) do continue
+		keep     := c.size[i] - shrinkable(c, a)
 		c.size[i] = max(keep, min(c.size[i], cap))
 	}
 }
@@ -252,8 +266,8 @@ strip_hides :: proc(view: ^Box, a: Axis) -> (before, after: bool) {
 strip_side :: proc(a: Axis, end: int) -> (glyph, name, side: string) {
 	switch {
 	case a == .X && end == 0: return lucide.CHEVRON_LEFT, i18n.tr("Scroll left"), "left"
-	case a == .X:             return lucide.CHEVRON_RIGHT, i18n.tr("Scroll right"), "right"
-	case end == 0:            return lucide.CHEVRON_UP, i18n.tr("Scroll up"), "up"
+	case a == .X: return lucide.CHEVRON_RIGHT, i18n.tr("Scroll right"), "right"
+	case end == 0: return lucide.CHEVRON_UP, i18n.tr("Scroll up"), "up"
 	}
 	return lucide.CHEVRON_DOWN, i18n.tr("Scroll down"), "down"
 }
@@ -263,9 +277,9 @@ strip_side :: proc(a: Axis, end: int) -> (glyph, name, side: string) {
 // opaque arrow over the strip's bottom row covered the line drawn there: a cut in a Folder's line, in a tab_panel's frame.
 @(private = "file")
 strip_arrow_rect :: proc(sb: Strip_Build, r: Rect, a: Axis, end: int) -> (q: Rect) {
-	i, j := int(a), 1 - int(a)
-	inset := sb.axes == bit_set[Axis]{.X, .Y} ? sb.arrow : 0
-	q.min[i] = end == 1 ? math.round(r.max[i] - sb.arrow) : r.min[i]
+	i, j    := int(a), 1 - int(a)
+	inset   := sb.axes == bit_set[Axis] {.X, .Y}?sb.arrow: 0
+	q.min[i] = end == 1 ?math.round(r.max[i] - sb.arrow): r.min[i]
 	q.max[i] = q.min[i] + sb.arrow
 	q.min[j] = r.min[j] + inset
 	q.max[j] = max(q.min[j], r.max[j] - inset - sb.edge)
@@ -285,13 +299,13 @@ strip_arrow :: proc(sb: ^Strip_Build, view, outer: ^Box, choices: []^Box, a: Axi
 	// just clicked; the hover says itself by its plate)
 	ink := color("text")
 	next({fixed_x = q.min.x, fixed_y = q.min.y, width = px(q.max.x - q.min.x), height = px(q.max.y - q.min.y), font = lucide_icons(),
-		font_size = math.round(em * STRIP_GLYPH_EM), text_pad = 0, text_align = .Center, radius = math.round(em * STRIP_ARROW_RADIUS_EM), bg = box_under(outer), fg = ink})
+			font_size = math.round(em * STRIP_GLYPH_EM), text_pad = 0, text_align = .Center, radius = math.round(em * STRIP_ARROW_RADIUS_EM), bg = box_under(outer), fg = ink})
 	push_tags("ghost_button", "button")
 	b := build_box({.Clickable, .Draw_Text, .Draw_Background, .Draw_Hot_Effects, .No_Text_Trunc}, fmt.temp("{}###strip_{}", glyph, side))
 	pop_tags()
-	a11y_default(b, {role = .Button, name = name})
+	a11y_default(b, {role = .Button, .name})
 	sb.arrows[a][end] = b.key
-	if repeat_pressed(signal(b)) { strip_step(sb^, view, choices, a, end == 1 ? 1 : -1) }
+	if repeat_pressed(signal(b)) { strip_step(sb^, view, choices, a, end == 1 ?1: -1) }
 }
 
 // One step of an arrow along `a` toward `dir`, against the view's target (a click during a glide goes one choice
@@ -300,31 +314,32 @@ strip_arrow :: proc(sb: ^Strip_Build, view, outer: ^Box, choices: []^Box, a: Axi
 // fade counts as shown: taking it moved the view by a few pixels, and the click must show what the arrow hid.
 @(private = "file")
 strip_step :: proc(sb: Strip_Build, view: ^Box, choices: []^Box, a: Axis, dir: int) {
-	s := gs()
-	i := int(a)
-	w := view.size[i]
-	t := view.view_target[i]
+	s     := gs()
+	i     := int(a)
+	w     := view.size[i]
+	t     := view.view_target[i]
 	limit := view_limit(view, a)
-	edge := sb.arrow + sb.gap + sb.fade
-	room := w - 2 * edge   // (the clear part)
-	to := dir > 0 ? limit : 0   // (nothing hidden past the arrow: the end)
+	edge  := sb.arrow + sb.gap + sb.fade
+	room  := w - 2 * edge // (the clear part)
+	to    := dir > 0 ?limit: 0 // (nothing hidden past the arrow: the end)
 	switch sb.step {
 	case .Page:
 		to = t + f32(dir) * max(room, w * 0.5)
 	case .Item:
 		found := false
+
 		for c in choices {
-			if c.first_build == s.build_index { continue }   // (no place yet)
-			x0 := c.rect.min[i] - view.rect.min[i] + view.view_off[i]
-			x1 := x0 + (c.rect.max[i] - c.rect.min[i])
-			long := x1 - x0 > room   // (longer than the clear part: its start at the start of it)
+			if c.first_build == s.build_index do continue // (no place yet)
+			x0   := c.rect.min[i] - view.rect.min[i] + view.view_off[i]
+			x1   := x0 + (c.rect.max[i] - c.rect.min[i])
+			long := x1 - x0 > room // (longer than the clear part: its start at the start of it)
 			if dir > 0 {
-				if x1 <= t + w - (sb.arrow + sb.gap) + STRIP_HIDDEN_PX { continue }   // (the arrow and its gap show nothing)
-				at := long ? x0 - edge : x1 - (w - edge)
+				if x1 <= t + w - (sb.arrow + sb.gap) + STRIP_HIDDEN_PX do continue // (the arrow and its gap show nothing)
+				at := long ?x0 - edge: x1 - (w - edge)
 				if at > t + STRIP_HIDDEN_PX && (!found || at < to) { to, found = at, true }
 			} else {
-				if x0 >= t + sb.arrow + sb.gap - STRIP_HIDDEN_PX { continue }
-				at := long ? x1 - (w - edge) : x0 - edge
+				if x0 >= t + sb.arrow + sb.gap - STRIP_HIDDEN_PX do continue
+				at := long ?x1 - (w - edge): x0 - edge
 				if at < t - STRIP_HIDDEN_PX && (!found || at > to) { to, found = at, true }
 			}
 		}
@@ -343,19 +358,22 @@ strip_bring :: proc(s: ^State, sb: Strip_Build, view: ^Box) {
 	// behind an arrow)
 	if sb.reveal == 0 || (sb.reveal == view.strip_chosen && view.size == view.strip_room) { return }
 	c := (collections.get(&s.boxes, sb.reveal) or_else {})
-	if c == nil || c.last_build != s.build_index { return }
+	if c == nil || c.last_build != s.build_index do return
 	inside := false
+
 	for p := c.parent; p != nil; p = p.parent { if p == view { inside = true; break } }
-	if !inside { return }   // (not a choice of this strip: nothing to show)
+
+	if !inside do return // (not a choice of this strip: nothing to show)
 	view.strip_chosen, view.strip_room = sb.reveal, view.size
+
 	for a in sb.axes {
-		i := int(a)
+		i   := int(a)
 		off := view.view_off[i]
-		x0 := c.rect.min[i] - view.rect.min[i] + off
-		x1 := x0 + (c.rect.max[i] - c.rect.min[i])
-		to := clamp(view_reveal_offset(off, x0, x1, view.size[i], sb.arrow + sb.gap + sb.fade), 0, view_limit(view, a))
-		d := math.round(to - off)   // (whole pixels: the boxes' rects are)
-		if d == 0 { continue }
+		x0  := c.rect.min[i] - view.rect.min[i] + off
+		x1  := x0 + (c.rect.max[i] - c.rect.min[i])
+		to  := clamp(view_reveal_offset(off, x0, x1, view.size[i], sb.arrow + sb.gap + sb.fade), 0, view_limit(view, a))
+		d   := math.round(to - off) // (whole pixels: the boxes' rects are)
+		if d == 0 do continue
 		view_jump(view, off + d, a)
 		strip_shift(view, i, d)
 	}
@@ -376,6 +394,7 @@ strip_shift :: proc(b: ^Box, i: int, d: f32) {
 strip_move :: proc(b: ^Box, by: Vec2) {
 	b.rect.min += by
 	b.rect.max += by
+
 	for c := b.first; c != nil; c = c.next { strip_move(c, by) }
 }
 
@@ -386,21 +405,24 @@ strip_move :: proc(b: ^Box, by: Vec2) {
 @(private)
 strips_place :: proc(s: ^State) {
 	for &sb in collections.to_slice(&s.strips) {
-		view := (collections.get(&s.boxes, sb.view) or_else {})
+		view  := (collections.get(&s.boxes, sb.view) or_else {})
 		outer := (collections.get(&s.boxes, sb.outer) or_else {})
-		if view == nil || outer == nil { continue }
-		strip_bring(s, sb, view)   // (before the arrows: they follow the offset it gives)
+		if view == nil || outer == nil do continue
+		strip_bring(s, sb, view) // (before the arrows: they follow the offset it gives)
+
 		for n in collections.to_slice(&sb.nudges) {
 			c := (collections.get(&s.boxes, n.key) or_else {})
-			if c == nil || c.last_build != s.build_index { continue }
+			if c == nil || c.last_build != s.build_index do continue
 			strip_move(c, n.by)
 			if n.over { box_raise(c) }
 		}
+
 		for a in sb.axes {
 			i := int(a)
 			sb.shown[a][0], sb.shown[a][1] = strip_hides(view, a)
-			for end in 0 ..< 2 {
-				side := i + 2 * end   // (edge_hold and edge_fade: left, top, right, bottom)
+
+			for end in 0..<2 {
+				side := i + 2 * end // (edge_hold and edge_fade: left, top, right, bottom)
 				view.edge_hold[side], view.edge_fade[side] = 0, 0
 				// (the band held clear: the arrow and the gap beyond it; the fade begins past them)
 				if sb.shown[a][end] {
@@ -408,13 +430,13 @@ strips_place :: proc(s: ^State) {
 					if hold, cut := strip_sliver(view, sb, a, end); cut { view.edge_hold[side], view.edge_fade[side] = hold, 0 }
 				}
 				b := (collections.get(&s.boxes, sb.arrows[a][end]) or_else {}) if sb.arrows[a][end] != 0 else nil
-				if b == nil { continue }
+				if b == nil do continue
 				q := strip_arrow_rect(sb, outer.rect, a, end)
 				if sb.shown[a][end] {
 					b.rect = q
 				} else {
-					b.rect = {q.min, q.min}
-					b.flags -= {.Clickable}
+					b.rect         = {q.min, q.min}
+					b.flags       -= {.Clickable}
 					b.transparency = 1
 					if b.a11y != nil { b.a11y.ignore = true }
 				}
@@ -428,9 +450,10 @@ strips_place :: proc(s: ^State) {
 // empty outline: a tab's rim and none of its words).
 @(private = "file")
 strip_sliver :: proc(view: ^Box, sb: Strip_Build, a: Axis, end: int) -> (hold: f32, cut: bool) {
-	i := int(a)
-	band := sb.arrow + sb.gap
+	i     := int(a)
+	band  := sb.arrow + sb.gap
 	least := math.round(font_size() * STRIP_SLIVER_EM)
+
 	for c in strip_choices_of(view) {
 		if end == 1 {
 			at := view.rect.max[i] - band
@@ -444,6 +467,7 @@ strip_sliver :: proc(view: ^Box, sb: Strip_Build, a: Axis, end: int) -> (hold: f
 			}
 		}
 	}
+
 	return
 }
 
@@ -452,7 +476,8 @@ strip_sliver :: proc(view: ^Box, sb: Strip_Build, a: Axis, end: int) -> (hold: f
 strips_settle :: proc(s: ^State) {
 	for sb in collections.to_slice(&s.strips) {
 		view := (collections.get(&s.boxes, sb.view) or_else {})
-		if view == nil { continue }
+		if view == nil do continue
+
 		for a in sb.axes {
 			before, after := strip_hides(view, a)
 			if before != sb.shown[a][0] || after != sb.shown[a][1] { s.anim_busy = true }
@@ -464,6 +489,6 @@ strips_settle :: proc(s: ^State) {
 // program's role for its choices goes (a tab list's).
 strip_view :: proc(id: string) -> ^Box {
 	outer := prev_box(id)
-	if outer == nil { return nil }
+	if outer == nil do return nil
 	return box_from_key(key_from_string(outer.key, "###strip_view"))
 }

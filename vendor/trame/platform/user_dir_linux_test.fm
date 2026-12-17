@@ -8,7 +8,6 @@ fmt :: #import "std:format"
 #import "std:sys/posix"
 #import "std:testing"
 fsx :: #import "../fsx"
-#import "std:collections"
 #import "std:memory"
 #import "std:sys/linux"
 
@@ -20,23 +19,23 @@ fsx :: #import "../fsx"
 @(test)
 a_program_s_folders_are_the_xdg_ones :: proc(t: ^testing.T) {
 	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock)
-	NAMES := #partial [User_Dir]string{.Config = "XDG_CONFIG_HOME", .Data = "XDG_DATA_HOME", .State = "XDG_STATE_HOME", .Cache = "XDG_CACHE_HOME"}
-	DEFAULTS := #partial [User_Dir]string{.Config = "/.config", .Data = "/.local/share", .State = "/.local/state", .Cache = "/.cache"}
+	NAMES    := #partial[User_Dir]string { .Config = "XDG_CONFIG_HOME", .Data = "XDG_DATA_HOME", .State = "XDG_STATE_HOME", .Cache = "XDG_CACHE_HOME" }
+	DEFAULTS := #partial[User_Dir]string { .Config = "/.config", .Data = "/.local/share", .State = "/.local/state", .Cache = "/.cache" }
 	names, defaults := NAMES, DEFAULTS
-	home, _ := os.lookup_env("HOME", context.temp_allocator)
+	home, _         := os.lookup_env("HOME", context.temp_allocator)
+
 	for kind in User_Dir {
-		if kind == .Runtime { continue }   // (its own test: no home default)
+		if kind == .Runtime do continue // (its own test: no home default)
 		old, had := os.lookup_env(names[kind], context.temp_allocator)
-		defer { if had { os.set_env(names[kind], old) } else { os.unset_env(names[kind]) } }
-		os.set_env(names[kind], "/somewhere/else")
+		defer { if had { _ = os.set_env(names[kind], old) } else { _ = os.unset_env(names[kind]) } }
+		_ = os.set_env(names[kind], "/somewhere/else")
 		testing.expect_value(t, user_dir(kind, "prog", context.temp_allocator), "/somewhere/else/prog")
-		os.set_env(names[kind], "relative/path")
-		testing.expect_value(t, user_dir(kind, "prog", context.temp_allocator), (strings.concatenate([]string{home, defaults[kind], "/prog"}, context.temp_allocator) or_else ""))
-		os.unset_env(names[kind])
-		testing.expect_value(t, user_dir(kind, "", context.temp_allocator), (strings.concatenate([]string{home, defaults[kind]}, context.temp_allocator) or_else ""))
+		_ = os.set_env(names[kind], "relative/path")
+		testing.expect_value(t, user_dir(kind, "prog", context.temp_allocator), (strings.concatenate([]string {home, defaults[kind], "/prog"}, context.temp_allocator) or_else ""))
+		_ = os.unset_env(names[kind])
+		testing.expect_value(t, user_dir(kind, "", context.temp_allocator), (strings.concatenate([]string {home, defaults[kind]}, context.temp_allocator) or_else ""))
 	}
 }
-
 
 // A variable of the test, put back as it was at the end.
 @(private = "file")
@@ -50,7 +49,7 @@ env_save :: proc(name: string) -> Saved_Env {
 
 @(private = "file")
 env_restore :: proc(s: Saved_Env) {
-	if s.had { os.set_env(s.name, s.value) } else { os.unset_env(s.name) }
+	if s.had { _ = os.set_env(s.name, s.value) } else { _ = os.unset_env(s.name) }
 	memory.free(s.value, context.allocator)
 }
 
@@ -70,17 +69,19 @@ a_program_s_folders_move_once :: proc(t: ^testing.T) {
 	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock)
 	root := test_root("move")
 	defer fsx.remove_tree(root)
-	saved := [4]Saved_Env{env_save("XDG_CONFIG_HOME"), env_save("XDG_DATA_HOME"), env_save("XDG_STATE_HOME"), env_save("XDG_CACHE_HOME")}
+	saved := [4]Saved_Env {env_save("XDG_CONFIG_HOME"), env_save("XDG_DATA_HOME"), env_save("XDG_STATE_HOME"), env_save("XDG_CACHE_HOME")}
 	defer for s in saved { env_restore(s) }
-	for name in ([]string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"}) {
+
+	for name in ([]string { "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME" }) {
 		dir := fmt.temp("{}/{}", root, name)
 		fsx.make_dirs(dir)
-		os.set_env(name, dir)
+		_ = os.set_env(name, dir)
 	}
+
 	NEW :: "Vendor" + USER_DIR_SEPARATOR + "Prog"
 	old_config := user_dir(.Config, "prog", context.temp_allocator)
 	fsx.make_dirs(old_config)
-	_ = os.write_entire_file(fmt.temp("{}/prefs", old_config), transmute([]u8)string("a = 1\n"))
+	_ = os.write_entire_file(fmt.temp("{}/prefs", old_config), transmute([]u8) string("a = 1\n"))
 	fsx.make_dirs(user_dir(.Cache, "prog", context.temp_allocator))
 	// (the new state folder is there already: it stays as it is, the old one is left)
 	new_state := user_dir(.State, NEW, context.temp_allocator)
@@ -89,7 +90,7 @@ a_program_s_folders_move_once :: proc(t: ^testing.T) {
 
 	moved, why := user_dirs_move("prog", NEW)
 	testing.expect_value(t, why, "")
-	testing.expect_value(t, moved, 2)   // config and cache; no data folder; the state one was taken
+	testing.expect_value(t, moved, 2) // config and cache; no data folder; the state one was taken
 	data, err := os.read_entire_file(fmt.temp("{}/prefs", user_dir(.Config, NEW, context.temp_allocator)), context.temp_allocator)
 	testing.expect(t, err == .None && string(data) == "a = 1\n", "the configuration came along")
 	testing.expect(t, !os.exists(old_config), "the old folder is gone")
@@ -104,13 +105,15 @@ a_kind_left_out_stays :: proc(t: ^testing.T) {
 	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock)
 	root := test_root("kinds")
 	defer fsx.remove_tree(root)
-	saved := [4]Saved_Env{env_save("XDG_CONFIG_HOME"), env_save("XDG_DATA_HOME"), env_save("XDG_STATE_HOME"), env_save("XDG_CACHE_HOME")}
+	saved := [4]Saved_Env {env_save("XDG_CONFIG_HOME"), env_save("XDG_DATA_HOME"), env_save("XDG_STATE_HOME"), env_save("XDG_CACHE_HOME")}
 	defer for s in saved { env_restore(s) }
-	for name in ([]string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"}) {
+
+	for name in ([]string { "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME" }) {
 		dir := fmt.temp("{}/{}", root, name)
 		fsx.make_dirs(dir)
-		os.set_env(name, dir)
+		_ = os.set_env(name, dir)
 	}
+
 	NEW :: "Vendor" + USER_DIR_SEPARATOR + "Prog"
 	fsx.make_dirs(user_dir(.Config, "prog", context.temp_allocator))
 	old_data := user_dir(.Data, "prog", context.temp_allocator)
@@ -129,7 +132,7 @@ lstat_of :: proc(path: string) -> (st: posix.stat_t, ok: bool) {
 	return
 }
 
-@(private = "file") OTHERS :: posix.mode_t{.IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH}
+@(private = "file") OTHERS :: posix.mode_t {.IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH}
 
 // The runtime folder: $XDG_RUNTIME_DIR as given; without it, the session's (/run/user/<uid>) or a folder of this user's
 // alone, never a folder another user can enter.
@@ -138,21 +141,21 @@ the_runtime_folder_is_the_sessions :: proc(t: ^testing.T) {
 	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock)
 	saved := env_save("XDG_RUNTIME_DIR")
 	defer env_restore(saved)
-	os.set_env("XDG_RUNTIME_DIR", "/run/user/1000")
+	_ = os.set_env("XDG_RUNTIME_DIR", "/run/user/1000")
 	testing.expect_value(t, user_dir(.Runtime, "sample", context.temp_allocator), "/run/user/1000/sample")
 	session, ok := session_runtime_dir(context.temp_allocator)
 	testing.expect(t, ok && session == "/run/user/1000", "the variable is the session's folder")
-	os.set_env("XDG_RUNTIME_DIR", "relative")
+	_ = os.set_env("XDG_RUNTIME_DIR", "relative")
 	session, ok = session_runtime_dir(context.temp_allocator)
 	testing.expect(t, !ok || session != "relative", "a relative variable is not taken")
-	os.unset_env("XDG_RUNTIME_DIR")
+	_    = os.unset_env("XDG_RUNTIME_DIR")
 	dir := user_dir(.Runtime, "", context.temp_allocator)
-	if !testing.expect(t, dir != "", "a folder without the variable") { return }
+	if !testing.expect(t, dir != "", "a folder without the variable") do return
 	if session, ok = session_runtime_dir(context.temp_allocator); ok { testing.expect_value(t, dir, session) }
 	if st, there := lstat_of(dir); testing.expect(t, there, "there") {
 		testing.expect(t, posix.S_ISDIR(st.st_mode), "a folder, not a link")
 		testing.expect_value(t, st.st_uid, posix.getuid())
-		testing.expect_value(t, st.st_mode & OTHERS, posix.mode_t{})
+		testing.expect_value(t, st.st_mode & OTHERS, posix.mode_t {})
 	}
 }
 
@@ -165,12 +168,12 @@ the_runtime_fallback_is_private :: proc(t: ^testing.T) {
 	defer fsx.remove_tree(root)
 	saved := env_save("TMPDIR")
 	defer env_restore(saved)
-	os.set_env("TMPDIR", root)
+	_     = os.set_env("TMPDIR", root)
 	want := fmt.temp("{}/runtime-{}", root, posix.getuid())
 	testing.expect_value(t, private_runtime_dir(), want)
 	if st, ok := lstat_of(want); testing.expect(t, ok, "made") {
 		testing.expect(t, posix.S_ISDIR(st.st_mode))
-		testing.expect_value(t, st.st_mode & OTHERS, posix.mode_t{})
+		testing.expect_value(t, st.st_mode & OTHERS, posix.mode_t {})
 	}
 	fsx.remove_tree(want)
 	testing.expect(t, fsx.make_dirs(fmt.temp("{}/elsewhere", root)))
@@ -211,7 +214,7 @@ the_person_s_folders_are_their_desktop_s :: proc(t: ^testing.T) {
 	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock)
 	// (the real home: HOME is read by other packages' code the runner may run meanwhile)
 	home, _ := os.lookup_env("HOME", context.temp_allocator)
-	if home == "" { return }
+	if home == "" do return
 	root := test_root("user_dirs")
 	defer fsx.remove_tree(root)
 	saved_config := env_save("XDG_CONFIG_HOME")
@@ -220,8 +223,8 @@ the_person_s_folders_are_their_desktop_s :: proc(t: ^testing.T) {
 	testing.expect(t, fsx.make_dirs(config))
 	file := fmt.temp("{}/user-dirs.dirs", config)
 	text := "XDG_DESKTOP_DIR=\"$HOME/Bureau\"\nXDG_DOWNLOAD_DIR=\"$HOME/Téléchargements\"\nXDG_MUSIC_DIR=\"$HOME/\"\nXDG_PICTURES_DIR=\"/data/Images\"\n"
-	testing.expect(t, os.write_entire_file(file, transmute([]byte)text) == .None)
-	os.set_env("XDG_CONFIG_HOME", config)
+	testing.expect(t, os.write_entire_file(file, transmute([]byte) text) == .None)
+	_ = os.set_env("XDG_CONFIG_HOME", config)
 	path :: proc(k: Known_Folder) -> string { return known_folder_path(k, context.temp_allocator) }
 	testing.expect_value(t, path(.Desktop), fmt.temp("{}/Bureau", home))
 	testing.expect_value(t, path(.Downloads), fmt.temp("{}/Téléchargements", home))
@@ -232,16 +235,16 @@ the_person_s_folders_are_their_desktop_s :: proc(t: ^testing.T) {
 
 	// (kept: the same file changed is not read again while its path and the home are the same)
 	changed := "XDG_DESKTOP_DIR=\"$HOME/Escritorio\"\n"
-	testing.expect(t, os.write_entire_file(file, transmute([]byte)changed) == .None)
+	testing.expect(t, os.write_entire_file(file, transmute([]byte) changed) == .None)
 	testing.expect_value(t, path(.Desktop), fmt.temp("{}/Bureau", home))
 	other := fmt.temp("{}/config2", root)
 	testing.expect(t, fsx.make_dirs(other))
-	testing.expect(t, os.write_entire_file(fmt.temp("{}/user-dirs.dirs", other), transmute([]byte)changed) == .None)
-	os.set_env("XDG_CONFIG_HOME", other)
+	testing.expect(t, os.write_entire_file(fmt.temp("{}/user-dirs.dirs", other), transmute([]byte) changed) == .None)
+	_ = os.set_env("XDG_CONFIG_HOME", other)
 	testing.expect_value(t, path(.Desktop), fmt.temp("{}/Escritorio", home))
 	testing.expect_value(t, path(.Music), fmt.temp("{}/Music", home))
 
-	os.set_env("XDG_CONFIG_HOME", fmt.temp("{}/none", root))
+	_ = os.set_env("XDG_CONFIG_HOME", fmt.temp("{}/none", root))
 	testing.expect_value(t, path(.Desktop), fmt.temp("{}/Desktop", home))
 }
 

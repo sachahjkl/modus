@@ -1,5 +1,10 @@
 # Thumbnails: intent
 
+Share one upload band per cache and frame. Otherwise a single grid can submit one large transfer for every card.
+Advance only during draw, so an off-screen card stops consuming bandwidth. Keep the pixels until the last band.
+The pending texture belongs to one entry and its device. Cancel it before replacing the pixels or evicting the entry.
+The renderer owns texture retirement. Never expose a partially written texture.
+
 What a program sees and the API are in [docs/file-browser.md](../../../docs/file-browser.md) (section "Thumbnails").
 This file keeps the reasons. The cards of a table's grid ([view-modes.md](view-modes.md)) show a picture of each
 file: classeur made them first (its `thumbs.fm`); the toolkit's file browser and classeur now share one way.
@@ -24,9 +29,11 @@ file: classeur made them first (its `thumbs.fm`); the toolkit's file browser and
   holds one of the cache's slots.
 - **The local source decodes what `trame:image` reads, else asks the system.** PNG, JPEG, BMP, WebP and a GIF's first
   frame are decoded on the chores and reduced (a box filter: each pixel the mean of what it covers, the fastest
-  reduction and good enough at a card's size). A picture larger than `FILE_THUMB_CACHED_BYTES` is read from the
-  system's cache first (`desktop.thumbnail_cached`) and kept there once decoded (`desktop.thumbnail_store`): decoding
-  it again costs more than reading the cached one. Another type, or a picture larger than `FILE_THUMB_DECODE_BYTES`,
+  reduction and good enough at a card's size). On Linux, check the freedesktop cache before reading any picture.
+  Compressed size does not predict decode cost. Store the result, including SVG, at the requested size step.
+  A smaller original belongs in that step too: a lookup never checks smaller folders. Never enlarge its pixels.
+  Windows keeps the shell lookup threshold because each lookup calls COM and the shell owns its writes.
+  Another type, or a picture larger than `FILE_THUMB_DECODE_BYTES`,
   gets the system's thumbnail (`desktop.thumbnail`: its cache, else its thumbnailer). The key of a file's thumbnail is
   its path, its size and its date: a file changed gets a new one. A picture `trame:image` fails to decode (a WebP in a
   program built without `IMAGE_WEBP`, a damaged file) asks the system's thumbnailer too: listing WebP by the build
@@ -36,12 +43,20 @@ file: classeur made them first (its `thumbs.fm`); the toolkit's file browser and
   JPEG is decoded at the least of 1/2, 1/4, 1/8 that covers the side (`need_side`) when the program has the native
   decoder. An SVG is drawn by `trame:svg` at the side asked, its texts left out (a worker has no fonts): the system's
   thumbnailer is often missing for SVG. `File_Thumbnail.picture` is the size shown (turned), not the scaled decode's.
-- **The local work is public: `file_thumbnail_make(path, side, system, allocator)`.** The local source calls it on the
+- **The local work is public: `file_thumbnail_make(path, side, system, allocator, diagnose = false)`.** The local source calls it on the
   chores; a program with its own pool of workers (classeur) calls it there, so the rules above are written once.
   `system` false never reads nor writes the system's cache and never runs its thumbnailer: a test, or a program
   headless, leaves the person's cache alone. It does disk work: never on the interface's thread. It answers a
   `File_Thumbnail` with the picture's own size beside the pixels, so an inspector that shows that size decodes once;
   `file_thumbnail_decodes` is the extensions it decodes, so a program keeps no copy of the list.
+- **Only a confirmed gap warrants an installation hint.** An inspector can select other image names with
+  `file_thumbnail_system_image` without reading files or querying the desktop. The extension cannot tell us
+  which thumbnailers exist. On Linux, use the same lookup that selects the command, including MIME parents.
+  An inspector requests the diagnosis with `diagnose = true`. By default, grids skip the extra file read
+  and MIME allocation because they only need pixels. Report the original MIME type only for a readable file
+  with a known type and no matching usable command.
+  Copy it into the caller's allocator because the MIME database and worker memory can expire before display.
+  A native decode failure, a size limit and a failed or timed-out command give no evidence of a missing decoder.
 - **`thumb_cache_clear` forgets what was made** (Ready and Failed): the cards shown ask again (a command "Clear
   thumbnails", a thumbnailer installed since). The asks waiting and in flight stay: an ask out holds one of the `asks`
   slots until its answer, so forgetting it would let more than `asks` run at once; its answer lands as any answer (its
@@ -74,9 +89,12 @@ file: classeur made them first (its `thumbs.fm`); the toolkit's file browser and
   scrolled past. A waiting ask whose card was not built for `THUMB_STALE_FRAMES` builds is dropped when its turn comes:
   it is asked again if its card comes back. The test is on the interface's thread, on the cache's own frame count:
   no counter shared with a worker, and a remote source gets the same rule.
-- **The budget is a count and bytes** (`most_count`, `most_bytes`). Over either, `thumb_cache_frame` drops the entries
-  used least lately down to three quarters of the limits (one sort per crossing, not per frame), never one asked in
-  this build nor in the last `THUMB_KEEP_FRAMES`, never one asked and not answered.
+- **Keep completed entries in access order.** A reply counts as use even after scrolling away. Visibility controls
+  dispatch and upload, not ticket validity. Touching a card moves it to the newest end in constant time.
+  Over either budget, retire the oldest entries in bounded batches. Protect recent cards and pending upgrades.
+  A clear changes the generation of completed entries. Reject an old upgrade even if its entry awaits disposal.
+  Reclaim old entries on lookup or in batches, so neither scrolling nor clearing needs a full scan or sort.
+  Keep ticket numbers across destruction and reuse of the same cache to prevent a late reply matching a new ask.
 - **A texture is made at its first draw.** The build has no renderer; the draw callback has it (as the preview's
   picture). The pixels go once the texture is made. A thumbnail drawn is fitted in its box, centred, never larger than
   it is. Its box is what `next` says, a side left unset filled: `thumb_picture` merges into `next`. Replacing it

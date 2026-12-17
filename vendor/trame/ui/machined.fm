@@ -26,23 +26,23 @@
 // How far the machined drawing of a box reaches outside it, in logical pixels.
 MACHINED_OVERFLOW_PX :: 6
 // The flat form of a raised face: under the pointer, held: this far toward the text.
-@(private = "file") FLAT_HOT     :: 0.06
+@(private = "file") FLAT_HOT :: 0.06
 @(private = "file") FLAT_PRESSED :: 0.12
 // A raised face (machined_bevel): how far its top goes toward white and its bottom toward black; its rim's light.
-@(private = "file") BEVEL_TOP_LIGHTEN   :: 0.14
+@(private = "file") BEVEL_TOP_LIGHTEN :: 0.14
 @(private = "file") BEVEL_BOTTOM_DARKEN :: 0.20
-@(private = "file") BEVEL_RIM_ALPHA     :: 0.22
+@(private = "file") BEVEL_RIM_ALPHA :: 0.22
 // Under the pointer: a raised face this much toward white, its rim this much more light. A well's face this far toward
 // the theme's tint, the lit rim of its opening this much more light.
-@(private = "file") BEVEL_HOT_LIGHTEN   :: 0.07
-@(private = "file") BEVEL_RIM_HOT       :: 0.16
-@(private = "file") WELL_HOT_LIFT       :: 0.10
-@(private = "file") WELL_RIM_HOT        :: 0.24
+@(private = "file") BEVEL_HOT_LIGHTEN :: 0.07
+@(private = "file") BEVEL_RIM_HOT :: 0.16
+@(private = "file") WELL_HOT_LIFT :: 0.10
+@(private = "file") WELL_RIM_HOT :: 0.24
 // A .Plate box: how far its face goes toward white at the top and toward black at the bottom; its shadow (logical pixels).
-@(private = "file") PLATE_TOP_LIGHTEN   :: 0.05
+@(private = "file") PLATE_TOP_LIGHTEN :: 0.05
 @(private = "file") PLATE_BOTTOM_DARKEN :: 0.06
-@(private = "file") PLATE_SHADOW_PX     :: 5
-@(private = "file") PLATE_RIM_ALPHA     :: 0.07
+@(private = "file") PLATE_SHADOW_PX :: 5
+@(private = "file") PLATE_RIM_ALPHA :: 0.07
 // Below this a state or a halo draws nothing.
 @(private = "file") VISIBLE :: 0.01
 
@@ -63,22 +63,22 @@ edged :: proc() -> bool {
 
 // The edged finish: a raised face's top and bottom toward white and black; its lit top line, its dark bottom line; a well's
 // dark lines under its opening's top edge (the first, then a fainter one), its lit lower lip.
-@(private = "file") EDGED_TOP_LIGHTEN   :: 0.08
+@(private = "file") EDGED_TOP_LIGHTEN :: 0.08
 @(private = "file") EDGED_BOTTOM_DARKEN :: 0.10
-@(private = "file") EDGED_RIM_ALPHA     :: 0.24
-@(private = "file") EDGED_SHADE_ALPHA   :: 0.35
-@(private = "file") EDGED_WELL_TOP      :: 0.55
-@(private = "file") EDGED_WELL_TOP2     :: 0.22
-@(private = "file") EDGED_LIP_ALPHA     :: 0.08
-@(private = "file") EDGED_EDGE_ALPHA    :: 0.85
-@(private = "file") EDGED_PLATE_EDGE_LIGHTEN :: 0.12   // a panel's outline: its border colour this much toward white
+@(private = "file") EDGED_RIM_ALPHA :: 0.24
+@(private = "file") EDGED_SHADE_ALPHA :: 0.35
+@(private = "file") EDGED_WELL_TOP :: 0.55
+@(private = "file") EDGED_WELL_TOP2 :: 0.22
+@(private = "file") EDGED_LIP_ALPHA :: 0.08
+@(private = "file") EDGED_EDGE_ALPHA :: 0.85
+@(private = "file") EDGED_PLATE_EDGE_LIGHTEN :: 0.12 // a panel's outline: its border colour this much toward white
 
 // A hairline `p` thick along the top of `r` (inside it), and one along its bottom, kept off the rounded corners.
 @(private = "file")
 edged_lines :: proc(dc: ^draw.Context, r: Rect, radius, p: f32, top, bottom: Color) {
 	inset := max(p, radius * 0.6)
-	if top.a > 0 { draw.rect(dc, {{r.min.x + inset, r.min.y + p}, {r.max.x - inset, r.min.y + 2 * p}}, top) }
-	if bottom.a > 0 { draw.rect(dc, {{r.min.x + inset, r.max.y - 2 * p}, {r.max.x - inset, r.max.y - p}}, bottom) }
+	if top.a > 0 { draw.rect(dc, { { r.min.x + inset, r.min.y + p }, { r.max.x - inset, r.min.y + 2 * p } }, top) }
+	if bottom.a > 0 { draw.rect(dc, { { r.min.x + inset, r.max.y - 2 * p }, { r.max.x - inset, r.max.y - p } }, bottom) }
 }
 
 // One device pixel at least, rounded.
@@ -86,33 +86,33 @@ edged_lines :: proc(dc: ^draw.Context, r: Rect, radius, p: f32, top, bottom: Col
 px1 :: proc() -> f32 { return max(1, math.round(scale())) }
 
 @(private = "file")
-radii4 :: proc(r: f32) -> [4]f32 { return {r, r, r, r} }
+radii4 :: proc(r: f32) -> [4]f32 { return { r, r, r, r } }
 
 // `c` with its alpha times `a` (a tint of a colour: a selection's fill, a halo).
-with_alpha :: proc(c: Color, a: f32) -> Color { return {c.r, c.g, c.b, c.a * a} }
+with_alpha :: proc(c: Color, a: f32) -> Color { return { c.r, c.g, c.b, c.a * a } }
 
 // `c` a share `t` of the way to white, in sRGB steps (srgb_step), its alpha kept.
-lighten :: proc(c: Color, t: f32) -> Color { return srgb_step(c, {1, 1, 1, c.a}, t) }
+lighten :: proc(c: Color, t: f32) -> Color { return srgb_step(c, { 1, 1, 1, c.a }, t) }
 
 // `c` a share `t` of the way to black, in sRGB steps (srgb_step), its alpha kept.
-darken :: proc(c: Color, t: f32) -> Color { return srgb_step(c, {0, 0, 0, c.a}, t) }
+darken :: proc(c: Color, t: f32) -> Color { return srgb_step(c, { 0, 0, 0, c.a }, t) }
 
 // How a relief's shades and lights are drawn on the palette shown: made for the dark, a light palette takes lighter shades
 // and stronger lights (a relief on paper is drawn by its light).
 Relief_Light :: struct { shade_scale: f32, shine_scale: f32, shine_floor: f32, shine_max: f32, darken_scale: f32 }
-RELIEF_ON_LIGHT :: Relief_Light{shade_scale = 0.3, shine_scale = 3.5, shine_floor = 0.25, shine_max = 0.9, darken_scale = 0.45}
+RELIEF_ON_LIGHT :: Relief_Light {shade_scale = 0.3, shine_scale = 3.5, shine_floor = 0.25, shine_max = 0.9, darken_scale = 0.45}
 
 // The black of a relief (a shadow, an edge, an inner shadow, a groove) of alpha `a` as written for the dark, on a dark
 // palette (`dark`) or a light one. Public for a program's own reliefs and for the tests; the toolkit's use relief_shade.
 relief_shade_for :: proc(a: f32, dark: bool) -> Color {
-	return dark ? Color{0, 0, 0, a} : Color{0, 0, 0, a * RELIEF_ON_LIGHT.shade_scale}
+	return dark ?Color {0, 0, 0, a}: Color {0, 0, 0, a * RELIEF_ON_LIGHT.shade_scale}
 }
 
 // The white of a relief (a rim, a lip, a highlight) of alpha `a` as written for the dark, on a dark palette or a light
 // one: there the light draws the relief, so even a faint rim shows (none stays none: a rim fading to 0 still fades).
 relief_shine_for :: proc(a: f32, dark: bool) -> Color {
-	if dark { return {1, 1, 1, a} }
-	return {1, 1, 1, a <= 0 ? 0 : min(RELIEF_ON_LIGHT.shine_max, RELIEF_ON_LIGHT.shine_floor + a * RELIEF_ON_LIGHT.shine_scale)}
+	if dark do return { 1, 1, 1, a }
+	return {1, 1, 1, a <= 0 ?0: min(RELIEF_ON_LIGHT.shine_max, RELIEF_ON_LIGHT.shine_floor + a * RELIEF_ON_LIGHT.shine_scale)}
 }
 
 // Whether the reliefs are drawn for a dark palette now (no theme: as they are made, for the dark).
@@ -125,12 +125,13 @@ relief_dark :: proc() -> bool {
 // relief_shade_for and relief_shine_for on the palette shown.
 @(private)
 relief_shade :: proc(a: f32) -> Color { return relief_shade_for(a, relief_dark()) }
+
 @(private)
 relief_shine :: proc(a: f32) -> Color { return relief_shine_for(a, relief_dark()) }
 
 // A face's bottom or a pressed face toward black by `t` (as written for the dark): less on a light palette.
 @(private)
-relief_darken :: proc(c: Color, t: f32) -> Color { return darken(c, relief_dark() ? t : t * RELIEF_ON_LIGHT.darken_scale) }
+relief_darken :: proc(c: Color, t: f32) -> Color { return darken(c, relief_dark() ?t: t * RELIEF_ON_LIGHT.darken_scale) }
 
 // The halos' strength (Theme.glow).
 @(private = "file")
@@ -138,7 +139,7 @@ glow_of :: proc() -> f32 {
 	s := gs()
 	// (Theme.glow is the program's: a relief without halos has none whatever it is)
 	if rl := relief_shown(); rl != nil && rl.no_glow { return 0 }
-	return s.theme != nil ? s.theme.glow : 0
+	return s.theme != nil ?s.theme.glow: 0
 }
 
 // The edge of a flat surface: the theme's line, lit a little under the pointer.
@@ -150,19 +151,19 @@ flat_edge :: proc(hot: f32) -> Color {
 
 // A raised face: `hot` under the pointer (0..1), `pressed` held (0..1); `glow`: a halo of that colour under the pointer
 // (an accent button). `radius` in frame pixels.
-machined_bevel :: proc(dc: ^draw.Context, r: Rect, radius: f32, face_color: Color, hot, pressed: f32, glow: Color = Color{}) {
-	s := scale()
-	p := px1()
+machined_bevel :: proc(dc: ^draw.Context, r: Rect, radius: f32, face_color: Color, hot, pressed: f32, glow: Color = Color {}) {
+	s  := scale()
+	p  := px1()
 	rr := radii4(radius)
 	if !machined() {
 		text := color_from_tags(gs(), 0, "text")
 		face := draw.mix(face_color, text, FLAT_HOT * hot)
-		draw.rect(dc, r, pressed < 0.5 ? face : draw.mix(face_color, text, FLAT_PRESSED), radius)
+		draw.rect(dc, r, pressed < 0.5 ?face: draw.mix(face_color, text, FLAT_PRESSED), radius)
 		draw.rect(dc, r, flat_edge(hot), radius, p)
 		return
 	}
-	if rl := relief_ringed(); rl != nil {   // (a relief of rings: its data, no light under the pointer)
-		rings := pressed >= 0.5 ? rl.pressed : rl.raised
+	if rl := relief_ringed(); rl != nil { // (a relief of rings: its data, no light under the pointer)
+		rings := pressed >= 0.5 ?rl.pressed: rl.raised
 		if radius > p { relief_round(dc, r, radius, rings, face_color, face_color); return }
 		draw.rect(dc, r, face_color)
 		relief_rings(dc, r, rings, face_color)
@@ -178,7 +179,7 @@ machined_bevel :: proc(dc: ^draw.Context, r: Rect, radius: f32, face_color: Colo
 			top, bot := lighten(face, EDGED_TOP_LIGHTEN), relief_darken(face, EDGED_BOTTOM_DARKEN)
 			draw.rect_corners(dc, inner, {top, bot, top, bot}, radii4(ir))
 			edged_lines(dc, r, radius, p, relief_shine(EDGED_RIM_ALPHA + BEVEL_RIM_HOT * hot), relief_shade(EDGED_SHADE_ALPHA))
-		} else {   // pushed in: darker, the shade now along its top
+		} else { // pushed in: darker, the shade now along its top
 			draw.rect(dc, inner, relief_darken(face, 0.18), ir)
 			edged_lines(dc, r, radius, p, relief_shade(EDGED_WELL_TOP), {})
 		}
@@ -216,10 +217,10 @@ machined_focus_glow :: proc(dc: ^draw.Context, r: Rect, radii: [4]f32, accent: C
 // A sunken surface of colour `base`; `focus` (0..1) lights a ring of `accent` around it; `hot` (0..1), under the pointer:
 // its face lifts a step toward the theme's tint and its edge catches more light (the well itself reacts: a check box,
 // a field).
-machined_well :: proc(dc: ^draw.Context, r: Rect, radius: f32, base: Color, focus: f32 = 0, accent: Color = Color{}, hot: f32 = 0) {
-	s := scale()
-	p := px1()
-	rr := radii4(radius)
+machined_well :: proc(dc: ^draw.Context, r: Rect, radius: f32, base: Color, focus: f32 = 0, accent: Color = Color {}, hot: f32 = 0) {
+	s    := scale()
+	p    := px1()
+	rr   := radii4(radius)
 	base := base
 	if rl := relief_shown(); hot > VISIBLE && (rl == nil || !rl.no_hover) { base = srgb_step(base, state_tint(), WELL_HOT_LIFT * hot) }
 	if !machined() {
@@ -254,7 +255,7 @@ machined_well :: proc(dc: ^draw.Context, r: Rect, radius: f32, base: Color, focu
 	// side while it had the focus
 	rim := relief_shine(0.1 + WELL_RIM_HOT * hot)
 	if focus > VISIBLE { rim = draw.mix(rim, with_alpha(accent, 0.85), focus) }
-	draw.rect(dc, draw.rect_pad(r, p), rim, radius + p)
+	draw.rect_corners(dc, draw.rect_pad(r, p), {rim, rim, rim, rim}, radii_grown(rr, p))
 	draw.rect(dc, r, relief_shade(0.9), radius)
 	inner, ir := draw.rect_pad(r, -p), max(0, radius - p)
 	draw.rect(dc, inner, base, ir)
@@ -262,23 +263,49 @@ machined_well :: proc(dc: ^draw.Context, r: Rect, radius: f32, base: Color, focu
 	draw.rect(dc, {{r.min.x + radius * 0.6, r.max.y}, {r.max.x - radius * 0.6, r.max.y + p}}, relief_shine(0.07))
 }
 
+@(private = "file")
+Groove_Line :: struct { width: f32, color: Color }
+
+// Keep the edge sample and the drawing on the same line data.
+@(private = "file")
+groove_lines :: proc() -> (lines: [RELIEF_RINGS]Groove_Line, count: int) {
+	if !machined() do return { { 1, theme_color("border") } }, 1
+	if rl := relief_ringed(); rl != nil {
+		face := relief_surface(rl, theme_color("border"))
+
+		for ring in rl.groove {
+			if ring.width <= 0 do break
+			lines[count] = {ring.width, relief_tone(face, ring.top_left)}
+			count       += 1
+		}
+
+		return
+	}
+	return {{1, relief_shade(0.9)}, {1, relief_shine(0.05)}}, 2
+}
+
+// The flat line or the groove's last line over `background`, in the current frame's blend space.
+machined_groove_edge :: proc(background: Color) -> Color {
+	lines, count := groove_lines()
+	edge: Color
+	if count > 0 { edge = lines[count - 1].color }
+	return face_over(edge, background, gs().space)
+}
+
 // A carved line from `a` to `b` (horizontal, or `vertical`).
 machined_groove :: proc(dc: ^draw.Context, a, b: Vec2, vertical: bool = false) {
+	lines, count := groove_lines()
 	p := px1()
-	if !machined() {
-		draw.rect(dc, vertical ? Rect{a, {a.x + p, b.y}} : Rect{a, {b.x, a.y + p}}, color_from_tags(gs(), 0, "border"))
-		return
-	}
-	if rl := relief_ringed(); rl != nil {
-		relief_lines(dc, a, b, vertical, rl.groove, relief_surface(rl, color_from_tags(gs(), 0, "border")))
-		return
-	}
+	across, end := Vec2 {0, 1}, Vec2 {b.x, a.y}
 	if vertical {
-		draw.rect(dc, {a, {a.x + p, b.y}}, relief_shade(0.9))
-		draw.rect(dc, {{a.x + p, a.y}, {a.x + 2 * p, b.y}}, relief_shine(0.05))
-	} else {
-		draw.rect(dc, {a, {b.x, a.y + p}}, relief_shade(0.9))
-		draw.rect(dc, {{a.x, a.y + p}, {b.x, a.y + 2 * p}}, relief_shine(0.05))
+		across, end = {1, 0}, {a.x, b.y}
+	}
+	offset: f32
+
+	for line in lines[:count] {
+		width := math.round(line.width * p)
+		draw.rect(dc, {a + across * offset, end + across * (offset + width)}, line.color)
+		offset += width
 	}
 }
 
@@ -288,12 +315,21 @@ machined_groove :: proc(dc: ^draw.Context, a, b: Vec2, vertical: bool = false) {
 // edge. (A zero colour once stood for the relief's edge, so a panel could not ask for none with a transparent colour.)
 // `frame` false: the face alone; its rim and edge come after what is in it (machined_plate_frame), a box's children drawn
 // over the face and under the frame (draw_box does it for a .Plate box).
-machined_plate :: proc(dc: ^draw.Context, r: Rect, radius: f32, top, bottom: Color, shadow: f32 = 6, rim: f32 = 0.07, border: Maybe(Color) = nil, glow: Color = Color{}, frame: bool = true) {
+machined_plate :: proc(dc: ^draw.Context, r: Rect, radius: f32, top, bottom: Color, shadow: f32 = 6, rim: f32 = 0.07, border: Maybe(Color) = nil, glow: Color = Color {}, frame: bool = true) {
 	machined_plate_corners(dc, r, radii4(radius), top, bottom, shadow, rim, border, glow, frame)
 }
 
+// Paints the square background of a header during UI drawing. The container owns the frame and clip.
+draw_header_band :: proc(dc: ^draw.Context, r: Rect, bg: Color) {
+	if machined() {
+		machined_plate(dc, r, 0, lighten(bg, 0.04), relief_darken(bg, 0.10), shadow = 0, frame = false)
+	} else {
+		draw.rect(dc, r, bg)
+	}
+}
+
 // machined_plate with a radius per corner (draw.rect_corners' order): a dialog's square corner under its resize grip.
-machined_plate_corners :: proc(dc: ^draw.Context, r: Rect, rr: [4]f32, top, bottom: Color, shadow: f32 = 6, rim: f32 = 0.07, border: Maybe(Color) = nil, glow: Color = Color{}, frame: bool = true) {
+machined_plate_corners :: proc(dc: ^draw.Context, r: Rect, rr: [4]f32, top, bottom: Color, shadow: f32 = 6, rim: f32 = 0.07, border: Maybe(Color) = nil, glow: Color = Color {}, frame: bool = true) {
 	s := scale()
 	p := px1()
 	if !machined() {
@@ -301,12 +337,12 @@ machined_plate_corners :: proc(dc: ^draw.Context, r: Rect, rr: [4]f32, top, bott
 		if c, set := border.?; (!set || c.a > 0) && frame { draw.rect_corners(dc, r, colors4(flat_edge(0)), rr, p) }
 		return
 	}
-	if rl := relief_ringed(); rl != nil {   // (one plain face, no shadow, no halo; its frame of rings over its children)
+	if rl := relief_ringed(); rl != nil { // (one plain face, no shadow, no halo; its frame of rings over its children)
 		draw.rect_corners(dc, r, colors4(draw.mix(top, bottom, 0.5)), rr)
 		if frame { machined_plate_frame_corners(dc, r, rr, rim, border) }
 		return
 	}
-	if shadow > 0 { draw.box_shadow(dc, draw.rect_shift(r, {0, 2 * s}), rr, shadow * s, relief_shade(0.6)) }
+	if shadow > 0 { draw.box_shadow(dc, draw.rect_shift(r, { 0, 2 * s }), rr, shadow * s, relief_shade(0.6)) }
 	if g := glow_of(); glow.a > 0 && g > 0 { draw.box_shadow(dc, r, rr, 6 * s, with_alpha(glow, glow.a * 0.5 * g)) }
 	draw.rect_corners(dc, r, {top, bottom, top, bottom}, rr)
 	if frame { machined_plate_frame_corners(dc, r, rr, rim, border) }
@@ -327,11 +363,13 @@ machined_plate_frame_corners :: proc(dc: ^draw.Context, r: Rect, rr: [4]f32, rim
 		relief_rings(dc, r, rl.frame, relief_surface(rl, color_from_tags(gs(), 0, "background")))
 		return
 	}
-	if edged() {   // (a line along its top, of light at once, not a rim fading down its sides)
+	if edged() { // (a line along its top, of light at once, not a rim fading down its sides)
 		edged_lines(dc, r, max(rr[0], rr[1], rr[2], rr[3]), p, relief_shine(max(rim, 0.10)), relief_shade(EDGED_SHADE_ALPHA * 0.6))
 	} else if rim > 0 {
 		inner: [4]f32
+
 		for v, i in rr { inner[i] = max(0, v - p) }
+
 		draw.rect_corners(dc, draw.rect_pad(r, -p), {relief_shine(rim), relief_shine(0), relief_shine(rim), relief_shine(0)}, inner, p)
 	}
 	// (a default parameter cannot ask the palette: nil stands for the relief's edge)
@@ -342,13 +380,13 @@ machined_plate_frame_corners :: proc(dc: ^draw.Context, r: Rect, rr: [4]f32, rim
 // A status lamp at `c`, `d` across: a glass bead, its halo `glow` (a pulse: the halo breathes, the lamp stays lit; < 0:
 // as `lit`).
 machined_lamp :: proc(dc: ^draw.Context, c: Vec2, d: f32, col: Color, lit: f32 = 1, glow: f32 = -1) {
-	halo := glow >= 0 ? glow : lit
-	s := scale()
+	halo := glow >= 0 ?glow: lit
+	s    := scale()
 	prev := draw.set_circular_corners(dc, true)
 	defer draw.set_circular_corners(dc, prev)
-	r := Rect{c - d * 0.5, c + d * 0.5}
+	r  := Rect {c - d * 0.5, c + d * 0.5}
 	rr := radii4(d * 0.5)
-	if !machined() {   // a dot, its halo a ring that breathes
+	if !machined() { // a dot, its halo a ring that breathes
 		if halo > VISIBLE && glow >= 0 { draw.rect(dc, draw.rect_pad(r, d * 0.08), with_alpha(col, 0.35 * halo), d * 0.5) }
 		draw.rect(dc, draw.rect_pad(r, -d * 0.12), draw.mix(darken(col, 0.45), col, lit), d * 0.5)
 		return
@@ -361,9 +399,9 @@ machined_lamp :: proc(dc: ^draw.Context, c: Vec2, d: f32, col: Color, lit: f32 =
 	}
 	if g := glow_of(); halo > VISIBLE && g > 0 { draw.box_shadow(dc, r, rr, d * 0.45, with_alpha(col, 0.4 * halo * g)) }
 	draw.rect(dc, draw.rect_pad(r, 1 * s), relief_shade(0.8), d * 0.5 + s)
-	body := draw.mix(darken(col, 0.3), col, lit)   // (dimmed, not browned: the colour stays clean through a pulse)
+	body := draw.mix(darken(col, 0.3), col, lit) // (dimmed, not browned: the colour stays clean through a pulse)
 	draw.rect_corners(dc, r, {lighten(body, 0.25), darken(body, 0.2), lighten(body, 0.25), darken(body, 0.2)}, rr)
-	hl := Rect{{c.x - d * 0.26, c.y - d * 0.36}, {c.x + d * 0.10, c.y - d * 0.10}}
+	hl := Rect {{c.x - d * 0.26, c.y - d * 0.36}, {c.x + d * 0.10, c.y - d * 0.10}}
 	draw.rect(dc, hl, relief_shine(0.22 + 0.2 * lit), d * 0.18, 0, d * 0.12)
 }
 
@@ -373,20 +411,20 @@ machined_pip :: proc(dc: ^draw.Context, c: Vec2, d: f32, col: Color) {
 	prev := draw.set_circular_corners(dc, true)
 	defer draw.set_circular_corners(dc, prev)
 	p := px1()
-	r := Rect{c - d * 0.5, c + d * 0.5}
+	r := Rect {c - d * 0.5, c + d * 0.5}
 	if !machined() {
 		in_f := draw.rect_pad(r, -max(p, math.round(d * 0.25)))
 		draw.rect(dc, in_f, with_alpha(col, 0.8), (in_f.max.x - in_f.min.x) * 0.5)
 		return
 	}
-	if rl := relief_ringed(); rl != nil {   // (a round well of its rings, the dab at its bottom: theme-design.md, layer 10)
+	if rl := relief_ringed(); rl != nil { // (a round well of its rings, the dab at its bottom: theme-design.md, layer 10)
 		relief_round(dc, r, d * 0.5, rl.sunken, relief_surface(rl, col), color_from_tags(gs(), 0, "well"))
 		in_r := draw.rect_pad(r, -max(p, math.round(d * 0.22)))
 		draw.rect(dc, in_r, with_alpha(col, 0.8), (in_r.max.x - in_r.min.x) * 0.5)
 		return
 	}
 	draw.rect(dc, r, relief_shade(0.75), d * 0.5)
-	draw.rect(dc, {{r.min.x, r.max.y - p}, {r.max.x, r.max.y + p}}, relief_shine(0.05), d * 0.5)   // the lit lower lip
+	draw.rect(dc, {{r.min.x, r.max.y - p}, {r.max.x, r.max.y + p}}, relief_shine(0.05), d * 0.5) // the lit lower lip
 	in_r := draw.rect_pad(r, -max(p, math.round(d * 0.22)))
 	draw.rect(dc, in_r, with_alpha(col, 0.8), (in_r.max.x - in_r.min.x) * 0.5)
 }
@@ -409,7 +447,7 @@ machined_plate_over :: proc(s: ^State, dc: ^draw.Context, b: ^Box, r: Rect, radi
 		}
 		edge := look.border
 		if edged() {
-			c := edge.? or_else (b.border.a > VISIBLE ? b.border : color_from_tags(s, b.tags_key, "border"))
+			c := edge.? or_else (b.border.a > VISIBLE ?b.border: color_from_tags(s, b.tags_key, "border"))
 			// (lighten keeps the alpha: a plate that asked for no edge keeps none)
 			edge = lighten(c, EDGED_PLATE_EDGE_LIGHTEN)
 		}
@@ -418,26 +456,26 @@ machined_plate_over :: proc(s: ^State, dc: ^draw.Context, b: ^Box, r: Rect, radi
 	}
 	if !machined() || .Plate not_in b.flags || .Draw_Background not_in b.flags || b.bg.a < 0.99 { return }
 	edge := relief_shade(0.85)
-	if edged() { edge = lighten(b.border.a > VISIBLE ? b.border : color_from_tags(s, b.tags_key, "border"), EDGED_PLATE_EDGE_LIGHTEN) }
+	if edged() { edge = lighten(b.border.a > VISIBLE ?b.border: color_from_tags(s, b.tags_key, "border"), EDGED_PLATE_EDGE_LIGHTEN) }
 	machined_plate_frame_corners(dc, r, radii, border = edge)
 }
 
 @(private)
 machined_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, r: Rect, radii: [4]f32, keyboard_focus: bool) -> (face, whole: bool) {
-	radius := radii[0]   // (a well or a bevel: one radius; a raised panel takes each corner's)
+	radius := radii[0] // (a well or a bevel: one radius; a raised panel takes each corner's)
 	// a raised panel with its own look, in every finish (the flat one included: its colours are the program's, not the
 	// theme's, so draw_face, which knows only the box's background, cannot draw it); its frame after its children
 	if .Plate in b.flags && b.plate != nil {
-		look := b.plate
+		look        := b.plate
 		top, bottom := look.top, look.bottom
 		if top == {} { top = lighten(b.bg, PLATE_TOP_LIGHTEN) }
 		if bottom == {} { bottom = relief_darken(b.bg, PLATE_BOTTOM_DARKEN) }
-		shadow := look.shadow.? or_else (.Draw_Shadow in b.flags ? 0 : PLATE_SHADOW_PX)
+		shadow := look.shadow.? or_else (.Draw_Shadow in b.flags ?0: PLATE_SHADOW_PX)
 		machined_plate_corners(dc, r, radii, top, bottom, shadow, frame = false)
 		return true, true
 	}
 	// (a row draws its own face, inset in it: row face)
-	if !machined() || .Row in b.flags { return }
+	if !machined() || .Row in b.flags do return
 	if .Groove in b.flags {
 		p := px1()
 		if r.max.x - r.min.x < r.max.y - r.min.y {
@@ -449,25 +487,25 @@ machined_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, r: Rect, radii: [4]f
 		}
 		return true, true
 	}
-	if .Draw_Background not_in b.flags || b.bg.a < VISIBLE { return }
+	if .Draw_Background not_in b.flags || b.bg.a < VISIBLE do return
 	if .Plate in b.flags && b.bg.a >= 0.99 {
 		// a raised panel: its face a shade lighter at the top, a lit rim, a dark edge; a shadow under it unless it has its own
 		// (.Draw_Shadow: a dialog, a menu)
 		// (edged: its edge is its own border's colour, lit a little, as a console's window is outlined: a dark one was lost on
 		// the dimmed page around a dialog)
 		// (its frame after its children: machined_plate_over)
-		machined_plate_corners(dc, r, radii, lighten(b.bg, PLATE_TOP_LIGHTEN), relief_darken(b.bg, PLATE_BOTTOM_DARKEN), .Draw_Shadow in b.flags ? 0 : PLATE_SHADOW_PX, frame = false)
+		machined_plate_corners(dc, r, radii, lighten(b.bg, PLATE_TOP_LIGHTEN), relief_darken(b.bg, PLATE_BOTTOM_DARKEN), .Draw_Shadow in b.flags ?0: PLATE_SHADOW_PX, frame = false)
 		return true, true
 	}
 	if .Sunken in b.flags {
-		focus := keyboard_focus ? 1 : b.focus_t
+		focus := keyboard_focus ?1: b.focus_t
 		// (a field the pointer is over reacts in its well, an input_frame for the field it holds; a well that is no
 		// target, a code block, does not)
-		hot: f32 = .Clickable in b.flags || .Draw_Hot_Effects in b.flags ? box_hot(b) : 0
+		hot: f32 = .Clickable in b.flags || .Draw_Hot_Effects in b.flags ?box_hot(b): 0
 		machined_well(dc, r, radius, color_from_tags(s, b.tags_key, "well"), focus, color_from_tags(s, b.tags_key, "focus border"), hot)
 		return true, true
 	}
-	if b.bg.a < 0.99 || box_sheen(s, b) <= VISIBLE { return }
+	if b.bg.a < 0.99 || box_sheen(s, b) <= VISIBLE do return
 	if .Clickable in b.flags {
 		machined_bevel(dc, r, radius, b.bg, box_hot(b), box_held(b))
 		if relief_ringed() != nil {
@@ -476,21 +514,21 @@ machined_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, r: Rect, radii: [4]f
 			if keyboard_focus { focus_mark(s, dc, b, r, radii, true, s.scale) }
 			return true, true
 		}
-		return true, !keyboard_focus   // (a keyboard's focus keeps the theme's ring)
+		return true, !keyboard_focus // (a keyboard's focus keeps the theme's ring)
 	}
 	// a raised panel (a bar, a key cap): its face, a lit rim along its top
 	// (a box that declares its sides, a bar flush with the window, a header or a row of a face it sits in: its face alone,
 	// box_rimmed; the rim, inset by a pixel, framed it and doubled the edge next to it)
 	draw.rect_corners(dc, r, colors4(b.bg), radii)
-	if !box_rimmed(s, b) { return true, false }
+	if !box_rimmed(s, b) do return true, false
 	if rl := relief_ringed(); rl != nil {
 		relief_rings(dc, r, rl.bar, b.bg)
-		return true, true   // (the theme's line over it would hide the ring)
+		return true, true // (the theme's line over it would hide the ring)
 	}
 	if edged() {
 		edged_lines(dc, r, radius, px1(), relief_shine(0.09), relief_shade(EDGED_SHADE_ALPHA * 0.6))
 		return true, false
 	}
 	draw.rect_corners(dc, draw.rect_pad(r, -px1()), {relief_shine(0.07), relief_shine(0), relief_shine(0.07), relief_shine(0)}, radii_grown(radii, -px1()), px1())
-	return true, false   // (its edge is the theme's: draw_box draws it)
+	return true, false // (its edge is the theme's: draw_box draws it)
 }

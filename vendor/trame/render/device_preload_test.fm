@@ -5,19 +5,21 @@ time :: #import "std:temporal"
 #import "std:memory"
 #import "std:threads"
 
-@(private = "file") PRELOAD_TEST_SIZE :: [2]int{8, 8}
+@(private = "file") PRELOAD_TEST_SIZE :: [8, 8]
 @(private = "file") PRELOAD_TEST_LIMIT :: 30 * time.Second
-@(private = "file") PRELOAD_TEST_RED :: [4]f32{1, 0, 0, 1}
+@(private = "file") PRELOAD_TEST_RED :: [4]f32 {1, 0, 0, 1}
 @(private = "file") BYTE_MAX :: 255
 
 // The device the thread made, once it has (nil: it failed or the limit passed).
 @(private = "file")
 made_device :: proc() -> rawptr {
 	end := time.monotonic_advance(time.monotonic_now(), PRELOAD_TEST_LIMIT)
+
 	for device_preload_state() == .Creating && time.monotonic_diff(time.monotonic_now(), end) > 0 { threads.sleep(time.Millisecond) }
-	if device_preload_state() != .Ready { return nil }
+
+	if device_preload_state() != .Ready do return nil
 	#if HAS_VULKAN && HAS_D3D12 {
-		return preload.backend == .Vulkan ? rawptr(preload.held.vk.device) : rawptr(preload.held.d12.device)
+		return preload.backend == .Vulkan ?rawptr(preload.held.vk.device): rawptr(preload.held.d12.device)
 	} else #if HAS_VULKAN {
 		return rawptr(preload.held.vk.device)
 	} else {
@@ -28,7 +30,7 @@ made_device :: proc() -> rawptr {
 @(private = "file")
 device_of :: proc(r: ^Renderer) -> rawptr {
 	#if HAS_VULKAN && HAS_D3D12 {
-		return is_vulkan(r) ? rawptr(r.vk.device) : rawptr(r.d12.device)
+		return is_vulkan(r) ?rawptr(r.vk.device): rawptr(r.d12.device)
 	} else #if HAS_VULKAN {
 		return rawptr(r.vk.device)
 	} else {
@@ -90,6 +92,6 @@ a_device_made_early_goes_to_the_init_of_its_kind :: proc(t: ^testing.T) {
 	testing.expect(t, preload_when_done(count, rawptr(&calls)), "a device is being made")
 	testing.expect(t, made_device() != nil, "made")
 	testing.expect(t, preload_when_done(count, rawptr(&calls)), "made: called at once")
-	release_preloaded_device()   // (joins the thread: its call is done)
+	release_preloaded_device() // (joins the thread: its call is done)
 	testing.expect_value(t, calls, 2)
 }

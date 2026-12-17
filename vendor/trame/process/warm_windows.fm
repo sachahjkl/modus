@@ -11,7 +11,6 @@
 win :: #import "std:sys/windows"
 #import "std:text/ascii"
 base :: #import "../base"
-#import "std:os"
 
 @(private = "file") WARM_EXIT_WAIT_MS :: win.DWORD(1000)
 
@@ -24,10 +23,10 @@ warm_defender :: proc(exe: string, loc := #caller_location) -> bool {
 	app := base.utf8_to_wstring(exe, context.temp_allocator)
 	// Use the system directory as CWD so even the momentary suspended process never pins the install folder.
 	sys_buf: [win.MAX_PATH]u16
-	sys_len := win.GetSystemDirectoryW(win.wstring(&sys_buf[0]), win.MAX_PATH)
-	dir: win.LPCWSTR = sys_len > 0 && sys_len < win.MAX_PATH ? win.wstring(&sys_buf[0]) : nil
+	sys_len         := win.GetSystemDirectoryW(win.wstring(&sys_buf[0]), win.MAX_PATH)
+	dir: win.LPCWSTR = sys_len > 0 && sys_len < win.MAX_PATH ?win.wstring(&sys_buf[0]): nil
 
-	si := win.STARTUPINFOW{cb = size_of(win.STARTUPINFOW)}
+	si := win.STARTUPINFOW {cb = size_of(win.STARTUPINFOW)}
 	pi: win.PROCESS_INFORMATION
 	flags := win.DWORD(win.CREATE_SUSPENDED | win.CREATE_NO_WINDOW)
 	if !win.CreateProcessW(app, nil, nil, nil, false, flags, nil, dir, &si, &pi) {

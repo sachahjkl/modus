@@ -11,5 +11,5 @@ default_apps_name :: proc() -> string { return i18n.tr("Default apps") }
 
 @(private)
 targets_words :: proc(browser: bool) -> string {
-	return browser ? i18n.tr("Start menu, default apps, session start") : i18n.tr("Start menu, session start")
+	return browser ?i18n.tr("Start menu, default apps, session start"): i18n.tr("Start menu, session start")
 }

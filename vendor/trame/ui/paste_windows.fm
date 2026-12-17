@@ -1,0 +1,47 @@
+#+build windows
+#module ui
+
+#import "std:memory"
+#import "std:os"
+#import "../platform"
+
+@(private = "file")
+Clipboard_Read :: struct {
+	link:   ^Task_Box,
+	state:  ^State, // only the delivery callback on this State's thread reads it
+	serial: u64,
+	reply:  platform.Clipboard_Reply,
+}
+
+@(private)
+edit_clipboard_read :: proc(s: ^State, format: platform.Clipboard_Format) -> bool {
+	command := memory.new(Clipboard_Read, os.heap_allocator()) or { return false }
+	link    := task_link(s)
+	command^ = {.link, state = s, serial = s.paste.serial}
+	lost :: proc(data: rawptr) {
+		command := (^Clipboard_Read)(data)
+		platform.clipboard_reply_free(&command.reply)
+		memory.free(command, os.heap_allocator())
+	}
+
+	done :: proc(data: rawptr, _: u64) {
+		command := (^Clipboard_Read)(data)
+		s       := command.state
+		if s.paste.step == .Asking && s.paste.serial == command.serial {
+			paste_receive(s, command.reply, .Held)
+		}
+		lost(data)
+	}
+
+	answer :: proc(data: rawptr, reply: platform.Clipboard_Reply) {
+		command      := (^Clipboard_Read)(data)
+		command.reply = reply
+		link         := command.link
+		task_link_post(link, done, data, lost)
+		task_link_release(link)
+	}
+	if platform.clipboard_read_later(s.window, format, answer, command) do return true
+	task_link_release(link)
+	lost(command)
+	return false
+}

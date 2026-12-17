@@ -21,6 +21,7 @@
 // presented whole (the behaviour before this feature). On: a region marked with damage_begin / damage is the only part
 // redrawn.
 set_partial_redraw :: proc(c: ^Context, on: bool) { render.set_partial_redraw(c.renderer, on) }
+
 partial_redraw :: proc(c: ^Context) -> bool { return render.partial_redraw(c.renderer) }
 
 // Renders every frame both partially and in full and compares them (render.damage.verify): the first differing pixel
@@ -53,6 +54,6 @@ rect_to_damage :: proc(r: Rect) -> render.Damage_Rect {
 	// round outward so a sub-pixel edge is fully covered (a partial rectangle must never clip antialiased fringes)
 	return {
 		x0 = i32(math.floor(r.min.x)), y0 = i32(math.floor(r.min.y)),
-		x1 = i32(math.ceiling(r.max.x)),  y1 = i32(math.ceiling(r.max.y)),
+		x1 = i32(math.ceiling(r.max.x)), y1 = i32(math.ceiling(r.max.y)),
 	}
 }

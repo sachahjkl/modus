@@ -10,13 +10,13 @@
 // A view's window follows its owner by itself (State.style_owner: at the start of each of its builds); a program's own
 // other window calls this before each build. Its scale stays its own (its monitor's).
 style_follow :: proc(dst, src: ^State) {
-	if dst == nil || src == nil || dst == src { return }
+	if dst == nil || src == nil || dst == src do return
 	dst.zoom, dst.density, dst.rounding = src.zoom, src.density, src.rounding
 	dst.feel = src.feel
 	dst.animations, dst.smooth_scroll = src.animations, src.smooth_scroll
 	dst.scrollbar_size, dst.scrollbar_autohide, dst.scrollbar_overlay = src.scrollbar_size, src.scrollbar_autohide, src.scrollbar_overlay
 	dst.scroll_cfg, dst.scroll_cfg_set = src.scroll_cfg, src.scroll_cfg_set
-	dst.auto_cfg, dst.auto_cfg_set, dst.auto_off = src.auto_cfg, src.auto_cfg_set, src.auto_off
+	dst.auto_cfg, dst.auto_cfg_set, dst.auto_off     = src.auto_cfg, src.auto_cfg_set, src.auto_off
 	dst.icon_font, dst.menu_icon_font, dst.mono_font = src.icon_font, src.menu_icon_font, src.mono_font
 	dst.toast_pos = src.toast_pos
 	if src.theme != nil { dst.theme = src.theme }
@@ -29,7 +29,9 @@ style_follow :: proc(dst, src: ^State) {
 @(private)
 style_root :: proc(s: ^State) -> ^State {
 	r := s
+
 	for i := 0; r.style_owner != nil && r.style_owner != r && i < 8; i += 1 { r = r.style_owner }
+
 	return r
 }
 

@@ -2,11 +2,11 @@
 
 // The local source's thumbnails (src/md/features/thumbnails.md), on the chores: a picture trame:image reads is decoded,
 // turned as its EXIF orientation says and reduced (a JPEG decoded at 1/2, 1/4 or 1/8 when the native decoder is in; a
-// large one read from the system's cache first, and kept there once made); an SVG drawing is drawn at the side asked;
+// cache lookup before decode on Linux); an SVG drawing is drawn at the side asked;
 // any other file, or a picture it fails to decode, gets the system's thumbnail (its cache, else its thumbnailer). file_thumbnail_make is that work,
 // public: a program with workers of its own makes its thumbnails by the same rules.
 
-#import "base:runtime"
+#import "base:target"
 #import "std:os"
 #import "std:strings"
 desktop :: #import "../desktop"
@@ -15,30 +15,29 @@ fsx :: #import "../fsx"
 img :: #import "../image"
 paint :: #import "../paint"
 svg :: #import "../svg"
-#import "std:collections"
 #import "std:memory"
 
 // A larger picture is not decoded here: the system's thumbnail, if it has one.
 FILE_THUMB_DECODE_BYTES :: 64 << 20
-// A larger picture's thumbnail is read from the system's cache first, and kept there once decoded.
+// Avoid a shell call for small pictures on Windows.
 FILE_THUMB_CACHED_BYTES :: 2 << 20
 
 // One ask, carried to the chores and back.
 @(private = "file")
 Local_Thumb :: struct {
 	reply:  File_Reply,
-	path:   string,   // (heap)
+	path:   string, // (heap)
 	side:   int,
-	rgba:   []u8,     // (heap) the answer
+	rgba:   []u8, // (heap) the answer
 	width:  int,
 	height: int,
 }
 
 @(private)
-local_thumbnail :: proc(src: ^File_Source, path: string, px: int, reply: File_Reply) {
+local_thumbnail :: proc(_: ^File_Source, path: string, px: int, reply: File_Reply) {
 	a := os.heap_allocator()
 	j := (memory.new(Local_Thumb, a) or_else nil)
-	j^ = {reply = reply, path = (strings.clone(path, a) or_else ""), side = max(px, 1)}
+	j^ = {.reply, path = (strings.clone(path, a) or_else ""), side = max(px, 1)}
 	task(reply.state, local_thumb_work, local_thumb_done, j, local_thumb_lost)
 }
 
@@ -52,39 +51,58 @@ file_thumbnail_decodes :: proc(name: string) -> bool {
 	return false
 }
 
+// A candidate for a system preview. This checks only the name, never the installed thumbnailers.
+file_thumbnail_system_image :: proc(name: string) -> bool {
+	switch file_extension(name) {
+	case "avif", "avifs", "heic", "heif", "heics", "heifs", "tif", "tiff", "jxl", "ico", "icns", "cur",
+		"jp2", "j2k", "jpf", "jpx", "jxr", "qoi", "tga", "dds", "exr", "hdr", "psd", "xcf", "svgz",
+		"pbm", "pgm", "ppm", "pnm", "pam", "pcx", "xpm", "xbm", "dng", "cr2", "cr3", "nef", "arw", "orf", "raf", "rw2":
+		return true
+	}
+	return false
+}
+
+File_Thumbnail_Failure :: enum u8 {
+	None,
+	No_Thumbnailer,
+}
+
 // A thumbnail made by file_thumbnail_make: straight RGBA8, row by row, `width` by `height`; `picture`, the size of the
 // picture it was made from ({0, 0}: the system made it and does not say, or its cache gave it).
 File_Thumbnail :: struct {
-	rgba:          []u8,
+	rgba: []u8,
 	width, height: int,
 	picture:       [2]int,
+	failure:       File_Thumbnail_Failure,
+	mime: string, // Free with allocator on .No_Thumbnailer.
 }
 
 // The thumbnail of the file at `path`, at most `side` pixels on its longer side, its ratio kept, in `allocator`.
 // `system` false: neither the system's cache nor its thumbnailer (a test, a program headless: the person's cache left
 // alone), so only what trame:image decodes. Disk work, and the thumbnailer may take seconds: never on the interface's
 // thread.
-file_thumbnail_make :: proc(path: string, side: int, system: bool, allocator: Allocator = context.allocator) -> (t: File_Thumbnail, ok: bool) {
+// Set diagnose only when the caller uses the missing thumbnailer's MIME type.
+file_thumbnail_make :: proc(path: string, side: int, system: bool, allocator: Allocator = context.allocator, diagnose: bool = false) -> (t: File_Thumbnail, ok: bool) {
 	px := max(side, 1)
 	// (the heap's, freed here: a worker's temporary memory is not freed between its jobs)
 	a := os.heap_allocator()
 	kind, size := fsx.stat_follow(path)
-	if kind != .File || size <= 0 { return }
-	if !file_thumbnail_decodes(path) || size > FILE_THUMB_DECODE_BYTES {
-		if system { return file_thumb_system(path, px, false, allocator) }
+	if kind != .File || size <= 0 do return
+	native := file_thumbnail_decodes(path)
+	if !native || size > FILE_THUMB_DECODE_BYTES {
+		if system { return file_thumb_system(path, px, false, allocator, diagnose = !native && diagnose) }
 		return
 	}
-	// (a large picture: decoding it again costs more than reading the system's copy)
-	large := system && size > FILE_THUMB_CACHED_BYTES
-	if large {
+	if system && (target.OS == .Linux || size > FILE_THUMB_CACHED_BYTES) {
 		t, ok = file_thumb_system(path, px, true, allocator)
-		if ok { return }
+		if ok do return
 	}
 	bytes := os.read_entire_file(path, a) or { return }
 	defer memory.free(bytes, a)
 	if img.file_format(bytes) == .Unknown && file_extension(path) == "svg" {
 		t, ok = file_thumb_svg(bytes, px, allocator)
 		if !ok && system { return file_thumb_system(path, px, false, allocator) }
+		if ok && system { _ = desktop.thumbnail_store(path, t.rgba, t.width, t.height, px) }
 		return
 	}
 	// (turned as the camera was held: a phone's photo stored lying showed sideways; a JPEG at the least scale that still
@@ -98,14 +116,14 @@ file_thumbnail_make :: proc(path: string, side: int, system: bool, allocator: Al
 	defer memory.free(pic.pixels, a)
 	// (the picture's own size, turned: a scaled decode is smaller than it)
 	if stored, sized := img.file_dimensions(bytes); sized {
-		t.picture = exif.orientation(bytes) >= 5 ? {stored.y, stored.x} : stored
+		t.picture = exif.orientation(bytes) >= 5 ? {stored.y, stored.x}: stored
 	} else {
 		t.picture = {pic.width, pic.height}
 	}
 	w, h := pic.width, pic.height
 	if max(w, h) > px {
-		k := f32(px) / f32(max(w, h))
-		w, h = max(1, int(f32(w) * k + 0.5)), max(1, int(f32(h) * k + 0.5))
+		k     := f32(px) / f32(max(w, h))
+		w, h   = max(1, int(f32(w) * k + 0.5)), max(1, int(f32(h) * k + 0.5))
 		small := img.resize(pic, w, h, .Box, allocator)
 		t.rgba, t.width, t.height = small.pixels, small.width, small.height
 	} else {
@@ -113,7 +131,7 @@ file_thumbnail_make :: proc(path: string, side: int, system: bool, allocator: Al
 		copy(t.rgba, pic.pixels)
 		t.width, t.height = w, h
 	}
-	if large { _ = desktop.thumbnail_store(path, t.rgba, t.width, t.height) }
+	if system { _ = desktop.thumbnail_store(path, t.rgba, t.width, t.height, px) }
 	return t, true
 }
 
@@ -124,7 +142,7 @@ file_thumb_svg :: proc(bytes: []u8, side: int, allocator: Allocator) -> (t: File
 	doc := svg.parse(string(bytes)) or { return }
 	defer svg.destroy(&doc)
 	longest := max(doc.view[2], doc.view[3])
-	if longest <= 0 { return }
+	if longest <= 0 do return
 	c := svg.raster(&doc, f32(side) / longest, nil, {}, allocator = os.heap_allocator())
 	defer paint.canvas_destroy(&c)
 	return {rgba = paint.to_rgba8(c, allocator), width = c.width, height = c.height, picture = {int(doc.view[2] + 0.5), int(doc.view[3] + 0.5)}}, true
@@ -133,20 +151,21 @@ file_thumb_svg :: proc(bytes: []u8, side: int, allocator: Allocator) -> (t: File
 // The system's thumbnail of `path`: from its cache only (`cached`), or made by its thumbnailer on a miss (the caller's
 // thread waits for it). The picture's own size is not known there.
 @(private = "file")
-file_thumb_system :: proc(path: string, side: int, cached: bool, allocator: Allocator) -> (t: File_Thumbnail, ok: bool) {
+file_thumb_system :: proc(path: string, side: int, cached: bool, allocator: Allocator, diagnose: bool = false) -> (t: File_Thumbnail, ok: bool) {
 	th: desktop.Thumbnail
 	if cached {
 		th, ok = desktop.thumbnail_cached(path, side, allocator)
 	} else {
-		th, ok = desktop.thumbnail(path, side, allocator)
+		th, ok = desktop.thumbnail(path, side, allocator, diagnose ? & t.mime: nil)
+		if t.mime != "" { t.failure = .No_Thumbnailer }
 	}
-	if !ok { return }
+	if !ok do return
 	return {rgba = th.rgba, width = th.size.x, height = th.size.y}, true
 }
 
 @(private = "file")
 local_thumb_work :: proc(d: rawptr) {
-	j := (^Local_Thumb)(d)
+	j     := (^Local_Thumb)(d)
 	t, ok := file_thumbnail_make(j.path, j.side, true, os.heap_allocator())
 	if ok { j.rgba, j.width, j.height = t.rgba, t.width, t.height }
 }

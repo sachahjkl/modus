@@ -2,7 +2,6 @@
 
 time :: #import "std:temporal"
 base :: #import "../base"
-#import "std:os"
 #import "std:threads"
 
 // An exclusive lock on a file, between the processes of the person: one holds it, the others wait or give up. The
@@ -18,8 +17,8 @@ File_Lock :: struct {
 
 Lock_Result :: enum u8 {
 	Locked,
-	Busy,     // another holds it still at the end of the wait
-	Failed,   // the file cannot be opened (no folder, no rights): nothing is locked
+	Busy, // another holds it still at the end of the wait
+	Failed, // the file cannot be opened (no folder, no rights): nothing is locked
 }
 
 // How often a wait for a lock tries again.
@@ -30,10 +29,11 @@ LOCK_POLL :: 50 * time.Millisecond
 file_lock :: proc(path: string, wait: time.Duration, loc := #caller_location) -> (l: File_Lock, result: Lock_Result) {
 	base.blocking("fsx.file_lock", loc)
 	start := time.monotonic_now()
+
 	for {
 		l, result = file_lock_try(path)
-		if result != .Busy { return }
-		if time.monotonic_since(start) >= wait { return {}, .Busy }
+		if result != .Busy do return
+		if time.monotonic_since(start) >= wait do return {}, .Busy
 		threads.sleep(LOCK_POLL)
 	}
 }

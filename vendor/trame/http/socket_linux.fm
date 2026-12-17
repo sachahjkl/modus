@@ -23,12 +23,12 @@ time :: #import "std:temporal"
 @(private = "file") CLOSE_LIMIT :: time.Second
 
 Socket :: struct {
-	conn:       ^Conn,         // pure-Formula TCP + optional TLS 1.3 connection
-	lock:       sync.Mutex,    // serializes sends (reader pong/close and caller ws_send)
+	conn:       ^Conn, // pure-Formula TCP + optional TLS 1.3 connection
+	lock:       sync.Mutex, // serializes sends (reader pong/close and caller ws_send)
 	fd:         posix.FD,
-	wake:       [2]posix.FD,   // ws_stop writes to [1]; a wait polls [0] beside the socket
-	stopped:    bool,          // atomic
-	closed:     bool,          // reader-side: a close came, or the connection ended
+	wake:       [2]posix.FD, // ws_stop writes to [1]; a wait polls [0] beside the socket
+	stopped:    bool, // atomic
+	closed:     bool, // reader-side: a close came, or the connection ended
 	max_bytes:  int,
 	input:      collections.Array(u8),
 	buf:        collections.Array(u8),
@@ -36,10 +36,10 @@ Socket :: struct {
 	assembling: bool,
 }
 
-ws_connect_system :: proc(url, http_url: string, req: Request) -> (^Socket, Error) {
+ws_connect_system :: proc(_, http_url: string, req: Request) -> (^Socket, Error) {
 	u, _ := url_parse(http_url)
 	conn, connected := dial_conn(u, connect_bound(req))
-	if !connected || conn == nil { return nil, .Unreachable }
+	if !connected || conn == nil do return nil, .Unreachable
 	s := (memory.new(Socket, context.allocator) or_else nil)
 	s.conn, s.fd, s.max_bytes = conn, conn.fd, req.max_bytes
 	if posix.pipe(&s.wake) != 0 {
@@ -48,7 +48,7 @@ ws_connect_system :: proc(url, http_url: string, req: Request) -> (^Socket, Erro
 		return nil, .Unreachable
 	}
 	s.input = collections.array_make(u8, 0, context.allocator)
-	s.buf = collections.array_make(u8, 0, context.allocator)
+	s.buf   = collections.array_make(u8, 0, context.allocator)
 	handshake(s, u, req) or err {
 		socket_free(s)
 		return nil, err
@@ -56,40 +56,19 @@ ws_connect_system :: proc(url, http_url: string, req: Request) -> (^Socket, Erro
 	return s, .None
 }
 
-// A loopback address written as such: 127.0.0.0/8 in four decimal parts, or ::1 (in brackets in a URL).
-@(private)
-loopback_literal :: proc(host: string) -> bool {
-	h := host
-	if len(h) >= 2 && h[0] == '[' && h[len(h) - 1] == ']' { h = h[1:len(h) - 1] }
-	if h == "::1" { return true }
-	parts := 0
-	value, digits := 0, 0
-	for i := 0; i <= len(h); i += 1 {
-		if i == len(h) || h[i] == '.' {
-			if digits == 0 || digits > 3 || value > 255 || (parts == 0 && value != 127) { return false }
-			parts += 1
-			value, digits = 0, 0
-			continue
-		}
-		if h[i] < '0' || h[i] > '9' { return false }
-		value = value * 10 + int(h[i] - '0')
-		digits += 1
-	}
-	return parts == 4
-}
-
 @(private = "file")
 transport_send :: proc(s: ^Socket, bytes: []u8) -> (sent: int, again: bool, ok: bool) {
 	if s.conn != nil && s.conn.is_tls {
 		n, wok := conn_tls_write(s.conn, bytes)
-		if !wok || n <= 0 { return 0, false, false }
+		if !wok || n <= 0 do return 0, false, false
 		return n, false, true
 	}
+
 	for {
-		n := linux.socket_send_to(s.fd, bytes, transmute(i32)posix.Msg_Flags{.NOSIGNAL}, nil, 0)
-		if n >= 0 { return int(n), false, true }
+		n := linux.socket_send_to(s.fd, bytes, transmute(i32) posix.Msg_Flags {.NOSIGNAL}, nil, 0)
+		if n >= 0 do return int(n), false, true
 		#partial switch posix.Errno(-n) {
-		case .EINTR:  continue
+		case .EINTR: continue
 		case .EAGAIN: return 0, true, true
 		}
 		return 0, false, false
@@ -105,19 +84,20 @@ transport_recv :: proc(s: ^Socket, buf: []u8, deadline: time.Monotonic_Instant, 
 		}
 		if bounded {
 			left := ms_left(deadline, true)
-			if left <= 0 { return 0, true, true }
+			if left <= 0 do return 0, true, true
 			conn_set_timeout(s.conn, left)
 		}
 		n, is_eof, rok := conn_tls_read(s.conn, buf)
-		if is_eof { return 0, false, true }
-		if !rok { return 0, false, false }
+		if is_eof do return 0, false, true
+		if !rok do return 0, false, false
 		return n, false, true
 	}
+
 	for {
 		n := linux.socket_receive_from(s.fd, buf, 0, nil, nil)
-		if n >= 0 { return int(n), false, true }
+		if n >= 0 do return int(n), false, true
 		#partial switch posix.Errno(-n) {
-		case .EINTR:  continue
+		case .EINTR: continue
 		case .EAGAIN: return 0, true, true
 		}
 		return 0, false, false
@@ -127,50 +107,54 @@ transport_recv :: proc(s: ^Socket, buf: []u8, deadline: time.Monotonic_Instant, 
 @(private = "file")
 handshake :: proc(s: ^Socket, u: Url, req: Request) -> Error {
 	nonce: [16]u8
-	crypto.rand_bytes(nonce[:])
-	key, _ := base64.base64_encode(nonce[:], true, context.temp_allocator)
-	host := u.host
-	if u.port != (u.secure ? 443 : 80) { host = fmt.temp("{}:{}", u.host, u.port) }
-	b := strings.builder_make(0, context.temp_allocator)
-	fmt.write(&b, "GET {} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n", u.path, host, key)
-	if req.user_agent != "" { fmt.write(&b, "User-Agent: {}\r\n", req.user_agent) }
-	for hd in req.headers { fmt.write(&b, "{}: {}\r\n", hd.name, hd.value) }
-	strings.builder_write_string(&b, "\r\n")
+	crypto.rand_bytes(nonce)
+	key, _ := base64.base64_encode(nonce, true, context.temp_allocator)
+	host   := u.host
+	if u.port != (u.secure ?443: 80) { host = fmt.temp("{}:{}", u.host, u.port) }
+	b   := strings.builder_make(0, context.temp_allocator)
+	_, _ = fmt.write(&b, "GET {} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n", u.path, host, key)
+	if req.user_agent != "" { _, _ = fmt.write(&b, "User-Agent: {}\r\n", req.user_agent) }
+
+	for hd in req.headers { _, _ = fmt.write(&b, "{}: {}\r\n", hd.name, hd.value) }
+
+	_, _ = strings.builder_write_string(&b, "\r\n")
 	deadline, bounded := deadline_of(req.timeout)
-	if send_all(s, transmute([]u8)strings.to_string(&b), deadline, bounded) != .None { return .Unreachable }
+	if send_all(s, transmute([]u8) strings.to_string(&b), deadline, bounded) != .None { return .Unreachable }
 
 	end := -1
+
 	for {
 		end = strings.index_string(string(collections.to_slice(&s.input)), "\r\n\r\n")
-		if end >= 0 { break }
-		if s.input.count > HANDSHAKE_MAX { return .Refused }
-		if read_more(s, deadline, bounded) != .None { return .Unreachable }
+		if end >= 0 do break
+		if s.input.count > HANDSHAKE_MAX do return .Refused
+		if read_more(s, deadline, bounded) != .None do return .Unreachable
 	}
+
 	head := (strings.clone(string(collections.to_slice(&s.input)[:end]), context.temp_allocator) or_else "")
 	collections.remove_range(&s.input, 0, end + 4)
-	line_end := strings.index_string(head, "\r\n")
-	status_line := line_end < 0 ? head : head[:line_end]
-	fields := (strings.fields(status_line, context.temp_allocator) or_else nil)
-	if len(fields) < 2 || fields[1] != "101" { return .Refused }
+	line_end    := strings.index_string(head, "\r\n")
+	status_line := line_end < 0 ?head: head[:line_end]
+	fields      := (strings.fields(status_line, context.temp_allocator) or_else nil)
+	if len(fields) < 2 || fields[1] != "101" do return .Refused
 	accept, has_accept := header_value(headers_parse(head, context.temp_allocator), "Sec-WebSocket-Accept")
-	if !has_accept || accept != accept_of(key) { return .Refused }
+	if !has_accept || accept != accept_of(key) do return .Refused
 	return .None
 }
 
 @(private = "file")
 accept_of :: proc(key: string) -> string {
 	ctx := sha1.init()
-	sha1.update(&ctx, transmute([]u8)(strings.concatenate([]string{key, SOCKET_GUID}, context.temp_allocator) or_else ""))
+	sha1.update(&ctx, transmute([]u8)(strings.concatenate([]string {key, SOCKET_GUID}, context.temp_allocator) or_else ""))
 	digest: [sha1.DIGEST_SIZE]u8
 	_digest_0 := sha1.final(&ctx)
-	_ = memory.bytes_copy(digest[:], _digest_0[:])
-	out, _ := base64.base64_encode(digest[:], true, context.temp_allocator)
+	_       = memory.bytes_copy(digest, _digest_0)
+	out, _ := base64.base64_encode(digest, true, context.temp_allocator)
 	return out
 }
 
 @(private = "file")
 mask_new :: proc() -> (m: [4]u8) {
-	crypto.rand_bytes(m[:])
+	crypto.rand_bytes(m)
 	return
 }
 
@@ -184,18 +168,18 @@ Ready :: enum {
 @(private = "file")
 wait_ready :: proc(s: ^Socket, write: bool, deadline: time.Monotonic_Instant, bounded: bool) -> Ready {
 	for {
-		if (^Atomic(bool))(rawptr(&s.stopped)).load(.Acquire) { return .Stopped }
-		fds := [2]posix.pollfd{
-			{fd = s.fd, events = write ? posix.POLLOUT : posix.POLLIN},
+		if (^Atomic(bool))(rawptr(&s.stopped)).load(.Acquire) do return .Stopped
+		fds := [2]posix.pollfd {
+			{fd = s.fd, events = write ?posix.POLLOUT: posix.POLLIN},
 			{fd = s.wake[0], events = posix.POLLIN},
 		}
 		n := posix.poll(raw_data(fds[:]), len(fds), i32(ms_left(deadline, bounded)))
 		if n < 0 {
-			if posix.errno() == .EINTR { continue }
+			if posix.errno() == .EINTR do continue
 			return .Ready
 		}
-		if n == 0 { return .Timed_Out }
-		if (fds[1].revents & posix.POLLIN) != 0 { return .Stopped }
+		if n == 0 do return .Timed_Out
+		if (fds[1].revents & posix.POLLIN) != 0 do return .Stopped
 		return .Ready
 	}
 }
@@ -203,33 +187,36 @@ wait_ready :: proc(s: ^Socket, write: bool, deadline: time.Monotonic_Instant, bo
 @(private = "file")
 send_all :: proc(s: ^Socket, bytes: []u8, deadline: time.Monotonic_Instant, bounded: bool) -> Error {
 	at := 0
+
 	for at < len(bytes) {
 		sent, again, ok := transport_send(s, bytes[at:])
 		at += sent
 		if again {
 			switch wait_ready(s, true, deadline, bounded) {
-			case .Stopped:   return .Stopped
+			case .Stopped: return .Stopped
 			case .Timed_Out: return .Timed_Out
 			case .Ready:
 			}
 			continue
 		}
-		if !ok { return .Closed }
+		if !ok do return .Closed
 	}
+
 	return .None
 }
 
 @(private = "file")
 read_more :: proc(s: ^Socket, deadline: time.Monotonic_Instant, bounded: bool) -> Error {
 	chunk: [RECV_CHUNK]u8
+
 	for {
-		if (^Atomic(bool))(rawptr(&s.stopped)).load(.Acquire) { return .Stopped }
+		if (^Atomic(bool))(rawptr(&s.stopped)).load(.Acquire) do return .Stopped
 		sync.mutex_lock(&s.lock)
-		got, again, ok := transport_recv(s, chunk[:], deadline, bounded)
+		got, again, ok := transport_recv(s, chunk, deadline, bounded)
 		sync.mutex_unlock(&s.lock)
 		if again {
 			switch wait_ready(s, false, deadline, bounded) {
-			case .Stopped:   return .Stopped
+			case .Stopped: return .Stopped
 			case .Timed_Out: return .Timed_Out
 			case .Ready:
 			}
@@ -240,16 +227,16 @@ read_more :: proc(s: ^Socket, deadline: time.Monotonic_Instant, bounded: bool) -
 					left := ms_left(deadline, true)
 					if left > 0 { conn_set_timeout(s.conn, left) }
 				}
-				n, is_eof, rok := conn_tls_read(s.conn, chunk[:])
+				n, is_eof, rok := conn_tls_read(s.conn, chunk)
 				sync.mutex_unlock(&s.lock)
-				if is_eof || !rok || n == 0 { return .Closed }
-				collections.append_slice(&s.input, chunk[:n])
+				if is_eof || !rok || n == 0 do return .Closed
+				_ = collections.append_slice(&s.input, chunk[:n])
 				return .None
 			}
 			continue
 		}
-		if !ok || got == 0 { return .Closed }
-		collections.append_slice(&s.input, chunk[:got])
+		if !ok || got == 0 do return .Closed
+		_ = collections.append_slice(&s.input, chunk[:got])
 		return .None
 	}
 }
@@ -270,18 +257,19 @@ send_control :: proc(s: ^Socket, opcode: u8, payload: []u8, limit: time.Duration
 }
 
 ws_recv_system :: proc(s: ^Socket, wait: time.Duration) -> (Message, Error) {
-	if s.closed { return {}, .Closed }
+	if s.closed do return {}, .Closed
 	if !s.assembling { collections.clear(&s.buf) }
 	deadline, bounded := deadline_of(wait)
+
 	for {
-		if (^Atomic(bool))(rawptr(&s.stopped)).load(.Acquire) { return {}, .Stopped }
+		if (^Atomic(bool))(rawptr(&s.stopped)).load(.Acquire) do return {}, .Stopped
 		opcode, fin, payload, used, complete := ws_decode(collections.to_slice(&s.input))
 		if !complete {
-			if used > s.max_bytes + WS_HEAD_MAX { return ended(s, .Too_Large) }
+			if used > s.max_bytes + WS_HEAD_MAX do return ended(s, .Too_Large)
 			#partial switch e := read_more(s, deadline, bounded); e {
 			case .None:
 			case .Closed: return ended(s, .Closed)
-			case:         return {}, e
+			case: return {}, e
 			}
 			continue
 		}
@@ -301,25 +289,25 @@ ws_recv_system :: proc(s: ^Socket, wait: time.Duration) -> (Message, Error) {
 			status := 1005
 			if len(payload) >= 2 {
 				status = int(payload[0]) << 8 | int(payload[1])
-				collections.append_slice(&s.buf, payload[2:])
+				_      = collections.append_slice(&s.buf, payload[2:])
 			}
 			echo := (memory.make_slice(u8, min(len(payload), 2), context.temp_allocator) or_else nil)
 			copy(echo, payload)
 			collections.remove_range(&s.input, 0, used)
 			send_control(s, WS_CLOSE, echo, CLOSE_LIMIT)
-			return Message{.Close, collections.to_slice(&s.buf), status}, .None
+			return Message {.Close, collections.to_slice(&s.buf), status}, .None
 		case WS_TEXT, WS_BINARY, WS_CONTINUATION:
-			if (opcode == WS_CONTINUATION) != s.assembling { return ended(s, .Closed) }
+			if (opcode == WS_CONTINUATION) != s.assembling do return ended(s, .Closed)
 			if opcode != WS_CONTINUATION {
-				s.kind = opcode == WS_BINARY ? .Binary : .Text
+				s.kind       = opcode == WS_BINARY ? .Binary: .Text
 				s.assembling = true
 			}
-			if s.buf.count + len(payload) > s.max_bytes { return ended(s, .Too_Large) }
-			collections.append_slice(&s.buf, payload)
+			if s.buf.count + len(payload) > s.max_bytes do return ended(s, .Too_Large)
+			_ = collections.append_slice(&s.buf, payload)
 			collections.remove_range(&s.input, 0, used)
 			if fin {
 				s.assembling = false
-				return Message{s.kind, collections.to_slice(&s.buf), 0}, .None
+				return Message {s.kind, collections.to_slice(&s.buf), 0}, .None
 			}
 		case:
 			return ended(s, .Closed)
@@ -328,8 +316,8 @@ ws_recv_system :: proc(s: ^Socket, wait: time.Duration) -> (Message, Error) {
 }
 
 ws_send_system :: proc(s: ^Socket, data: []u8, kind: Message_Kind) -> Error {
-	if (^Atomic(bool))(rawptr(&s.stopped)).load(.Acquire) { return .Stopped }
-	frame := ws_encode(kind == .Binary ? WS_BINARY : WS_TEXT, data, mask_new())
+	if (^Atomic(bool))(rawptr(&s.stopped)).load(.Acquire) do return .Stopped
+	frame := ws_encode(kind == .Binary ?WS_BINARY: WS_TEXT, data, mask_new())
 	defer memory.free(frame, context.allocator)
 	sync.mutex_lock(&s.lock)
 	defer sync.mutex_unlock(&s.lock)
@@ -338,12 +326,12 @@ ws_send_system :: proc(s: ^Socket, data: []u8, kind: Message_Kind) -> Error {
 
 ws_stop_system :: proc(s: ^Socket) {
 	(^Atomic(bool))(rawptr(&s.stopped)).store(true, .Release)
-	one := [1]u8{1}
+	one := [1]u8 {1}
 	posix.write(s.wake[1], raw_data(one[:]), len(one))
 }
 
 ws_close_system :: proc(s: ^Socket) {
-	if !s.closed { send_control(s, WS_CLOSE, {0x03, 0xE8}, CLOSE_LIMIT) }
+	if !s.closed { send_control(s, WS_CLOSE, { 0x03, 0xE8 }, CLOSE_LIMIT) }
 	socket_free(s)
 }
 

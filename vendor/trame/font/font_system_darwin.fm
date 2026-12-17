@@ -33,25 +33,25 @@ core_text :: #foreign "system:CoreText.framework"
 
 @(default_calling_convention = "c", private)
 #foreign core_foundation {
-	CFRelease                         :: proc(cf: CF_Type) ---
-	CFStringCreateWithBytes           :: proc(alloc: CF_Type, bytes: [^]u8, n: int, encoding: u32, external: b8) -> CF_Type ---
-	CFStringGetLength                 :: proc(s: CF_Type) -> int ---
+	CFRelease :: proc(cf: CF_Type) ---
+	CFStringCreateWithBytes :: proc(alloc: CF_Type, bytes: [^]u8, n: int, encoding: u32, external: b8) -> CF_Type ---
+	CFStringGetLength :: proc(s: CF_Type) -> int ---
 	CFStringGetMaximumSizeForEncoding :: proc(length: int, encoding: u32) -> int ---
-	CFStringGetCString                :: proc(s: CF_Type, buf: [^]u8, size: int, encoding: u32) -> b8 ---
-	CFArrayGetCount                   :: proc(a: CF_Type) -> int ---
-	CFArrayGetValueAtIndex            :: proc(a: CF_Type, i: int) -> CF_Type ---
-	CFURLGetFileSystemRepresentation  :: proc(url: CF_Type, resolve: b8, buf: [^]u8, size: int) -> b8 ---
+	CFStringGetCString :: proc(s: CF_Type, buf: [^]u8, size: int, encoding: u32) -> b8 ---
+	CFArrayGetCount :: proc(a: CF_Type) -> int ---
+	CFArrayGetValueAtIndex :: proc(a: CF_Type, i: int) -> CF_Type ---
+	CFURLGetFileSystemRepresentation :: proc(url: CF_Type, resolve: b8, buf: [^]u8, size: int) -> b8 ---
 }
 
 @(default_calling_convention = "c", private)
 #foreign core_text {
 	kCTFontURLAttribute: CF_Type
-	CTFontCreateWithName                     :: proc(name: CF_Type, size: f64, mtx: rawptr) -> CF_Type ---
-	CTFontCreateCopyWithSymbolicTraits       :: proc(font: CF_Type, size: f64, mtx: rawptr, value, mask: u32) -> CF_Type ---
-	CTFontCopyFamilyName                     :: proc(font: CF_Type) -> CF_Type ---
-	CTFontCopyPostScriptName                 :: proc(font: CF_Type) -> CF_Type ---
-	CTFontCopyAttribute                      :: proc(font: CF_Type, attribute: CF_Type) -> CF_Type ---
-	CTFontCreateForString                    :: proc(current: CF_Type, s: CF_Type, r: CF_Range) -> CF_Type ---
+	CTFontCreateWithName :: proc(name: CF_Type, size: f64, mtx: rawptr) -> CF_Type ---
+	CTFontCreateCopyWithSymbolicTraits :: proc(font: CF_Type, size: f64, mtx: rawptr, value, mask: u32) -> CF_Type ---
+	CTFontCopyFamilyName :: proc(font: CF_Type) -> CF_Type ---
+	CTFontCopyPostScriptName :: proc(font: CF_Type) -> CF_Type ---
+	CTFontCopyAttribute :: proc(font: CF_Type, attribute: CF_Type) -> CF_Type ---
+	CTFontCreateForString :: proc(current: CF_Type, s: CF_Type, r: CF_Range) -> CF_Type ---
 	CTFontManagerCopyAvailableFontFamilyNames :: proc() -> CF_Type ---
 }
 
@@ -64,7 +64,7 @@ cf_string :: proc(s: string) -> CF_Type {
 @(private)
 cf_to_string :: proc(s: CF_Type, allocator: Allocator) -> string {
 	if s == nil { return "" }
-	n := CFStringGetMaximumSizeForEncoding(CFStringGetLength(s), CF_STRING_ENCODING_UTF8) + 1
+	n   := CFStringGetMaximumSizeForEncoding(CFStringGetLength(s), CF_STRING_ENCODING_UTF8) + 1
 	buf := (memory.make_slice(u8, int(n), context.temp_allocator) or_else nil)
 	if !CFStringGetCString(s, raw_data(buf), n, CF_STRING_ENCODING_UTF8) { return "" }
 	return (strings.clone(string(cstring(raw_data(buf))), allocator) or_else "")
@@ -79,7 +79,7 @@ ct_font_file :: proc(font: CF_Type) -> (path: string, index: int, ok: bool) {
 	buf: [CT_PATH_MAX_BYTES]u8
 	if !CFURLGetFileSystemRepresentation(url, true, &buf[0], len(buf)) { return }
 	path = (strings.clone(string(cstring(&buf[0])), context.temp_allocator) or_else "")
-	ps := CTFontCopyPostScriptName(font)
+	ps  := CTFontCopyPostScriptName(font)
 	defer if ps != nil { CFRelease(ps) }
 	return path, ct_face_index(path, cf_to_string(ps, context.temp_allocator)), true
 }
@@ -90,7 +90,8 @@ ct_face_index :: proc(path, ps_name: string) -> int {
 	#if NATIVE_TEXT {
 		n := trame_file_face_count(raw_data(path), uint(len(path)))
 		if n <= 1 || ps_name == "" { return 0 }
-		for i in 0 ..< n {
+
+		for i in 0..<n {
 			face := trame_face_open_file(raw_data(path), uint(len(path)), i, nil, 0)
 			if face == nil { continue }
 			buf: [CT_POSTSCRIPT_NAME_MAX_BYTES]u8
@@ -110,7 +111,7 @@ ct_font :: proc(family: string, weight: int, style: Font_Style) -> CF_Type {
 	font := CTFontCreateWithName(name, CT_QUERY_SIZE, nil)
 	if font == nil { return nil }
 	// CoreText answers a missing family with a default font: the family must be the one asked for
-	fam := CTFontCopyFamilyName(font)
+	fam  := CTFontCopyFamilyName(font)
 	same := ascii.equal_fold(cf_to_string(fam, context.temp_allocator), family)
 	if fam != nil { CFRelease(fam) }
 	if !same { CFRelease(font); return nil }
@@ -137,7 +138,7 @@ sys_find :: proc(family: string, weight: int, style: Font_Style, stretch: int) -
 
 @(private)
 sys_find_for_char :: proc(family: string, weight: int, style: Font_Style, r: rune, emoji: bool = false) -> (path: string, index: int, ok: bool) {
-	base := ct_font(family != "" ? family : "Helvetica", weight, style)
+	base := ct_font(family != "" ?family: "Helvetica", weight, style)
 	if base == nil { base = ct_font("Helvetica", weight, style) }
 	if base == nil { return }
 	defer CFRelease(base)
@@ -158,11 +159,13 @@ sys_families :: proc(allocator: Allocator) -> []Family {
 	arr := CTFontManagerCopyAvailableFontFamilyNames()
 	if arr == nil { return nil }
 	defer CFRelease(arr)
-	n := CFArrayGetCount(arr)
+	n   := CFArrayGetCount(arr)
 	out := collections.array_make(Family, n, allocator)
-	for i in 0 ..< n {
-		if name := cf_to_string(CFArrayGetValueAtIndex(arr, i), allocator); name != "" { collections.append(&out, Family{name = name}) }
+
+	for i in 0..<n {
+		if name := cf_to_string(CFArrayGetValueAtIndex(arr, i), allocator); name != "" { collections.append(&out, Family { name = name }) }
 	}
+
 	return families_sorted(&out, allocator)
 }
 

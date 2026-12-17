@@ -17,27 +17,28 @@ lucide :: #import "../lucide"
 i18n :: #import "../i18n"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // The icon font (raddebugger's icons.ttf), compiled into every app that uses the toolkit: load it with
 // `font.load_embedded(&fonts, ui.ICON_FONT_DATA)`.
 ICON_FONT_DATA :: #load("icons.ttf")
 
 // The toolkit's icon font, for the widgets' own marks (a check, an arrow, a radio's dot): whatever icon font the program
-// sets as `icon_font` (Lucide, its own), the marks are these characters of this font. Loaded the first time a widget
-// draws one (0: no font state).
+// sets as `icon_font` (Lucide, its own), the marks are these characters of this font.
+@(nonblocking)
 widget_icons :: proc() -> font.Font_Id {
 	s := gs()
-	if s.widget_icon_font == 0 && s.fonts != nil { s.widget_icon_font, _ = font.load_embedded(s.fonts, ICON_FONT_DATA) }
-	return s.widget_icon_font
+	if s.widget_icon_font != 0 do return s.widget_icon_font
+	if owner := style_root(s); owner.fonts == s.fonts { return owner.widget_icon_font }
+	return 0
 }
 
-// The Lucide face (the lucide package), for a widget's mark the toolkit's own font has not (the eye of a secret field), loaded when
-// first needed.
+// The Lucide face for a mark the toolkit's own font does not have, such as the eye of a secret field.
+@(nonblocking)
 lucide_icons :: proc() -> font.Font_Id {
 	s := gs()
-	if s.lucide_font == 0 && s.fonts != nil { s.lucide_font, _ = font.load_embedded(s.fonts, lucide.DATA) }
-	return s.lucide_font
+	if s.lucide_font != 0 do return s.lucide_font
+	if owner := style_root(s); owner.fonts == s.fonts { return owner.lucide_font }
+	return 0
 }
 
 // Characters of the toolkit's icon font (widget_icons) that the widgets use.
@@ -54,7 +55,7 @@ ICON_WARN_BIG :: "W"
 ICON_X :: "x"
 
 mono_font :: proc() -> font.Font_Id {
-	if f := text_face(.Mono); f != 0 { return f }   // (the family chosen, else the program's text faces)
+	if f := text_face(.Mono); f != 0 { return f } // (the family chosen, else the program's text faces)
 	return top_style().font
 }
 
@@ -64,15 +65,20 @@ mono_font :: proc() -> font.Font_Id {
 // A glyph in a cell `width` wide, as tall as its parent: `icon`, a character of `icon_font` (0: State.icon_font, the
 // program's icons; widget_icons() for one of the ICON_ marks of the toolkit's own), in `fg` (nil: the words' colour).
 icon :: proc(icon: string, width: f32, fg: Maybe(Color) = nil, icon_font: font.Font_Id = 0) {
-	next({width = px(width), height = pct(1), font = icon_font != 0 ? icon_font : gs().icon_font, text_align = .Center, fg = fg})
+	next({width = px(width), height = pct(1), font = icon_font != 0 ?icon_font: gs().icon_font, text_align = .Center, .fg})
 	build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###ico{}", icon, parent_box().child_count))
 }
 
 // A horizontal rule across `width`: a line of the border's colour; in the machined finish a groove, a dark line and the
 // lit one under it, both inside the box (the next box, drawn after, would cover a line outside it).
-hline :: proc(width: Size) {
+hline :: proc(width: Size, flat := false) {
 	line := max(1, math.round(scale()))
-	next({width = width, height = px(machined() ? 2 * line : line), bg = color("border")})
+	if flat {
+		next({.width, height = px(line), bg = color("border"), radius = 0})
+		build_box({.Draw_Background}, "")
+		return
+	}
+	next({.width, height = px(machined() ?2 * line: line), bg = color("border")})
 	build_box({.Draw_Background, .Groove}, "")
 }
 
@@ -81,17 +87,19 @@ hline :: proc(width: Size) {
 // as its press is better kept by press_data, typed and ended with it.
 Drag_Payload :: [4]f32
 drag_store :: proc(v: Drag_Payload) { gs().drag_payload = v }
+
 drag_load :: proc() -> Drag_Payload { return gs().drag_payload }
 
 // Persistent timers (hold-to-repeat, delays). `timer_due` is true once `next_ms` has passed. A timer that nothing asked
 // about (timer_due) for TIMER_KEEP_BUILDS builds is forgotten.
 TIMER_KEEP_BUILDS :: 1200
-timer_set :: proc(key: Key, delay_ms: f64) { collections.set(&gs().timers, key, Timer{next_ms = gs().time_ms + delay_ms, last_build = gs().build_index}) }
+timer_set :: proc(key: Key, delay_ms: f64) { _ = collections.set(&gs().timers, key, Timer { next_ms = gs().time_ms + delay_ms, last_build = gs().build_index }) }
+
 timer_due :: proc(key: Key) -> bool {
 	s := gs()
 	t := collections.get(&s.timers, key) or { return false }
 	t.last_build = s.build_index
-	collections.set(&s.timers, key, t)
+	_ = collections.set(&s.timers, key, t)
 	return s.time_ms >= t.next_ms
 }
 
@@ -105,9 +113,9 @@ prev_box :: proc(id: string) -> ^Box { return box_from_key(key_from_string(paren
 
 @(private = "file") MARK_RATE :: 30
 @(private = "file") MARK_RING_PX :: 1.5
-@(private = "file") MARK_BOX_RADIUS_FRACTION :: 0.28     // of the check box's width
-@(private = "file") MARK_FILL_FADE_SPEED :: 1.6          // the fill is opaque before the mark has grown
-@(private = "file") MARK_CHECK_MIN_T :: 0.05             // no check glyph this small
+@(private = "file") MARK_BOX_RADIUS_FRACTION :: 0.28 // of the check box's width
+@(private = "file") MARK_FILL_FADE_SPEED :: 1.6 // the fill is opaque before the mark has grown
+@(private = "file") MARK_CHECK_MIN_T :: 0.05 // no check glyph this small
 @(private = "file") MARK_RING_ALPHA :: 0.5
 @(private = "file") MARK_RING_HOT_ALPHA :: 0.3
 // Under the pointer the ring goes this far toward the accent; the box's face (inside the ring, or the accent's when
@@ -122,17 +130,17 @@ prev_box :: proc(id: string) -> ^Box { return box_from_key(key_from_string(paren
 
 // A check box's or a radio's mark: `t` how far it is checked, `row` its row (the row is the target, the mark is what
 // reacts: its states are read when the mark is drawn, end_build having stepped them), its colours.
-Mark_Draw :: struct { t: f32, row: ^Box, accent, check, ring: Color, size: f32, radio: bool, square: bool }   // square: a dense scope's check box
+Mark_Draw :: struct { t: f32, row: ^Box, accent, check, ring: Color, size: f32, radio: bool, square: bool } // square: a dense scope's check box
 
 // Foreground colour of a check box's check on its accent fill: the theme's `accent_text`, else `ink_on(accent)` when
 // that does not reach WCAG AA (4.5), so a bright accent on a dark theme never draws a white check on white.
 @(private = "file")
 mark_check_color :: proc(accent: Color) -> Color {
-	ink := color("accent_text")
-	ink.a = 1
-	ground := accent
+	ink     := color("accent_text")
+	ink.a    = 1
+	ground  := accent
 	ground.a = 1
-	if contrast(ink, ground) < MARK_CHECK_RATIO { return ink_on(ground) }
+	if contrast(ink, ground) < MARK_CHECK_RATIO do return ink_on(ground)
 	return ink
 }
 
@@ -144,7 +152,7 @@ Mark_Colors :: struct { inside, ring, fill: Color }
 mark_colors :: proc(st: Face_State, t: f32, ring, accent, under, tint: Color) -> (c: Mark_Colors) {
 	k := face_step(st, MARK_HOVER_STEP, MARK_PRESS_STEP)
 	if k > 0 {
-		c.inside = srgb_step({under.r, under.g, under.b, 1}, tint, k)
+		c.inside   = srgb_step({under.r, under.g, under.b, 1}, tint, k)
 		c.inside.a = min(1, st.hot + st.pressing)
 	}
 	c.ring = draw.mix(ring, accent, max(t, MARK_RING_HOT_ACCENT * st.hot))
@@ -159,21 +167,21 @@ mark_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) { mark_face(dc, b, b
 // or a switch's drawn as a check box (Toggle_Form.Check), whose box is wider than its mark.
 @(private = "file")
 mark_face :: proc(dc: ^draw.Context, b: ^Box, r: Rect, d: ^Mark_Draw) {
-	s := gs()
-	w := r.max.x - r.min.x
-	radius := d.radio ? w * 0.5 : (d.square ? 0 : rad(w * MARK_BOX_RADIUS_FRACTION))
-	st := face_state(d.row)
-	ring := d.ring
-	ring.a = min(1, ring.a * (1 + MARK_RING_HOT_ALPHA / MARK_RING_ALPHA * st.hot))
-	mc := mark_colors(st, d.t, ring, d.accent, box_under(b), state_tint())
-	if machined() {   // a hole in the surface; checked, a raised key of the accent in it (a radio: a lit bead)
+	s      := gs()
+	w      := r.max.x - r.min.x
+	radius := d.radio ?w * 0.5: (d.square ?0: rad(w * MARK_BOX_RADIUS_FRACTION))
+	st     := face_state(d.row)
+	ring   := d.ring
+	ring.a  = min(1, ring.a * (1 + MARK_RING_HOT_ALPHA / MARK_RING_ALPHA * st.hot))
+	mc     := mark_colors(st, d.t, ring, d.accent, box_under(b), state_tint())
+	if machined() { // a hole in the surface; checked, a raised key of the accent in it (a radio: a lit bead)
 		well := color_from_tags(s, b.tags_key, "well")
 		if st.pressing > 0 { well = relief_darken(well, MARK_WELL_PRESS * st.pressing) }
 		prev := draw.set_circular_corners(dc, d.radio)
 		// (pressed, the hole goes deeper: its lit rim dims again; a darker black alone did not show on a dark well)
 		machined_well(dc, r, radius, well, hot = st.hot * (1 - MARK_WELL_PRESS_DIM * st.pressing))
 		draw.set_circular_corners(dc, prev)
-		if d.t <= MARK_CHECK_MIN_T { return }
+		if d.t <= MARK_CHECK_MIN_T do return
 		if d.radio {
 			machined_lamp(dc, draw.rect_center(r), w * 0.55 * d.t, mc.fill, 1, 0)
 			return
@@ -190,14 +198,14 @@ mark_face :: proc(dc: ^draw.Context, b: ^Box, r: Rect, d: ^Mark_Draw) {
 	if d.radio {
 		draw.rect(dc, r, mc.ring, radius, MARK_RING_PX * scale())
 		dot := w * 0.5 * d.t
-		c := draw.rect_center(r)
-		a := mc.fill
+		c   := draw.rect_center(r)
+		a   := mc.fill
 		a.a *= d.t
 		draw.rect(dc, {{c.x - dot * 0.5, c.y - dot * 0.5}, {c.x + dot * 0.5, c.y + dot * 0.5}}, a, dot * 0.5)
 		return
 	}
-	inset := (1 - d.t) * w * 0.5
-	fill := mc.fill
+	inset  := (1 - d.t) * w * 0.5
+	fill   := mc.fill
 	fill.a *= min(1, d.t * MARK_FILL_FADE_SPEED)
 	paint_rect_corners(dc, draw.rect_pad(r, -inset), fill, {radius, radius, radius, radius}, d.t, sunk = st.pressing)
 	draw.rect(dc, r, mc.ring, radius, MARK_RING_PX * scale())
@@ -208,12 +216,12 @@ mark_face :: proc(dc: ^draw.Context, b: ^Box, r: Rect, d: ^Mark_Draw) {
 @(private = "file")
 mark_check :: proc(s: ^State, dc: ^draw.Context, r: Rect, d: ^Mark_Draw) {
 	marks := s.widget_icon_font
-	if d.t <= MARK_CHECK_MIN_T || marks == 0 { return }
+	if d.t <= MARK_CHECK_MIN_T || marks == 0 do return
 	size := d.size * d.t
-	m := font.metrics(s.fonts, marks, size)
-	dim := font.text_width(s.fonts, marks, size, ICON_CHECK)
-	c := draw.rect_center(r)
-	ink := d.check
+	m    := font.metrics(s.fonts, marks, size)
+	dim  := overlay_text_width(s, marks, size, ICON_CHECK)
+	c    := draw.rect_center(r)
+	ink  := d.check
 	ink.a = d.t
 	draw.text(dc, marks, size, {math.round(c.x - dim * 0.5), math.round(c.y + (m.ascent - m.descent) * 0.5)}, ink, ICON_CHECK)
 }
@@ -236,14 +244,14 @@ fit_row_width :: proc() -> bool {
 
 @(private)
 mark_row :: proc(id, text: string, on, radio: bool, wrap: bool = false) -> Signal {
-	_ = widget_icons()   // (the check is drawn in it: loaded before the draw)
-	em := font_size()
+	_    = widget_icons() // (the check is drawn in it: loaded before the draw)
+	em  := font_size()
 	fit := fit_row_width() && !wrap
 	if wrap {
 		// as tall as its lines, its mark on the first one
 		s := gs()
 		if !s.has_next { s.next_mod, s.has_next = {}, true }
-		if s.next_mod.height == nil { s.next_mod.height = children_sum() }   // (what else the caller said stays)
+		if s.next_mod.height == nil { s.next_mod.height = children_sum() } // (what else the caller said stays)
 		set_next_axis(.X, .Start)
 	} else {
 		set_next_axis(.X, .Center)
@@ -251,16 +259,16 @@ mark_row :: proc(id, text: string, on, radio: bool, wrap: bool = false) -> Signa
 	// (the row is the target and draws nothing: its mark reacts, on the mark's own geometry; a fill over the row was a
 	// plate larger than the box and off its centre)
 	row_box := build_box({.Clickable, .Focusable}, id)
-	a11y_default(row_box, {role = radio ? .Radio_Button : .Check_Box, toggled = on ? .True : .False})
+	a11y_default(row_box, {role = radio ? .Radio_Button: .Check_Box, toggled = on ? .True: .False})
 	sig := signal(row_box)
 	if parent(row_box) {
-		t := anim(key_from_string(row_box.key, "t"), on ? 1 : 0, MARK_RATE)
+		t := anim(key_from_string(row_box.key, "t"), on ?1: 0, MARK_RATE)
 		spacer(px(em * 0.4))
 		// (wrapped, the mark stands on the first line: centered in that line's height, as the label's box lays it out)
-		cell := em * MARK_CELL_EM
+		cell  := em * MARK_CELL_EM
 		lined := false
 		if wrap {
-			st := top_style()
+			st   := top_style()
 			line := font.metrics(gs().fonts, st.font, st.font_size).line_height + 2 * st.text_pad
 			if line > cell {
 				next({width = px(cell), height = px(line), axis = .Y})
@@ -270,16 +278,16 @@ mark_row :: proc(id, text: string, on, radio: bool, wrap: bool = false) -> Signa
 			}
 		}
 		next({width = px(cell), height = px(cell)})
-		d := frame_new(Mark_Draw)
-		d.t = t
+		d       := frame_new(Mark_Draw)
+		d.t      = t
 		d.accent = color("accent")
-		d.check = mark_check_color(d.accent)
-		d.row = row_box
-		d.ring = color("text")
+		d.check  = mark_check_color(d.accent)
+		d.row    = row_box
+		d.ring   = color("text")
 		d.ring.a = MARK_RING_ALPHA
-		d.ring = tuned(d.ring)
-		d.size = em * 0.95
-		d.radio = radio
+		d.ring   = tuned(d.ring)
+		d.size   = em * 0.95
+		d.radio  = radio
 		d.square = gs().square_depth > 0
 		custom("mark", mark_draw, d)
 		if lined { pop_parent() }
@@ -288,7 +296,7 @@ mark_row :: proc(id, text: string, on, radio: bool, wrap: bool = false) -> Signa
 			next({width = fill(), height = text_size()})
 			build_box({.Draw_Text, .Text_Wrap, .No_Text_Trunc}, text)
 		} else {
-			next({width = fit ? text_size() : fill(), height = pct(1)})
+			next({width = fit ?text_size(): fill(), height = pct(1)})
 			build_box({.Draw_Text}, text)
 		}
 	}
@@ -312,22 +320,22 @@ checkbox :: proc(id: string, text: string, value: ^bool, wrap: bool = false) -> 
 // numbers' last digits). `checkbox` is a row: its mark at its start, room for its words after it. Clicked, Space or
 // a screen reader's press toggles `value`; true when it changed.
 check_mark :: proc(id: string, value: ^bool) -> (changed: bool) {
-	_ = widget_icons()   // (the check is drawn in it: loaded before the draw)
-	em := font_size()
+	_     = widget_icons() // (the check is drawn in it: loaded before the draw)
+	em   := font_size()
 	cell := math.round(em * MARK_CELL_EM)
 	next_default({width = px(cell), height = px(cell)})
 	b := build_box({.Clickable, .Focusable}, id)
-	a11y_default(b, {role = .Check_Box, toggled = value^ ? .True : .False})
-	sig := signal(b)
-	d := frame_new(Mark_Draw)
-	d.t = anim(key_from_string(b.key, "t"), value^ ? 1 : 0, MARK_RATE)
+	a11y_default(b, {role = .Check_Box, toggled = value^? .True: .False})
+	sig     := signal(b)
+	d       := frame_new(Mark_Draw)
+	d.t      = anim(key_from_string(b.key, "t"), value^?1: 0, MARK_RATE)
 	d.accent = color("accent")
-	d.check = mark_check_color(d.accent)
-	d.row = b
-	d.ring = color("text")
+	d.check  = mark_check_color(d.accent)
+	d.row    = b
+	d.ring   = color("text")
 	d.ring.a = MARK_RING_ALPHA
-	d.ring = tuned(d.ring)
-	d.size = em * 0.95
+	d.ring   = tuned(d.ring)
+	d.size   = em * 0.95
 	d.square = gs().square_depth > 0
 	b.custom, b.custom_user = mark_draw, d
 	if sig.clicked { value^ = !value^; a11y_state_toggled(b, value^); changed = true }
@@ -336,25 +344,29 @@ check_mark :: proc(id: string, value: ^bool) -> (changed: bool) {
 
 // One choice of several: `selected^` becomes `index` on click. True when `selected` changed this frame.
 radio :: proc(id: string, text: string, selected: ^int, index: int) -> (changed: bool) {
-	s := gs()
+	s     := gs()
 	group := rawptr(selected)
 	// (its group's radios as the last build had them, in their order: a radio knows its siblings only from there)
-	members := collections.array_make(Radio_Slot, 8, frame_allocator())
+	members      := collections.array_make(Radio_Slot, 8, frame_allocator())
 	chosen_there := false
+
 	for r in collections.to_slice(&s.radios_last) {
-		if r.group != group { continue }
-		collections.append(&members, r)
+		if r.group != group do continue
+		_ = collections.append(&members, r)
 		if r.index == selected^ { chosen_there = true }
 	}
+
 	sig := mark_row(id, text, selected^ == index, true)
-	collections.append(&s.radios, Radio_Slot{group = group, index = index, key = sig.box.key})
+	_    = collections.append(&s.radios, Radio_Slot {.group, .index, key = sig.box.key})
 	// (one Tab stop: the chosen one; none chosen, the first; a group not seen yet, each, until the next build knows it)
 	stop := index == selected^ || members.count == 0 || (!chosen_there && members.data[0].index == index)
 	if !stop { not_a_tab_stop(sig.box) }
 	if sig.clicked && selected^ != index { selected^ = index; a11y_state_toggled(sig.box, true); changed = true }
 	if sig.focused && members.count > 0 {
 		at := -1
+
 		for r, i in collections.to_slice(&members) { if r.index == index { at = i } }
+
 		if at >= 0 {
 			if to := choice_group_step(true, at, members.count); to >= 0 {
 				selected^, changed = members.data[to].index, true
@@ -369,9 +381,10 @@ radio :: proc(id: string, text: string, selected: ^int, index: int) -> (changed:
 // this build's Tab order go (build_box put it there).
 @(private)
 not_a_tab_stop :: proc(b: ^Box) {
-	if b == nil || .Focusable not_in b.flags { return }
+	if b == nil || .Focusable not_in b.flags do return
 	b.flags -= {.Focusable}
-	s := gs()
+	s       := gs()
+
 	#reverse for e, i in collections.to_slice(&s.focus_order) {
 		if e.key == b.key { collections.ordered_remove(&s.focus_order, i); break }
 	}
@@ -387,7 +400,7 @@ Radio_Slot :: struct {
 // The state screen readers read follows a change made after the box was built (the click of this frame).
 @(private)
 a11y_state_toggled :: proc(b: ^Box, on: bool) {
-	if b != nil && b.a11y != nil { b.a11y.toggled = on ? .True : .False }
+	if b != nil && b.a11y != nil { b.a11y.toggled = on ? .True: .False }
 }
 
 ////////////////////////////////
@@ -395,20 +408,20 @@ a11y_state_toggled :: proc(b: ^Box, on: bool) {
 
 @(private = "file") TOGGLE_RATE :: 34
 @(private = "file") TOGGLE_TRACK_ALPHA :: 0.28
-@(private = "file") TOGGLE_KNOB_PAD_FRACTION :: 0.14     // of the track's height
+@(private = "file") TOGGLE_KNOB_PAD_FRACTION :: 0.14 // of the track's height
 @(private = "file") TOGGLE_KNOB_PRESS_STRETCH :: 0.28
 @(private = "file") TOGGLE_KNOB_HOT_STRETCH :: 0.06
 @(private = "file") TOGGLE_KNOB_SHADOW_ALPHA :: 0.30
 @(private = "file") TOGGLE_KNOB_SHADOW_SOFT_PX :: 3
 // machined: how much of the accent lights the channel when on; the knob's face
 @(private = "file") TOGGLE_MACHINED_LIT :: 0.85
-@(private = "file") TOGGLE_MACHINED_KNOB :: Color{0.62, 0.62, 0.62, 1}
+@(private = "file") TOGGLE_MACHINED_KNOB :: Color {0.62, 0.62, 0.62, 1}
 
 // The face of a switch's or a slider's knob when the relief draws it: the machined metal, or under a relief of rings the
 // theme's raised face (its rings are tones of it: a metal grey in Old Head's grey was a key of another set).
 @(private = "file")
 knob_face :: proc(b: ^Box) -> Color {
-	if relief_ringed() == nil { return TOGGLE_MACHINED_KNOB }
+	if relief_ringed() == nil do return TOGGLE_MACHINED_KNOB
 	c := color_from_tags(gs(), b.tags_key, "button background")
 	return {c.r, c.g, c.b, 1}
 }
@@ -419,33 +432,33 @@ Toggle_Draw :: struct { t: f32, row: ^Box, hot, active: f32, track, accent: Colo
 
 @(private)
 toggle_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Toggle_Draw)(user)
+	d  := (^Toggle_Draw)(user)
 	st := face_state(d.row)
 	d.hot, d.active = st.hot, st.pressing
 	if d.mark != nil {
 		// (a square of the switch's height, on whole pixels so a relief's one-pixel rings stay crisp, centred in the
 		// switch's box: the box, its row and its hit area are the switch's in every form)
-		h := math.round(b.rect.max.y - b.rect.min.y)
-		c := draw.rect_center(b.rect)
-		at := Vec2{math.round(c.x - h * 0.5), math.round(c.y - h * 0.5)}
+		h       := math.round(b.rect.max.y - b.rect.min.y)
+		c       := draw.rect_center(b.rect)
+		at      := Vec2 {math.round(c.x - h * 0.5), math.round(c.y - h * 0.5)}
 		d.mark.t = d.t
-		mark_face(dc, b, {at, at + Vec2{h, h}}, d.mark)
+		mark_face(dc, b, {at, at + Vec2 {h, h}}, d.mark)
 		return
 	}
-	r := b.rect
-	h := r.max.y - r.min.y
+	r   := b.rect
+	h   := r.max.y - r.min.y
 	pad := h * TOGGLE_KNOB_PAD_FRACTION
-	kd := h - 2 * pad
-	kw := kd * (1 + TOGGLE_KNOB_PRESS_STRETCH * d.active + TOGGLE_KNOB_HOT_STRETCH * d.hot)
-	x := math.lerp(r.min.x + pad, r.max.x - pad - kw, d.t)
-	if machined() {   // a channel carved in the surface, lit with the accent when on; the knob a raised key in it
+	kd  := h - 2 * pad
+	kw  := kd * (1 + TOGGLE_KNOB_PRESS_STRETCH * d.active + TOGGLE_KNOB_HOT_STRETCH * d.hot)
+	x   := math.lerp(r.min.x + pad, r.max.x - pad - kw, d.t)
+	if machined() { // a channel carved in the surface, lit with the accent when on; the knob a raised key in it
 		// (on whole device pixels: the 1 px rims of the channel and of the key, at a fraction, step along the curves)
-		r = draw.Rect{{math.round(r.min.x), math.round(r.min.y)}, {math.round(r.max.x), math.round(r.max.y)}}
-		h = r.max.y - r.min.y
-		pad = max(math.round(h * TOGGLE_KNOB_PAD_FRACTION), px1())
-		kd = h - 2 * pad
-		kw = math.round(kd * (1 + TOGGLE_KNOB_PRESS_STRETCH * d.active + TOGGLE_KNOB_HOT_STRETCH * d.hot))
-		x = math.round(math.lerp(r.min.x + pad, r.max.x - pad - kw, d.t))
+		r     = draw.Rect {{math.round(r.min.x), math.round(r.min.y)}, {math.round(r.max.x), math.round(r.max.y)}}
+		h     = r.max.y - r.min.y
+		pad   = max(math.round(h * TOGGLE_KNOB_PAD_FRACTION), px1())
+		kd    = h - 2 * pad
+		kw    = math.round(kd * (1 + TOGGLE_KNOB_PRESS_STRETCH * d.active + TOGGLE_KNOB_HOT_STRETCH * d.hot))
+		x     = math.round(math.lerp(r.min.x + pad, r.max.x - pad - kw, d.t))
 		well := color_from_tags(gs(), b.tags_key, "well")
 		machined_well(dc, r, shape_rad(h * 0.5), draw.mix(well, d.accent, d.t * TOGGLE_MACHINED_LIT), hot = d.hot)
 		machined_bevel(dc, {{x, r.min.y + pad}, {x + kw, r.max.y - pad}}, shape_rad(kd * 0.5), knob_face(b), d.hot, d.active)
@@ -453,7 +466,7 @@ toggle_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	}
 	// (the track is the switch's face: it lifts under the pointer and sinks pressed, as a check box's does)
 	track := srgb_step(draw.mix(d.track, d.accent, d.t), state_tint(), face_step({hot = d.hot, pressing = d.active}, MARK_HOVER_STEP, MARK_PRESS_STEP))
-	tr := rad(h * 0.5)
+	tr    := rad(h * 0.5)
 	paint_rect_corners(dc, r, track, {tr, tr, tr, tr}, d.t, sunk = d.active)
 	sc := scale()
 	draw.rect(dc, {{x - sc, r.min.y + pad + sc}, {x + kw + sc, r.max.y - pad + 2 * sc}}, {0, 0, 0, TOGGLE_KNOB_SHADOW_ALPHA}, rad(kd * 0.5), 0, TOGGLE_KNOB_SHADOW_SOFT_PX * sc)
@@ -464,7 +477,7 @@ toggle_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 // is a surface, the colour of a dialog in some themes: a slider's track on it was not seen, only its lit run).
 @(private = "file")
 off_track :: proc() -> Color {
-	c := color("text")
+	c  := color("text")
 	c.a = TOGGLE_TRACK_ALPHA
 	return tuned(c)
 }
@@ -472,7 +485,7 @@ off_track :: proc() -> Color {
 // Switch (named `toggle` because `switch` is a Formula keyword). True when `value` changed this frame. `wrap`: a label longer
 // than the row goes on to the next lines (the row as tall as they are, the switch on the first), as checkbox's.
 toggle :: proc(id: string, text: string, value: ^bool, wrap: bool = false) -> (changed: bool) {
-	em := font_size()
+	em  := font_size()
 	fit := fit_row_width() && !wrap
 	if wrap {
 		s := gs()
@@ -484,9 +497,9 @@ toggle :: proc(id: string, text: string, value: ^bool, wrap: bool = false) -> (c
 	}
 	// (the row is the target and draws nothing: the switch reacts, toggle_draw)
 	row_box := build_box({.Clickable, .Focusable}, id)
-	sig := signal(row_box)
+	sig     := signal(row_box)
 	if sig.clicked { value^ = !value^; changed = true }
-	a11y_default(row_box, {role = .Switch, toggled = value^ ? .True : .False})
+	a11y_default(row_box, {role = .Switch, toggled = value^? .True: .False})
 	if parent(row_box) {
 		spacer(px(em * 0.4))
 		lined := false
@@ -494,7 +507,7 @@ toggle :: proc(id: string, text: string, value: ^bool, wrap: bool = false) -> (c
 			next({width = fill(), height = text_size()})
 			build_box({.Draw_Text, .Text_Wrap, .No_Text_Trunc}, text)
 			// (the switch on the first line: centred in that line's height)
-			st := top_style()
+			st   := top_style()
 			line := font.metrics(gs().fonts, st.font, st.font_size).line_height + 2 * st.text_pad
 			if line > em * 1.4 {
 				next({width = px(em * 2.6), height = px(line), axis = .Y})
@@ -503,26 +516,26 @@ toggle :: proc(id: string, text: string, value: ^bool, wrap: bool = false) -> (c
 				lined = true
 			}
 		} else {
-			next({width = fit ? text_size() : fill(), height = pct(1)})
+			next({width = fit ?text_size(): fill(), height = pct(1)})
 			build_box({.Draw_Text}, text)
 		}
 		next({width = px(em * 2.6), height = px(em * 1.4)})
-		d := frame_new(Toggle_Draw)
-		d.t = anim(key_from_string(row_box.key, "t"), value^ ? 1 : 0, TOGGLE_RATE)
-		d.row = row_box
-		d.track = off_track()
+		d       := frame_new(Toggle_Draw)
+		d.t      = anim(key_from_string(row_box.key, "t"), value^?1: 0, TOGGLE_RATE)
+		d.row    = row_box
+		d.track  = off_track()
 		d.accent = color("accent")
 		if toggle_shown() == .Check {
 			// (the colours a check box's mark takes in mark_row, read here under the same tags)
-			_ = widget_icons()   // (the check is drawn in it: loaded before the draw)
+			_  = widget_icons() // (the check is drawn in it: loaded before the draw)
 			m := frame_new(Mark_Draw)
 			m.row, m.accent = row_box, d.accent
-			m.check = mark_check_color(d.accent)
-			m.ring = color("text")
+			m.check         = mark_check_color(d.accent)
+			m.ring   = color("text")
 			m.ring.a = MARK_RING_ALPHA
-			m.ring = tuned(m.ring)
-			m.size = em * 0.95
-			d.mark = m
+			m.ring   = tuned(m.ring)
+			m.size   = em * 0.95
+			d.mark   = m
 		}
 		custom("track", toggle_draw, d)
 		if lined { pop_parent() }
@@ -535,11 +548,11 @@ toggle :: proc(id: string, text: string, value: ^bool, wrap: bool = false) -> (c
 // Sliders
 
 @(private = "file") SLIDER_RATE :: 60
-@(private = "file") SLIDER_VALUE_ROOM_EM :: 4.6          // the value's text, right of the track
+@(private = "file") SLIDER_VALUE_ROOM_EM :: 4.6 // the value's text, right of the track
 @(private = "file") SLIDER_VALUE_FONT_SCALE :: 0.88
 @(private = "file") SLIDER_TRACK_MIN_PX :: 10
 @(private = "file") SLIDER_TRACK_EM :: 0.34
-@(private = "file") SLIDER_KNOB_EM :: 0.52               // its radius; what hover and a press add to it
+@(private = "file") SLIDER_KNOB_EM :: 0.52 // its radius; what hover and a press add to it
 @(private = "file") SLIDER_KNOB_HOT_EM :: 0.12
 @(private = "file") SLIDER_KNOB_ACTIVE_EM :: 0.10
 @(private = "file") SLIDER_KNOB_RING_PX :: 2
@@ -550,32 +563,33 @@ toggle :: proc(id: string, text: string, value: ^bool, wrap: bool = false) -> (c
 @(private = "file") SLIDER_MACHINED_TRACK :: 1.5
 // Without a step, the arrow keys move a hundredth of the range.
 @(private = "file") SLIDER_FINE_DIVISIONS :: 100
-@(private = "file") RANGE_SLIDER_SAME_EPS :: 0.001       // thumbs this close: the side of the press picks one
+@(private = "file") RANGE_SLIDER_SAME_EPS :: 0.001 // thumbs this close: the side of the press picks one
 
 Slider_Draw :: struct {
-	t0, t1:     f32,
-	range:      bool,
+	t0, t1:      f32,
+	range:       bool,
 	hot, active: f32,
 	track, accent, text: Color,
 	value_text: string,
 	mono:       font.Font_Id,
-	no_text:    bool,   // no value at the right end: the track runs to it (a number's value is its field)
+	no_text:    bool, // no value at the right end: the track runs to it (a number's value is its field)
+	ticks:      Slider_Ticks,
 }
 
-@(private = "file") SLIDER_PAD_EM :: 0.75              // the track's room at each end, for the knob
-@(private = "file") SLIDER_TRACK_LEAST_EM :: 4         // the track a slider keeps, whatever room it is given
-@(private = "file") SLIDER_TRACK_LEAST_BARE_EM :: 2    // ...without a value (a number's track: its field says it, in a narrow row)
-@(private = "file") SLIDER_PREFERRED_EM :: 12          // its width when nothing gives it one (a tool bar's control)
+@(private = "file") SLIDER_PAD_EM :: 0.75 // the track's room at each end, for the knob
+@(private = "file") SLIDER_TRACK_LEAST_EM :: 4 // the track a slider keeps, whatever room it is given
+@(private = "file") SLIDER_TRACK_LEAST_BARE_EM :: 2 // ...without a value (a number's track: its field says it, in a narrow row)
+@(private = "file") SLIDER_PREFERRED_EM :: 12 // its width when nothing gives it one (a tool bar's control)
 
 // A slider's width: never less than its pads, a track a hand can use and its value's room (a share of a narrow row, or
 // a width given too small, left only the knob and the value); when nothing gives it a width (in a box as wide as what is
 // in it: a tool bar's control, a menu's control row) its preferred width, as a field has one.
 @(private = "file")
 slider_width :: proc(b: ^Box, value_room: bool) {
-	em := b.font_size
-	track: f32 = value_room ? SLIDER_TRACK_LEAST_EM + SLIDER_VALUE_ROOM_EM : SLIDER_TRACK_LEAST_BARE_EM
-	least := math.ceiling(em * (2 * SLIDER_PAD_EM + track))
-	p := &b.pref[.X]
+	em        := b.font_size
+	track: f32 = value_room ?SLIDER_TRACK_LEAST_EM + SLIDER_VALUE_ROOM_EM: SLIDER_TRACK_LEAST_BARE_EM
+	least     := math.ceiling(em * (2 * SLIDER_PAD_EM + track))
+	p         := &b.pref[.X]
 	#partial switch p.kind {
 	case .Pixels, .Percent, .Text: p.least = max(p.least, least)
 	case: p^ = px(max(least, math.round(em * SLIDER_PREFERRED_EM)))
@@ -585,8 +599,8 @@ slider_width :: proc(b: ^Box, value_room: bool) {
 @(private)
 slider_geom :: proc(r: Rect, em: f32, value_room: bool = true) -> (x0, x1: f32) {
 	pad := em * SLIDER_PAD_EM
-	x0 = r.min.x + pad
-	x1 = r.max.x - (value_room ? em * SLIDER_VALUE_ROOM_EM : 0) - pad
+	x0   = r.min.x + pad
+	x1   = r.max.x - (value_room ?em * SLIDER_VALUE_ROOM_EM: 0) - pad
 	if x1 < x0 + SLIDER_TRACK_MIN_PX * scale() { x1 = x0 + SLIDER_TRACK_MIN_PX * scale() }
 	return
 }
@@ -600,8 +614,8 @@ slider_geom :: proc(r: Rect, em: f32, value_room: bool = true) -> (x0, x1: f32) 
 // whole pixels, since a relief's rings are one pixel each and a fraction would blur them.
 slider_key_rect :: proc(kx, cy, em: f32) -> Rect {
 	w, h := math.round(em * SLIDER_KEY_WIDTH_EM), math.round(em * SLIDER_KEY_HEIGHT_EM)
-	at := Vec2{math.round(kx - w * 0.5), math.round(cy - h * 0.5)}
-	return {at, at + Vec2{w, h}}
+	at   := Vec2 {math.round(kx - w * 0.5), math.round(cy - h * 0.5)}
+	return {at, at + Vec2 {w, h}}
 }
 
 // The well of a Keys slider from `x0` to `x1` (slider_geom's ends) on the line `cy`, on whole pixels.
@@ -611,50 +625,156 @@ slider_key_track :: proc(x0, x1, cy: f32) -> Rect {
 	return {{math.round(x0), y}, {math.round(x1), y + h}}
 }
 
+@(private = "file")
+Slider_Ticks :: struct {
+	lo, hi, step: f64,
+	first:        f64,
+	last_index:   int,
+}
+
+@(private = "file") SLIDER_TICK_LIMIT :: 256
+@(private = "file") SLIDER_TICK_GAP_PX :: 5
+@(private = "file") SLIDER_TICK_HIT_PX :: 4
+// Beyond this limit, f64 cannot reliably distinguish each grid step from its neighbors.
+@(private = "file") SLIDER_TICK_GRID_LIMIT :: 4503599627370496
+
+@(private = "file")
+slider_ticks :: proc(lo, hi, step: f32) -> Slider_Ticks {
+	if step <= 0 || !slider_finite(step) || !slider_finite(lo) || !slider_finite(hi) || hi <= lo do return {}
+	a, z, k := f64(lo), f64(hi), f64(step)
+	if max(abs(a / k), abs(z / k)) >= SLIDER_TICK_GRID_LIMIT do return {}
+	first := math.floor(a / k) + 1
+	last  := math.ceiling(z / k) - 1
+	// A grid value that rounds to a bound occupies that bound's existing stop.
+	if f32(first * k) <= lo { first += 1 }
+	if f32(last * k) >= hi { last -= 1 }
+	count := max(0, last - first + 1) + 1
+	return {a, z, k, first, int(count)}
+}
+
+@(private = "file")
+slider_tick_value :: proc(ticks: Slider_Ticks, index: int) -> f32 {
+	if index == 0 do return f32(ticks.lo)
+	if index == ticks.last_index do return f32(ticks.hi)
+	return f32((ticks.first + f64(index - 1)) * ticks.step)
+}
+
+@(private = "file")
+slider_tick_step :: proc(ticks: Slider_Ticks, value, steps: f32) -> f32 {
+	count := math.round(f64(steps))
+	if count == 0 || math.is_nan(count) || math.is_nan(value) do return value
+	last  := f64(ticks.last_index)
+	index := f64(0)
+	if f64(value) >= ticks.hi {
+		index = last
+	} else if f64(value) > ticks.lo {
+		index = clamp(math.round(f64(value) / ticks.step) - ticks.first + 1, 0, last)
+		stop := slider_tick_value(ticks, int(index))
+		// If the caller supplies a value between stops, count the next stop in the direction of travel.
+		if count > 0 && value < stop { index -= 1 }
+		if count < 0 && value > stop { index += 1 }
+	}
+	return slider_tick_value(ticks, int(clamp(index + count, 0, last)))
+}
+
+@(private = "file")
+slider_tick_center :: proc(x, cy, em: f32, keys: bool) -> f32 {
+	if !keys do return x
+	key := slider_key_rect(x, cy, em)
+	return (key.min.x + key.max.x) * 0.5
+}
+
+// Keep the same centers and spacing rules for painting and hit testing.
+@(private = "file")
+slider_tick_marks :: proc(ticks: Slider_Ticks, r: Rect, em, x0, x1: f32, keys: bool, mouse_x: f32, dc: ^draw.Context = nil, ink: Color = {}) -> int {
+	if ticks.last_index == 0 do return -1
+	sc      := scale()
+	cy      := (r.min.y + r.max.y) * 0.5
+	gap     := SLIDER_TICK_GAP_PX * sc
+	left    := slider_tick_center(x0, cy, em, keys)
+	right   := slider_tick_center(x1, cy, em, keys)
+	pitch   := f32(ticks.step / (ticks.hi - ticks.lo)) * (x1 - x0)
+	stride  := ticks.last_index >= SLIDER_TICK_LIMIT || pitch < gap ?ticks.last_index: 1
+	width   := max(1, math.round(2 * sc))
+	bottom  := math.floor(cy - em * (SLIDER_KNOB_EM + SLIDER_KNOB_HOT_EM + SLIDER_KNOB_ACTIVE_EM) - sc)
+	y       := max(math.ceiling(r.min.y), bottom - math.round(3 * sc))
+	hit     := -1
+	nearest := SLIDER_TICK_HIT_PX * sc
+
+	for i := 0; i <= ticks.last_index; i += stride {
+		x := left
+		if i == ticks.last_index {
+			x = right
+		} else if i > 0 {
+			v := f64(slider_tick_value(ticks, i))
+			p := f32((v - ticks.lo) / (ticks.hi - ticks.lo))
+			x  = slider_tick_center(math.lerp(x0, x1, p), cy, em, keys)
+			if min(x - left, right - x) < gap do continue
+		}
+		if dc != nil {
+			if bottom > y { draw.rect(dc, { { x - width * 0.5, y }, { x + width * 0.5, bottom } }, ink) }
+		} else if distance := abs(mouse_x - x); distance < nearest {
+			nearest = distance
+			hit     = i
+		}
+	}
+
+	return hit
+}
+
 @(private)
 slider_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Slider_Draw)(user)
-	em := b.font_size
-	r := b.rect
+	d      := (^Slider_Draw)(user)
+	em     := b.font_size
+	r      := b.rect
 	x0, x1 := slider_geom(r, em, !d.no_text)
-	cy := (r.min.y + r.max.y) * 0.5
-	th := em * SLIDER_TRACK_EM
-	fx0 := d.range ? math.lerp(x0, x1, d.t0) : x0
-	fx1 := math.lerp(x0, x1, d.t1)
+	cy     := (r.min.y + r.max.y) * 0.5
+	th     := em * SLIDER_TRACK_EM
+	fx0    := d.range ?math.lerp(x0, x1, d.t0): x0
+	fx1    := math.lerp(x0, x1, d.t1)
 	// (its states read now, end_build having stepped them; held, the knob stays held wherever the pointer drags it)
 	d.hot, d.active = b.hot_t, b.active_t
-	kr := em * (SLIDER_KNOB_EM + SLIDER_KNOB_HOT_EM * d.hot + SLIDER_KNOB_ACTIVE_EM * d.active)
-	knobs := [2]f32{math.lerp(x0, x1, d.t0), fx1}
-	sc := scale()
-	if knob_shown() == .Keys {
+	kr    := em * (SLIDER_KNOB_EM + SLIDER_KNOB_HOT_EM * d.hot + SLIDER_KNOB_ACTIVE_EM * d.active)
+	knobs := [2]f32 {math.lerp(x0, x1, d.t0), fx1}
+	sc    := scale()
+	keys  := knob_shown() == .Keys
+	if d.ticks.last_index != 0 {
+		_ = slider_tick_marks(d.ticks, r, em, x0, x1, keys, 0, dc, d.text)
+	}
+	if keys {
 		// (a well and keys of the relief; no lit run: the key's place says the value. The key keeps its size and does
 		// not sink, held or not: Windows' thumb did neither, nor does the scroll bar's Keys thumb)
 		machined_well(dc, slider_key_track(x0, x1, cy), 0, color_from_tags(gs(), b.tags_key, "well"))
-		for i in (d.range ? 0 : 1) ..< 2 {
+
+		for i in (d.range ?0: 1)..<2 {
 			machined_bevel(dc, slider_key_rect(knobs[i], cy, em), 0, knob_face(b), 0, 0)
 		}
+
 		slider_value(dc, d, r, cy, em, sc)
 		return
 	}
-	if machined() {   // a slot carved in the surface, its run lit with the accent; the knobs raised keys on it
-		mth := math.round(th * SLIDER_MACHINED_TRACK)
-		slot := Rect{{x0, math.round(cy - mth * 0.5)}, {x1, math.round(cy - mth * 0.5) + mth}}
+	if machined() { // a slot carved in the surface, its run lit with the accent; the knobs raised keys on it
+		mth  := math.round(th * SLIDER_MACHINED_TRACK)
+		slot := Rect {{x0, math.round(cy - mth * 0.5)}, {x1, math.round(cy - mth * 0.5) + mth}}
 		machined_well(dc, slot, shape_rad(mth * 0.5), color_from_tags(gs(), b.tags_key, "well"))
-		if fx1 - fx0 > 1 { paint_rect(dc, {{fx0, slot.min.y + sc}, {fx1, slot.max.y - sc}}, d.accent, shape_rad(mth * 0.5)) }
+		if fx1 - fx0 > 1 { paint_rect(dc, { { fx0, slot.min.y + sc }, { fx1, slot.max.y - sc } }, d.accent, shape_rad(mth * 0.5)) }
 		prev := draw.set_circular_corners(dc, true)
-		for i in (d.range ? 0 : 1) ..< 2 {
+
+		for i in (d.range ?0: 1)..<2 {
 			kx := knobs[i]
 			machined_bevel(dc, {{kx - kr, cy - kr}, {kx + kr, cy + kr}}, kr, knob_face(b), d.hot, d.active)
 			dot := kr * SLIDER_KNOB_DOT_FRACTION
 			draw.rect(dc, {{kx - dot, cy - dot}, {kx + dot, cy + dot}}, d.accent, dot)
 		}
+
 		draw.set_circular_corners(dc, prev)
 		slider_value(dc, d, r, cy, em, sc)
 		return
 	}
 	draw.rect(dc, {{x0, cy - th * 0.5}, {x1, cy + th * 0.5}}, d.track, rad(th * 0.5))
 	draw.rect(dc, {{fx0, cy - th * 0.5}, {fx1, cy + th * 0.5}}, d.accent, rad(th * 0.5))
-	for i in (d.range ? 0 : 1) ..< 2 {
+
+	for i in (d.range ?0: 1)..<2 {
 		kx := knobs[i]
 		draw.rect(dc, {{kx - kr - sc, cy - kr + sc}, {kx + kr + sc, cy + kr + 3 * sc}}, {0, 0, 0, SLIDER_KNOB_SHADOW_ALPHA}, rad(kr), 0, SLIDER_KNOB_SHADOW_SOFT_PX * sc)
 		// (the ring is the accent disc under a white one inset by it, concentric: a white disc of the full size under an
@@ -664,6 +784,7 @@ slider_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 		draw.rect(dc, {{kx - kr + ring, cy - kr + ring}, {kx + kr - ring, cy + kr - ring}}, {1, 1, 1, 1}, concentric_radius(rad(kr), ring))
 		draw.rect(dc, {{kx - kr * SLIDER_KNOB_DOT_FRACTION, cy - kr * SLIDER_KNOB_DOT_FRACTION}, {kx + kr * SLIDER_KNOB_DOT_FRACTION, cy + kr * SLIDER_KNOB_DOT_FRACTION}}, d.accent, rad(kr))
 	}
+
 	slider_value(dc, d, r, cy, em, sc)
 }
 
@@ -671,16 +792,37 @@ slider_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 @(private = "file")
 slider_value :: proc(dc: ^draw.Context, d: ^Slider_Draw, r: Rect, cy, em, sc: f32) {
 	size := em * SLIDER_VALUE_FONT_SCALE
-	m := font.metrics(gs().fonts, d.mono, size)
-	w := font.text_width(gs().fonts, d.mono, size, d.value_text)
+	m    := font.metrics(gs().fonts, d.mono, size)
+	w    := font.text_width(gs().fonts, d.mono, size, d.value_text)
 	draw.text(dc, d.mono, size, {math.round(r.max.x - w - 2 * sc), math.round(cy + (m.ascent - m.descent) * 0.5)}, d.text, d.value_text)
 }
 
 @(private)
 slider_pct :: proc(b: ^Box, value_room: bool = true) -> f32 {
 	x0, x1 := slider_geom(b.rect, font_size(), value_room)
-	if x1 - x0 < 1 { return 0 }
+	if x1 - x0 < 1 do return 0
 	return clamp((gs().mouse.x - x0) / (x1 - x0), 0, 1)
+}
+
+@(private = "file")
+slider_set :: proc(value: ^f32, v, lo, hi, step: f32, with_ticks, valid: bool) {
+	if !valid || (with_ticks && math.is_nan(v)) do return
+	if !with_ticks || step <= 0 {
+		value^ = clamp(slider_snap(v, step), lo, hi)
+		return
+	}
+	if v <= lo { value^ = lo; return }
+	if v >= hi { value^ = hi; return }
+	snapped := f64(slider_snap(v, step))
+	if math.is_inf(snapped) {
+		k      := f64(step)
+		snapped = math.round(f64(v) / k) * k
+	}
+	snapped   = clamp(snapped, f64(lo), f64(hi))
+	distance := abs(snapped - f64(v))
+	if f64(v) - f64(lo) < distance { snapped = f64(lo); distance = f64(v) - f64(lo) }
+	if f64(hi) - f64(v) < distance { snapped = f64(hi) }
+	value^ = f32(snapped)
 }
 
 // `format` is a format template for the value text, e.g. "{:.0f}" or "{:.1f} C"; text without `{` is shown as is
@@ -690,61 +832,116 @@ slider_pct :: proc(b: ^Box, value_room: bool = true) -> f32 {
 // Wheel (wheel_steps): a notch up is a step more, Shift Feel.step_shift; in a view that scrolls, once the slider has the
 // keyboard.
 // `default`: a double click on the track sets it (the value a person comes back to, as a splitter's size).
+// `ticks` draws discrete stops. `hovered_tick` gets the stop's index from the lower bound, or -1 outside a stop.
 // True when `value` changed this frame.
-slider :: proc(id: string, value: ^f32, lo, hi: f32, step: f32 = 0, format: string = "{:.2f}", default: Maybe(f32) = nil) -> (changed: bool) {
-	before := value^
-	b := build_box({.Clickable, .Focusable}, id)
+slider :: proc(id: string, value: ^f32, lo, hi: f32, step: f32 = 0, format: string = "{:.2f}", default: Maybe(f32) = nil, ticks: bool = false, hovered_tick: ^int = nil) -> (changed: bool) {
+	before  := value^
+	b       := build_box({.Clickable, .Focusable}, id)
 	b.cursor = .Hand
-	slider_width(b, format != "")
-	sig := signal(b)
-	k := slider_unit(lo, hi, step)
-	set :: proc(value: ^f32, v, lo, hi, step: f32) { value^ = clamp(slider_snap(v, step), lo, hi) }
-	if n := wheel_steps(b, sig.focused); n != 0 { set(value, value^ + n * k * shift_steps(gs().mods), lo, hi, step) }
-	if sig.focused {
-		if v, moved := slider_keys(value^, k, lo, hi); moved { set(value, v, lo, hi, step) }
+	room    := format != ""
+	slider_width(b, room)
+	sig        := signal(b)
+	with_ticks := ticks || hovered_tick != nil
+	valid      := !with_ticks || (slider_finite(lo) && slider_finite(hi) && hi > lo)
+	step       := with_ticks && !slider_finite(step) ?0: step
+	marks: Slider_Ticks
+	if with_ticks { marks = slider_ticks(lo, hi, step) }
+	if ticks && marks.last_index != 0 {
+		// Keep the selected tick clear of the thumb even while it grows during a drag.
+		knob := b.font_size * (SLIDER_KNOB_EM + SLIDER_KNOB_HOT_EM + SLIDER_KNOB_ACTIVE_EM)
+		b.pref[.Y].least = max(b.pref[.Y].least, 2 * math.ceiling(knob + 4 * scale()))
 	}
-	if sig.pointer_pressed || sig.dragging { set(value, lo + slider_pct(b, format != "") * (hi - lo), lo, hi, step) }
+	x0, x1, left, right: f32
+	inside := true
+	keys   := false
+	if with_ticks && (hovered_tick != nil || sig.pointer_pressed || sig.dragging || sig.double_clicked) {
+		x0, x1      = slider_geom(b.rect, b.font_size, room)
+		cy         := (b.rect.min.y + b.rect.max.y) * 0.5
+		keys        = knob_shown() == .Keys
+		left, right = slider_tick_center(x0, cy, b.font_size, keys), slider_tick_center(x1, cy, b.font_size, keys)
+		// Keep the value text out of the pointer target without losing the thumb's end pads.
+		inside = !room || gs().press_pos[.Left].x <= right + SLIDER_PAD_EM * b.font_size
+	}
+	if hovered_tick != nil {
+		hovered_tick^ = -1
+		if sig.hovering && marks.last_index != 0 {
+			hovered_tick^ = slider_tick_marks(marks, b.rect, b.font_size, x0, x1, keys, gs().mouse.x)
+		}
+	}
+	k        := slider_unit(lo, hi, step)
+	discrete := marks.last_index != 0
+	if n := wheel_steps(b, sig.focused); n != 0 {
+		shift := shift_steps(gs().mods)
+		if discrete { value^ = slider_tick_step(marks, value^, n * shift) }
+		else { slider_set(value, value^ + n * k * shift, lo, hi, step, with_ticks, valid) }
+	}
+	if sig.focused {
+		if v, moved := slider_keys(value^, k, lo, hi, marks); moved {
+			if discrete { value^ = v }
+			else { slider_set(value, v, lo, hi, step, with_ticks, valid) }
+		}
+	}
+	if inside && (sig.pointer_pressed || sig.dragging) {
+		p := with_ticks ?clamp((gs().mouse.x - left) / (right - left), 0, 1): slider_pct(b, room)
+		v := with_ticks ?f32(math.lerp(f64(lo), f64(hi), f64(p))): lo + p * (hi - lo)
+		slider_set(value, v, lo, hi, step, with_ticks, valid)
+	}
 	// (after the press: the double click's second press moved the knob there first; the default wins)
-	if d, has := default.?; has && sig.double_clicked { set(value, d, lo, hi, step) }
-	if v, ok := a11y_numeric_request(b.key, value^, k); ok { set(value, v, lo, hi, step) }
-	t := clamp((value^ - lo) / (hi - lo), 0, 1)
+	if d, has := default.?; has && sig.double_clicked && inside { slider_set(value, d, lo, hi, step, with_ticks, valid) }
+	if v, ok := a11y_numeric_request(b.key, value^, k); ok { slider_set(value, v, lo, hi, step, with_ticks, valid) }
+	t := f32(0)
+	if !with_ticks {
+		t = clamp((value^ - lo) / (hi - lo), 0, 1)
+	} else if valid && !math.is_nan(value^) {
+		t = f32(clamp((f64(value^) - f64(lo)) / (f64(hi) - f64(lo)), 0, 1))
+	}
 	d := slider_draw_of(b, format)
-	d.t1 = anim(key_from_string(b.key, "t"), t, SLIDER_RATE, t)
+	if ticks { d.ticks = marks }
+	d.t1         = anim(key_from_string(b.key, "t"), t, SLIDER_RATE, t)
 	d.value_text = slider_text(format, value^)
-	a11y_default(b, {role = .Slider, numeric = f64(value^), min = f64(lo), max = f64(hi), step = step > 0 ? f64(step) : nil, value = d.value_text, orientation = .X})
-	return value^ != before
+	a11y_default(b, {role = .Slider, numeric = f64(value^), min = f64(lo), max = f64(hi), step = step > 0 ?f64(step): nil, value = d.value_text, orientation = .X})
+	return value^ != before && (!with_ticks || !math.is_nan(before) || !math.is_nan(value^))
 }
+
+@(private = "file")
+slider_finite :: proc(v: f32) -> bool { return !math.is_nan(v) && !math.is_inf(v) }
 
 // What the slider and the range slider share: one step (`step`, or a hundredth of the range), a value rounded to `step`
 // (0: as it is), the value's text, the keys that move a thumb, the drawing's common part.
 @(private = "file")
-slider_unit :: proc(lo, hi, step: f32) -> f32 { return step > 0 ? step : (hi - lo) / SLIDER_FINE_DIVISIONS }
+slider_unit :: proc(lo, hi, step: f32) -> f32 { return step > 0 ?step: (hi - lo) / SLIDER_FINE_DIVISIONS }
 
 @(private = "file")
-slider_snap :: proc(v, step: f32) -> f32 { return step > 0 ? math.round(v / step) * step : v }
+slider_snap :: proc(v, step: f32) -> f32 { return step > 0 ?math.round(v / step) * step: v }
 
 // `format` a printf format of the value; without a %, shown as it is.
 @(private = "file")
 slider_text :: proc(format: string, v: f32) -> string {
 	// (the decimal mark of the language in use: "0,50" in French)
-	return strings.index_byte(format, '{') >= 0 ? i18n.decimal_marks(fmt.to_string(format, v, allocator = frame_allocator()), frame_allocator()) : format
+	return strings.index_byte(format, '{') >= 0 ?i18n.decimal_marks(fmt.to_string(format, v, allocator = frame_allocator()), frame_allocator()): format
 }
 
 // The keys of a focused thumb at `v`: Left / Down and Right / Up a step `k`, Page Up / Page Down Feel.step_page steps
 // (Shift: Feel.step_shift times as much), Home / End to `home` / `end`. `moved`: a key was one of those.
 @(private = "file")
-slider_keys :: proc(v, k, home, end: f32) -> (out: f32, moved: bool) {
-	out = v
+slider_keys :: proc(v, k, home, end: f32, ticks: Slider_Ticks = {}) -> (out: f32, moved: bool) {
+	out   = v
 	page := f32(gs().feel.step_page)
-	for sh in ([2]platform.Modifiers{{}, {.Shift}}) {
-		by := k * shift_steps(sh)
+	unit := k
+	if ticks.last_index != 0 { out, unit = 0, 1 }
+
+	for sh in ([2]platform.Modifiers { {}, { .Shift } }) {
+		by := unit * shift_steps(sh)
 		if key_press(.Left, sh) || key_press(.Down, sh) { out -= by; moved = true }
 		if key_press(.Right, sh) || key_press(.Up, sh) { out += by; moved = true }
 		if key_press(.Page_Down, sh) { out -= page * by; moved = true }
 		if key_press(.Page_Up, sh) { out += page * by; moved = true }
 	}
-	if key_press(.Home) { out = home; moved = true }
-	if key_press(.End) { out = end; moved = true }
+
+	at_home := key_press(.Home)
+	if key_press(.End) do return end, true
+	if at_home do return home, true
+	if ticks.last_index != 0 { out = slider_tick_step(ticks, v, out) }
 	return
 }
 
@@ -752,7 +949,7 @@ slider_keys :: proc(v, k, home, end: f32) -> (out: f32, moved: bool) {
 slider_draw_of :: proc(b: ^Box, format: string) -> ^Slider_Draw {
 	d := frame_new(Slider_Draw)
 	d.track, d.accent, d.text = off_track(), color("accent"), color("text")
-	d.mono = mono_font()
+	d.mono    = mono_font()
 	d.no_text = format == ""
 	b.custom, b.custom_user = slider_draw, d
 	return d
@@ -761,17 +958,19 @@ slider_draw_of :: proc(b: ^Box, format: string) -> ^Slider_Draw {
 // What a step is multiplied by with these modifiers: Feel.step_shift with Shift, else 1. The step of a slider, a slider
 // field, a number, by key, notch or button.
 @(private)
-shift_steps :: proc(mods: platform.Modifiers) -> f32 { return .Shift in mods ? f32(gs().feel.step_shift) : 1 }
+shift_steps :: proc(mods: platform.Modifiers) -> f32 { return .Shift in mods ?f32(gs().feel.step_shift): 1 }
 
 // Whole notches of the wheel turned over `b` this frame, up positive: what a slider or a spin field moves by. `b` takes
 // the wheel when the pointer is over it; in a view that scrolls (a page of settings), only once it has the keyboard
 // (`focused`), so that the wheel over it scrolls the view as it passes. Fractions of a notch (a touchpad) add up.
 wheel_steps :: proc(b: ^Box, focused: bool) -> f32 {
 	scrolls := false
+
 	for p := b.parent; p != nil; p = p.parent {
 		if .View_Scroll_Y in p.flags || .View_Scroll_X in p.flags { scrolls = true; break }
 	}
-	if scrolls && !focused { b.flags -= {.Scroll_Self}; return 0 }
+
+	if scrolls && !focused { b.flags -= { .Scroll_Self }; return 0 }
 	return wheel_take(b)
 }
 
@@ -782,11 +981,11 @@ wheel_take :: proc(b: ^Box) -> f32 {
 	s := gs()
 	// (the flag is read by the next frame's hit test: taken from now on)
 	b.flags += {.Scroll_Self}
-	if s.scroll_key != b.key { return 0 }
+	if s.scroll_key != b.key do return 0
 	rest := (collections.get(&s.wheel_rest, b.key) or_else {}) - (s.scroll_delta.y + s.scroll_delta.x)
-	n := math.truncate(rest)
+	n    := math.truncate(rest)
 	rest -= n
-	if abs(rest) < 1e-3 { collections.remove(&s.wheel_rest, b.key) } else { collections.set(&s.wheel_rest, b.key, rest) }
+	if abs(rest) < 1e-3 { collections.remove(&s.wheel_rest, b.key) } else { _ = collections.set(&s.wheel_rest, b.key, rest) }
 	return n
 }
 
@@ -806,7 +1005,7 @@ wheel_take :: proc(b: ^Box) -> f32 {
 //
 //   ui.number("###width", &app.width, lo = 1, hi = 40, unit = "px", slider = true)
 //   ui.number("###count", &app.count, lo = 0)
-number :: proc{number_int, number_f32, number_f64}
+number :: proc { number_int, number_f32, number_f64 }
 
 // A number field's reader of typed text (ui.number's `parse`): the value in the number's unit, ok false when the text
 // is none. `user` is given back to `fn`; it must hold until the build ends.
@@ -815,31 +1014,33 @@ Number_Parse :: struct {
 	user: rawptr,
 }
 
-number_int :: proc(id: string, value: ^int, lo: Maybe(int) = nil, hi: Maybe(int) = nil, step: int = 0, unit: string = "", slider: bool = false, disabled: bool = false, default: Maybe(int) = nil, parse: Number_Parse = Number_Parse{}) -> (changed: bool) {
+number_int :: proc(id: string, value: ^int, lo: Maybe(int) = nil, hi: Maybe(int) = nil, step: int = 0, unit: string = "", slider: bool = false, disabled: bool = false, default: Maybe(int) = nil, parse: Number_Parse = Number_Parse {}) -> (changed: bool) {
 	return number_of(id, value, lo, hi, step, unit, slider, disabled, default, parse)
 }
-number_f32 :: proc(id: string, value: ^f32, lo: Maybe(f32) = nil, hi: Maybe(f32) = nil, step: f32 = 0, unit: string = "", slider: bool = false, disabled: bool = false, default: Maybe(f32) = nil, parse: Number_Parse = Number_Parse{}) -> (changed: bool) {
+
+number_f32 :: proc(id: string, value: ^f32, lo: Maybe(f32) = nil, hi: Maybe(f32) = nil, step: f32 = 0, unit: string = "", slider: bool = false, disabled: bool = false, default: Maybe(f32) = nil, parse: Number_Parse = Number_Parse {}) -> (changed: bool) {
 	return number_of(id, value, lo, hi, step, unit, slider, disabled, default, parse)
 }
-number_f64 :: proc(id: string, value: ^f64, lo: Maybe(f64) = nil, hi: Maybe(f64) = nil, step: f64 = 0, unit: string = "", slider: bool = false, disabled: bool = false, default: Maybe(f64) = nil, parse: Number_Parse = Number_Parse{}) -> (changed: bool) {
+
+number_f64 :: proc(id: string, value: ^f64, lo: Maybe(f64) = nil, hi: Maybe(f64) = nil, step: f64 = 0, unit: string = "", slider: bool = false, disabled: bool = false, default: Maybe(f64) = nil, parse: Number_Parse = Number_Parse {}) -> (changed: bool) {
 	return number_of(id, value, lo, hi, step, unit, slider, disabled, default, parse)
 }
 
 // (one body for every type: a Formula default of a parameter of a polymorphic type cannot be had, so the group above gives them)
 @(private = "file")
 number_of :: proc(id: string, value: ^$T, lo, hi: Maybe(T), step: T, unit: string, with_slider, disabled: bool, default: Maybe(T), parse: Number_Parse) -> (changed: bool) where intrinsics.type_is_integer(T) || intrinsics.type_is_float(T) {
-	s := gs()
+	s  := gs()
 	em := font_size()
-	low, has_lo := lo.?
+	low, has_lo  := lo.?
 	high, has_hi := hi.?
-	track := with_slider && has_lo && has_hi && high > low
+	track        := with_slider && has_lo && has_hi && high > low
 	k := f64(step)
 	if k <= 0 {
 		k = 1
 		#if intrinsics.type_is_float(T) { if has_lo && has_hi && high > low { k = (f64(high) - f64(low)) / SLIDER_FINE_DIVISIONS } }
 	}
 	before := value^
-	moved := false   // by anything but what is typed: the text being typed shows it
+	moved  := false // by anything but what is typed: the text being typed shows it
 	push_disabled(disabled)
 	defer pop_disabled()
 	if !track {
@@ -847,9 +1048,9 @@ number_of :: proc(id: string, value: ^$T, lo, hi: Maybe(T), step: T, unit: strin
 		if s.next_mod.width == nil { s.next_mod.width = children_sum() }
 	}
 	if row(.Center, {}, id) {
-		fkey := key_from_string(parent_box().key, "###value")
+		fkey   := key_from_string(parent_box().key, "###value")
 		typing := !disabled && s.focus_key == fkey
-		f := &s.number_edit
+		f      := &s.number_edit
 		// (the keyboard went elsewhere: what was typed applies)
 		if s.number_key == fkey && !typing {
 			number_parse(value, line_edit_string(f), lo, hi, step, parse)
@@ -863,7 +1064,7 @@ number_of :: proc(id: string, value: ^$T, lo, hi: Maybe(T), step: T, unit: strin
 			if s.number_key == 0 || other == nil || other.last_build + 1 < s.build_index {
 				line_edit_set(f, number_text(value^, step))
 				s.number_key = fkey
-				came = true
+				came         = true
 			}
 		}
 		editing := typing && s.number_key == fkey
@@ -882,22 +1083,23 @@ number_of :: proc(id: string, value: ^$T, lo, hi: Maybe(T), step: T, unit: strin
 			spacer(px(math.round(em * 0.4)))
 		}
 		side := math.round(em * 1.6)
-		for dir in ([2]f64{-1, 1}) {
+
+		for dir in ([2]f64 { -1, 1 }) {
 			if dir > 0 {
 				// (each part a face of its own: touching, a hovered button's edge ran into the field's)
 				space(SPACE_1)
-				text := number_text(value^, step)
-				st := top_style()
+				text   := number_text(value^, step)
+				st     := top_style()
 				widest := text_width(st.font, st.font_size, text)
 				if has_lo { widest = max(widest, text_width(st.font, st.font_size, number_text(low, step))) }
 				if has_hi { widest = max(widest, text_width(st.font, st.font_size, number_text(high, step))) }
-				info := A11y_Info{role = .Spin_Button, numeric = f64(value^), step = k, value = unit != "" ? fmt.temp("{} {}", text, unit) : text}
+				info := A11y_Info {role = .Spin_Button, numeric = f64(value^), step = k, value = unit != "" ?fmt.temp("{} {}", text, unit): text}
 				if has_lo { info.min = f64(low) }
 				if has_hi { info.max = f64(high) }
 				if editing && !keys_held_by_dialog(s) {
 					// (the step keys move the value from what is typed, when it is a number)
 					for e, i in collections.to_slice(&s.events.list) {
-						if s.events.consumed.data[i] || e.mods - {.Ctrl, .Shift, .Alt} != {} { continue }
+						if s.events.consumed.data[i] || e.mods - { .Ctrl, .Shift, .Alt } != {} { continue }
 						d := num_step_delta(e.key, e.mods) or_continue
 						s.events.consumed.data[i] = true
 						base := f64(value^)
@@ -916,16 +1118,16 @@ number_of :: proc(id: string, value: ^$T, lo, hi: Maybe(T), step: T, unit: strin
 					if came { line_edit_select_all(f) }
 					fsig = res.signal
 					if res.committed { number_parse(value, line_edit_string(f), lo, hi, step, parse); moved = true }
-					if res.cancelled { s.number_key = 0 }   // (and the keyboard goes: the value stays)
+					if res.cancelled { s.number_key = 0 } // (and the keyboard goes: the value stays)
 				} else {
 					// (the field while nobody types in it: the value, as the field shows its text; the key is the field's, so
 					// a press gives it the keyboard and the next build types in it)
-					next_default({radius = em * shape_of(.Control)})   // (a button's corners)
+					next_default({radius = em * shape_of(.Control)}) // (a button's corners)
 					push_tags("input")
 					fb := build_box({.Clickable, .Focusable, .Text_Input, .Clip, .Draw_Background, .Draw_Border, .Draw_Hot_Effects, .Draw_Focus_Ring, .Sunken, .Draw_Text, .No_Text_Trunc}, fmt.temp("{}###value", text_shown(text)))
 					pop_tags()
 					fb.cursor = .Text
-					fsig = signal(fb)
+					fsig      = signal(fb)
 				}
 				// (a default: the field's menu sets it again; a right press while typing keeps the text's own menu out)
 				if d, has := default.?; has && !disabled {
@@ -944,17 +1146,18 @@ number_of :: proc(id: string, value: ^$T, lo, hi: Maybe(T), step: T, unit: strin
 					moved = true
 				}
 			}
-			at_end := dir < 0 ? has_lo && value^ <= low : has_hi && value^ >= high
+			at_end := dir < 0 ?has_lo && value^ <= low: has_hi && value^ >= high
 			if dir > 0 { space(SPACE_1) }
 			next({width = px(side), height = px(side), font_size = math.round(em * 0.9)})
 			sig: Signal
 			// (one Tab stop, the field: the buttons are the pointer's)
-			if tab_stops(false) { sig = button(dir < 0 ? "dec" : "inc", icon = dir < 0 ? ICON_MINUS : ICON_ADD, o = {icon_font = widget_icons(), disabled = at_end || disabled}) }
+			if tab_stops(false) { sig = button(dir < 0 ?"dec": "inc", icon = dir < 0 ?ICON_MINUS: ICON_ADD, o = { icon_font = widget_icons(), disabled = at_end || disabled }) }
 			if repeat_pressed(sig) {
 				number_set(value, f64(value^) + dir * k * f64(shift_steps(sig.mods)), lo, hi, step)
 				moved = true
 			}
 		}
+
 		if editing && moved && s.number_key == fkey {
 			line_edit_set(f, number_text(value^, step))
 			line_edit_select_all(f)
@@ -976,7 +1179,7 @@ number_of :: proc(id: string, value: ^$T, lo, hi: Maybe(T), step: T, unit: strin
 @(private = "file") NUMBER_DECIMALS_MAX :: 6
 
 // `v` clamped to the bounds that are given and rounded to `step` (0: an integer's 1, a float as it is).
-@(private = "file")
+@(private)
 number_set :: proc(value: ^$T, v: f64, lo, hi: Maybe(T), step: T) {
 	v := v
 	if step > 0 { v = math.round(v / f64(step)) * f64(step) }
@@ -997,7 +1200,7 @@ number_parse :: proc(value: ^$T, text: string, lo, hi: Maybe(T), step: T, parse:
 // writes it, "7.8" as a person may type it).
 @(private = "file")
 number_read :: proc(text: string, parse: Number_Parse) -> (f64, bool) {
-	if parse.fn != nil { return parse.fn(parse.user, text) }
+	if parse.fn != nil do return parse.fn(parse.user, text)
 	return i18n.parse_decimal(text)
 }
 
@@ -1008,11 +1211,13 @@ number_text :: proc(v: $T, step: T) -> string {
 	#if intrinsics.type_is_float(T) {
 		if step <= 0 { return i18n.decimal_marks(fmt.temp("{}", v)) }
 		decimals := 0
-		x := f64(step)
+		x        := f64(step)
+
 		for decimals < NUMBER_DECIMALS_MAX && abs(x - math.round(x)) > 1e-6 * max(1, abs(x)) {
-			x *= 10
+			x        *= 10
 			decimals += 1
 		}
+
 		return i18n.decimal(f64(v), decimals)
 	} else {
 		return fmt.temp("{}", v)
@@ -1023,7 +1228,7 @@ number_text :: proc(v: $T, step: T) -> string {
 // the value it asks for.
 a11y_numeric_request :: proc(key: Key, value, step: f32) -> (f32, bool) {
 	if r, ok := a11y_request(key, .Set_Value); ok {
-		if r.data == .Numeric_Value { return f32(r.num), true }
+		if r.data == .Numeric_Value do return f32(r.num), true
 		if r.data == .Value {
 			if v, vok := strconv.parse_f32(strings.trim_space(r.value)); vok { return v, true }
 		}
@@ -1046,36 +1251,38 @@ Range_Press :: struct { high, taken: bool }
 // end. `default`: the range a double click on the track sets again, both thumbs (a range is one value).
 // True when a value changed this frame.
 range_slider :: proc(id: string, lo_v, hi_v: ^f32, lo, hi: f32, step: f32 = 0, format: string = "{:.0f}", default: Maybe([2]f32) = nil) -> (changed: bool) {
-	s := gs()
-	em := font_size()
-	before := [2]f32{lo_v^, hi_v^}
-	b := build_box({.Clickable}, id)
+	s       := gs()
+	em      := font_size()
+	before  := [2]f32 {lo_v^, hi_v^}
+	b       := build_box({.Clickable}, id)
 	b.cursor = .Hand
 	// (the slider's rule: its track and its value's room are its least, never a knob alone)
 	slider_width(b, format != "")
-	sig := signal(b)
-	room := format != ""
-	k := slider_unit(lo, hi, step)
-	thumbs := [2]Key{key_from_string(b.key, "###lo"), key_from_string(b.key, "###hi")}
-	values := [2]^f32{lo_v, hi_v}
+	sig    := signal(b)
+	room   := format != ""
+	k      := slider_unit(lo, hi, step)
+	thumbs := [2]Key {key_from_string(b.key, "###lo"), key_from_string(b.key, "###hi")}
+	values := [2]^f32 {lo_v, hi_v}
 	active := -1
+
 	for t, i in thumbs { if s.focus_key == t { active = i } }
+
 	set :: proc(which: int, to: f32, lo_v, hi_v: ^f32, lo, hi, step: f32) {
 		v := slider_snap(to, step)
 		if which == 0 { lo_v^ = clamp(v, lo, hi_v^) } else { hi_v^ = clamp(v, lo_v^, hi) }
 	}
 	press := press_data(Range_Press, b.key)
 	if press != nil && !press.taken {
-		p := slider_pct(b, room)
+		p      := slider_pct(b, room)
 		pl, ph := (lo_v^ - lo) / (hi - lo), (hi_v^ - lo) / (hi - lo)
-		press^ = {high = abs(p - pl) >= abs(p - ph), taken = true}
+		press^  = {high = abs(p - pl) >= abs(p - ph), taken = true}
 		if abs(pl - ph) < RANGE_SLIDER_SAME_EPS { press.high = p >= pl }
 		// (the thumb taken is the active one: the keys and the wheel move it next)
-		active = press.high ? 1 : 0
+		active      = press.high ?1: 0
 		s.focus_key = thumbs[active]
 	}
 	if sig.dragging && press != nil {
-		set(press.high ? 1 : 0, lo + slider_pct(b, room) * (hi - lo), lo_v, hi_v, lo, hi, step)
+		set(press.high ?1: 0, lo + slider_pct(b, room) * (hi - lo), lo_v, hi_v, lo, hi, step)
 	}
 	// (after the press that moved a thumb: the default wins, both ends of it)
 	if d, has := default.?; has && sig.double_clicked {
@@ -1086,38 +1293,38 @@ range_slider :: proc(id: string, lo_v, hi_v: ^f32, lo, hi: f32, step: f32 = 0, f
 	if n := wheel_steps(b, active >= 0); n != 0 {
 		which := active
 		if which < 0 {
-			p := slider_pct(b, room)
-			which = abs(p - (lo_v^ - lo) / (hi - lo)) <= abs(p - (hi_v^ - lo) / (hi - lo)) ? 0 : 1
+			p    := slider_pct(b, room)
+			which = abs(p - (lo_v^ - lo) / (hi - lo)) <= abs(p - (hi_v^ - lo) / (hi - lo)) ?0: 1
 		}
 		set(which, values[which]^ + n * k * shift_steps(s.mods), lo_v, hi_v, lo, hi, step)
 	}
 	// the thumbs: boxes over the knobs, where the keyboard's focus is (laid out from the last frame's track)
 	x0, x1 := slider_geom(b.rect, em, room)
-	kr := em * SLIDER_KNOB_EM
-	cy := (b.rect.max.y - b.rect.min.y) * 0.5
+	kr     := em * SLIDER_KNOB_EM
+	cy     := (b.rect.max.y - b.rect.min.y) * 0.5
 	if parent(b) {
-		for i in 0 ..< 2 {
+		for i in 0..<2 {
 			v := values[i]
 			if s.focus_key == thumbs[i] {
 				// (the other thumb is an end of this one)
-				if w, moved := slider_keys(v^, k, i == 0 ? lo : lo_v^, i == 0 ? hi_v^ : hi); moved { set(i, w, lo_v, hi_v, lo, hi, step) }
+				if w, moved := slider_keys(v^, k, i == 0 ?lo: lo_v^, i == 0 ?hi_v^: hi); moved { set(i, w, lo_v, hi_v, lo, hi, step) }
 			}
 			if r, ok := a11y_numeric_request(thumbs[i], v^, k); ok { set(i, r, lo_v, hi_v, lo, hi, step) }
-			t := clamp((v^ - lo) / (hi - lo), 0, 1)
+			t  := clamp((v^ - lo) / (hi - lo), 0, 1)
 			kx := math.lerp(x0, x1, t) - b.rect.min.x
 			next({fixed_x = kx - kr, fixed_y = cy - kr, width = px(2 * kr), height = px(2 * kr), radius = kr})
-			thumb := build_box({.Focusable}, i == 0 ? "###lo" : "###hi")
-			info := A11y_Info{role = .Slider, numeric = f64(v^), min = f64(i == 0 ? lo : lo_v^), max = f64(i == 0 ? hi_v^ : hi), orientation = .X}
+			thumb := build_box({.Focusable}, i == 0 ?"###lo": "###hi")
+			info  := A11y_Info {role = .Slider, numeric = f64(v^), min = f64(i == 0 ?lo: lo_v^), max = f64(i == 0 ?hi_v^: hi), orientation = .X}
 			if step > 0 { info.step = f64(step) }
 			if room { info.value = slider_text(format, v^) }
 			a11y_default(thumb, info)
 		}
 	}
-	d := slider_draw_of(b, format)
+	d      := slider_draw_of(b, format)
 	d.range = true
 	t0, t1 := clamp((lo_v^ - lo) / (hi - lo), 0, 1), clamp((hi_v^ - lo) / (hi - lo), 0, 1)
-	d.t0 = anim(key_from_string(b.key, "t0"), t0, SLIDER_RATE, t0)
-	d.t1 = anim(key_from_string(b.key, "t1"), t1, SLIDER_RATE, t1)
+	d.t0    = anim(key_from_string(b.key, "t0"), t0, SLIDER_RATE, t0)
+	d.t1    = anim(key_from_string(b.key, "t1"), t1, SLIDER_RATE, t1)
 	if room { d.value_text = fmt.to_string("{}-{}", slider_text(format, lo_v^), slider_text(format, hi_v^), allocator = frame_allocator()) }
 	a11y_default(b, {role = .Group, value = d.value_text})
 	return lo_v^ != before[0] || hi_v^ != before[1]
@@ -1145,12 +1352,12 @@ repeat_fires_every :: proc(s: ^State, key: Key, pressed, held, on: bool, delay_m
 	fire := false
 	if pressed {
 		fire = true
-		collections.set(&s.timers, key, Timer{next_ms = s.time_ms + f64(delay_ms), last_build = s.build_index})
+		_    = collections.set(&s.timers, key, Timer {next_ms = s.time_ms + f64(delay_ms), last_build = s.build_index})
 	} else if held {
 		if t, ok := collections.get(&s.timers, key); ok {
 			t.last_build = s.build_index
 			if on && s.time_ms >= t.next_ms { fire = true; t.next_ms = s.time_ms + f64(max(interval_ms, 1)) }
-			collections.set(&s.timers, key, t)
+			_ = collections.set(&s.timers, key, t)
 		}
 	}
 	// (off it, its next repeat waits for the pointer, whose move is an event: a wake then would come every millisecond)
@@ -1163,7 +1370,7 @@ repeat_fires_every :: proc(s: ^State, key: Key, pressed, held, on: bool, delay_m
 @(private = "file") SEGMENTED_RATE :: 40
 
 // key_radius: the corners of the chosen segment's key, and of each segment's hover and focus, which have its place and shape
-Seg_Draw :: struct { t: f32, n: int, accent, face, well: Color, pad, radius, key_radius: f32, none: bool }   // none: no key
+Seg_Draw :: struct { t: f32, n: int, accent, face, well: Color, pad, radius, key_radius: f32, none: bool } // none: no key
 
 // machined: the key's face toward the accent, its least radius
 @(private = "file") SEG_KEY_ACCENT :: 0.1
@@ -1175,32 +1382,34 @@ Seg_Draw :: struct { t: f32, n: int, accent, face, well: Color, pad, radius, key
 seg_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	d := (^Seg_Draw)(user)
 	r := b.rect
-	if d.n <= 0 { return }
+	if d.n <= 0 do return
 	if machined() {
 		// a slot carved in the surface, grooves between its segments, the chosen one a raised key
-		r = draw.Rect{{math.round(r.min.x), math.round(r.min.y)}, {math.round(r.max.x), math.round(r.max.y)}}
-		h := r.max.y - r.min.y
+		r    = draw.Rect {{math.round(r.min.x), math.round(r.min.y)}, {math.round(r.max.x), math.round(r.max.y)}}
+		h   := r.max.y - r.min.y
 		pad := max(math.round(d.pad), px1())
 		machined_well(dc, r, d.radius, d.well)
 		iw := ((r.max.x - r.min.x) - 2 * pad) / f32(d.n)
-		for i in 1 ..< d.n {
+
+		for i in 1..<d.n {
 			// (none beside the key: it covers its edges)
-			if !d.none && f32(i) > d.t - 0.5 && f32(i) < d.t + 1.5 { continue }
+			if !d.none && f32(i) > d.t - 0.5 && f32(i) < d.t + 1.5 do continue
 			gx := math.round(r.min.x + pad + f32(i) * iw)
 			gh := math.round(h * SEG_GROOVE_HEIGHT * 0.5)
 			cy := math.round((r.min.y + r.max.y) * 0.5)
 			machined_groove(dc, {gx, cy - gh}, {gx, cy + gh}, vertical = true)
 		}
-		if d.none { return }
-		x := math.round(r.min.x + pad + d.t * iw)
-		key := Rect{{x, r.min.y + pad}, {math.round(x + iw), r.max.y - pad}}
+
+		if d.none do return
+		x   := math.round(r.min.x + pad + d.t * iw)
+		key := Rect {{x, r.min.y + pad}, {math.round(x + iw), r.max.y - pad}}
 		machined_bevel(dc, key, d.key_radius, draw.mix(d.face, d.accent, SEG_KEY_ACCENT), 0, 0, glow = d.accent)
 		return
 	}
-	if d.none { return }
-	iw := ((r.max.x - r.min.x) - 2 * d.pad) / f32(d.n)
-	x := r.min.x + d.pad + d.t * iw
-	pill := Rect{{x, r.min.y + d.pad}, {x + iw, r.max.y - d.pad}}
+	if d.none do return
+	iw   := ((r.max.x - r.min.x) - 2 * d.pad) / f32(d.n)
+	x    := r.min.x + d.pad + d.t * iw
+	pill := Rect {{x, r.min.y + d.pad}, {x + iw, r.max.y - d.pad}}
 	paint_rect(dc, pill, d.accent, d.key_radius)
 }
 
@@ -1208,8 +1417,8 @@ seg_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 // step toward it (seg_draw). The chosen label is made to read on it.
 segmented_key_color :: proc() -> Color {
 	accent := color("accent")
-	key := machined() ? draw.mix(color("background"), accent, SEG_KEY_ACCENT) : accent
-	key.a = 1
+	key    := machined() ?draw.mix(color("background"), accent, SEG_KEY_ACCENT): accent
+	key.a   = 1
 	return key
 }
 
@@ -1235,13 +1444,15 @@ Segmented_Look :: enum u8 { Pills, Text }
 // language's longer word widens the control instead of being cut. A layout that places the control (beside a field, or
 // on a line of its own when the window is narrow) reads it before the control is built.
 segmented_width :: proc(labels: []string) -> f32 {
-	if len(labels) == 0 { return 0 }
+	if len(labels) == 0 do return 0
 	em := font_size()
 	st := top_style()
 	widest: f32
+
 	for l in labels { widest = max(widest, text_width(st.font, em, l)) }
+
 	segment := math.ceiling(widest + 2 * st.text_pad + em * SEGMENT_ROOM_EM)
-	return f32(len(labels)) * segment + 2 * math.round(em * 0.25)   // (seg_draw's pad on each side)
+	return f32(len(labels)) * segment + 2 * math.round(em * 0.25) // (seg_draw's pad on each side)
 }
 
 // Sliding-pill segmented control. Returns true when the selection changed. A choice outside the labels (-1) is none:
@@ -1256,9 +1467,9 @@ segmented :: proc(id: string, labels: []string, selected: ^int, tips: []string =
 	if look == .Text { return segmented_text(id, labels, selected, tips) }
 	s := gs()
 	if !s.has_next || s.next_mod.width == nil {
-		natural := segmented_width(labels)
-		s.next_mod.width = Size{kind = .Pixels, value = natural, strictness = 0, least = min(dropdown_width(labels), natural)}
-		s.has_next = true
+		natural         := segmented_width(labels)
+		s.next_mod.width = Size {kind = .Pixels, value = natural, strictness = 0, least = min(dropdown_width(labels), natural)}
+		s.has_next       = true
 		// (the room of the last layout: narrower than the labels, the dropdown)
 		if prev := prev_box(id); prev != nil && prev.last_build + 1 >= s.build_index && prev.rect.max.x - prev.rect.min.x + 0.5 < natural {
 			return dropdown(id, labels, selected)
@@ -1267,11 +1478,11 @@ segmented :: proc(id: string, labels: []string, selected: ^int, tips: []string =
 	em := font_size()
 	// (a choice outside the labels is none: no key. Its slide stays on a segment, so a first choice slides from there,
 	// not from past the control's edge, where the key was drawn over what stands before it)
-	none := selected^ < 0 || selected^ >= len(labels)
-	at := f32(clamp(selected^, 0, max(len(labels) - 1, 0)))
-	t := anim(key_from_string(parent_box().key, fmt.temp("{}_t", id)), at, SEGMENTED_RATE, at)
+	none   := selected^ < 0 || selected^ >= len(labels)
+	at     := f32(clamp(selected^, 0, max(len(labels) - 1, 0)))
+	t      := anim(key_from_string(parent_box().key, fmt.temp("{}_t", id)), at, SEGMENTED_RATE, at)
 	accent := color("accent")
-	mach := machined()
+	mach   := machined()
 	text_on, text_off: Color
 	// (machined: the chosen label on a metal key, in the text's colour; the other finishes: on the accent, in the colour
 	// the theme made to read on it)
@@ -1284,12 +1495,12 @@ segmented :: proc(id: string, labels: []string, selected: ^int, tips: []string =
 	if tags("button") {
 		set_next_axis(.X)
 		// (machined: the box draws nothing of its own, seg_draw carves the slot)
-		b := build_box(mach ? {} : {.Draw_Background, .Draw_Border, .Sunken}, id)
+		b := build_box(mach ? {}: {.Draw_Background, .Draw_Border, .Sunken}, id)
 		d := frame_new(Seg_Draw)
-		d.t, d.n, d.accent, d.pad, d.none = t, len(labels), accent, math.round(em * 0.25), none   // (whole pixels: the key and the labels share it)
+		d.t, d.n, d.accent, d.pad, d.none = t, len(labels), accent, math.round(em * 0.25), none // (whole pixels: the key and the labels share it)
 		d.face, d.well = color("background"), color("well")
-		d.radius = max(b.radius, rad(em * 0.4))
-		d.key_radius = seg_key_radius(b.radius, d.radius, d.pad, mach)
+		d.radius       = max(b.radius, rad(em * 0.4))
+		d.key_radius   = seg_key_radius(b.radius, d.radius, d.pad, mach)
 		b.custom, b.custom_user = seg_draw, d
 		a11y_default(b, {role = .Radio_Group, orientation = .X})
 		if parent(b) {
@@ -1305,54 +1516,56 @@ segmented :: proc(id: string, labels: []string, selected: ^int, tips: []string =
 			inner := build_box({}, "###seg_inner")
 			push_parent(inner)
 			defer { pop_parent(); spacer(px(d.pad)); pop_parent(); spacer(px(d.pad)) }
-			items := (memory.make_slice(^Box, len(labels), frame_allocator()) or_else nil)
+			items  := (memory.make_slice(^Box, len(labels), frame_allocator()) or_else nil)
 			on_one := false
 			chosen := clamp(selected^, 0, len(labels) - 1)
 			// (a hovered segment's face stops this far from its cell's edges: full width, it touched the key beside it
 			// and the two read as one wider choice)
 			gap := d.pad
+
 			for label, i in labels {
-				fg := i == selected^ ? text_on : text_off
+				fg := i == selected^?text_on: text_off
 				next({width = pct(1 / f32(len(labels))), height = pct(1), axis = .X, radius = 0})
 				cell := build_box({}, fmt.temp("###segc{}", i))
 				push_parent(cell)
 				spacer(px(gap))
-				next({width = fill(), height = pct(1), text_align = .Center, fg = fg, radius = d.key_radius})
+				next({width = fill(), height = pct(1), text_align = .Center, .fg, radius = d.key_radius})
 				push_tags("segment")
 				// (Fixed_Radius: key_radius is as drawn, concentric with the track's drawn corners; one Tab stop, the chosen.
 				// The chosen one has no face of its own: the key is its face, and a hover's face, opaque, hid the key)
-				flags := Box_Flags{.Clickable, .Draw_Text, .Fixed_Radius}
-				if i == chosen { flags += {.Focusable} } else { flags += {.Draw_Hot_Effects} }
+				flags := Box_Flags {.Clickable, .Draw_Text, .Fixed_Radius}
+				if i == chosen { flags += { .Focusable } } else { flags += { .Draw_Hot_Effects } }
 				item := build_box(flags, fmt.temp("{}###seg{}", label, i))
 				pop_tags()
 				spacer(px(gap))
 				pop_parent()
 				items[i] = item
-				isig := signal(item)
+				isig    := signal(item)
 				if isig.focused { on_one = true }
 				if isig.clicked && i != selected^ { selected^ = i; changed = true }
-				tip := i < len(tips) ? tips[i] : ""
+				tip := i < len(tips) ?tips[i]: ""
 				if tip != "" && hovered_for(isig) { if tooltip() { tooltip_text(tip) } }
-				a11y_default(item, {role = .Radio_Button, toggled = i == selected^ ? .True : .False, position = i + 1, set_size = len(labels), description = tip})
+				a11y_default(item, {role = .Radio_Button, toggled = i == selected^? .True: .False, position = i + 1, set_size = len(labels), description = tip})
 			}
+
 			if to := choice_group_step(on_one, chosen, len(labels)); to >= 0 {
-				selected^, changed = to, true
+				selected^, changed   = to, true
 				items[chosen].flags -= {.Focusable}
-				items[to].flags += {.Focusable}
+				items[to].flags     += {.Focusable}
 				set_focus(items[to].key)
 			}
 			// (the wheel steps through the choices: in a scrolling view, only once focused, wheel_steps)
 			if n := wheel_steps(b, on_one); n != 0 && len(labels) > 0 {
 				to := clamp(chosen - int(n), 0, len(labels) - 1)
 				if to != chosen {
-					selected^, changed = to, true
+					selected^, changed   = to, true
 					items[chosen].flags -= {.Focusable}
-					items[to].flags += {.Focusable}
+					items[to].flags     += {.Focusable}
 					if on_one { set_focus(items[to].key) }
 				}
 			}
 			// (the item clicked this frame is the selected one: the earlier items said otherwise)
-			if changed { for c in items { if c.a11y != nil && c.a11y.position > 0 { c.a11y.toggled = c.a11y.position == selected^ + 1 ? .True : .False } } }
+			if changed { for c in items { if c.a11y != nil && c.a11y.position > 0 { c.a11y.toggled = c.a11y.position == selected^ + 1 ? .True: .False } } }
 		}
 	}
 	return
@@ -1364,14 +1577,14 @@ segmented :: proc(id: string, labels: []string, selected: ^int, tips: []string =
 // first, End the last. No wrap: an end is an end. -1: no move. (src/md/features/widget-table.md, G1)
 @(private)
 choice_group_step :: proc(focused: bool, selected, count: int, vertical: bool = true) -> int {
-	if !focused || count <= 0 { return -1 }
+	if !focused || count <= 0 do return -1
 	to := selected
 	if key_press(.Left) || (vertical && key_press(.Up)) { to -= 1 }
 	if key_press(.Right) || (vertical && key_press(.Down)) { to += 1 }
 	if key_press(.Home) { to = 0 }
 	if key_press(.End) { to = count - 1 }
 	to = clamp(to, 0, count - 1)
-	return to == selected ? -1 : to
+	return to == selected ? - 1: to
 }
 
 // (on each side of a separator)
@@ -1380,18 +1593,19 @@ choice_group_step :: proc(focused: bool, selected, count: int, vertical: bool = 
 
 @(private = "file")
 segmented_text :: proc(id: string, labels: []string, selected: ^int, tips: []string) -> (changed: bool) {
-	s := gs()
+	s  := gs()
 	em := font_size()
 	set_next_axis(.X, .Center)
 	if !s.has_next || s.next_mod.width == nil { s.next_mod.width = children_sum(); s.has_next = true }
 	b := build_box({}, id)
 	a11y_default(b, {role = .Radio_Group, orientation = .X})
 	if parent(b) {
-		st := top_style()
-		bold := styled_face(st.font, true, false)
-		items := (memory.make_slice(^Box, len(labels), frame_allocator()) or_else nil)
+		st     := top_style()
+		bold   := styled_face(st.font, true, false)
+		items  := (memory.make_slice(^Box, len(labels), frame_allocator()) or_else nil)
 		on_one := false
 		chosen := clamp(selected^, 0, len(labels) - 1)
+
 		for label, i in labels {
 			if i > 0 {
 				spacer(px(math.round(em * SEGMENTED_TEXT_GAP_EM)))
@@ -1403,40 +1617,41 @@ segmented_text :: proc(id: string, labels: []string, selected: ^int, tips: []str
 				spacer(px(math.round(em * SEGMENTED_TEXT_GAP_EM)))
 			}
 			on := i == selected^
-			if !on { push_tags("weak") }   // (the chosen one in the text's own colour)
-			next({width = text_size(0, 0), height = pct(1), text_pad = 0, font = on ? bold : st.font, cursor = .Hand})
-			item := build_box(i == chosen ? {.Clickable, .Focusable, .Draw_Text} : {.Clickable, .Draw_Text}, fmt.temp("{}###seg{}", label, i))
+			if !on { push_tags("weak") } // (the chosen one in the text's own colour)
+			next({width = text_size(0, 0), height = pct(1), text_pad = 0, font = on ?bold: st.font, cursor = .Hand})
+			item := build_box(i == chosen ? {.Clickable, .Focusable, .Draw_Text}: {.Clickable, .Draw_Text}, fmt.temp("{}###seg{}", label, i))
 			if !on { pop_tags() }
 			items[i] = item
-			isig := signal(item)
+			isig    := signal(item)
 			if isig.focused { on_one = true }
 			if !on && isig.hovering { item.text_color = color("text") }
 			if on {
-				d := frame_new(Underline_Draw)
+				d      := frame_new(Underline_Draw)
 				d.color = item.text_color
 				item.custom, item.custom_user = underline_draw, d
 			}
 			if isig.clicked && !on { selected^ = i; changed = true }
-			tip := i < len(tips) ? tips[i] : ""
+			tip := i < len(tips) ?tips[i]: ""
 			if tip != "" && hovered_for(isig) { if tooltip() { tooltip_text(tip) } }
-			a11y_default(item, {role = .Radio_Button, toggled = on ? .True : .False, position = i + 1, set_size = len(labels), description = tip})
+			a11y_default(item, {role = .Radio_Button, toggled = on ? .True: .False, position = i + 1, set_size = len(labels), description = tip})
 		}
+
 		if to := choice_group_step(on_one, chosen, len(labels)); to >= 0 {
-			selected^, changed = to, true
+			selected^, changed   = to, true
 			items[chosen].flags -= {.Focusable}
-			items[to].flags += {.Focusable}
+			items[to].flags     += {.Focusable}
 			set_focus(items[to].key)
 		}
 		if n := wheel_steps(b, on_one); n != 0 && len(labels) > 0 {
 			to := clamp(chosen - int(n), 0, len(labels) - 1)
 			if to != chosen {
-				selected^, changed = to, true
+				selected^, changed   = to, true
 				items[chosen].flags -= {.Focusable}
-				items[to].flags += {.Focusable}
+				items[to].flags     += {.Focusable}
 				if on_one { set_focus(items[to].key) }
 			}
 		}
-		if changed { for c := b.first; c != nil; c = c.next { if c.a11y != nil && c.a11y.position > 0 { c.a11y.toggled = c.a11y.position == selected^ + 1 ? .True : .False } } }
+		if changed { for c := b.first; c != nil; c = c.next { if c.a11y != nil && c.a11y.position > 0 { c.a11y.toggled = c.a11y.position == selected^ + 1 ? .True: .False } } }
 	}
 	return
 }
@@ -1447,12 +1662,12 @@ Underline_Draw :: struct { color: Color }
 // A line under a box's text, where its face puts an underline.
 @(private = "file")
 underline_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
-	s := gs()
-	d := (^Underline_Draw)(user)
-	m := font.metrics(s.fonts, b.font, b.font_size)
-	o := text_origin(s, b, b.text_dim)
+	s  := gs()
+	d  := (^Underline_Draw)(user)
+	m  := font.metrics(s.fonts, b.font, b.font_size)
+	o  := text_origin(s, b, b.text_dim)
 	th := max(1, math.round(m.underline_thickness))
-	y := math.round(o.y + m.underline_offset)
+	y  := math.round(o.y + m.underline_offset)
 	draw.rect(dc, {{o.x, y}, {o.x + b.text_dim.x, y + th}}, d.color)
 }
 
@@ -1460,25 +1675,25 @@ underline_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 // Progress
 
 @(private = "file") PROGRESS_RATE :: 24
-@(private = "file") PROGRESS_MIN_T :: 0.002                  // no fill below this
-@(private = "file") PROGRESS_SWEEP_MS :: 1600                // the indeterminate bar's segment, across the bar
+@(private = "file") PROGRESS_MIN_T :: 0.002 // no fill below this
+@(private = "file") PROGRESS_SWEEP_MS :: 1600 // the indeterminate bar's segment, across the bar
 @(private = "file") PROGRESS_SWEEP_SEGMENT_FRACTION :: 0.32
 
 Bar_Draw :: struct { t: f32, indeterminate: bool, phase: f32, track, fill: Color }
 
 @(private)
 bar_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Bar_Draw)(user)
-	r := b.rect
-	w := r.max.x - r.min.x
+	d      := (^Bar_Draw)(user)
+	r      := b.rect
+	w      := r.max.x - r.min.x
 	radius := rad((r.max.y - r.min.y) * 0.5)
 	// (machined: a slot carved in the surface, its fill a lit face in it)
 	if machined() { machined_well(dc, r, radius, color_from_tags(gs(), b.tags_key, "well")) } else { draw.rect(dc, r, d.track, radius) }
 	if d.indeterminate {
 		seg := w * PROGRESS_SWEEP_SEGMENT_FRACTION
-		e := d.phase * d.phase * (3 - 2 * d.phase)
-		x := math.lerp(-seg, w, e)
-		f := Rect{{r.min.x + max(0, x), r.min.y}, {r.min.x + min(w, x + seg), r.max.y}}
+		e   := d.phase * d.phase * (3 - 2 * d.phase)
+		x   := math.lerp(-seg, w, e)
+		f   := Rect {{r.min.x + max(0, x), r.min.y}, {r.min.x + min(w, x + seg), r.max.y}}
 		if f.max.x > f.min.x { draw.rect(dc, f, d.fill, radius) }
 	} else if d.t > PROGRESS_MIN_T {
 		paint_rect(dc, {r.min, {r.min.x + max(radius * 2, w * d.t), r.max.y}}, d.fill, radius)
@@ -1493,13 +1708,13 @@ progress :: proc(id: string, t: f32, indeterminate: bool = false, lively: bool =
 	if lively && !indeterminate {
 		progress_fill(b, t)
 		a11y_default(b, {role = .Progress_Indicator, numeric = f64(clamp(t, 0, 1) * 100), min = 0, max = 100, read_only = true,
-			value = i18n.percent(f64(clamp(t, 0, 1)), allocator = frame_allocator())})
+				value = i18n.percent(f64(clamp(t, 0, 1)), allocator = frame_allocator())})
 		return
 	}
-	d := frame_new(Bar_Draw)
+	d  := frame_new(Bar_Draw)
 	d.t = anim(key_from_string(b.key, "t"), t, PROGRESS_RATE, t)
 	d.indeterminate = indeterminate
-	d.phase = s.anim_rate != 0 ? f32(math.mod(s.time_ms, PROGRESS_SWEEP_MS)) / PROGRESS_SWEEP_MS : 0.5   // animations off: a still bar
+	d.phase         = s.anim_rate != 0 ?f32(math.mod(s.time_ms, PROGRESS_SWEEP_MS)) / PROGRESS_SWEEP_MS: 0.5 // animations off: a still bar
 	d.track, d.fill = color("track"), color("accent")
 	b.custom, b.custom_user = bar_draw, d
 	if indeterminate && s.anim_rate != 0 { s.anim_busy = true }
@@ -1507,14 +1722,14 @@ progress :: proc(id: string, t: f32, indeterminate: bool = false, lively: bool =
 		a11y_default(b, {role = .Progress_Indicator, busy = true})
 	} else {
 		a11y_default(b, {role = .Progress_Indicator, numeric = f64(clamp(t, 0, 1) * 100), min = 0, max = 100, read_only = true,
-			value = i18n.percent(f64(clamp(t, 0, 1)), allocator = frame_allocator())})
+				value = i18n.percent(f64(clamp(t, 0, 1)), allocator = frame_allocator())})
 	}
 }
 
 @(private = "file") SPINNER_TURN_MS :: 900
-@(private = "file") SPINNER_ARC :: 0.75               // of a turn
+@(private = "file") SPINNER_ARC :: 0.75 // of a turn
 @(private = "file") SPINNER_SIZE_EM :: 1.2
-@(private = "file") SPINNER_THICKNESS :: 0.13         // of its size
+@(private = "file") SPINNER_THICKNESS :: 0.13 // of its size
 
 @(private = "file")
 Spinner_Draw :: struct { phase: f32, color: Color }
@@ -1522,11 +1737,11 @@ Spinner_Draw :: struct { phase: f32, color: Color }
 // An arc drawn as round dots that overlap (there is no arc primitive; a polyline's thick segments showed their joins).
 @(private = "file")
 spinner_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Spinner_Draw)(user)
-	r := b.rect
+	d    := (^Spinner_Draw)(user)
+	r    := b.rect
 	size := min(r.max.x - r.min.x, r.max.y - r.min.y)
-	c := draw.rect_center(r)
-	th := max(size * SPINNER_THICKNESS, 1.5 * scale())
+	c    := draw.rect_center(r)
+	th   := max(size * SPINNER_THICKNESS, 1.5 * scale())
 	arc_dots(dc, c, size * 0.5 - th * 0.5, th, d.phase, SPINNER_ARC, d.color)
 }
 
@@ -1536,9 +1751,10 @@ spinner_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 arc_dots :: proc(dc: ^draw.Context, c: Vec2, radius, th, start, sweep: f32, color: Color) {
 	// (the arc's length: a whole turn is the circumference)
 	steps := max(int(radius * turn.to_radians(sweep) / max(th * 0.35, 0.5)), 12)
-	for k in 0 ..= steps {
+
+	for k in 0..=steps {
 		sn, cs := turn.sincos(start + f32(k) / f32(steps) * sweep)
-		p := c + Vec2{cs, sn} * radius
+		p      := c + Vec2 {cs, sn} * radius
 		draw.rect(dc, {p - th * 0.5, p + th * 0.5}, color, th * 0.5)
 	}
 }
@@ -1547,12 +1763,12 @@ arc_dots :: proc(dc: ^draw.Context, c: Vec2, radius, th, start, sweep: f32, colo
 // accent. While it is shown it asks for the next frames itself (with animations off, a still arc that asks for none). A
 // screen reader hears a busy progress indicator.
 spinner :: proc(id: string, size: f32 = 0) {
-	s := gs()
-	side := size > 0 ? size : math.round(font_size() * SPINNER_SIZE_EM)
+	s    := gs()
+	side := size > 0 ?size: math.round(font_size() * SPINNER_SIZE_EM)
 	next_default({width = px(side), height = px(side)})
-	b := build_box({}, id)
-	d := frame_new(Spinner_Draw)
-	d.phase = s.anim_rate != 0 ? f32(math.mod(s.time_ms, SPINNER_TURN_MS) / SPINNER_TURN_MS) : 0
+	b      := build_box({}, id)
+	d      := frame_new(Spinner_Draw)
+	d.phase = s.anim_rate != 0 ?f32(math.mod(s.time_ms, SPINNER_TURN_MS) / SPINNER_TURN_MS): 0
 	d.color = color("accent")
 	b.custom, b.custom_user = spinner_draw, d
 	if s.anim_rate != 0 { s.anim_busy = true }
@@ -1563,17 +1779,17 @@ spinner :: proc(id: string, size: f32 = 0) {
 // `intent` (a recording, a state); none, the text's where it stands, as a glyph beside it would be (a dot in a button's
 // words). Its colour says nothing to a screen reader: give it a name with `a11y` when it means something.
 dot :: proc(id: string, size: f32 = 0, intent: Maybe(Intent) = nil) {
-	side := size > 0 ? size : math.round(font_size() * 0.5)
+	side := size > 0 ?size: math.round(font_size() * 0.5)
 	next_default({width = px(side), height = px(side)})
 	b := build_box({}, id)
 	d := frame_new(Dot_Draw)
 	if it, ok := intent.?; ok {
-		d.color = hue_color(intent_hue(it))
+		d.color   = hue_color(intent_hue(it))
 		d.color.a = 1
-		d.own = true
+		d.own     = true
 	}
 	b.custom, b.custom_user = dot_draw, d
-	if b.a11y == nil { a11y_default(b, {ignore = true}) }
+	if b.a11y == nil { a11y_default(b, { ignore = true }) }
 }
 
 // The colour of a dot: its intent's (own), else its box's text colour when it is drawn.
@@ -1582,13 +1798,13 @@ Dot_Draw :: struct { color: Color, own: bool }
 // (a circle, not the rounded square of a box's corners)
 @(private = "file")
 dot_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
-	r := b.rect
-	w := min(r.max.x - r.min.x, r.max.y - r.min.y)
-	c := draw.rect_center(r)
+	r    := b.rect
+	w    := min(r.max.x - r.min.x, r.max.y - r.min.y)
+	c    := draw.rect_center(r)
 	prev := draw.set_circular_corners(dc, true)
-	d := (^Dot_Draw)(user)
+	d    := (^Dot_Draw)(user)
 	// (no intent: the text's colour, as the box's style resolved it for this frame)
-	draw.rect(dc, {c - w * 0.5, c + w * 0.5}, d.own ? d.color : b.text_color, w * 0.5)
+	draw.rect(dc, {c - w * 0.5, c + w * 0.5}, d.own ?d.color: b.text_color, w * 0.5)
 	draw.set_circular_corners(dc, prev)
 }
 
@@ -1600,40 +1816,100 @@ dot_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 @(private = "file") DROPDOWN_ARROW_EM :: 1.25
 @(private = "file") DROPDOWN_DENSE_ARROW_EM :: 1.0
 
-// The width a dropdown of `items` takes with no width given, in the style in effect: its widest item, its padding, its
-// arrow and its border.
-dropdown_width :: proc(items: []string) -> f32 {
+Dropdown_Options :: struct {
+	eyebrow:   string,
+	icons:     []string,
+	icon_font: font.Font_Id, // zero uses the application's icon font
+	compact:   bool,
+}
+
+@(private = "file")
+dropdown_icon :: proc(o: Dropdown_Options, i: int) -> string {
+	return i >= 0 && i < len(o.icons) ?o.icons[i]: ""
+}
+
+// Use whole pixels for the cells: rounding their edges separately can cut the last letter.
+@(private = "file")
+dropdown_cells :: proc(o: Dropdown_Options) -> (mark, arrow, small, inset: f32) {
+	em   := font_size()
+	inset = math.round(em * (dense_shown() ?0.2: 0.35))
+	if len(o.icons) > 0 { mark = math.round(em * 1.5) }
+	arrow = math.round(em * (dense_shown() ?DROPDOWN_DENSE_ARROW_EM: DROPDOWN_ARROW_EM))
+	small = math.round(em * 0.8)
+	return
+}
+
+// The button's natural width stays the same for every selection.
+dropdown_width :: proc(items: []string, o: Dropdown_Options = Dropdown_Options {}) -> f32 {
 	em := font_size()
+	if o.compact do return math.round(em * 2.5)
 	st := top_style()
+	mark, arrow, small, inset := dropdown_cells(o)
 	widest: f32
+	if o.eyebrow != "" { widest = text_width(st.font, small, display_part(o.eyebrow)) }
+
 	for it in items { widest = max(widest, text_width(st.font, st.font_size, display_part(it))) }
-	room := em * (dense_shown() ? DROPDOWN_DENSE_ARROW_EM : DROPDOWN_ARROW_EM)
-	return math.ceiling(widest + 2 * st.text_pad + room + 2 * max(1, math.round(gs().scale)))
+
+	edges := mark > 0 ?2 * inset: inset
+	return math.ceiling(widest + 2 * st.text_pad + mark + arrow + edges + 2 * max(1, math.round(gs().scale)))
 }
 
 // Button showing the current item; opens a menu of `items`. Returns true when the selection changed. Without a width
 // from `next`, it is as wide as its widest item, its padding and its arrow: the style's width (a share of its parent)
 // left nothing in a row as wide as its children, a view's header tools, and it showed as an empty sliver.
-dropdown :: proc(id: string, items: []string, selected: ^int) -> (changed: bool) {
+dropdown :: proc(id: string, items: []string, selected: ^int, o: Dropdown_Options = Dropdown_Options {}) -> (changed: bool) {
 	em := font_size()
-	s := gs()
-	if !s.has_next || s.next_mod.width == nil { next_default({width = px(dropdown_width(items))}) }
+	s  := gs()
+	if !s.has_next || s.next_mod.width == nil { next_default({ width = px(dropdown_width(items, o)) }) }
+	if o.eyebrow != "" && !o.compact { next_default({ height = px(math.round(em * 2.8)) }) }
+	face    := o.icon_font != 0 ?o.icon_font: s.icon_font
 	menu_id := fmt.temp("###dropdown_menu_{:x}", u64(key_from_string(parent_box().key, id)))
-	open := menu_is_open(menu_id)
-	next_default({radius = em * shape_of(.Control)})   // (a button's corners)
+	open    := menu_is_open(menu_id)
+	next_default({radius = em * shape_of(.Control)}) // (a button's corners)
 	btn: ^Box
 	sig: Signal
 	if tags("button") {
 		set_next_axis(.X, .Center)
-		btn = build_box({.Clickable, .Focusable, .Draw_Background, .Draw_Border, .Draw_Hot_Effects}, id)
-		sig = signal(btn)
-		cur := selected^ >= 0 && selected^ < len(items) ? items[selected^] : ""   // none chosen, or the list changed
-		a11y_default(btn, {role = .Combo_Box, value = display_part(cur), expanded = open, popup = .Listbox, read_only = true})
+		btn   = build_box({.Clickable, .Focusable, .Draw_Background, .Draw_Border, .Draw_Hot_Effects}, id)
+		sig   = signal(btn)
+		cur  := selected^ >= 0 && selected^ < len(items) ?items[selected^]: "" // none chosen, or the list changed
+		name := display_part(o.eyebrow)
+		if name == "" { name = display_part(id) }
+		value := display_part(cur)
+		a11y_default(btn, {role = .Combo_Box, .name, .value, expanded = open, popup = .Listbox, read_only = true})
+		if o.compact && !open {
+			tip := value
+			if name != "" && name != value { tip = value == "" ?name: fmt.temp("{}: {}", name, value) }
+			button_tip(sig, tip)
+		}
 		if parent(btn) {
-			tight := dense_shown()
-			next({width = fill(), height = pct(1)})
-			build_box({.Draw_Text}, fmt.temp("{}###cur", cur))
-			if tags("weak") { icon(open ? ICON_UP : ICON_DOWN, em * (tight ? DROPDOWN_DENSE_ARROW_EM : DROPDOWN_ARROW_EM), nil, widget_icons()) }
+			glyph := cur != "" ?dropdown_icon(o, selected^): ""
+			if o.compact {
+				next({width = fill(), height = pct(1), text_align = .Center, font = glyph == "" ?widget_icons(): face})
+				build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###mark", glyph == "" ? (open ?ICON_UP: ICON_DOWN): glyph))
+			} else {
+				mark, arrow, small, inset := dropdown_cells(o)
+				if mark > 0 {
+					spacer(px(inset))
+					icon(glyph, mark, nil, face)
+				}
+				if o.eyebrow != "" {
+					next({width = fill(), height = px(math.round(em * 2.2)), axis = .Y})
+					if parent(build_box({}, "###words")) {
+						if tags("weak") {
+							next({width = pct(1), height = px(small), font_size = small})
+							build_box({.Draw_Text}, fmt.temp("{}###eyebrow", o.eyebrow))
+						}
+						next({width = pct(1), height = fill()})
+						build_box({.Draw_Text}, fmt.temp("{}###cur", value))
+					}
+				} else {
+					next({width = fill(), height = pct(1)})
+					build_box({.Draw_Text}, fmt.temp("{}###cur", value))
+				}
+				if tags("weak") { icon(open ?ICON_UP: ICON_DOWN, arrow, nil, widget_icons()) }
+				spacer(px(inset))
+			}
 		}
 	}
 	// Down / Alt+Down on the focused button opens the list from the keyboard too
@@ -1641,7 +1917,7 @@ dropdown :: proc(id: string, items: []string, selected: ^int) -> (changed: bool)
 	if sig.clicked || kb {
 		if open { menu_close() } else {
 			menu_open(menu_id, btn.rect, btn.key, from_keyboard = kb)
-			menu_select(selected^)   // keyboard starts from the current value
+			menu_select(selected^) // keyboard starts from the current value
 		}
 	}
 	// (the wheel over a closed dropdown steps to the previous or next item: in a scrolling view, only once focused)
@@ -1651,14 +1927,16 @@ dropdown :: proc(id: string, items: []string, selected: ^int) -> (changed: bool)
 			if to != selected^ { selected^ = to; changed = true }
 		}
 	}
-	if menu(menu_id, dense_shown() ? btn.size.x : max(btn.size.x, em * MENU_MIN_WIDTH_EM)) {
+	if menu(menu_id, dense_shown() ?btn.size.x: max(btn.size.x, em * MENU_MIN_WIDTH_EM)) {
+		lv, _ := menu_current()
+		lv.separate_check = len(o.icons) > 0
+
 		for item, i in items {
-			if menu_item(item, "", i == selected^).clicked { selected^ = i; changed = true }
+			if menu_item(item, "", i == selected^, dropdown_icon(o, i), icon_font = face).clicked { selected^ = i; changed = true }
 		}
 	}
 	return
 }
-
 
 // Row of tabs, the chosen one joined to the page under it (.Folder: tab style), on a strip: too many for
 // the row, it scrolls with arrows, never a bar; the chosen tab is brought into view when it changes. With no width given
@@ -1670,20 +1948,20 @@ tabs :: proc(id: string, labels: []string, icons: []string, selected: ^int) -> (
 
 // A tab's own content (Tabs_Options.content): built in its body, in place of its icon and words.
 Tab_Content :: struct {
-	index:   int,
-	on:      bool,   // the chosen tab
-	hot:     bool,   // under the pointer, or something in it
-	box:     ^Box,   // the tab
-	label:   string, // its label (its accessible name)
+	index: int,
+	on:    bool, // the chosen tab
+	hot:   bool, // under the pointer, or something in it
+	box:   ^Box, // the tab
+	label: string, // its label (its accessible name)
 }
 
 // What a row of tabs does beyond choosing (tabs_ex).
 Tabs_Options :: struct {
-	style:   Maybe(Tab_Style),                      // nil: .Folder (a tab_panel's: its own)
-	content: proc(user: rawptr, t: Tab_Content),   // a tab's own content (nil: its icon and its label)
-	after:   proc(user: rawptr),                    // built after the last tab, on the strip (a "+")
+	style:   Maybe(Tab_Style), // nil: .Folder (a tab_panel's: its own)
+	content: proc(user: rawptr, t: Tab_Content), // a tab's own content (nil: its icon and its label)
+	after:   proc(user: rawptr), // built after the last tab, on the strip (a "+")
 	user:    rawptr,
-	framed:  bool,   // the strip is a tab_panel's: the panel draws the frame and its line
+	framed:  bool, // the strip is a tab_panel's: the panel draws the frame and its line
 	// a tab dragged along the strip takes another place, the others sliding out of its way (Escape: back); Ctrl+Shift+Left
 	// or Right moves the focused one. The program moves its list on Tabs_Result.moved (src/md/features/tab-reorder.md)
 	reorder: bool,
@@ -1703,42 +1981,44 @@ Tabs_Result :: struct {
 	// a tab let go in another place, or moved by Ctrl+Shift+Left / Right (Tabs_Options.reorder): the program moves its
 	// list now (`ui.list_move(tabs, moved.from, moved.to, 0)`). `selected` is already the chosen tab's index after the
 	// move (reorder_index_after); `changed` stays false: the same tab is chosen
-	moved:         Tab_Move,
-	menu:          int,    // the tab whose menu was asked (a right click, the Menu key, Shift+F10); -1: none
-	menu_at:       Vec2,   // where that menu opens
-	menu_keyboard: bool,   // asked from the keyboard: menu_open's from_keyboard (its first item lit)
-	closed:        int,    // the tab a middle click asked to close; -1: none
+	moved:   Tab_Move,
+	menu:    int, // the tab whose menu was asked (a right click, the Menu key, Shift+F10); -1: none
+	menu_at: Vec2, // where that menu opens
+	menu_keyboard: bool, // asked from the keyboard: menu_open's from_keyboard (its first item lit)
+	closed:        int, // the tab a middle click asked to close; -1: none
 }
 
 // Moves the single Tab stop of a tab strip from `from_box` to `to_box`, keeping its position in `s.focus_order`.
 @(private = "file")
 move_tab_stop :: proc(from_box, to_box: ^Box) {
-	if from_box == nil || to_box == nil || from_box == to_box { return }
+	if from_box == nil || to_box == nil || from_box == to_box do return
 	s := gs()
 	from_box.flags -= {.Focusable}
-	to_box.flags += {.Focusable}
+	to_box.flags   += {.Focusable}
+
 	for &e in collections.to_slice(&s.focus_order) {
 		if e.key == from_box.key {
 			e.key = to_box.key
 			return
 		}
 	}
-	collections.append(&s.focus_order, Focus_Entry{key = to_box.key, modal = s.modal_stack.count > 0 ? s.modal_stack.data[s.modal_stack.count - 1].order : 0})
+
+	_ = collections.append(&s.focus_order, Focus_Entry {key = to_box.key, modal = s.modal_stack.count > 0 ?s.modal_stack.data[s.modal_stack.count - 1].order: 0})
 }
 
 // ui.tabs in a style (o.style), with a tab's own content, a slot after the tabs, and the signals a program builds its
 // menus on: a right click, the Menu key or Shift+F10 on a tab (menu, menu_at), a middle click (closed), and, with
 // o.reorder, a tab dragged to another place (moved via tabs reorder). The surface its tabs frame: the tabs over around
 // it (a tab_panel's), else the page.
-tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o: Tabs_Options = Tabs_Options{}) -> (res: Tabs_Result) {
+tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o: Tabs_Options = Tabs_Options {}) -> (res: Tabs_Result) {
 	res.menu, res.closed, res.moved = -1, -1, {-1, -1}
-	em := font_size()
+	em    := font_size()
 	style := o.style.? or_else .Folder
 	tab_scope_push(style, tab_scope_now().surface, o.compact)
 	defer tabs_over_end()
 	lined := style == .Folder || o.compact
 	// (compact: the words a dense scope's, the strip TAB_COMPACT_EM high unless the caller gave a height)
-	te := o.compact ? math.round(em * DENSE_FONT_SCALE) : em
+	te := o.compact ?math.round(em * DENSE_FONT_SCALE): em
 	if o.compact {
 		s := gs()
 		if !s.has_next { s.next_mod, s.has_next = {}, true }
@@ -1749,7 +2029,7 @@ tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o
 	}
 	defer if o.compact { (collections.pop(&gs().style_stack) or_else {}) }
 	// (a Folder's line runs under its strip, its own or a tab_panel's frame: the arrows leave it showing)
-	if strip(id, {edge = lined ? px1() : 0}) {
+	if strip(id, { edge = lined ?px1(): 0 }) {
 		view := parent_box()
 		a11y_default(view, {role = .Tab_List, orientation = .X})
 		// (a Folder: the row's bottom edge a line, out of which the chosen tab rises; compact, the line every style's; a
@@ -1767,28 +2047,29 @@ tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o
 			if o.reorder { rd = tabs_reorder_start(id, len(labels), view) }
 			on_one := false
 			chosen := clamp(selected^, 0, len(labels) - 1)
+
 			for label, i in labels {
 				on := selected^ == i
-				b := tab_box(fmt.temp("{}_{}", id, i), on)
+				b  := tab_box(fmt.temp("{}_{}", id, i), on)
 				if on { strip_reveal(b) }
 				// (one Tab stop, the chosen tab: the arrows move along the row, choice_group_step)
 				if i != chosen { not_a_tab_stop(b) }
 				items[i] = b
 				if parent(b) { if tab_body() {
-					if !on { push_tags("weak") }
-					if o.content != nil {
-						o.content(o.user, {index = i, on = on, hot = b.hot_t > 0.5 || hot_within(b.key), box = b, label = label})
-					} else {
-						// (single side inset with text_pad = 0: no double padding eating room before words ellipsize)
-						pad := math.round(te * (dense_shown() ? 0.45 : 0.7))
-						spacer(px(pad))
-						if i < len(icons) { icon(icons[i], te * 1.3); spacer(px(math.round(te * 0.25))) }
-						next({width = tab_title_width(label, 0, 0), height = pct(1), text_pad = 0, font_size = te})
-						build_box({.Draw_Text}, label)
-						spacer(px(pad))
-					}
-					if !on { pop_tags() }
-				} }
+						if !on { push_tags("weak") }
+						if o.content != nil {
+							o.content(o.user, {index = i, .on, hot = b.hot_t > 0.5 || hot_within(b.key), box = b, .label})
+						} else {
+							// (single side inset with text_pad = 0: no double padding eating room before words ellipsize)
+							pad := math.round(te * (dense_shown() ?0.45: 0.7))
+							spacer(px(pad))
+							if i < len(icons) { icon(icons[i], te * 1.3); spacer(px(math.round(te * 0.25))) }
+							next({width = tab_title_width(label, 0, 0), height = pct(1), text_pad = 0, font_size = te})
+							build_box({.Draw_Text}, label)
+							spacer(px(pad))
+						}
+						if !on { pop_tags() }
+					}}
 				sig := signal(b)
 				if sig.focused { on_one = true }
 				clicked := sig.clicked
@@ -1796,16 +2077,17 @@ tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o
 					tabs_reorder_place(&rd, i, b)
 					clicked = tabs_reorder_signal(&rd, i, b, sig)
 					if sig.focused && res.moved.from < 0 {
-						if i > 0 && key_press(.Left, {.Ctrl, .Shift}) { res.moved = {i, i - 1} }
-						if i + 1 < len(labels) && key_press(.Right, {.Ctrl, .Shift}) { res.moved = {i, i + 1} }
+						if i > 0 && key_press(.Left, { .Ctrl, .Shift }) { res.moved = { i, i - 1 } }
+						if i + 1 < len(labels) && key_press(.Right, { .Ctrl, .Shift }) { res.moved = { i, i + 1 } }
 					}
 				}
 				if clicked && !on { selected^ = i; res.changed = true }
 				if sig.right_clicked { res.menu, res.menu_at = i, mouse_pos() }
-				if sig.focused && (key_press(.Menu) || key_press(.F10, {.Shift})) { res.menu, res.menu_at, res.menu_keyboard = i, Vec2{b.rect.min.x, b.rect.max.y}, true }
+				if sig.focused && (key_press(.Menu) || key_press(.F10, { .Shift })) { res.menu, res.menu_at, res.menu_keyboard = i, Vec2 { b.rect.min.x, b.rect.max.y }, true }
 				if sig.middle_clicked { res.closed = i }
 				a11y_default(b, {role = .Tab, selected = on, position = i + 1, set_size = len(labels)})
 			}
+
 			if o.reorder {
 				// (a key's move is applied once the tabs are built: their boxes are the focus's and the strip's)
 				if m := res.moved; m.from >= 0 {
@@ -1850,7 +2132,7 @@ tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o
 kbd :: proc(text: string) {
 	em := font_size()
 	if tags("kbd") {
-		if style({font = mono_font(), font_size = em * 0.8, radius = em * 0.3, text_align = .Center}) {
+		if style({ font = mono_font(), font_size = em * 0.8, radius = em * 0.3, text_align = .Center }) {
 			next({width = text_size(em * 0.5), height = px(dense(em * 1.5))})
 			build_box({.Draw_Background, .Draw_Border, .Draw_Text, .No_Text_Trunc}, text)
 		}
@@ -1859,33 +2141,34 @@ kbd :: proc(text: string) {
 
 // A card's own look (card, list_card), in every finish; zero fields are the theme's.
 Card_Options :: struct {
-	radius: f32,          // its corners, logical pixels (0: the theme's, 0.6 font size)
-	look:   Plate_Look,   // its face, edge, rim and shadow (a permission card: a warm gradient, an accent edge)
+	radius: f32, // its corners, logical pixels (0: the theme's, 0.6 font size)
+	look:   Plate_Look, // its face, edge, rim and shadow (a permission card: a warm gradient, an accent edge)
 }
 
 // `if card("Title", ICON) { ... }`: a titled panel, full width, height from its content, CARD_PAD in from each of its
 // four edges. It adds nothing after itself: the page puts GROUP_GAP or ITEM_GAP between two cards. Tags used: "card".
 // `id`: its box's id ("": "###card_<title>"; cards without a title in one list need one each). `o`: its own look.
-card :: proc(title: string, icon: string = "", id: string = "", o: Card_Options = Card_Options{}) -> bool #expand {
+@(scoped)
+card :: proc(title: string, icon: string = "", id: string = "", o: Card_Options = Card_Options {}) -> bool #expand {
 	__deferred_r0 := __card_impl(title, icon, id, o)
 	defer card_end()
 	return __deferred_r0
 }
 
 @(private = "file")
-__card_impl :: proc(title: string, icon: string = "", id: string = "", o: Card_Options = Card_Options{}) -> bool {
+__card_impl :: proc(title: string, icon: string = "", id: string = "", o: Card_Options = Card_Options {}) -> bool {
 	em := font_size()
-	card_open(id != "" ? id : fmt.temp("###card_{}", title), CARD_PAD, title, o)
+	card_open(id != "" ?id: fmt.temp("###card_{}", title), CARD_PAD, title, o)
 	if title != "" {
 		next({width = fill(), height = px(dense(em * 2.2))})
 		if row(.Center) {
 			if icon != "" {
 				// (the icon procedure is hidden by the parameter: its cell, as icon builds it)
 				next({width = px(em * 1.8), height = pct(1), font = gs().icon_font, text_align = .Center})
-				if tags("weak") { build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###ico{}", icon, parent_box().child_count)) }
+				if tags("weak") { build_box({ .Draw_Text, .No_Text_Trunc }, fmt.temp("{}###ico{}", icon, parent_box().child_count)) }
 			}
 			next({width = fill(), height = pct(1)})
-			if style({font_size = em * 1.1}) {
+			if style({ font_size = em * 1.1 }) {
 				// (the card's name: not read a second time)
 				a11y({ignore = true})
 				build_box({.Draw_Text}, fmt.temp("{}###card_title", title))
@@ -1904,6 +2187,7 @@ card_end :: proc() {
 // the label's top. The rows of one parent box are one form: its column is as wide as its longest label and a gap
 // (CONTROL_GAP), FORM_LABEL_MIN_EM at least, FORM_LABEL_CAP of the form's width at most (a longer label wraps). Widgets
 // inside default to full width and one control's height (control_height). The intent: src/md/features/form-row.md.
+@(scoped)
 form_row :: proc(label_text: string) -> bool #expand {
 	__deferred_r0 := __form_row_impl(label_text)
 	defer form_row_end()
@@ -1912,19 +2196,19 @@ form_row :: proc(label_text: string) -> bool #expand {
 
 @(private = "file")
 __form_row_impl :: proc(label_text: string) -> bool {
-	em := font_size()
+	em     := font_size()
 	line_h := control_height()
 	// (a row a line and a half tall keeps the room between two controls of a form: its half above, its half below the line)
 	room := max(0, math.round((dense(em * FORM_ROW_EM) - line_h) * 0.5))
 	set_next_axis(.Y)
-	gs().next_mod.width = fill()
+	gs().next_mod.width  = fill()
 	gs().next_mod.height = children_sum()
 	r := build_box({}, fmt.temp("###frow_{}", label_text))
 	push_parent(r)
 	if room > 0 { spacer(px(room), exact = true) }
 	// as tall as its widget (at least one line): a widget of several lines grows the row downward, its label on its first
 	set_next_axis(.X)
-	gs().next_mod.width = fill()
+	gs().next_mod.width  = fill()
 	gs().next_mod.height = children_sum()
 	push_parent(build_box({}, "###frow_line"))
 	if tags("weak") {
@@ -1932,7 +2216,7 @@ __form_row_impl :: proc(label_text: string) -> bool {
 		// (its own column until form_columns gives it the form's, after every row of the build: a dialog's measure
 		// during the build counts its words whole)
 		lbl.pref = {.X = px(form_label_need(lbl)), .Y = px(line_h)}
-		collections.append(&gs().form_labels, lbl)
+		_        = collections.append(&gs().form_labels, lbl)
 	}
 	push_style_copy()
 	top_style().pref = {.X = fill(), .Y = px(line_h)}
@@ -1963,35 +2247,42 @@ form_label_need :: proc(lbl: ^Box) -> f32 {
 // measured from the cap would move the cap at the next build.
 @(private)
 form_columns :: proc(s: ^State, within: ^Box = nil, room: f32 = 0) {
-	if s.form_labels.count == 0 { return }
-	form_of :: proc(lbl: ^Box) -> ^Box { return lbl.parent.parent.parent }   // the label, its line, its row, the form
+	if s.form_labels.count == 0 do return
+	form_of :: proc(lbl: ^Box) -> ^Box { return lbl.parent.parent.parent } // the label, its line, its row, the form
+
 	inside :: proc(b, within: ^Box) -> bool {
-		if within == nil { return true }
-		for p := b; p != nil; p = p.parent { if p == within { return true } }
+		if within == nil do return true
+
+		for p := b; p != nil; p = p.parent { if p == within do return true }
+
 		return false
 	}
 	// (settled once: a wrapped label's height is no longer its line's)
 	settled := collections.array_make(^Box, 0, context.temp_allocator)
-	kept := 0
+	kept    := 0
+
 	for l in collections.to_slice(&s.form_labels) {
-		if inside(form_of(l), within) { collections.append(&settled, l) } else { s.form_labels.data[kept] = l; kept += 1 }
+		if inside(form_of(l), within) { _ = collections.append(&settled, l) } else { s.form_labels.data[kept] = l; kept += 1 }
 	}
-	_ = collections.resize(&s.form_labels, kept)
+
+	_       = collections.resize(&s.form_labels, kept)
 	widest := collections.map_make(^Box, f32, 8, context.temp_allocator)
+
 	for l in collections.to_slice(&settled) {
 		f := form_of(l)
-		collections.set(&widest, f, max((collections.get(&widest, f) or_else {}), form_label_need(l)))
+		_  = collections.set(&widest, f, max((collections.get(&widest, f) or_else {}), form_label_need(l)))
 	}
+
 	for l in collections.to_slice(&settled) {
-		f := form_of(l)
-		col := max((collections.get(&widest, f) or_else {}), math.round(l.font_size * FORM_LABEL_MIN_EM))
-		cap_room := room > 0 ? room : f.size.x - content_pad(f, .X)
+		f        := form_of(l)
+		col      := max((collections.get(&widest, f) or_else {}), math.round(l.font_size * FORM_LABEL_MIN_EM))
+		cap_room := room > 0 ?room: f.size.x - content_pad(f, .X)
 		if cap_room > 0 { col = min(col, math.floor(cap_room * FORM_LABEL_CAP)) }
-		line_h := l.pref[.Y].value
+		line_h    := l.pref[.Y].value
 		l.pref[.X] = px(col)
 		if form_label_need(l) > col {
 			// (as tall as its lines, its first line where one line sits in a control's height)
-			l.flags += {.Text_Wrap}
+			l.flags   += {.Text_Wrap}
 			l.pref[.Y] = text_size(max(0, (line_h - line_height_of(l)) * 0.5 - l.text_pad))
 		}
 	}
@@ -2005,10 +2296,12 @@ form_row_end :: proc() {
 		w := lbl.next
 		// (a widget shorter than a line, a progress bar, sits centred on the label's line, not on its top)
 		if h := w.pref[.Y]; h.kind == .Pixels && h.value < lbl.pref[.Y].value { line.cross = .Center }
+
 		// the row's label names its widget (the first box after it) unless the app named it; a plain box that holds a
 		// field and its note under it: the field, its first box
 		for w.a11y == nil && (.Focusable not_in w.flags) && w.first != nil { w = w.first }
-		if w.a11y == nil || (w.a11y.name == "" && w.a11y.labelled_by == 0) { a11y_set(w, {labelled_by = lbl.key}) }
+
+		if w.a11y == nil || (w.a11y.name == "" && w.a11y.labelled_by == 0) { a11y_set(w, { labelled_by = lbl.key }) }
 	}
 	pop_parent()
 	r := parent_box()
@@ -2020,6 +2313,7 @@ form_row_end :: proc() {
 // (its "well" colour; the machined finish carves it in, with a lit lower lip). Its size and corners from `next`; `axis`:
 // how its children are laid out. `pad`: an inset of that many font sizes on its four sides (INNER_PAD for a text in it);
 // `edge = false`: no border (a tinted area inside a card, where a second edge is one line too many). Tags used: "well".
+@(scoped)
 well :: proc(id: string, axis: Axis = Axis.Y, flags: Box_Flags = {}, pad: f32 = 0, edge: bool = true) -> bool #expand {
 	__deferred_r0 := __well_impl(id, axis, flags, pad, edge)
 	defer well_end(id, axis, flags, pad, edge)
@@ -2030,15 +2324,15 @@ well :: proc(id: string, axis: Axis = Axis.Y, flags: Box_Flags = {}, pad: f32 = 
 __well_impl :: proc(id: string, axis: Axis = Axis.Y, flags: Box_Flags = {}, pad: f32 = 0, edge: bool = true) -> bool {
 	set_next_axis(axis)
 	push_tags("well")
-	b := build_box({.Draw_Background, .Sunken} + (edge ? Box_Flags{.Draw_Border} : {}) + flags, id)
+	b := build_box({.Draw_Background, .Sunken} + (edge ?Box_Flags {.Draw_Border}: {}) + flags, id)
 	pop_tags()
 	push_parent(b)
 	if pad > 0 {
 		// (the inset: a line across `axis` between two gaps, then the body along `axis` in it, as card's; each as wide
 		// and as tall as the well lets it: what it holds when the well grows to it, all of it when it is sized)
-		fit :: proc(s: Size) -> Size { return s.kind == .Children_Sum ? children_sum() : fill() }
+		fit :: proc(s: Size) -> Size { return s.kind == .Children_Sum ?children_sum(): fill() }
 		space(pad)
-		set_next_axis(axis == .Y ? .X : .Y)
+		set_next_axis(axis == .Y ? .X: .Y)
 		gs().next_mod.width, gs().next_mod.height = fit(b.pref[.X]), fit(b.pref[.Y])
 		push_parent(build_box({}, "###well_pad"))
 		space(pad)
@@ -2050,15 +2344,15 @@ __well_impl :: proc(id: string, axis: Axis = Axis.Y, flags: Box_Flags = {}, pad:
 }
 
 @(private)
-well_end :: proc(id: string, axis: Axis = Axis.Y, flags: Box_Flags = {}, pad: f32 = 0, edge: bool = true) {
+well_end :: proc(_: string, _: Axis = Axis.Y, _: Box_Flags = {}, pad: f32 = 0, _: bool = true) {
 	inset := pad
 	if inset > 0 {
-		pop_parent()   // body
+		pop_parent() // body
 		space(inset)
-		pop_parent()   // padded line
+		pop_parent() // padded line
 		space(inset)
 	}
-	pop_parent()   // well
+	pop_parent() // well
 }
 
 // A search field that opens a search elsewhere (the command palette): it looks like the fields one types in (sunken, an

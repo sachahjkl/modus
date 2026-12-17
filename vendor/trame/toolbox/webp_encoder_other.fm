@@ -2,4 +2,4 @@
 #module toolbox
 
 // cwebp as the system gives it (nix libwebp, Debian webp): on the path. `dir` is Windows'.
-webp_encoder :: proc(dir: string) -> (encoder, why: string) { return "cwebp", "" }
+webp_encoder :: proc(_: string) -> (encoder, why: string) { return "cwebp", "" }

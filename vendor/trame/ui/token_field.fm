@@ -1,0 +1,164 @@
+#module ui
+
+#import "std:collections"
+mem :: #import "std:memory"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "../platform"
+
+Token_Item :: struct { id: u64, text: string }
+Token_Candidate :: struct { text, reason: string }
+Token_Field_Result :: struct {
+	candidates: []Token_Candidate,
+	remove:     u64,
+	overflow:   bool,
+}
+
+Token_Field :: struct {
+	draft:    Line_Edit,
+	selected: u64,
+	pending, error_text: collections.Array(u8),
+	composing, overflow: bool,
+}
+
+Token_Field_Options :: struct {
+	name, remove_label, overflow_label: string,
+	validate:  proc(text: string) -> string,
+	composing: bool,
+}
+
+token_field_destroy :: proc(f: ^Token_Field) {
+	line_edit_destroy(&f.draft)
+	collections.destroy(&f.pending)
+	collections.destroy(&f.error_text)
+	f^ = {}
+}
+
+@(private) TOKEN_BATCH_BYTES :: 8192
+@(private) TOKEN_BATCH_COUNT :: 128
+
+@(private)
+token_batch :: proc(f: ^Token_Field, text: string, o: Token_Field_Options, r: ^Token_Field_Result) {
+	collections.clear(&f.error_text)
+	f.overflow = len(text) > TOKEN_BATCH_BYTES
+	if !f.overflow {
+		values   := mem.make_slice(Token_Candidate, TOKEN_BATCH_COUNT, context.temp_allocator) or_else nil
+		n, start := 0, 0
+
+		for i in 0..<len(text) + 1 {
+			if i < len(text) && text[i] != ',' && text[i] != ';' && text[i] != '\n' && text[i] != '\r' { continue }
+			part := strings.trim_space(text[start:i])
+			start = i + 1
+			if part == "" do continue
+			if n == len(values) { f.overflow = true; break }
+			values[n].text = strings.clone(part, context.temp_allocator) or_else ""
+			n += 1
+		}
+
+		if !f.overflow {
+			r.candidates = values[:n]
+
+			for i in 0..<n {
+				if o.validate != nil { values[i].reason = o.validate(values[i].text) }
+				if values[i].reason != "" && f.error_text.count == 0 {
+					message := fmt.temp("{}: {}", values[i].text, values[i].reason)
+					_        = collections.append_slice(&f.error_text, transmute([]u8) message)
+				}
+			}
+		}
+	}
+	r.overflow = f.overflow
+}
+
+token_field :: proc(id: string, f: ^Token_Field, items: []Token_Item, o: Token_Field_Options) -> (r: Token_Field_Result) {
+	next_default({width = fill(), height = children_sum(), axis = .Y})
+	if column(id = id) {
+		s         := gs()
+		key       := key_from_string(parent_box().key, "###draft")
+		active    := focus_key() == key && s.disabled_depth == 0 && !keys_held_by_dialog(s)
+		composing := active && o.composing
+		if active && s.window != nil {
+			preedit, _ := platform.ime_preedit(s.window)
+			composing   = composing || preedit != ""
+		}
+		last: u64
+		if len(items) > 0 { last = items[len(items) - 1].id }
+		if !active || composing || f.selected != last || s.typed.count > 0 { f.selected = 0 }
+
+		// Take the reply before line_edit can splice it into the unfinished draft.
+		if !active { collections.clear(&f.pending) }
+		if a, ok := paste_answer(key, { .Text }); ok && active {
+			f.selected = 0
+			separator := f.pending.count > 0 ?1: 0
+			if len(a.text) > TOKEN_BATCH_BYTES - f.pending.count - separator {
+				collections.clear(&f.pending)
+				f.overflow, r.overflow = true, true
+			} else {
+				if f.pending.count > 0 { _ = collections.append(&f.pending, u8('\n')) }
+				_ = collections.append_slice(&f.pending, transmute([]u8) a.text)
+			}
+		}
+		pasted := f.pending.count > 0 && !composing
+		if pasted {
+			token_batch(f, string(collections.to_slice(&f.pending)), o, &r)
+			collections.clear(&f.pending)
+		}
+		if active && !composing && !f.composing && !pasted && f.draft.buf.count == 0 && s.typed.count == 0 && last != 0 {
+			for e, i in collections.to_slice(&s.events.list) {
+				if s.events.consumed.data[i] || e.kind != .Key_Press || e.key != .Backspace || e.mods != {} { continue }
+				s.events.consumed.data[i] = true
+				if e.repeat do continue
+				if f.selected == last { r.remove = last; f.selected = 0 } else { f.selected = last }
+				break
+			}
+		}
+
+		// Keep the editor reachable even with a long list.
+		start := max(0, len(items) - 3)
+		if start > 0 { label(fmt.temp("+{}", start)) }
+		description := ""
+
+		for item in items[start:] {
+			selected := item.id == f.selected
+			action   := fmt.temp("{} {}", o.remove_label, item.text)
+			if selected { description = action }
+			a11y({name = action, .selected})
+			next({width = fill()})
+			if button(fmt.temp("###token-{}", item.id), fmt.temp("{}{} ×", selected ?"▶ ": "", item.text),
+				o = {face = .Row, left = true, .selected}).clicked {
+				r.remove   = item.id
+				f.selected = 0
+				set_focus(key)
+			}
+		}
+
+		error := f.overflow ?o.overflow_label: string(collections.to_slice(&f.error_text))
+		a11y({name = o.name, description = description != "" ?description: error})
+		next({width = fill()})
+		edit := line_edit("###draft", &f.draft, {placeholder = o.name})
+		if edit.changed || edit.cancelled || edit.clicked { f.selected = 0 }
+		if edit.changed && !pasted && !r.overflow { collections.clear(&f.error_text); f.overflow = false }
+		if edit.committed && !composing && !f.composing && !pasted && !r.overflow && f.draft.buf.count > 0 {
+			token_batch(f, line_edit_string(&f.draft), o, &r)
+			if !r.overflow {
+				rejected: [TOKEN_BATCH_COUNT]string
+				n := 0
+
+				for v in r.candidates {
+					if v.reason != "" { rejected[n] = v.text; n += 1 }
+				}
+
+				line_edit_set(&f.draft, strings.join(rejected[:n], ", ", context.temp_allocator) or_else "")
+				keep_animating()
+			}
+		}
+		f.composing = composing
+		error       = f.overflow ?o.overflow_label: string(collections.to_slice(&f.error_text))
+		if error != "" {
+			a11y({role = .Status, name = error, live = .Polite})
+			next({width = fill()})
+			label(error)
+		}
+	}
+	return r
+}

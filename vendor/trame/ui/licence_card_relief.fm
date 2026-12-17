@@ -33,8 +33,8 @@ LICENCE_CARD_ASPECT :: 1.586
 
 // The micro-lettering's face: 5 x 7 dots for the letters and the digits (a name's other characters are a gap).
 @(private = "file", rodata)
-MICRO_GLYPHS := [36][7]string{
-	{".XXX.", "X...X", "X...X", "XXXXX", "X...X", "X...X", "X...X"},   // A
+MICRO_GLYPHS := [36][7]string {
+	{".XXX.", "X...X", "X...X", "XXXXX", "X...X", "X...X", "X...X"}, // A
 	{"XXXX.", "X...X", "X...X", "XXXX.", "X...X", "X...X", "XXXX."},
 	{".XXX.", "X...X", "X....", "X....", "X....", "X...X", ".XXX."},
 	{"XXXX.", "X...X", "X...X", "X...X", "X...X", "X...X", "XXXX."},
@@ -59,8 +59,8 @@ MICRO_GLYPHS := [36][7]string{
 	{"X...X", "X...X", "X...X", "X.X.X", "X.X.X", "XX.XX", "X...X"},
 	{"X...X", "X...X", ".X.X.", "..X..", ".X.X.", "X...X", "X...X"},
 	{"X...X", "X...X", ".X.X.", "..X..", "..X..", "..X..", "..X.."},
-	{"XXXXX", "....X", "...X.", "..X..", ".X...", "X....", "XXXXX"},   // Z
-	{".XXX.", "X...X", "X..XX", "X.X.X", "XX..X", "X...X", ".XXX."},   // 0
+	{"XXXXX", "....X", "...X.", "..X..", ".X...", "X....", "XXXXX"}, // Z
+	{".XXX.", "X...X", "X..XX", "X.X.X", "XX..X", "X...X", ".XXX."}, // 0
 	{"..X..", ".XX..", "..X..", "..X..", "..X..", "..X..", ".XXX."},
 	{".XXX.", "X...X", "....X", "...X.", "..X..", ".X...", "XXXXX"},
 	{"XXXXX", "...X.", "..X..", "...X.", "....X", "X...X", ".XXX."},
@@ -69,7 +69,7 @@ MICRO_GLYPHS := [36][7]string{
 	{"..XX.", ".X...", "X....", "XXXX.", "X...X", "X...X", ".XXX."},
 	{"XXXXX", "....X", "...X.", "..X..", ".X...", ".X...", ".X..."},
 	{".XXX.", "X...X", "X...X", ".XXX.", "X...X", "X...X", ".XXX."},
-	{".XXX.", "X...X", "X...X", ".XXXX", "....X", "...X.", ".XX.."},   // 9
+	{".XXX.", "X...X", "X...X", ".XXXX", "....X", "...X.", ".XX.."}, // 9
 }
 
 // Texels per dot, columns per letter (5 and a gap), the gap after the word, in columns.
@@ -83,9 +83,9 @@ MICRO_GLYPHS := [36][7]string{
 @(private = "file")
 micro_glyph :: proc(c: u8) -> int {
 	switch c {
-	case 'A' ..= 'Z': return int(c - 'A')
-	case 'a' ..= 'z': return int(c - 'a')
-	case '0' ..= '9': return 26 + int(c - '0')
+	case 'A'..='Z': return int(c - 'A')
+	case 'a'..='z': return int(c - 'a')
+	case '0'..='9': return 26 + int(c - '0')
 	}
 	return -1
 }
@@ -101,19 +101,19 @@ Relief_Input :: struct {
 // Whether texel (x, y) of a band of micro-lettering is a dot of the word. `x`: texels from the start of the line.
 @(private = "file")
 letter_dot :: proc(word: []int, x, y: int) -> bool {
-	if len(word) == 0 || x < 0 || y < 0 || y >= 7 * DOT { return false }
+	if len(word) == 0 || x < 0 || y < 0 || y >= 7 * DOT do return false
 	span := len(word) * PITCH + WORD_GAP
-	col := (x / DOT) % span
-	if col >= len(word) * PITCH { return false }
+	col  := (x / DOT) % span
+	if col >= len(word) * PITCH do return false
 	c, within := col / PITCH, col % PITCH
-	if within >= 5 || word[c] < 0 { return false }
+	if within >= 5 || word[c] < 0 do return false
 	return MICRO_GLYPHS[word[c]][y / DOT][within] == 'X'
 }
 
 @(private = "file")
 hash2 :: proc(x, y: int) -> f32 {
 	h := u32(x) * 374761393 + u32(y) * 668265263
-	h = (h ~ (h >> 13)) * 1274126177
+	h  = (h ~ (h >> 13)) * 1274126177
 	h ~= h >> 16
 	return f32(h & 0xffff) / 65535
 }
@@ -125,27 +125,27 @@ height_at :: proc(word: []int, x, y: int) -> f32 {
 	v := (f32(y) + 0.5) / LICENCE_RELIEF_H
 	ring :: proc(u, v, cx, cy, rings, wobble, lobes, phase: f32) -> (h, w: f32) {
 		dx, dy := u - cx, v - cy
-		r := math.sqrt(dx * dx + dy * dy)
+		r      := math.sqrt(dx * dx + dy * dy)
 		// (`wobble` and `phase` are radians: the pattern's numbers as designed)
 		a := turn.atan2(dy, dx)
-		h = turn.sin(rings * r + turn.from_radians(wobble * turn.sin(lobes * a + turn.from_radians(phase))))
-		w = math.exp(-r * r / 0.30)
+		h  = turn.sin(rings * r + turn.from_radians(wobble * turn.sin(lobes * a + turn.from_radians(phase))))
+		w  = math.exp(-r * r / 0.30)
 		return
 	}
 	h1, w1 := ring(u, v, 0.46, 0.50, 58, 3.2, 9, 1.3)
 	h2, w2 := ring(u, v, 1.22, 0.64, 46, 2.4, 7, 0.4)
-	h := (h1 * w1 + h2 * w2) / (w1 + w2 + 0.05) * 0.30
-	edge := min(min(u, LICENCE_CARD_ASPECT - u), min(v, 1 - v))
+	h      := (h1 * w1 + h2 * w2) / (w1 + w2 + 0.05) * 0.30
+	edge   := min(min(u, LICENCE_CARD_ASPECT - u), min(v, 1 - v))
 	// the lip: a rounded rise to the edge
 	bevel := 1 - clamp(edge / 0.04, 0, 1)
-	h += bevel * bevel * 1.8
+	h     += bevel * bevel * 1.8
 	// the groove inside the lip
 	g := (edge - 0.055) / 0.006
 	h -= 0.55 * math.exp(-g * g)
 	// the micro-lettering, cut into the lip along the top and the bottom edges (clear of the corners' radius)
 	if u > 0.075 && u < LICENCE_CARD_ASPECT - 0.075 {
-		band :: 8     // texels from the edge to the first row of the lettering (0.0135 of the height)
-		start :: 42   // and from the left edge to the first letter
+		band :: 8 // texels from the edge to the first row of the lettering (0.0135 of the height)
+		start :: 42 // and from the left edge to the first letter
 		if letter_dot(word, x - start, y - band) || letter_dot(word, x - start + 3 * DOT, (LICENCE_RELIEF_H - 1 - y) - band) { h -= 0.7 }
 	}
 	return h
@@ -158,60 +158,75 @@ relief_map :: proc(in_: Relief_Input, allocator: Allocator = context.allocator) 
 	W, H :: LICENCE_RELIEF_W, LICENCE_RELIEF_H
 	word := (memory.make_slice(int, int(min(len(in_.word), MICRO_MOST)), context.allocator) or_else nil)
 	defer memory.free(word, context.allocator)
-	for i in 0 ..< len(word) { word[i] = micro_glyph(in_.word[i]) }
+
+	for i in 0..<len(word) { word[i] = micro_glyph(in_.word[i]) }
+
 	hf := (memory.make_slice(f32, int(W * H), context.allocator) or_else nil)
 	defer memory.free(hf, context.allocator)
 	tmp := (memory.make_slice(f32, int(W * H), context.allocator) or_else nil)
 	defer memory.free(tmp, context.allocator)
 	blur := (memory.make_slice(f32, int(W * H), context.allocator) or_else nil)
 	defer memory.free(blur, context.allocator)
-	for y in 0 ..< H {
-		for x in 0 ..< W {
+
+	for y in 0..<H {
+		for x in 0..<W {
 			h := height_at(word, x, y)
 			if in_.emboss != nil {
 				// the other face of a struck piece: what stands out on the front is hollow here, and the guilloche is calmed
 				// where the raised figure stands (LICENCE_BACK_RELIEF tall, its bevel the blur of the figure's mask)
 				e := in_.emboss[y * W + x]
-				h = -h * (1 - clamp(2 * e, 0, 1)) + LICENCE_BACK_RELIEF * e
+				h  = -h * (1 - clamp(2 * e, 0, 1)) + LICENCE_BACK_RELIEF * e
 			}
-			hf[y * W + x] = h + (hash2(x, y) - 0.5) * 0.10   // the grain
+			hf[y * W + x] = h + (hash2(x, y) - 0.5) * 0.10 // the grain
 		}
 	}
+
 	// (the back carries the hunt's code, cut through its guilloche: licence card back)
 	if in_.emboss != nil { seal_engrave(hf) }
-	for y in 0 ..< H {
-		for x in 0 ..< W {
+
+	for y in 0..<H {
+		for x in 0..<W {
 			s: f32
-			for k in -BLUR_R ..= BLUR_R { s += hf[y * W + clamp(x + k, 0, W - 1)] }
+
+			for k in -BLUR_R..=BLUR_R { s += hf[y * W + clamp(x + k, 0, W - 1)] }
+
 			tmp[y * W + x] = s / (2 * BLUR_R + 1)
 		}
 	}
-	for y in 0 ..< H {
-		for x in 0 ..< W {
+
+	for y in 0..<H {
+		for x in 0..<W {
 			s: f32
-			for k in -BLUR_R ..= BLUR_R { s += tmp[clamp(y + k, 0, H - 1) * W + x] }
+
+			for k in -BLUR_R..=BLUR_R { s += tmp[clamp(y + k, 0, H - 1) * W + x] }
+
 			blur[y * W + x] = s / (2 * BLUR_R + 1)
 		}
 	}
+
 	lo, hi: f32 = 1e9, -1e9
+
 	for h in hf { lo, hi = min(lo, h), max(hi, h) }
+
 	out := (memory.make_slice(u8, int(W * H * 4), allocator) or_else nil)
-	for y in 0 ..< H {
-		for x in 0 ..< W {
+
+	for y in 0..<H {
+		for x in 0..<W {
 			xm, xp := max(x - 1, 0), min(x + 1, W - 1)
 			ym, yp := max(y - 1, 0), min(y + 1, H - 1)
 			// a 3 x 3 Sobel: the grain would make a one-texel difference too rough to light
-			gx := (hf[ym * W + xp] + 2 * hf[y * W + xp] + hf[yp * W + xp] - hf[ym * W + xm] - 2 * hf[y * W + xm] - hf[yp * W + xm]) / (8 * f32(xp - xm) * 0.5)
-			gy := (hf[yp * W + xm] + 2 * hf[yp * W + x] + hf[yp * W + xp] - hf[ym * W + xm] - 2 * hf[ym * W + x] - hf[ym * W + xp]) / (8 * f32(yp - ym) * 0.5)
-			nx, ny := -gx * SLOPE, -gy * SLOPE
-			inv := 1 / math.sqrt(nx * nx + ny * ny + 1)
-			i := (y * W + x) * 4
+			gx        := (hf[ym * W + xp] + 2 * hf[y * W + xp] + hf[yp * W + xp] - hf[ym * W + xm] - 2 * hf[y * W + xm] - hf[yp * W + xm]) / (8 * f32(xp - xm) * 0.5)
+			gy        := (hf[yp * W + xm] + 2 * hf[yp * W + x] + hf[yp * W + xp] - hf[ym * W + xm] - 2 * hf[ym * W + x] - hf[ym * W + xp]) / (8 * f32(yp - ym) * 0.5)
+			nx, ny    := -gx * SLOPE, -gy * SLOPE
+			inv       := 1 / math.sqrt(nx * nx + ny * ny + 1)
+			i         := (y * W + x) * 4
 			out[i + 0] = u8(clamp(128 + nx * inv * 127, 0, 255))
 			out[i + 1] = u8(clamp(128 + ny * inv * 127, 0, 255))
 			out[i + 2] = u8(clamp((hf[y * W + x] - lo) / (hi - lo) * 255, 0, 255))
 			out[i + 3] = u8(clamp((blur[y * W + x] - hf[y * W + x]) * 2.4 * 255, 0, 255))
 		}
 	}
+
 	return out
 }
 
@@ -220,18 +235,24 @@ relief_map :: proc(in_: Relief_Input, allocator: Allocator = context.allocator) 
 licence_box_blur :: proc(field: []f32, w, h, radius, passes: int) {
 	tmp := (memory.make_slice(f32, w * h, context.allocator) or_else nil)
 	defer memory.free(tmp, context.allocator)
-	for _ in 0 ..< passes {
-		for y in 0 ..< h {
-			for x in 0 ..< w {
+
+	for _ in 0..<passes {
+		for y in 0..<h {
+			for x in 0..<w {
 				s: f32
-				for k in -radius ..= radius { s += field[y * w + clamp(x + k, 0, w - 1)] }
+
+				for k in -radius..=radius { s += field[y * w + clamp(x + k, 0, w - 1)] }
+
 				tmp[y * w + x] = s / f32(2 * radius + 1)
 			}
 		}
-		for y in 0 ..< h {
-			for x in 0 ..< w {
+
+		for y in 0..<h {
+			for x in 0..<w {
 				s: f32
-				for k in -radius ..= radius { s += tmp[clamp(y + k, 0, h - 1) * w + x] }
+
+				for k in -radius..=radius { s += tmp[clamp(y + k, 0, h - 1) * w + x] }
+
 				field[y * w + x] = s / f32(2 * radius + 1)
 			}
 		}

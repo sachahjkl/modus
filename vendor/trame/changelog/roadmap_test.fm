@@ -12,7 +12,8 @@ ROADMAP_GOOD :: "# Roadmap\n\n## Now\n\n- **One.** What it gives,\n  on two line
 // (true when one error names the line and says the words)
 @(private = "file")
 says :: proc(errors: collections.Array(string), line, words: string) -> bool {
-	for e in collections.to_slice(&errors) { if strings.has_prefix(e, line) && strings.contains(e, words) { return true } }
+	for e in collections.to_slice(&errors) { if strings.has_prefix(e, line) && strings.contains(e, words) do return true }
+
 	return false
 }
 
@@ -74,12 +75,16 @@ the_check_sees_the_roadmap :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t)
 	testing.expect(t, os.write_entire_file(fmt.temp("{}/CHANGELOG.md", dir), transmute([]u8)("# Changelog\n")) == .None)
 	errors, _ := check({root = dir})
-	found := false
+	found     := false
+
 	for e in collections.to_slice(&errors) { if strings.contains(e, "no ROADMAP.md") { found = true } }
+
 	testing.expect(t, found, "no roadmap: said")
 	testing.expect(t, os.write_entire_file(fmt.temp("{}/ROADMAP.md", dir), transmute([]u8)("# Roadmap\n## Now\n")) == .None)
 	errors, _ = check({root = dir})
-	found = false
+	found     = false
+
 	for e in collections.to_slice(&errors) { if strings.has_prefix(e, "ROADMAP.md: line 2:") && strings.contains(e, "no ## Next") { found = true } }
+
 	testing.expect(t, found, "a bad roadmap: its line")
 }

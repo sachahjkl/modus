@@ -1,7 +1,6 @@
 #module render
 
 @(require) fmt :: #import "std:format"
-@(require) #import "std:sync"
 @(require) time :: #import "std:temporal"
 @(require) base :: #import "../base"
 @(require) #import "../platform"
@@ -32,7 +31,7 @@ rest :: proc(r: ^Renderer, others: []^Surface = nil) -> bool {
 			rest_enter(r)
 			return true
 		}
-		if r.cpu.active || !has_device(r) { return false }
+		if r.cpu.active || !has_device(r) do return false
 		#if HAS_VULKAN && HAS_D3D12 {
 			if is_vulkan(r) {
 				_ = others
@@ -64,8 +63,8 @@ rest_enter :: proc(r: ^Renderer) {
 		r.cpu.active, r.cpu.resting, r.cpu.failed = true, true, false
 		if r.cpu.shown && r.cpu.window != nil { platform.drop_pixels(r.cpu.window) }
 		r.cpu.window, r.cpu.shown = nil, false
-		r.cpu.frames, r.cpu.drawn = CPU_STAGE_FRAMES_MAX, r.size
-		r.lost = true
+		r.cpu.frames = CPU_STAGE_FRAMES_MAX
+		r.lost       = true
 		base.start_mark("render: rest")
 	}
 }
@@ -78,7 +77,7 @@ resting :: proc(r: ^Renderer) -> bool {
 // Whether the renderer holds a graphics device now: false in the CPU stage (a start's, a rest) and before init.
 has_device :: proc(r: ^Renderer) -> bool {
 	#if HAS_VULKAN && HAS_D3D12 {
-		return is_vulkan(r) ? r.vk.device != nil : r.d12.device != nil
+		return is_vulkan(r) ?r.vk.device != nil: r.d12.device != nil
 	} else #if HAS_VULKAN {
 		return r.vk.device != nil
 	} else {
@@ -90,7 +89,7 @@ has_device :: proc(r: ^Renderer) -> bool {
 // waits for it the least: when a window is about to show. Does nothing when the renderer does not rest.
 wake :: proc(r: ^Renderer) {
 	#if REST_SUPPORTED {
-		if !r.cpu.resting || device_preload_state() != .Not_Started { return }
+		if !r.cpu.resting || device_preload_state() != .Not_Started do return
 		_ = preload_device_start(r.software, nil, nil, r.transparent_asked, r.space, renderer_backend(r), true)
 	}
 }
@@ -103,14 +102,14 @@ rest_end :: proc(r: ^Renderer) -> bool {
 		began := time.monotonic_now()
 		ok: bool
 		#if HAS_VULKAN && HAS_D3D12 {
-			ok = is_vulkan(r) ? vk_rest_end(r) : d12_rest_end(r)
+			ok = is_vulkan(r) ?vk_rest_end(r): d12_rest_end(r)
 		} else #if HAS_VULKAN {
 			ok = vk_rest_end(r)
 		} else {
 			ok = d12_rest_end(r)
 		}
-		if !ok { return false }
-		r.lost = false
+		if !ok do return false
+		r.lost        = false
 		r.cpu.resting = false
 		cpu_stage_ended(r)
 		if render_trace() { fmt.eprint("render: awake again in {:.1f} ms\n", time.duration_milliseconds(time.monotonic_since(began))) }

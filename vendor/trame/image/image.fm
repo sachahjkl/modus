@@ -7,7 +7,6 @@
 // makes a new one in its allocator and leaves its input alone; a procedure that returns nothing changes its input.
 #module image
 
-#import "base:runtime"
 #import "std:memory"
 
 // A picture: width * height pixels, 4 bytes each (red, green, blue, alpha; alpha not premultiplied), row after row, no
@@ -20,9 +19,9 @@ Image :: struct {
 // A colour: red, green, blue, alpha, 0 to 255, alpha not premultiplied.
 Color :: [4]u8
 
-TRANSPARENT :: Color{}
-BLACK :: Color{0, 0, 0, 255}
-WHITE :: Color{255, 255, 255, 255}
+TRANSPARENT :: Color {}
+BLACK :: Color {0, 0, 0, 255}
+WHITE :: Color {255, 255, 255, 255}
 
 // 0xRRGGBB and an alpha of 0 to 255, as a Color.
 hex :: proc(rgb: u32, alpha: u8 = 255) -> Color {
@@ -36,16 +35,16 @@ Rect :: struct {
 
 // A picture of `width` x `height` filled with `color` (transparent by default). A size below 1 gives an empty picture.
 create :: proc(width, height: int, color := TRANSPARENT, allocator: Allocator = context.allocator) -> Image {
-	if width <= 0 || height <= 0 { return {} }
-	img := Image{pixels = (memory.make_slice(u8, width * height * 4, allocator) or_else nil), width = width, height = height}
-	if color != TRANSPARENT { fill_rect(img, {0, 0, width, height}, color) }
+	if width <= 0 || height <= 0 do return {}
+	img := Image {pixels = (memory.make_slice(u8, width * height * 4, allocator) or_else nil), .width, .height}
+	if color != TRANSPARENT { fill_rect(img, { 0, 0, width, height }, color) }
 	return img
 }
 
 // A copy of `img`.
 clone :: proc(img: Image, allocator: Allocator = context.allocator) -> Image {
-	if img.width <= 0 || img.height <= 0 { return {} }
-	out := Image{pixels = (memory.make_slice(u8, img.width * img.height * 4, allocator) or_else nil), width = img.width, height = img.height}
+	if img.width <= 0 || img.height <= 0 do return {}
+	out := Image {pixels = (memory.make_slice(u8, img.width * img.height * 4, allocator) or_else nil), width = img.width, height = img.height}
 	copy(out.pixels, img.pixels)
 	return out
 }
@@ -64,7 +63,7 @@ words :: #force_inline proc "contextless" (img: Image) -> []u32 {
 
 @(private)
 word_of :: #force_inline proc "contextless" (c: Color) -> u32 {
-	return transmute(u32)c
+	return transmute(u32) c
 }
 
 // `r` cut to the picture.
@@ -72,18 +71,20 @@ word_of :: #force_inline proc "contextless" (c: Color) -> u32 {
 clip_rect :: proc(img: Image, r: Rect) -> Rect {
 	x0, y0 := max(r.x, 0), max(r.y, 0)
 	x1, y1 := min(r.x + r.w, img.width), min(r.y + r.h, img.height)
-	if x1 <= x0 || y1 <= y0 { return {} }
+	if x1 <= x0 || y1 <= y0 do return {}
 	return {x0, y0, x1 - x0, y1 - y0}
 }
 
 // Every pixel of `r` (cut to the picture) becomes `color`.
 fill_rect :: proc(img: Image, r: Rect, color: Color) #no_bounds_check {
 	c := clip_rect(img, r)
-	if c.w == 0 { return }
+	if c.w == 0 do return
 	px := words(img)
-	v := word_of(color)
-	for y in c.y ..< c.y + c.h {
+	v  := word_of(color)
+
+	for y in c.y..<c.y + c.h {
 		row := px[y * img.width + c.x:][:c.w]
+
 		for &p in row { p = v }
 	}
 }

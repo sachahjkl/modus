@@ -7,18 +7,20 @@
 // draw context fills (font.slug_sync_page): one row per glyph page. This file holds the shared type and the
 // frame_has_slug helper; each backend's side lives in its frame submission code.
 
-SLUG_TEXTURE_WIDTH :: 4096   // both textures; font.SLUG_TEXTURE_WIDTH
+SLUG_TEXTURE_WIDTH :: 4096 // both textures; font.SLUG_TEXTURE_WIDTH
 
 Slug_Pipeline :: struct {
-	on:     bool,   // frame_submit: the Slug shaders are the bound ones
-	ready:  bool,   // the textures of the frame are bound
-	failed: bool,   // the device refused the shaders: no Slug text this run (until the device is recreated)
+	on:     bool, // frame_submit: the Slug shaders are the bound ones
+	ready:  bool, // the textures of the frame are bound
+	failed: bool, // the device refused the shaders: no Slug text this run (until the device is recreated)
 }
 
 // Whether the frame draws any Slug instance (immediate or in a replayed picture). Shared (both backends).
 @(private)
 frame_has_slug :: proc(f: Frame_Data) -> bool {
-	if len(f.slug_runs) > 0 { return true }
-	for rp in f.replays { if len(rp.slug_runs) > 0 { return true } }
+	if len(f.slug_runs) > 0 do return true
+
+	for rp in f.replays { if len(rp.slug_runs) > 0 do return true }
+
 	return false
 }

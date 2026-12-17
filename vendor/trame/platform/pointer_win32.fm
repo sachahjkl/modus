@@ -9,20 +9,19 @@ time :: #import "std:temporal"
 win :: #import "std:sys/windows"
 turn :: #import "../turn"
 #import "std:collections"
-#import "std:os"
 
 @(private) POINTER_TOUCH_INFO :: struct {
 	pointerInfo:  win.POINTER_INFO,
 	touchFlags:   u32,
-	touchMask:    u32,   // 1 contact, 2 orientation, 4 pressure
+	touchMask:    u32, // 1 contact, 2 orientation, 4 pressure
 	rcContact:    win.RECT,
 	rcContactRaw: win.RECT,
 	orientation:  u32,
-	pressure:     u32,   // 0..1024
+	pressure:     u32, // 0..1024
 }
 
-@(private = "file") POINTER_PRESSURE_RANGE :: 1024    // the system's pressure is 0..1024
-@(private = "file") TOUCH_MASK_CONTACT :: 1           // POINTER_TOUCH_INFO.touchMask
+@(private = "file") POINTER_PRESSURE_RANGE :: 1024 // the system's pressure is 0..1024
+@(private = "file") TOUCH_MASK_CONTACT :: 1 // POINTER_TOUCH_INFO.touchMask
 @(private = "file") TOUCH_MASK_PRESSURE :: 4
 @(private = "file") MI_WP_SIGNATURE_MASK :: 0xFFFF_FF00
 @(private = "file") MI_WP_SIGNATURE :: 0xFF51_5700
@@ -31,7 +30,7 @@ turn :: #import "../turn"
 user32_pointer :: #foreign "system:User32.lib"
 @(default_calling_convention = "system", private)
 #foreign user32_pointer {
-	GetPointerType      :: proc(id: u32, kind: ^win.POINTER_INPUT_TYPE) -> win.BOOL ---
+	GetPointerType :: proc(id: u32, kind: ^win.POINTER_INPUT_TYPE) -> win.BOOL ---
 	GetPointerTouchInfo :: proc(id: u32, info: ^POINTER_TOUCH_INFO) -> win.BOOL ---
 }
 
@@ -51,9 +50,9 @@ input_devices_query :: proc() -> Input_Devices {
 	NID_INTEGRATED_PEN :: 0x04
 	NID_EXTERNAL_PEN :: 0x08
 	dig := u32(win.GetSystemMetrics(SM_DIGITIZER))
-	return Input_Devices{
+	return Input_Devices {
 		mouse = win.GetSystemMetrics(SM_MOUSEPRESENT) != 0,
-		pen = dig & (NID_INTEGRATED_PEN | NID_EXTERNAL_PEN) != 0,
+		pen   = dig & (NID_INTEGRATED_PEN | NID_EXTERNAL_PEN) != 0,
 		touch_points = max(int(win.GetSystemMetrics(SM_MAXIMUMTOUCHES)), 0),
 	}
 }
@@ -63,16 +62,16 @@ input_devices_query :: proc() -> Input_Devices {
 @(private)
 mouse_emulated_by :: proc() -> Pointer_Info {
 	x := u64(uint(win.GetMessageExtraInfo()))
-	if x & MI_WP_SIGNATURE_MASK != MI_WP_SIGNATURE { return {} }
-	return Pointer_Info{kind = x & MI_WP_TOUCH_BIT != 0 ? .Touch : .Pen}
+	if x & MI_WP_SIGNATURE_MASK != MI_WP_SIGNATURE do return {}
+	return Pointer_Info {kind = x & MI_WP_TOUCH_BIT != 0 ? .Touch: .Pen}
 }
 
 // The message of a contact's end, and the system no longer knows it: the end still counts, or the contact stays down for good.
 @(private = "file")
 pointer_gone :: proc(w: ^Window, msg: win.UINT, id: u32) {
-	if msg != win.WM_POINTERUP && msg != win.WM_POINTERCAPTURECHANGED { return }
-	if !pointer_state_up(&w.pointers, id) { return }
-	collections.append(&w.events, Event{kind = .Pointer_Cancel, mods = current_mods(w), pointer = {id = id}, stamp = time.monotonic_now()})
+	if msg != win.WM_POINTERUP && msg != win.WM_POINTERCAPTURECHANGED do return
+	if !pointer_state_up(&w.pointers, id) do return
+	_ = collections.append(&w.events, Event {kind = .Pointer_Cancel, mods = current_mods(w), pointer = {.id}, stamp = time.monotonic_now()})
 }
 
 @(private)
@@ -80,9 +79,9 @@ pointer_message :: proc(w: ^Window, msg: win.UINT, wparam: win.WPARAM) {
 	id := u32(win.LOWORD(u32(wparam)))
 	kind: win.POINTER_INPUT_TYPE
 	if !GetPointerType(id, &kind) { pointer_gone(w, msg, id); return }
-	if kind != .PT_TOUCH && kind != .PT_PEN { return }
+	if kind != .PT_TOUCH && kind != .PT_PEN do return
 	info: win.POINTER_INFO
-	pi := Pointer_Info{id = id, kind = kind == .PT_PEN ? .Pen : .Touch}
+	pi := Pointer_Info {.id, kind = kind == .PT_PEN ? .Pen: .Touch}
 	measured: Maybe(f32)
 	if kind == .PT_PEN {
 		pen: win.POINTER_PEN_INFO
@@ -100,15 +99,15 @@ pointer_message :: proc(w: ^Window, msg: win.UINT, wparam: win.WPARAM) {
 		if !GetPointerTouchInfo(id, &touch) { pointer_gone(w, msg, id); return }
 		info = touch.pointerInfo
 		if touch.touchMask & TOUCH_MASK_PRESSURE != 0 { measured = pressure_of(touch.pressure, POINTER_PRESSURE_RANGE) }
-		if touch.touchMask & TOUCH_MASK_CONTACT != 0 { pi.contact = {f32(touch.rcContact.right - touch.rcContact.left), f32(touch.rcContact.bottom - touch.rcContact.top)} }
+		if touch.touchMask & TOUCH_MASK_CONTACT != 0 { pi.contact = { f32(touch.rcContact.right - touch.rcContact.left), f32(touch.rcContact.bottom - touch.rcContact.top) } }
 	}
-	pi.primary = .primary in info.pointerFlags
-	contact := .in_contact in info.pointerFlags
-	pi.pressure = pointer_pressure(measured, contact)
+	pi.primary     = .primary in info.pointerFlags
+	contact       := .in_contact in info.pointerFlags
+	pi.pressure    = pointer_pressure(measured, contact)
 	_, pi.measured = measured.?
 	pt := info.ptPixelLocation
 	win.ScreenToClient(w.hwnd, &pt)
-	e := Event{pos = {f32(pt.x), f32(pt.y)}, mods = current_mods(w), pointer = pi, stamp = time.monotonic_now()}
+	e := Event {pos = {f32(pt.x), f32(pt.y)}, mods = current_mods(w), pointer = pi, stamp = time.monotonic_now()}
 	switch msg {
 	case win.WM_POINTERDOWN:
 		pointer_state_down(&w.pointers, id)
@@ -116,13 +115,13 @@ pointer_message :: proc(w: ^Window, msg: win.UINT, wparam: win.WPARAM) {
 	case win.WM_POINTERUPDATE:
 		e.kind = .Pointer_Move
 	case win.WM_POINTERUP:
-		if !pointer_state_up(&w.pointers, id) { return }
-		e.kind = .canceled in info.pointerFlags ? .Pointer_Cancel : .Pointer_Up
+		if !pointer_state_up(&w.pointers, id) do return
+		e.kind = .canceled in info.pointerFlags ? .Pointer_Cancel: .Pointer_Up
 	case win.WM_POINTERCAPTURECHANGED:
-		if !pointer_state_up(&w.pointers, id) { return }
+		if !pointer_state_up(&w.pointers, id) do return
 		e.kind = .Pointer_Cancel
 	case:
 		return
 	}
-	collections.append(&w.events, e)
+	_ = collections.append(&w.events, e)
 }

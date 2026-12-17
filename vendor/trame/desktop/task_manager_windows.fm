@@ -14,7 +14,6 @@
 // the machine half of the install (the elevated verb, or a test's machine_registry_root) writes it. The image's copy
 // (image_copy_self) is the elevated verb's way to put the program in Program Files.
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
@@ -35,24 +34,24 @@ kernel32_task_manager :: #foreign "system:Kernel32.lib"
 
 @(private = "file")
 Task_Manager_Place :: struct {
-	key:      string,   // ...\Image File Execution Options\taskmgr.exe, under the machine's hive (machine_hive)
-	program:  string,   // the installed program the Debugger runs
-	previous: string,   // the name of the value that keeps the Debugger there before
+	key:      string, // ...\Image File Execution Options\taskmgr.exe, under the machine's hive (machine_hive)
+	program:  string, // the installed program the Debugger runs
+	previous: string, // the name of the value that keeps the Debugger there before
 }
 
 @(private = "file")
 task_manager_place :: proc(o: ^Integration_Options) -> Task_Manager_Place {
 	return {
-		key = reg_join(machine_hive(o), IMAGE_OPTIONS_KEY, "taskmgr.exe"),
-		program = o.exe,
-		previous = (strings.concatenate([]string{o.identity.registry_mark, "Previous"}, context.temp_allocator) or_else ""),
+		key      = reg_join(machine_hive(o), IMAGE_OPTIONS_KEY, "taskmgr.exe"),
+		program  = o.exe,
+		previous = (strings.concatenate([]string {o.identity.registry_mark, "Previous"}, context.temp_allocator) or_else ""),
 	}
 }
 
 @(private = "file")
 image_options_read :: proc(o: ^Integration_Options, p: Task_Manager_Place) -> (k: Image_Options) {
-	if v, expand, ok := reg_get_any(p.key, "Debugger"); ok { k.debugger = {v, expand, true} }
-	if v, expand, ok := reg_get_any(p.key, p.previous); ok { k.previous = {v, expand, true} }
+	if v, expand, ok := reg_get_any(p.key, "Debugger"); ok { k.debugger = { v, expand, true } }
+	if v, expand, ok := reg_get_any(p.key, p.previous); ok { k.previous = { v, expand, true } }
 	mark, _ := reg_get(p.key, o.identity.registry_mark)
 	k.marked = mark == identity_aumid(o.identity)
 	return
@@ -68,13 +67,13 @@ debugger_runs_program :: proc(k: Image_Options, p: Task_Manager_Place) -> bool {
 // the Debugger runs something else (another program took it since); partial when the program is not there.
 @(private)
 task_manager_status :: proc(o: ^Integration_Options, allocator: Allocator) -> (ps: Part_Status) {
-	p := task_manager_place(o)
-	k := image_options_read(o, p)
+	p    := task_manager_place(o)
+	k    := image_options_read(o, p)
 	runs := debugger_runs_program(k, p)
-	if !(k.marked || runs) { return }
+	if !(k.marked || runs) do return
 	ps.present = true
-	ps.target = clone_or_empty(command_program(k.debugger.value), allocator)
-	ps.stale = !runs
+	ps.target  = clone_or_empty(command_program(k.debugger.value), allocator)
+	ps.stale   = !runs
 	ps.partial = runs && !os.is_file(p.program)
 	return
 }
@@ -84,14 +83,14 @@ task_manager_status :: proc(o: ^Integration_Options, allocator: Allocator) -> (p
 // set after ours stays.
 @(private)
 task_manager_apply :: proc(o: ^Integration_Options, on, removing: bool) -> Result {
-	p := task_manager_place(o)
-	k := image_options_read(o, p)
+	p    := task_manager_place(o)
+	k    := image_options_read(o, p)
 	runs := debugger_runs_program(k, p)
 	if on && !removing {
-		if runs && k.marked { return {} }
+		if runs && k.marked do return {}
 		return image_options_write(o, p, image_options_on(k, task_manager_debugger(p.program), runs))
 	}
-	if !runs && !k.marked { return {} }
+	if !runs && !k.marked do return {}
 	return image_options_write(o, p, image_options_off(k, runs))
 }
 
@@ -99,16 +98,17 @@ task_manager_apply :: proc(o: ^Integration_Options, on, removing: bool) -> Resul
 // each step: the kept one is written before the Debugger changes, and deleted after it is given back.
 @(private = "file")
 image_options_write :: proc(o: ^Integration_Options, p: Task_Manager_Place, after: Image_Options) -> Result {
-	failed :: proc(p: Task_Manager_Place) -> Result { return {.Machine, (strings.concatenate([]string{"cannot write ", p.key}, context.temp_allocator) or_else "")} }
+	failed :: proc(p: Task_Manager_Place) -> Result { return { .Machine, (strings.concatenate([]string { "cannot write ", p.key }, context.temp_allocator) or_else "") } }
+
 	put :: proc(p: Task_Manager_Place, name: string, v: Registry_String) -> bool {
 		if v.present { return reg_set_kind(p.key, name, v.value, v.expand) }
 		return reg_delete_value(p.key, name)
 	}
 	if after.previous.present && !put(p, p.previous, after.previous) { return failed(p) }
-	if !put(p, "Debugger", after.debugger) { return failed(p) }
+	if !put(p, "Debugger", after.debugger) do return failed(p)
 	mark := o.identity.registry_mark
 	if after.marked {
-		if !reg_set(p.key, mark, identity_aumid(o.identity)) { return failed(p) }
+		if !reg_set(p.key, mark, identity_aumid(o.identity)) do return failed(p)
 	} else if !reg_delete_value(p.key, mark) { return failed(p) }
 	if !after.previous.present && !put(p, p.previous, after.previous) { return failed(p) }
 	if !after.debugger.present && !after.marked { _ = reg_delete_if_empty(p.key) }
@@ -120,15 +120,16 @@ image_options_write :: proc(o: ^Integration_Options, p: Task_Manager_Place, afte
 @(private = "file")
 put_aside :: proc(path: string) -> bool {
 	// (a name that is free: an earlier one may still run, or wait for its restart)
-	for i in 0 ..< 64 {
+	for i in 0..<64 {
 		aside := fmt.temp("{}.{}.{}.old", path, win.GetCurrentProcessId(), i)
 		if !win.MoveFileExW(wide(path), wide(aside), 0) {
-			if win.GetLastError() == win.ERROR_ALREADY_EXISTS { continue }
+			if win.GetLastError() == win.ERROR_ALREADY_EXISTS do continue
 			return false
 		}
 		_ = win.MoveFileExW(wide(aside), nil, win.MOVEFILE_DELAY_UNTIL_REBOOT)
 		return true
 	}
+
 	return false
 }
 
@@ -139,15 +140,15 @@ put_aside :: proc(path: string) -> bool {
 // The new file gets the folder's rights (Program Files': only an administrator writes).
 @(private)
 image_copy_self :: proc(dst: string) -> Result {
-	if !ensure_dir(process.parent_dir(dst)) { return {.Io, (strings.concatenate([]string{"cannot create ", process.parent_dir(dst)}, context.temp_allocator) or_else "")} }
-	data := image_read_self() or { return {.Io, "the program's own file could not be read safely"} }
-	next := (strings.concatenate([]string{dst, ".new"}, context.temp_allocator) or_else "")
-	_ = win.DeleteFileW(wide(next))
-	if !file_write_flushed(next, data) { _ = win.DeleteFileW(wide(next)); return {.Io, (strings.concatenate([]string{"cannot write ", next}, context.temp_allocator) or_else "")} }
+	if !ensure_dir(process.parent_dir(dst)) { return { .Io, (strings.concatenate([]string { "cannot create ", process.parent_dir(dst) }, context.temp_allocator) or_else "") } }
+	data := image_read_self() or { return { .Io, "the program's own file could not be read safely" } }
+	next := (strings.concatenate([]string {dst, ".new"}, context.temp_allocator) or_else "")
+	_     = win.DeleteFileW(wide(next))
+	if !file_write_flushed(next, data) { _ = win.DeleteFileW(wide(next)); return { .Io, (strings.concatenate([]string { "cannot write ", next }, context.temp_allocator) or_else "") } }
 	if win.MoveFileExW(wide(next), wide(dst), win.MOVEFILE_REPLACE_EXISTING) { return {} }
 	if !put_aside(dst) || !win.MoveFileExW(wide(next), wide(dst), 0) {
 		_ = win.DeleteFileW(wide(next))
-		return {.Io, (strings.concatenate([]string{"cannot replace ", dst}, context.temp_allocator) or_else "")}
+		return {.Io, (strings.concatenate([]string {"cannot replace ", dst}, context.temp_allocator) or_else "")}
 	}
 	return {}
 }
@@ -156,23 +157,24 @@ image_copy_self :: proc(dst: string) -> Result {
 // gives it the machine copy's name, and a crash or a power cut after it must not leave the Debugger on a torn file.
 @(private = "file")
 file_write_flushed :: proc(path: string, data: []byte) -> bool {
-	f := os.open(path, {.Write, .Create, .Trunc}) or { return false }
-	defer os.close(f)
+	f := os.open(path, { .Write, .Create, .Trunc }) or { return false }
+	defer _ = os.close(f)
 	n, werr := os.write(f, data)
-	if werr != .None || n != len(data) { return false }
-	return os.flush(f) == .None   // (FlushFileBuffers on Windows)
+	if werr != .None || n != len(data) do return false
+	return os.flush(f) == .None // (FlushFileBuffers on Windows)
 }
 
 // The bytes of this process's own image file, read through a handle that holds it (image_copy_self says why).
 @(private = "file")
 image_read_self :: proc() -> (data: []byte, ok: bool) {
 	module := rawptr(win.GetModuleHandleW(nil))
-	for _ in 0 ..< 3 {
+
+	for _ in 0..<3 {
 		before := mapped_name(module)
-		if before == "" { return nil, false }
+		if before == "" do return nil, false
 		h := win.CreateFileW(wide(global_root_path(before)), win.GENERIC_READ, win.FILE_SHARE_READ, nil, win.OPEN_EXISTING, win.FILE_ATTRIBUTE_NORMAL, nil)
-		if h == win.INVALID_HANDLE_VALUE { return nil, false }
-		if mapped_name(module) != before {   // (renamed meanwhile: the handle may be another file's)
+		if h == win.INVALID_HANDLE_VALUE do return nil, false
+		if mapped_name(module) != before { // (renamed meanwhile: the handle may be another file's)
 			win.CloseHandle(h)
 			continue
 		}
@@ -180,14 +182,17 @@ image_read_self :: proc() -> (data: []byte, ok: bool) {
 		size: win.LARGE_INTEGER
 		if !win.GetFileSizeEx(h, &size) || size <= 0 || size > 1 << 31 { return nil, false }
 		out := (memory.make_slice(byte, int(size), context.temp_allocator) or_else nil)
-		at := 0
+		at  := 0
+
 		for at < len(out) {
 			n: win.DWORD
 			if !win.ReadFile(h, raw_data(out[at:]), win.DWORD(min(len(out) - at, 1 << 24)), &n, nil) || n == 0 { return nil, false }
 			at += int(n)
 		}
+
 		return out, true
 	}
+
 	return nil, false
 }
 
@@ -196,7 +201,7 @@ image_read_self :: proc() -> (data: []byte, ok: bool) {
 mapped_name :: proc(address: rawptr) -> string {
 	buf: [1024]u16
 	n := K32GetMappedFileNameW(win.GetCurrentProcess(), address, &buf[0], len(buf))
-	if n == 0 || int(n) >= len(buf) { return "" }
+	if n == 0 || int(n) >= len(buf) do return ""
 	s, err := base.utf16_to_utf8(buf[:n], context.temp_allocator)
-	return err == nil ? s : ""
+	return err == nil ?s: ""
 }

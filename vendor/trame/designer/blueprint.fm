@@ -96,32 +96,32 @@ Drop_Position :: enum u8 {
 // Per-node styling uses Trame's native Intent, Button_Face, and Hue types.
 // `radius < 0` inherits the document's global rounding setting; `>= 0` overrides corners in logical pixels.
 Blueprint_Node :: struct {
-	id:             i32,
-	parent_id:      i32,
-	kind:           Node_Kind,
-	label:          string,
+	id:        i32,
+	parent_id: i32,
+	kind:      Node_Kind,
+	label:     string,
 	placeholder:    string,
 	secondary_text: string,
 	options:        string,
 	intent:         ui.Intent,
-	face:           ui.Button_Face,
-	hue:            ui.Hue,
-	align:          Node_Align,
-	width_mode:     Size_Mode,
-	width_value:    f32,
-	height_mode:    Size_Mode,
-	height_value:   f32,
-	font_size:      f32,
-	padding:        f32,
-	gap:            f32,
-	radius:         f32,
-	columns:        i32,
-	checked:        bool,
-	enabled:        bool,
-	value:          f32,
-	min_value:      f32,
-	max_value:      f32,
-	step:           f32,
+	face:        ui.Button_Face,
+	hue:         ui.Hue,
+	align:       Node_Align,
+	width_mode:  Size_Mode,
+	width_value: f32,
+	height_mode: Size_Mode,
+	height_value: f32,
+	font_size:    f32,
+	padding:      f32,
+	gap:       f32,
+	radius:    f32,
+	columns:   i32,
+	checked:   bool,
+	enabled:   bool,
+	value:     f32,
+	min_value: f32,
+	max_value: f32,
+	step:      f32,
 	selected_index: i32,
 }
 
@@ -175,9 +175,9 @@ blueprint_kind_category :: proc(kind: Node_Kind) -> Palette_Category {
 
 blueprint_category_label :: proc(cat: Palette_Category) -> string {
 	switch cat {
-	case .Layout:     return "Layout"
-	case .Controls:   return "Controls"
-	case .Display:    return "Display"
+	case .Layout: return "Layout"
+	case .Controls: return "Controls"
+	case .Display: return "Display"
 	case .Navigation: return "Navigation"
 	}
 	return "Layout"
@@ -186,35 +186,35 @@ blueprint_category_label :: proc(cat: Palette_Category) -> string {
 // Human-readable name for a component kind.
 blueprint_kind_label :: proc(kind: Node_Kind) -> string {
 	switch kind {
-	case .Root:           return "Screen"
-	case .Column:         return "Column"
-	case .Row:            return "Row"
-	case .Card:           return "Card"
-	case .Grid:           return "Grid"
-	case .Spacer:         return "Spacer"
-	case .Divider:        return "Divider"
-	case .Button:         return "Button"
+	case .Root: return "Screen"
+	case .Column: return "Column"
+	case .Row: return "Row"
+	case .Card: return "Card"
+	case .Grid: return "Grid"
+	case .Spacer: return "Spacer"
+	case .Divider: return "Divider"
+	case .Button: return "Button"
 	case .Primary_Button: return "Primary Button"
-	case .Input:          return "Input"
-	case .Text_Area:      return "Text Area"
-	case .Checkbox:       return "Checkbox"
-	case .Switch:         return "Switch"
-	case .Radio:          return "Radio"
-	case .Slider:         return "Slider"
-	case .Range:          return "Range"
-	case .Stepper:        return "Number"
-	case .Dropdown:       return "Dropdown"
-	case .Segmented:      return "Segmented"
-	case .Heading:        return "Heading"
-	case .Text:           return "Text"
-	case .Badge:          return "Badge"
-	case .Progress:       return "Progress"
-	case .Spinner:        return "Spinner"
-	case .Kbd:            return "Key Cap"
-	case .Stat:           return "Stat"
-	case .Alert:          return "Alert"
-	case .Tabs:           return "Tabs"
-	case .Breadcrumb:     return "Breadcrumb"
+	case .Input: return "Input"
+	case .Text_Area: return "Text Area"
+	case .Checkbox: return "Checkbox"
+	case .Switch: return "Switch"
+	case .Radio: return "Radio"
+	case .Slider: return "Slider"
+	case .Range: return "Range"
+	case .Stepper: return "Number"
+	case .Dropdown: return "Dropdown"
+	case .Segmented: return "Segmented"
+	case .Heading: return "Heading"
+	case .Text: return "Text"
+	case .Badge: return "Badge"
+	case .Progress: return "Progress"
+	case .Spinner: return "Spinner"
+	case .Kbd: return "Key Cap"
+	case .Stat: return "Stat"
+	case .Alert: return "Alert"
+	case .Tabs: return "Tabs"
+	case .Breadcrumb: return "Breadcrumb"
 	}
 	return "Component"
 }
@@ -223,17 +223,17 @@ blueprint_size_mode_label :: proc(mode: Size_Mode) -> string {
 	switch mode {
 	case .Auto: return "Auto"
 	case .Fill: return "Fill"
-	case .Px:   return "Px"
-	case .Em:   return "Em"
+	case .Px: return "Px"
+	case .Em: return "Em"
 	}
 	return "Auto"
 }
 
 blueprint_align_label :: proc(a: Node_Align) -> string {
 	switch a {
-	case .Start:   return "Start"
-	case .Center:  return "Center"
-	case .End:     return "End"
+	case .Start: return "Start"
+	case .Center: return "Center"
+	case .End: return "End"
 	case .Stretch: return "Stretch"
 	}
 	return "Start"
@@ -243,9 +243,9 @@ blueprint_align_label :: proc(a: Node_Align) -> string {
 blueprint_viewport_width :: proc(vp: Viewport_Preset) -> f32 {
 	switch vp {
 	case .Desktop: return 1280
-	case .Tablet:  return 820
-	case .Mobile:  return 390
-	case .Fit:     return 0
+	case .Tablet: return 820
+	case .Mobile: return 390
+	case .Fit: return 0
 	}
 	return 0
 }
@@ -253,9 +253,9 @@ blueprint_viewport_width :: proc(vp: Viewport_Preset) -> f32 {
 blueprint_viewport_label :: proc(vp: Viewport_Preset) -> string {
 	switch vp {
 	case .Desktop: return "Desktop 1280"
-	case .Tablet:  return "Tablet 820"
-	case .Mobile:  return "Mobile 390"
-	case .Fit:     return "Fit"
+	case .Tablet: return "Tablet 820"
+	case .Mobile: return "Mobile 390"
+	case .Fit: return "Fit"
 	}
 	return "Fit"
 }
@@ -264,11 +264,11 @@ blueprint_template_label :: proc(tpl: Template_Kind) -> string {
 	switch tpl {
 	case .Dashboard: return "Dashboard"
 	case .App_Shell: return "App Shell"
-	case .Settings:  return "Settings"
-	case .Dialog:    return "Dialog"
-	case .Blank:     return "Blank Screen"
-	case .Form:      return "Form"
-	case .Auth:      return "Sign In"
+	case .Settings: return "Settings"
+	case .Dialog: return "Dialog"
+	case .Blank: return "Blank Screen"
+	case .Form: return "Form"
+	case .Auth: return "Sign In"
 	}
 	return "Dashboard"
 }
@@ -277,21 +277,21 @@ blueprint_intent_label :: proc(it: ui.Intent) -> string {
 	switch it {
 	case .Neutral: return "Neutral"
 	case .Primary: return "Primary"
-	case .Info:    return "Info"
+	case .Info: return "Info"
 	case .Success: return "Success"
 	case .Warning: return "Warning"
-	case .Danger:  return "Danger"
+	case .Danger: return "Danger"
 	}
 	return "Neutral"
 }
 
 blueprint_face_label :: proc(f: ui.Button_Face) -> string {
 	switch f {
-	case .Raised:  return "Raised"
-	case .Ghost:   return "Ghost"
+	case .Raised: return "Raised"
+	case .Ghost: return "Ghost"
 	case .Toggled: return "Toggled"
-	case .Link:    return "Link"
-	case .Row:     return "Row"
+	case .Link: return "Link"
+	case .Row: return "Row"
 	}
 	return "Raised"
 }
@@ -299,42 +299,65 @@ blueprint_face_label :: proc(f: ui.Button_Face) -> string {
 blueprint_hue_label :: proc(h: ui.Hue) -> string {
 	switch h {
 	case .Accent: return "Accent"
-	case .Blue:   return "Blue"
+	case .Blue: return "Blue"
 	case .Purple: return "Purple"
-	case .Green:  return "Green"
+	case .Green: return "Green"
 	case .Yellow: return "Yellow"
-	case .Red:    return "Red"
-	case .Cyan:   return "Cyan"
-	case .Rose:   return "Rose"
+	case .Red: return "Red"
+	case .Cyan: return "Cyan"
+	case .Rose: return "Rose"
 	}
 	return "Accent"
 }
 
 blueprint_finish_label :: proc(f: ui.Finish) -> string {
 	switch f {
-	case .Flat:     return "Flat"
+	case .Flat: return "Flat"
 	case .Gradient: return "Gradient"
 	case .Machined: return "Machined"
-	case .Edged:    return "Edged"
+	case .Edged: return "Edged"
 	}
 	return "Machined"
 }
 
 // Splits a comma-separated option list into trimmed non-empty strings.
 blueprint_parse_options :: proc(raw: string, allocator: Allocator = context.temp_allocator) -> []string {
-	out := collections.array_make(string, 4, allocator)
+	out  := collections.array_make(string, 4, allocator)
 	rest := raw
+
 	for part in strings.split_iterator(&rest, ",") {
 		t := strings.trim_space(part)
 		if len(t) > 0 {
-			collections.append(&out, t)
+			_ = collections.append(&out, t)
 		}
 	}
+
 	if out.count == 0 {
-		collections.append(&out, "Option 1")
-		collections.append(&out, "Option 2")
+		_ = collections.append(&out, "Option 1")
+		_ = collections.append(&out, "Option 2")
 	}
 	return collections.to_slice(&out)
+}
+
+@(private = "file") BREADCRUMB_DEFAULT :: "workspace:Workspace, toolkit:Trame, editor:Designer"
+
+// Ignore incomplete edits. A duplicate ID cannot safely take another button's focus.
+blueprint_breadcrumb :: proc(raw: string) -> []ui.Breadcrumb_Item {
+	items := collections.array_make(ui.Breadcrumb_Item, 4, context.temp_allocator)
+	seen  := collections.map_make(string, bool, 4, context.temp_allocator)
+	rest  := raw
+
+	for part in strings.split_iterator(&rest, ",") {
+		cut := strings.index_byte(part, ':')
+		if cut < 1 do continue
+		id    := strings.trim_space(part[:cut])
+		label := strings.trim_space(part[cut + 1:])
+		if id == "" || label == "" || collections.has(&seen, id) do continue
+		_ = collections.set(&seen, id, true)
+		_ = collections.append(&items, ui.Breadcrumb_Item {.id, .label})
+	}
+
+	return collections.to_slice(&items)
 }
 
 @(private = "file")
@@ -350,9 +373,11 @@ blueprint_destroy :: proc(doc: ^Blueprint, allocator: Allocator) {
 	if doc == nil do return
 	if len(doc.name) > 0 do memory.free(doc.name, allocator)
 	if len(doc.theme_name) > 0 do memory.free(doc.theme_name, allocator)
+
 	for &n in collections.to_slice(&doc.nodes) {
 		free_node_strings(&n, allocator)
 	}
+
 	collections.destroy(&doc.nodes)
 	ctx := context
 	ctx.allocator = allocator
@@ -364,7 +389,7 @@ blueprint_destroy :: proc(doc: ^Blueprint, allocator: Allocator) {
 
 // Deep-clones `src` into a fresh `Blueprint` whose strings are owned by `allocator`.
 blueprint_clone :: proc(src: ^Blueprint, allocator: Allocator) -> Blueprint {
-	out := Blueprint{
+	out := Blueprint {
 		name        = (strings.clone(src.name, allocator) or_else ""),
 		nodes       = collections.array_make(Blueprint_Node, src.nodes.count, allocator),
 		next_id     = src.next_id,
@@ -379,207 +404,211 @@ blueprint_clone :: proc(src: ^Blueprint, allocator: Allocator) -> Blueprint {
 		actions     = flowgraph.graph_clone(src.actions, allocator),
 		serial      = src.serial,
 	}
+
 	for n in collections.to_slice(&src.nodes) {
-		cn := n
+		cn      := n
 		cn.label = (strings.clone(n.label, allocator) or_else "")
-		cn.placeholder = (strings.clone(n.placeholder, allocator) or_else "")
+		cn.placeholder    = (strings.clone(n.placeholder, allocator) or_else "")
 		cn.secondary_text = (strings.clone(n.secondary_text, allocator) or_else "")
-		cn.options = (strings.clone(n.options, allocator) or_else "")
-		collections.append(&out.nodes, cn)
+		cn.options        = (strings.clone(n.options, allocator) or_else "")
+		_ = collections.append(&out.nodes, cn)
 	}
+
 	return out
 }
 
 // Returns the pointer to the node matching `id`, or nil.
 blueprint_find :: proc(doc: ^Blueprint, id: i32) -> ^Blueprint_Node {
 	if doc == nil do return nil
-	for i in 0 ..< doc.nodes.count {
-		if doc.nodes.data[i].id == id {
-			return &doc.nodes.data[i]
-		}
+
+	for i in 0..<doc.nodes.count {
+		if doc.nodes.data[i].id == id do return &doc.nodes.data[i]
 	}
+
 	return nil
 }
 
 // Returns the array index of the node matching `id`, or -1.
 blueprint_index_of :: proc(doc: ^Blueprint, id: i32) -> int {
 	if doc == nil do return -1
-	for i in 0 ..< doc.nodes.count {
-		if doc.nodes.data[i].id == id {
-			return i
-		}
+
+	for i in 0..<doc.nodes.count {
+		if doc.nodes.data[i].id == id do return i
 	}
+
 	return -1
 }
 
 // Collects the direct child IDs of `parent_id` in sibling order.
 blueprint_children :: proc(doc: ^Blueprint, parent_id: i32, allocator: Allocator = context.temp_allocator) -> []i32 {
 	out := collections.array_make(i32, 0, allocator)
+
 	for n in collections.to_slice(&doc.nodes) {
 		if n.parent_id == parent_id {
-			collections.append(&out, n.id)
+			_ = collections.append(&out, n.id)
 		}
 	}
+
 	return collections.to_slice(&out)
 }
 
 // Returns the default node prototype for a component palette kind.
 blueprint_default_node :: proc(kind: Node_Kind, parent_id: i32, id: i32, allocator: Allocator) -> Blueprint_Node {
-	n := Blueprint_Node{
-		id             = id,
-		parent_id      = parent_id,
-		kind           = kind,
-		intent         = .Neutral,
-		face           = .Raised,
-		hue            = .Accent,
-		align          = .Start,
-		width_mode     = .Fill,
-		width_value    = 220,
-		height_mode    = .Auto,
-		height_value   = 28,
-		font_size      = 0,
-		padding        = 0,
-		gap            = 10,
-		radius         = -1, // inherit global theme rounding by default
-		columns        = 2,
-		checked        = false,
-		enabled        = true,
-		value          = 50,
-		min_value      = 0,
-		max_value      = 100,
-		step           = 1,
+	n := Blueprint_Node {
+		.id,
+		.parent_id,
+		.kind,
+		intent      = .Neutral,
+		face        = .Raised,
+		hue         = .Accent,
+		align       = .Start,
+		width_mode  = .Fill,
+		width_value = 220,
+		height_mode = .Auto,
+		height_value = 28,
+		font_size    = 0,
+		padding      = 0,
+		gap       = 10,
+		radius    = -1, // inherit global theme rounding by default
+		columns   = 2,
+		checked   = false,
+		enabled   = true,
+		value     = 50,
+		min_value = 0,
+		max_value = 100,
+		step      = 1,
 		selected_index = 0,
 	}
 	switch kind {
 	case .Root:
-		n.label = (strings.clone("Screen", allocator) or_else "")
+		n.label   = (strings.clone("Screen", allocator) or_else "")
 		n.padding = 20
-		n.gap = 14
+		n.gap     = 14
 	case .Column:
 		n.label = (strings.clone("Column", allocator) or_else "")
-		n.gap = 10
+		n.gap   = 10
 	case .Row:
 		n.label = (strings.clone("Row", allocator) or_else "")
-		n.gap = 8
+		n.gap   = 8
 	case .Card:
-		n.label = (strings.clone("Panel", allocator) or_else "")
+		n.label   = (strings.clone("Panel", allocator) or_else "")
 		n.padding = 14
-		n.gap = 10
+		n.gap     = 10
 	case .Grid:
-		n.label = (strings.clone("Grid", allocator) or_else "")
-		n.gap = 12
+		n.label   = (strings.clone("Grid", allocator) or_else "")
+		n.gap     = 12
 		n.columns = 2
 	case .Spacer:
-		n.label = (strings.clone("Spacer", allocator) or_else "")
-		n.height_mode = .Px
+		n.label        = (strings.clone("Spacer", allocator) or_else "")
+		n.height_mode  = .Px
 		n.height_value = 12
 	case .Divider:
-		n.label = (strings.clone("Divider", allocator) or_else "")
+		n.label       = (strings.clone("Divider", allocator) or_else "")
 		n.height_mode = .Auto
 	case .Button:
-		n.label = (strings.clone("Action", allocator) or_else "")
-		n.width_mode = .Auto
+		n.label       = (strings.clone("Action", allocator) or_else "")
+		n.width_mode  = .Auto
 		n.height_mode = .Auto
-		n.face = .Raised
+		n.face        = .Raised
 	case .Primary_Button:
-		n.label = (strings.clone("Send", allocator) or_else "")
-		n.intent = .Primary
-		n.face = .Raised
-		n.width_mode = .Auto
+		n.label       = (strings.clone("Send", allocator) or_else "")
+		n.intent      = .Primary
+		n.face        = .Raised
+		n.width_mode  = .Auto
 		n.height_mode = .Auto
 	case .Input:
-		n.label = (strings.clone("Field", allocator) or_else "")
+		n.label       = (strings.clone("Field", allocator) or_else "")
 		n.placeholder = (strings.clone("Enter value...", allocator) or_else "")
 		n.height_mode = .Auto
 	case .Text_Area:
-		n.label = (strings.clone("Notes", allocator) or_else "")
-		n.placeholder = (strings.clone("Write multi-line details...", allocator) or_else "")
-		n.height_mode = .Px
+		n.label        = (strings.clone("Notes", allocator) or_else "")
+		n.placeholder  = (strings.clone("Write multi-line details...", allocator) or_else "")
+		n.height_mode  = .Px
 		n.height_value = 96
 	case .Checkbox:
-		n.label = (strings.clone("Round the corners", allocator) or_else "")
+		n.label      = (strings.clone("Round the corners", allocator) or_else "")
 		n.width_mode = .Auto
-		n.checked = true
+		n.checked    = true
 	case .Switch:
-		n.label = (strings.clone("Keep the metadata", allocator) or_else "")
+		n.label   = (strings.clone("Keep the metadata", allocator) or_else "")
 		n.checked = true
 	case .Radio:
-		n.label = (strings.clone("Sizing", allocator) or_else "")
+		n.label   = (strings.clone("Sizing", allocator) or_else "")
 		n.options = (strings.clone("Fit, Fill, Stretch", allocator) or_else "")
 		n.selected_index = 1
-		n.width_mode = .Auto
+		n.width_mode     = .Auto
 	case .Slider:
-		n.label = (strings.clone("Volume", allocator) or_else "")
-		n.value = 64
+		n.label     = (strings.clone("Volume", allocator) or_else "")
+		n.value     = 64
 		n.min_value = 0
 		n.max_value = 100
-		n.step = 1
+		n.step      = 1
 	case .Range:
-		n.label = (strings.clone("Hours", allocator) or_else "")
-		n.value = 9
+		n.label     = (strings.clone("Hours", allocator) or_else "")
+		n.value     = 9
 		n.min_value = 0
 		n.max_value = 24
-		n.step = 1
+		n.step      = 1
 		n.selected_index = 17
 	case .Stepper:
-		n.label = (strings.clone("Quality", allocator) or_else "")
-		n.value = 82
+		n.label     = (strings.clone("Quality", allocator) or_else "")
+		n.value     = 82
 		n.min_value = 1
 		n.max_value = 100
-		n.step = 1
+		n.step      = 1
 	case .Dropdown:
-		n.label = (strings.clone("Profile", allocator) or_else "")
+		n.label   = (strings.clone("Profile", allocator) or_else "")
 		n.options = (strings.clone("Auto, Balanced, Performance", allocator) or_else "")
 		n.selected_index = 1
 	case .Segmented:
-		n.label = (strings.clone("Format", allocator) or_else "")
+		n.label   = (strings.clone("Format", allocator) or_else "")
 		n.options = (strings.clone("PNG, JPEG, WebP", allocator) or_else "")
 		n.selected_index = 2
-		n.width_mode = .Auto
+		n.width_mode     = .Auto
 	case .Heading:
-		n.label = (strings.clone("Section Heading", allocator) or_else "")
+		n.label     = (strings.clone("Section Heading", allocator) or_else "")
 		n.font_size = 18
 	case .Text:
-		n.label = (strings.clone("Clear supporting copy with immediate-mode layout.", allocator) or_else "")
+		n.label     = (strings.clone("Clear supporting copy with immediate-mode layout.", allocator) or_else "")
 		n.font_size = 13
 	case .Badge:
-		n.label = (strings.clone("green", allocator) or_else "")
-		n.hue = .Green
+		n.label      = (strings.clone("green", allocator) or_else "")
+		n.hue        = .Green
 		n.width_mode = .Auto
 	case .Progress:
-		n.label = (strings.clone("Rollout", allocator) or_else "")
-		n.intent = .Primary
-		n.height_mode = .Px
+		n.label        = (strings.clone("Rollout", allocator) or_else "")
+		n.intent       = .Primary
+		n.height_mode  = .Px
 		n.height_value = 7
-		n.value = 62
-		n.min_value = 0
-		n.max_value = 100
-		n.step = 1
+		n.value        = 62
+		n.min_value    = 0
+		n.max_value    = 100
+		n.step         = 1
 	case .Spinner:
-		n.label = (strings.clone("Encoding 3 of 8", allocator) or_else "")
+		n.label      = (strings.clone("Encoding 3 of 8", allocator) or_else "")
 		n.width_mode = .Auto
 	case .Kbd:
-		n.label = (strings.clone("Shortcut", allocator) or_else "")
-		n.options = (strings.clone("Ctrl, Shift, P", allocator) or_else "")
+		n.label      = (strings.clone("Shortcut", allocator) or_else "")
+		n.options    = (strings.clone("Ctrl, Shift, P", allocator) or_else "")
 		n.width_mode = .Auto
 	case .Stat:
 		n.label = (strings.clone("0.8 ms", allocator) or_else "")
 		n.secondary_text = (strings.clone("Frame time", allocator) or_else "")
-		n.hue = .Cyan
-		n.padding = 14
+		n.hue       = .Cyan
+		n.padding   = 14
 		n.font_size = 22
 	case .Alert:
 		n.label = (strings.clone("Every service answers", allocator) or_else "")
 		n.secondary_text = (strings.clone("Signed release manifest verified cleanly.", allocator) or_else "")
-		n.hue = .Green
+		n.hue     = .Green
 		n.padding = 12
 	case .Tabs:
-		n.label = (strings.clone("Sections", allocator) or_else "")
+		n.label   = (strings.clone("Sections", allocator) or_else "")
 		n.options = (strings.clone("Overview, Analytics, Billing", allocator) or_else "")
 		n.selected_index = 0
 	case .Breadcrumb:
-		n.label = (strings.clone("Path", allocator) or_else "")
-		n.options = (strings.clone("Workspace, Trame, Designer", allocator) or_else "")
+		n.label   = (strings.clone("Path", allocator) or_else "")
+		n.options = (strings.clone(BREADCRUMB_DEFAULT, allocator) or_else "")
 		n.selected_index = 2
 	}
 	return n
@@ -589,7 +618,7 @@ blueprint_default_node :: proc(kind: Node_Kind, parent_id: i32, id: i32, allocat
 blueprint_set_name :: proc(doc: ^Blueprint, name: string, allocator: Allocator) -> bool {
 	if doc == nil || doc.name == name do return false
 	if len(doc.name) > 0 do memory.free(doc.name, allocator)
-	doc.name = (strings.clone(name, allocator) or_else "")
+	doc.name    = (strings.clone(name, allocator) or_else "")
 	doc.serial += 1
 	return true
 }
@@ -599,7 +628,7 @@ blueprint_set_theme_name :: proc(doc: ^Blueprint, name: string, allocator: Alloc
 	if doc == nil || doc.theme_name == name do return false
 	if len(doc.theme_name) > 0 do memory.free(doc.theme_name, allocator)
 	doc.theme_name = (strings.clone(name, allocator) or_else "")
-	doc.serial += 1
+	doc.serial    += 1
 	return true
 }
 
@@ -623,7 +652,7 @@ blueprint_set_placeholder :: proc(doc: ^Blueprint, id: i32, text: string, alloca
 	if n == nil || n.placeholder == text do return false
 	if len(n.placeholder) > 0 do memory.free(n.placeholder, allocator)
 	n.placeholder = (strings.clone(text, allocator) or_else "")
-	doc.serial += 1
+	doc.serial   += 1
 	return true
 }
 
@@ -633,7 +662,7 @@ blueprint_set_secondary_text :: proc(doc: ^Blueprint, id: i32, text: string, all
 	if n == nil || n.secondary_text == text do return false
 	if len(n.secondary_text) > 0 do memory.free(n.secondary_text, allocator)
 	n.secondary_text = (strings.clone(text, allocator) or_else "")
-	doc.serial += 1
+	doc.serial      += 1
 	return true
 }
 
@@ -642,7 +671,7 @@ blueprint_set_options :: proc(doc: ^Blueprint, id: i32, text: string, allocator:
 	n := blueprint_find(doc, id)
 	if n == nil || n.options == text do return false
 	if len(n.options) > 0 do memory.free(n.options, allocator)
-	n.options = (strings.clone(text, allocator) or_else "")
+	n.options   = (strings.clone(text, allocator) or_else "")
 	doc.serial += 1
 	return true
 }
@@ -719,7 +748,7 @@ bp_add :: proc(
 	if step > 0 do n.step = step
 	if selected_index >= 0 do n.selected_index = selected_index
 
-	collections.append(&doc.nodes, n)
+	_ = collections.append(&doc.nodes, n)
 	return id
 }
 
@@ -734,19 +763,19 @@ blueprint_make_template :: proc(
 	finish: ui.Finish = .Machined,
 	rounding: f32 = 1.0,
 ) -> Blueprint {
-	doc := Blueprint{
+	doc := Blueprint {
 		name        = (strings.clone(blueprint_template_label(tpl), allocator) or_else ""),
 		nodes       = collections.array_make(Blueprint_Node, 24, allocator),
 		next_id     = 1,
 		selected_id = 1,
-		viewport    = viewport,
-		zoom        = zoom,
-		dark_mode   = dark_mode,
-		theme_name  = (strings.clone(theme_name != "" ? theme_name : "Graphite", allocator) or_else ""),
-		finish      = finish,
-		rounding    = clamp(rounding, 0, 2),
-		template    = tpl,
-		serial      = 1,
+		.viewport,
+		.zoom,
+		.dark_mode,
+		theme_name = (strings.clone(theme_name != "" ?theme_name: "Graphite", allocator) or_else ""),
+		.finish,
+		rounding = clamp(rounding, 0, 2),
+		template = tpl,
+		serial   = 1,
 	}
 
 	switch tpl {
@@ -755,15 +784,15 @@ blueprint_make_template :: proc(
 
 		// Header row: title, hue soft-pair badge, ghost + raised primary actions.
 		hdr := bp_add(&doc, root, .Row, "Header Row", allocator, gap = 8)
-		_ = bp_add(&doc, hdr, .Heading, "Release Overview", allocator, width_mode = .Auto, font_size = 19)
-		_ = bp_add(&doc, hdr, .Badge, "green", allocator, hue = .Green, width_mode = .Auto)
-		_ = bp_add(&doc, hdr, .Spacer, "Spacer", allocator)
-		_ = bp_add(&doc, hdr, .Button, "Dry Run", allocator, intent = .Neutral, face = .Ghost, width_mode = .Auto)
+		_    = bp_add(&doc, hdr, .Heading, "Release Overview", allocator, width_mode = .Auto, font_size = 19)
+		_    = bp_add(&doc, hdr, .Badge, "green", allocator, hue = .Green, width_mode = .Auto)
+		_    = bp_add(&doc, hdr, .Spacer, "Spacer", allocator)
+		_    = bp_add(&doc, hdr, .Button, "Dry Run", allocator, intent = .Neutral, face = .Ghost, width_mode = .Auto)
 		cta := bp_add(&doc, hdr, .Primary_Button, "Send", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
 
 		// Intent buttons card (sister layout to showcase_intents.webp).
 		btns_card := bp_add(&doc, root, .Card, "Intents and Faces", allocator, padding = 14, gap = 10)
-		btn_row := bp_add(&doc, btns_card, .Row, "Raised Intents", allocator, gap = 8)
+		btn_row   := bp_add(&doc, btns_card, .Row, "Raised Intents", allocator, gap = 8)
 		_ = bp_add(&doc, btn_row, .Button, "Neutral", allocator, intent = .Neutral, face = .Raised, width_mode = .Auto)
 		_ = bp_add(&doc, btn_row, .Primary_Button, "Primary", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
 		_ = bp_add(&doc, btn_row, .Button, "Details", allocator, intent = .Info, face = .Raised, width_mode = .Auto)
@@ -800,66 +829,66 @@ blueprint_make_template :: proc(
 
 	case .App_Shell:
 		root := bp_add(&doc, 0, .Root, "App Shell", allocator, padding = 18, gap = 12)
-		bar := bp_add(&doc, root, .Row, "Top Bar", allocator, gap = 8)
-		_ = bp_add(&doc, bar, .Breadcrumb, "Path", allocator, options = "Workspace, Trame, Designer", selected_index = 2, width_mode = .Auto)
-		_ = bp_add(&doc, bar, .Spacer, "Spacer", allocator)
-		_ = bp_add(&doc, bar, .Kbd, "Search Key", allocator, options = "Ctrl, K", width_mode = .Auto)
-		_ = bp_add(&doc, bar, .Button, "Share", allocator, face = .Ghost, width_mode = .Auto)
-		_ = bp_add(&doc, bar, .Primary_Button, "New File", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
+		bar  := bp_add(&doc, root, .Row, "Top Bar", allocator, gap = 8)
+		_     = bp_add(&doc, bar, .Breadcrumb, "Path", allocator, options = BREADCRUMB_DEFAULT, selected_index = 2, width_mode = .Auto)
+		_     = bp_add(&doc, bar, .Spacer, "Spacer", allocator)
+		_     = bp_add(&doc, bar, .Kbd, "Search Key", allocator, options = "Ctrl, K", width_mode = .Auto)
+		_     = bp_add(&doc, bar, .Button, "Share", allocator, face = .Ghost, width_mode = .Auto)
+		_     = bp_add(&doc, bar, .Primary_Button, "New File", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
 
 		_ = bp_add(&doc, root, .Tabs, "Workspace Tabs", allocator, options = "Overview, Components, Builds", selected_index = 0)
 
 		body := bp_add(&doc, root, .Row, "Split Body", allocator, gap = 12)
-		nav := bp_add(&doc, body, .Card, "Navigation", allocator, width_mode = .Px, width_value = 176, padding = 12, gap = 6)
-		_ = bp_add(&doc, nav, .Badge, "native", allocator, hue = .Cyan, width_mode = .Auto)
-		_ = bp_add(&doc, nav, .Button, "Overview", allocator, intent = .Primary, face = .Toggled, width_mode = .Fill)
-		_ = bp_add(&doc, nav, .Button, "Documents", allocator, face = .Ghost, width_mode = .Fill)
-		_ = bp_add(&doc, nav, .Button, "History", allocator, face = .Ghost, width_mode = .Fill)
+		nav  := bp_add(&doc, body, .Card, "Navigation", allocator, width_mode = .Px, width_value = 176, padding = 12, gap = 6)
+		_     = bp_add(&doc, nav, .Badge, "native", allocator, hue = .Cyan, width_mode = .Auto)
+		_     = bp_add(&doc, nav, .Button, "Overview", allocator, intent = .Primary, face = .Toggled, width_mode = .Fill)
+		_     = bp_add(&doc, nav, .Button, "Documents", allocator, face = .Ghost, width_mode = .Fill)
+		_     = bp_add(&doc, nav, .Button, "History", allocator, face = .Ghost, width_mode = .Fill)
 
 		main_card := bp_add(&doc, body, .Card, "Active Project", allocator, padding = 14, gap = 10)
-		_ = bp_add(&doc, main_card, .Text, "Plain Formula procedures rebuild layout each frame while focus and scroll persist by key.", allocator)
-		_ = bp_add(&doc, main_card, .Input, "Quick Filter", allocator, placeholder = "Filter modules...")
+		_    = bp_add(&doc, main_card, .Text, "Plain Formula procedures rebuild layout each frame while focus and scroll persist by key.", allocator)
+		_    = bp_add(&doc, main_card, .Input, "Quick Filter", allocator, placeholder = "Filter modules...")
 		row := bp_add(&doc, main_card, .Row, "Footer Row", allocator, gap = 8)
-		_ = bp_add(&doc, row, .Primary_Button, "Open", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
-		_ = bp_add(&doc, row, .Button, "Inspect", allocator, intent = .Info, face = .Ghost, width_mode = .Auto)
+		_    = bp_add(&doc, row, .Primary_Button, "Open", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
+		_    = bp_add(&doc, row, .Button, "Inspect", allocator, intent = .Info, face = .Ghost, width_mode = .Auto)
 		doc.selected_id = main_card
 
 	case .Settings:
 		root := bp_add(&doc, 0, .Root, "Settings", allocator, padding = 20, gap = 14)
-		_ = bp_add(&doc, root, .Heading, "Preferences", allocator, font_size = 19)
-		_ = bp_add(&doc, root, .Tabs, "Settings Sections", allocator, options = "Appearance, Performance, Updates", selected_index = 0)
+		_     = bp_add(&doc, root, .Heading, "Preferences", allocator, font_size = 19)
+		_     = bp_add(&doc, root, .Tabs, "Settings Sections", allocator, options = "Appearance, Performance, Updates", selected_index = 0)
 
 		c1 := bp_add(&doc, root, .Card, "Appearance", allocator, padding = 14, gap = 10)
-		_ = bp_add(&doc, c1, .Segmented, "Finish", allocator, options = "Machined, Edged, Flat", selected_index = 0, width_mode = .Auto)
-		_ = bp_add(&doc, c1, .Dropdown, "Theme", allocator, options = "Graphite, Midnight, Tokyo Night, Nord", selected_index = 0)
-		_ = bp_add(&doc, c1, .Slider, "Interface Scale", allocator, value = 100, min_value = 75, max_value = 150, step = 5)
-		_ = bp_add(&doc, c1, .Switch, "Follow system light and dark mode", allocator, checked = true)
-		_ = bp_add(&doc, c1, .Switch, "Reduce motion animations", allocator, checked = false)
+		_   = bp_add(&doc, c1, .Segmented, "Finish", allocator, options = "Machined, Edged, Flat", selected_index = 0, width_mode = .Auto)
+		_   = bp_add(&doc, c1, .Dropdown, "Theme", allocator, options = "Graphite, Midnight, Tokyo Night, Nord", selected_index = 0)
+		_   = bp_add(&doc, c1, .Slider, "Interface Scale", allocator, value = 100, min_value = 75, max_value = 150, step = 5)
+		_   = bp_add(&doc, c1, .Switch, "Follow system light and dark mode", allocator, checked = true)
+		_   = bp_add(&doc, c1, .Switch, "Reduce motion animations", allocator, checked = false)
 
-		c2 := bp_add(&doc, root, .Card, "Worker Pool", allocator, padding = 14, gap = 10)
-		_ = bp_add(&doc, c2, .Stepper, "Background Threads", allocator, value = 4, min_value = 1, max_value = 16, step = 1)
-		_ = bp_add(&doc, c2, .Checkbox, "Verify signed release manifests", allocator, width_mode = .Auto, checked = true)
+		c2  := bp_add(&doc, root, .Card, "Worker Pool", allocator, padding = 14, gap = 10)
+		_    = bp_add(&doc, c2, .Stepper, "Background Threads", allocator, value = 4, min_value = 1, max_value = 16, step = 1)
+		_    = bp_add(&doc, c2, .Checkbox, "Verify signed release manifests", allocator, width_mode = .Auto, checked = true)
 		row := bp_add(&doc, c2, .Row, "Save Row", allocator, gap = 8)
-		_ = bp_add(&doc, row, .Primary_Button, "Save", allocator, intent = .Success, face = .Raised, width_mode = .Auto)
-		_ = bp_add(&doc, row, .Button, "Reset Defaults", allocator, intent = .Danger, face = .Link, width_mode = .Auto)
+		_    = bp_add(&doc, row, .Primary_Button, "Save", allocator, intent = .Success, face = .Raised, width_mode = .Auto)
+		_    = bp_add(&doc, row, .Button, "Reset Defaults", allocator, intent = .Danger, face = .Link, width_mode = .Auto)
 		doc.selected_id = c1
 
 	case .Dialog:
 		root := bp_add(&doc, 0, .Root, "Dialog", allocator, padding = 20, gap = 14)
-		dlg := bp_add(&doc, root, .Card, "Export Formula Module", allocator, align = .Center, width_mode = .Px, width_value = 440, padding = 18, gap = 12)
-		top := bp_add(&doc, dlg, .Row, "Status Row", allocator, gap = 8)
-		_ = bp_add(&doc, top, .Badge, "ready", allocator, hue = .Green, width_mode = .Auto)
-		_ = bp_add(&doc, top, .Spacer, "Spacer", allocator)
-		_ = bp_add(&doc, top, .Kbd, "Shortcut", allocator, options = "Ctrl, E", width_mode = .Auto)
-		_ = bp_add(&doc, dlg, .Alert, "Atomic off-thread export", allocator, secondary_text = "Writes generated trame:ui source without blocking the interface thread.", hue = .Blue)
-		_ = bp_add(&doc, dlg, .Input, "Module Name", allocator, placeholder = "designed_view")
-		_ = bp_add(&doc, dlg, .Text_Area, "Header Comment", allocator, placeholder = "Optional usage note...", height_mode = .Px, height_value = 76)
-		_ = bp_add(&doc, dlg, .Checkbox, "Include standalone entry point", allocator, width_mode = .Auto, checked = true)
-		_ = bp_add(&doc, dlg, .Divider, "Divider", allocator)
+		dlg  := bp_add(&doc, root, .Card, "Export Formula Module", allocator, align = .Center, width_mode = .Px, width_value = 440, padding = 18, gap = 12)
+		top  := bp_add(&doc, dlg, .Row, "Status Row", allocator, gap = 8)
+		_     = bp_add(&doc, top, .Badge, "ready", allocator, hue = .Green, width_mode = .Auto)
+		_     = bp_add(&doc, top, .Spacer, "Spacer", allocator)
+		_     = bp_add(&doc, top, .Kbd, "Shortcut", allocator, options = "Ctrl, E", width_mode = .Auto)
+		_     = bp_add(&doc, dlg, .Alert, "Atomic off-thread export", allocator, secondary_text = "Writes generated trame:ui source without blocking the interface thread.", hue = .Blue)
+		_     = bp_add(&doc, dlg, .Input, "Module Name", allocator, placeholder = "designed_view")
+		_     = bp_add(&doc, dlg, .Text_Area, "Header Comment", allocator, placeholder = "Optional usage note...", height_mode = .Px, height_value = 76)
+		_     = bp_add(&doc, dlg, .Checkbox, "Include standalone entry point", allocator, width_mode = .Auto, checked = true)
+		_     = bp_add(&doc, dlg, .Divider, "Divider", allocator)
 		btns := bp_add(&doc, dlg, .Row, "Dialog Buttons", allocator, gap = 8)
-		_ = bp_add(&doc, btns, .Spacer, "Spacer", allocator)
-		_ = bp_add(&doc, btns, .Button, "Cancel", allocator, intent = .Neutral, face = .Ghost, width_mode = .Auto)
-		_ = bp_add(&doc, btns, .Primary_Button, "Export .fm", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
+		_     = bp_add(&doc, btns, .Spacer, "Spacer", allocator)
+		_     = bp_add(&doc, btns, .Button, "Cancel", allocator, intent = .Neutral, face = .Ghost, width_mode = .Auto)
+		_     = bp_add(&doc, btns, .Primary_Button, "Export .fm", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
 		doc.selected_id = dlg
 
 	case .Blank:
@@ -867,34 +896,34 @@ blueprint_make_template :: proc(
 		doc.selected_id = root
 
 	case .Form:
-		root := bp_add(&doc, 0, .Root, "Form", allocator, padding = 20, gap = 14)
-		_ = bp_add(&doc, root, .Heading, "Project Request", allocator, font_size = 19)
-		_ = bp_add(&doc, root, .Text, "Fill in the details below and submit to create a workspace.", allocator)
-		card := bp_add(&doc, root, .Card, "Details", allocator, padding = 16, gap = 10)
-		row := bp_add(&doc, card, .Row, "Identity Row", allocator, gap = 10)
-		_ = bp_add(&doc, row, .Input, "Full Name", allocator, placeholder = "Ada Lovelace")
-		_ = bp_add(&doc, row, .Input, "Email", allocator, placeholder = "ada@example.com")
-		_ = bp_add(&doc, card, .Dropdown, "Role", allocator, options = "Designer, Engineer, Product", selected_index = 0)
-		_ = bp_add(&doc, card, .Text_Area, "Notes", allocator, placeholder = "Describe goals and milestones...", height_mode = .Px, height_value = 84)
-		_ = bp_add(&doc, card, .Checkbox, "Send a copy to my inbox", allocator, width_mode = .Auto, checked = true)
+		root    := bp_add(&doc, 0, .Root, "Form", allocator, padding = 20, gap = 14)
+		_        = bp_add(&doc, root, .Heading, "Project Request", allocator, font_size = 19)
+		_        = bp_add(&doc, root, .Text, "Fill in the details below and submit to create a workspace.", allocator)
+		card    := bp_add(&doc, root, .Card, "Details", allocator, padding = 16, gap = 10)
+		row     := bp_add(&doc, card, .Row, "Identity Row", allocator, gap = 10)
+		_        = bp_add(&doc, row, .Input, "Full Name", allocator, placeholder = "Ada Lovelace")
+		_        = bp_add(&doc, row, .Input, "Email", allocator, placeholder = "ada@example.com")
+		_        = bp_add(&doc, card, .Dropdown, "Role", allocator, options = "Designer, Engineer, Product", selected_index = 0)
+		_        = bp_add(&doc, card, .Text_Area, "Notes", allocator, placeholder = "Describe goals and milestones...", height_mode = .Px, height_value = 84)
+		_        = bp_add(&doc, card, .Checkbox, "Send a copy to my inbox", allocator, width_mode = .Auto, checked = true)
 		actions := bp_add(&doc, card, .Row, "Form Actions", allocator, gap = 8)
-		_ = bp_add(&doc, actions, .Spacer, "Spacer", allocator)
-		_ = bp_add(&doc, actions, .Button, "Reset", allocator, face = .Ghost, width_mode = .Auto)
-		submit := bp_add(&doc, actions, .Primary_Button, "Submit", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
+		_        = bp_add(&doc, actions, .Spacer, "Spacer", allocator)
+		_        = bp_add(&doc, actions, .Button, "Reset", allocator, face = .Ghost, width_mode = .Auto)
+		submit  := bp_add(&doc, actions, .Primary_Button, "Submit", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
 		doc.selected_id = submit
 
 	case .Auth:
-		root := bp_add(&doc, 0, .Root, "Sign In", allocator, padding = 24, gap = 14)
-		card := bp_add(&doc, root, .Card, "Sign In", allocator, align = .Center, width_mode = .Px, width_value = 380, padding = 20, gap = 12)
-		hdr := bp_add(&doc, card, .Row, "Auth Header", allocator, gap = 8)
-		_ = bp_add(&doc, hdr, .Heading, "Welcome back", allocator, width_mode = .Auto, font_size = 18)
-		_ = bp_add(&doc, hdr, .Spacer, "Spacer", allocator)
-		_ = bp_add(&doc, hdr, .Badge, "SSO", allocator, hue = .Blue, width_mode = .Auto)
-		_ = bp_add(&doc, card, .Input, "Email", allocator, placeholder = "you@company.com")
-		_ = bp_add(&doc, card, .Input, "Password", allocator, placeholder = "Enter password...")
-		_ = bp_add(&doc, card, .Checkbox, "Keep me signed in", allocator, width_mode = .Auto, checked = true)
+		root   := bp_add(&doc, 0, .Root, "Sign In", allocator, padding = 24, gap = 14)
+		card   := bp_add(&doc, root, .Card, "Sign In", allocator, align = .Center, width_mode = .Px, width_value = 380, padding = 20, gap = 12)
+		hdr    := bp_add(&doc, card, .Row, "Auth Header", allocator, gap = 8)
+		_       = bp_add(&doc, hdr, .Heading, "Welcome back", allocator, width_mode = .Auto, font_size = 18)
+		_       = bp_add(&doc, hdr, .Spacer, "Spacer", allocator)
+		_       = bp_add(&doc, hdr, .Badge, "SSO", allocator, hue = .Blue, width_mode = .Auto)
+		_       = bp_add(&doc, card, .Input, "Email", allocator, placeholder = "you@company.com")
+		_       = bp_add(&doc, card, .Input, "Password", allocator, placeholder = "Enter password...")
+		_       = bp_add(&doc, card, .Checkbox, "Keep me signed in", allocator, width_mode = .Auto, checked = true)
 		signin := bp_add(&doc, card, .Primary_Button, "Sign In", allocator, intent = .Primary, face = .Raised, width_mode = .Fill)
-		_ = bp_add(&doc, card, .Button, "Forgot password?", allocator, face = .Link, width_mode = .Auto)
+		_       = bp_add(&doc, card, .Button, "Forgot password?", allocator, face = .Link, width_mode = .Auto)
 		doc.selected_id = signin
 	}
 	action_graph_populate_template(&doc, tpl, allocator)
@@ -904,34 +933,36 @@ blueprint_make_template :: proc(
 // Inserts a new component of `kind` into the selected container (or after the selected leaf node in its parent).
 blueprint_insert :: proc(doc: ^Blueprint, kind: Node_Kind, allocator: Allocator) -> i32 {
 	if doc == nil || doc.nodes.count == 0 do return 0
-	parent_id := doc.nodes.data[0].id
+	parent_id        := doc.nodes.data[0].id
 	insert_after_idx := doc.nodes.count - 1
 
 	if sel_idx := blueprint_index_of(doc, doc.selected_id); sel_idx >= 0 {
 		sel := &doc.nodes.data[sel_idx]
 		if blueprint_is_container(sel.kind) {
-			parent_id = sel.id
+			parent_id        = sel.id
 			insert_after_idx = doc.nodes.count - 1
 		} else {
-			parent_id = sel.parent_id
+			parent_id        = sel.parent_id
 			insert_after_idx = sel_idx
 		}
 	}
 
 	id := doc.next_id
 	doc.next_id += 1
-	node := blueprint_default_node(kind, parent_id, id, allocator)
+	node        := blueprint_default_node(kind, parent_id, id, allocator)
 
 	// Append then shift into `insert_after_idx + 1` so sibling order is preserved cleanly.
-	collections.append(&doc.nodes, node)
+	_ = collections.append(&doc.nodes, node)
 	target_idx := insert_after_idx + 1
+
 	for i := doc.nodes.count - 1; i > target_idx; i -= 1 {
 		doc.nodes.data[i] = doc.nodes.data[i - 1]
 	}
+
 	doc.nodes.data[target_idx] = node
 
 	doc.selected_id = id
-	doc.serial += 1
+	doc.serial     += 1
 	return id
 }
 
@@ -941,11 +972,11 @@ blueprint_duplicate :: proc(doc: ^Blueprint, node_id: i32, allocator: Allocator)
 	idx := blueprint_index_of(doc, node_id)
 	if idx <= 0 do return 0 // Root cannot be duplicated.
 
-	orig := doc.nodes.data[idx]
+	orig        := doc.nodes.data[idx]
 	new_root_id := dup_subtree(doc, orig.id, orig.parent_id, idx + 1, allocator)
 	if new_root_id > 0 {
 		doc.selected_id = new_root_id
-		doc.serial += 1
+		doc.serial     += 1
 	}
 	return new_root_id
 }
@@ -956,29 +987,32 @@ dup_subtree :: proc(doc: ^Blueprint, src_id: i32, new_parent_id: i32, insert_at:
 	if src_idx < 0 do return 0
 	src := doc.nodes.data[src_idx]
 
-	new_id := doc.next_id
+	new_id      := doc.next_id
 	doc.next_id += 1
-	copy_node := src
+	copy_node   := src
 	copy_node.id = new_id
-	copy_node.parent_id = new_parent_id
-	copy_node.label = (strings.clone(src.label, allocator) or_else "")
+	copy_node.parent_id   = new_parent_id
+	copy_node.label       = (strings.clone(src.label, allocator) or_else "")
 	copy_node.placeholder = (strings.clone(src.placeholder, allocator) or_else "")
 	copy_node.secondary_text = (strings.clone(src.secondary_text, allocator) or_else "")
-	copy_node.options = (strings.clone(src.options, allocator) or_else "")
+	copy_node.options        = (strings.clone(src.options, allocator) or_else "")
 
 	// Capture existing children before mutating `doc.nodes`.
 	child_ids := blueprint_children(doc, src_id, context.temp_allocator)
 
 	at := clamp(insert_at, 0, doc.nodes.count)
-	collections.append(&doc.nodes, copy_node)
+	_   = collections.append(&doc.nodes, copy_node)
+
 	for i := doc.nodes.count - 1; i > at; i -= 1 {
 		doc.nodes.data[i] = doc.nodes.data[i - 1]
 	}
+
 	doc.nodes.data[at] = copy_node
 
 	for cid in child_ids {
 		_ = dup_subtree(doc, cid, new_id, doc.nodes.count, allocator)
 	}
+
 	return new_id
 }
 
@@ -989,8 +1023,9 @@ blueprint_delete :: proc(doc: ^Blueprint, node_id: i32, allocator: Allocator) ->
 	if idx <= 0 do return false // Root cannot be deleted.
 
 	parent_id := doc.nodes.data[idx].parent_id
-	siblings := blueprint_children(doc, parent_id, context.temp_allocator)
-	next_sel := parent_id
+	siblings  := blueprint_children(doc, parent_id, context.temp_allocator)
+	next_sel  := parent_id
+
 	for s, si in siblings {
 		if s == node_id {
 			if si + 1 < len(siblings) {
@@ -1004,20 +1039,23 @@ blueprint_delete :: proc(doc: ^Blueprint, node_id: i32, allocator: Allocator) ->
 
 	// Mark node and all descendants for removal.
 	remove_set := collections.map_make(i32, bool, 8, context.temp_allocator)
-	collections.set(&remove_set, node_id, true)
+	_        = collections.set(&remove_set, node_id, true)
 	changed := true
+
 	for changed {
 		changed = false
+
 		for n in collections.to_slice(&doc.nodes) {
 			if !(collections.get(&remove_set, n.id) or_else {}) && (collections.get(&remove_set, n.parent_id) or_else {}) {
-				collections.set(&remove_set, n.id, true)
+				_       = collections.set(&remove_set, n.id, true)
 				changed = true
 			}
 		}
 	}
 
 	write := 0
-	for read in 0 ..< doc.nodes.count {
+
+	for read in 0..<doc.nodes.count {
 		n := &doc.nodes.data[read]
 		if (collections.get(&remove_set, n.id) or_else {}) {
 			free_node_strings(n, allocator)
@@ -1026,9 +1064,10 @@ blueprint_delete :: proc(doc: ^Blueprint, node_id: i32, allocator: Allocator) ->
 			write += 1
 		}
 	}
+
 	doc.nodes.count = write
 	doc.selected_id = next_sel
-	doc.serial += 1
+	doc.serial     += 1
 	return true
 }
 
@@ -1038,22 +1077,24 @@ blueprint_move :: proc(doc: ^Blueprint, node_id: i32, delta: int) -> bool {
 	idx := blueprint_index_of(doc, node_id)
 	if idx <= 0 do return false
 
-	parent_id := doc.nodes.data[idx].parent_id
+	parent_id   := doc.nodes.data[idx].parent_id
 	sib_indices := collections.array_make(int, 0, context.temp_allocator)
-	pos := -1
-	for i in 0 ..< doc.nodes.count {
+	pos         := -1
+
+	for i in 0..<doc.nodes.count {
 		if doc.nodes.data[i].parent_id == parent_id {
 			if i == idx do pos = sib_indices.count
-			collections.append(&sib_indices, i)
+			_ = collections.append(&sib_indices, i)
 		}
 	}
+
 	if pos < 0 do return false
-	other_pos := delta < 0 ? pos - 1 : pos + 1
+	other_pos := delta < 0 ?pos - 1: pos + 1
 	if other_pos < 0 || other_pos >= sib_indices.count do return false
 
 	other_idx := sib_indices.data[other_pos]
-	tmp := doc.nodes.data[idx]
-	doc.nodes.data[idx] = doc.nodes.data[other_idx]
+	tmp       := doc.nodes.data[idx]
+	doc.nodes.data[idx]       = doc.nodes.data[other_idx]
 	doc.nodes.data[other_idx] = tmp
 	doc.serial += 1
 	return true
@@ -1063,12 +1104,14 @@ blueprint_move :: proc(doc: ^Blueprint, node_id: i32, delta: int) -> bool {
 blueprint_is_descendant :: proc(doc: ^Blueprint, ancestor_id, candidate_id: i32) -> bool {
 	if doc == nil || ancestor_id <= 0 || candidate_id <= 0 do return false
 	cur := candidate_id
-	for _ in 0 ..< doc.nodes.count + 1 {
+
+	for _ in 0..<doc.nodes.count + 1 {
 		if cur == ancestor_id do return true
 		n := blueprint_find(doc, cur)
 		if n == nil || n.parent_id <= 0 do return false
 		cur = n.parent_id
 	}
+
 	return false
 }
 
@@ -1089,14 +1132,15 @@ blueprint_move_node :: proc(doc: ^Blueprint, node_id, target_id: i32, pos: Drop_
 		if target.id <= 1 do return false // Cannot place Before/After Root.
 	}
 
-	new_parent := pos == .Inside ? target.id : target.parent_id
-	moved := doc.nodes.data[src_idx]
+	new_parent := pos == .Inside ?target.id: target.parent_id
+	moved      := doc.nodes.data[src_idx]
 	moved.parent_id = new_parent
 
 	// Remove from old slot.
 	for i := src_idx; i + 1 < doc.nodes.count; i += 1 {
 		doc.nodes.data[i] = doc.nodes.data[i + 1]
 	}
+
 	doc.nodes.count -= 1
 
 	// Compute destination slot in array order (which defines sibling order).
@@ -1106,17 +1150,19 @@ blueprint_move_node :: proc(doc: ^Blueprint, node_id, target_id: i32, pos: Drop_
 		if t_idx < 0 {
 			insert_at = doc.nodes.count
 		} else {
-			insert_at = pos == .Before ? t_idx : t_idx + 1
+			insert_at = pos == .Before ?t_idx: t_idx + 1
 		}
 	}
 
-	collections.append(&doc.nodes, moved)
+	_ = collections.append(&doc.nodes, moved)
+
 	for i := doc.nodes.count - 1; i > insert_at; i -= 1 {
 		doc.nodes.data[i] = doc.nodes.data[i - 1]
 	}
+
 	doc.nodes.data[insert_at] = moved
 	doc.selected_id = node_id
-	doc.serial += 1
+	doc.serial     += 1
 	return true
 }
 
@@ -1134,25 +1180,27 @@ blueprint_insert_at :: proc(doc: ^Blueprint, kind: Node_Kind, target_id: i32, po
 		actual_pos = .Inside
 	}
 
-	parent_id := actual_pos == .Inside ? target.id : target.parent_id
-	id := doc.next_id
+	parent_id := actual_pos == .Inside ?target.id: target.parent_id
+	id        := doc.next_id
 	doc.next_id += 1
-	node := blueprint_default_node(kind, parent_id, id, allocator)
+	node        := blueprint_default_node(kind, parent_id, id, allocator)
 
 	insert_at := doc.nodes.count
 	if actual_pos != .Inside {
 		if t_idx := blueprint_index_of(doc, target.id); t_idx >= 0 {
-			insert_at = actual_pos == .Before ? t_idx : t_idx + 1
+			insert_at = actual_pos == .Before ?t_idx: t_idx + 1
 		}
 	}
 
-	collections.append(&doc.nodes, node)
+	_ = collections.append(&doc.nodes, node)
+
 	for i := doc.nodes.count - 1; i > insert_at; i -= 1 {
 		doc.nodes.data[i] = doc.nodes.data[i - 1]
 	}
+
 	doc.nodes.data[insert_at] = node
 	doc.selected_id = id
-	doc.serial += 1
+	doc.serial     += 1
 	return id
 }
 
@@ -1167,8 +1215,8 @@ blueprint_free_heap :: proc(bp: ^Blueprint) {
 
 // Initializes a Live Designer blueprint session from an existing `Blueprint` (taking ownership of `doc`).
 blueprint_session_init_from :: proc(s: ^Blueprint_Session, doc: Blueprint, label: string, detail: string = "Initial layout", allocator: Allocator = {}) {
-	a := allocator.procedure != nil ? allocator : os.heap_allocator()
-	s^ = {allocator = a, doc = doc}
+	a    := allocator.procedure != nil ?allocator: os.heap_allocator()
+	s^    = {allocator = a, .doc}
 	snap := blueprint_clone(&s.doc, a)
 	undo.tree_init(&s.history, snap, label, detail, a)
 }
@@ -1183,7 +1231,7 @@ blueprint_session_init :: proc(
 	finish: ui.Finish = .Machined,
 	rounding: f32 = 1.0,
 ) {
-	a := os.heap_allocator()
+	a   := os.heap_allocator()
 	doc := blueprint_make_template(tpl, a, viewport, 1.0, dark_mode, theme_name, finish, rounding)
 	blueprint_session_init_from(s, doc, blueprint_template_label(tpl), "Initial layout", a)
 }
@@ -1206,15 +1254,15 @@ blueprint_session_commit :: proc(s: ^Blueprint_Session, label: string, detail: s
 // Switches to starter template `tpl` while preserving viewport, zoom, and Trame appearance, and commits a history node.
 blueprint_session_apply_template :: proc(s: ^Blueprint_Session, tpl: Template_Kind) -> i32 {
 	if s == nil do return undo.NO_NODE
-	vp := s.doc.viewport
-	zm := s.doc.zoom
-	dm := s.doc.dark_mode
-	tn := (strings.clone(s.doc.theme_name, context.temp_allocator) or_else "")
-	fn := s.doc.finish
-	rd := s.doc.rounding
+	vp  := s.doc.viewport
+	zm  := s.doc.zoom
+	dm  := s.doc.dark_mode
+	tn  := (strings.clone(s.doc.theme_name, context.temp_allocator) or_else "")
+	fn  := s.doc.finish
+	rd  := s.doc.rounding
 	ser := s.doc.serial + 1
 	blueprint_destroy(&s.doc, s.allocator)
-	s.doc = blueprint_make_template(tpl, s.allocator, vp, zm, dm, tn, fn, rd)
+	s.doc        = blueprint_make_template(tpl, s.allocator, vp, zm, dm, tn, fn, rd)
 	s.doc.serial = ser
 	return blueprint_session_commit(s, fmt.temp("Template: {}", blueprint_template_label(tpl)), "starter layout")
 }
@@ -1232,9 +1280,9 @@ blueprint_session_insert :: proc(s: ^Blueprint_Session, kind: Node_Kind) -> i32 
 // Duplicates `node_id` and commits a labeled node to the undo tree.
 blueprint_session_duplicate :: proc(s: ^Blueprint_Session, node_id: i32) -> i32 {
 	if s == nil do return 0
-	orig := blueprint_find(&s.doc, node_id)
-	orig_lbl := orig != nil ? (strings.clone(orig.label, context.temp_allocator) or_else "") : "Component"
-	id := blueprint_duplicate(&s.doc, node_id, s.allocator)
+	orig     := blueprint_find(&s.doc, node_id)
+	orig_lbl := orig != nil ? (strings.clone(orig.label, context.temp_allocator) or_else ""): "Component"
+	id       := blueprint_duplicate(&s.doc, node_id, s.allocator)
 	if id > 0 {
 		_ = blueprint_session_commit(s, fmt.temp("Duplicate {}", orig_lbl), blueprint_kind_label(blueprint_find(&s.doc, id).kind))
 	}
@@ -1256,9 +1304,9 @@ blueprint_session_delete :: proc(s: ^Blueprint_Session, node_id: i32) -> bool {
 blueprint_session_move :: proc(s: ^Blueprint_Session, node_id: i32, delta: int) -> bool {
 	if s == nil do return false
 	if !blueprint_move(&s.doc, node_id, delta) do return false
-	n := blueprint_find(&s.doc, node_id)
-	detail := n != nil ? n.label : ""
-	_ = blueprint_session_commit(s, delta < 0 ? "Move Up" : "Move Down", detail)
+	n      := blueprint_find(&s.doc, node_id)
+	detail := n != nil ?n.label: ""
+	_       = blueprint_session_commit(s, delta < 0 ?"Move Up": "Move Down", detail)
 	return true
 }
 
@@ -1266,12 +1314,12 @@ blueprint_session_move :: proc(s: ^Blueprint_Session, node_id: i32, delta: int) 
 blueprint_session_move_node :: proc(s: ^Blueprint_Session, node_id, target_id: i32, pos: Drop_Position) -> bool {
 	if s == nil do return false
 	if !blueprint_move_node(&s.doc, node_id, target_id, pos) do return false
-	n := blueprint_find(&s.doc, node_id)
-	t := blueprint_find(&s.doc, target_id)
-	n_lbl := n != nil ? n.label : "Layer"
-	t_lbl := t != nil ? t.label : "Container"
-	label := pos == .Inside ? fmt.temp("Move into {}", t_lbl) : fmt.temp("Reorder {}", n_lbl)
-	_ = blueprint_session_commit(s, label, n_lbl)
+	n     := blueprint_find(&s.doc, node_id)
+	t     := blueprint_find(&s.doc, target_id)
+	n_lbl := n != nil ?n.label: "Layer"
+	t_lbl := t != nil ?t.label: "Container"
+	label := pos == .Inside ?fmt.temp("Move into {}", t_lbl): fmt.temp("Reorder {}", n_lbl)
+	_      = blueprint_session_commit(s, label, n_lbl)
 	return true
 }
 
@@ -1294,18 +1342,18 @@ blueprint_session_can_redo :: proc(s: ^Blueprint_Session) -> bool {
 }
 
 blueprint_session_history_count :: proc(s: ^Blueprint_Session) -> int {
-	return s != nil ? undo.tree_node_count(&s.history) : 0
+	return s != nil ?undo.tree_node_count(&s.history): 0
 }
 
 blueprint_session_history_branches :: proc(s: ^Blueprint_Session) -> int {
-	return s != nil ? undo.tree_branch_count(&s.history) : 0
+	return s != nil ?undo.tree_branch_count(&s.history): 0
 }
 
 @(private = "file")
 restore_blueprint :: proc(s: ^Blueprint_Session, snap: ^Blueprint) {
 	ser := s.doc.serial + 1
 	blueprint_destroy(&s.doc, s.allocator)
-	s.doc = blueprint_clone(snap, s.allocator)
+	s.doc        = blueprint_clone(snap, s.allocator)
 	s.doc.serial = ser
 }
 
@@ -1340,8 +1388,9 @@ blueprint_history_panel :: proc(s: ^Blueprint_Session, view: ^ui.History_Tree_Vi
 	if s == nil || view == nil do return false
 	placed, rows, cols := undo.tree_place(&s.history, context.temp_allocator)
 	nodes := (memory.make_slice(ui.History_Tree_Node, len(placed), context.temp_allocator) or_else nil)
+
 	for p, i in placed {
-		nodes[i] = ui.History_Tree_Node{
+		nodes[i] = ui.History_Tree_Node {
 			id         = p.id,
 			parent_idx = p.parent_idx,
 			col        = p.col,
@@ -1353,6 +1402,7 @@ blueprint_history_panel :: proc(s: ^Blueprint_Session, view: ^ui.History_Tree_Vi
 			children   = p.children,
 		}
 	}
+
 	ui.next({width = ui.fill(), height = ui.fill()})
 	res := ui.history_tree(
 		"###blueprint_history_tree",

@@ -1,6 +1,7 @@
 #+build windows, linux
 #module platform
 
+#import "base:target"
 #import "std:collections"
 
 // The API of drag and drop that does not depend on the system's transport: what a window keeps (Dnd_State, one on each
@@ -9,33 +10,63 @@
 // What the drag over the window carries (from Drop_Enter; the last one dropped stays until the next enters), nil
 // when no drag came yet.
 drop_data :: proc(w: ^Window) -> ^Drag_Data {
-	if w.dnd == nil { return nil }
+	if w.dnd == nil do return nil
 	return &w.dnd.data
 }
 
 // Whether a drag of the system is over the window now (between Drop_Enter and Drop_Leave / Drop).
 drop_active :: proc(w: ^Window) -> bool { return w.dnd != nil && w.dnd.over }
 
-// The effect a drop at the pointer would have, as the app decided it (nil: refused). The system is told at its next
-// question (the pointer moves, a modifier changes, the button is released).
-drop_set_effect :: proc(w: ^Window, effect: Maybe(Drop_Effect)) { dnd_state(w).effect = effect }
+// Check the received data or the offered URI-list type without asking the system.
+@(nonblocking)
+drop_has_files :: proc(w: ^Window) -> bool {
+	if w == nil || w.dnd == nil do return false
+	if w.dnd.data.files.count > 0 do return true
+	if !w.dnd.over do return false
+	#if target.OS == .Linux {
+		if w.backend == .X11 {
+			if x11c.dnd_target.window != w do return false
+
+			for format in collections.to_slice(&x11c.dnd_target.types) { if format == x11c.mime_uri_list do return true }
+
+			return false
+		}
+		if w.backend != .Wayland do return false
+		if wlc.drag.phase != .Idle do return wl_offer_has_mime(drag_data_mimes(wlc.drag.data), WL_MIME_URIS)
+		return wlc.dnd_window == w && wl_offer_has_mime(collections.to_slice(&wlc.dnd_mimes), WL_MIME_URIS)
+	} else {
+		for format in drop_types(w) { if format == "text/uri-list" do return true }
+
+		return false
+	}
+}
+
+// Wayland sends the answer from its event pump. X11 and Windows use it at the next question.
+@(nonblocking)
+drop_set_effect :: proc(w: ^Window, effect: Maybe(Drop_Effect)) {
+	d       := dnd_state(w)
+	d.effect = effect
+	#if target.OS == .Linux {
+		if wlc.dnd_hover_ready && w == wlc.dnd_window { wlc.dnd_answer_pending = true }
+	}
+}
 
 // Frees what drop_data holds (after the app handled a Drop or a Drop_Leave).
 drop_data_release :: proc(w: ^Window) {
-	if w.dnd == nil || w.dnd.over { return }
+	if w.dnd == nil || w.dnd.over do return
 	_ctx_0 := context; _ctx_0.allocator = w.dnd.allocator; context = _ctx_0
 	drag_data_destroy(&w.dnd.data)
 }
 
 // Queues a Drop_* event as if a drag of the system came (tests, remote control): Drop_Enter takes a copy of `data`;
 // the other kinds keep the data of the last Drop_Enter. Through the same path as a real drag (inject_event).
-drop_inject :: proc(w: ^Window, kind: Event_Kind, pos: [2]f32, data: ^Drag_Data = nil, allowed: Drop_Effects = {.Copy, .Move, .Link}, mods: Modifiers = {}) -> bool {
+drop_inject :: proc(w: ^Window, kind: Event_Kind, pos: [2]f32, data: ^Drag_Data = nil, allowed: Drop_Effects = { .Copy, .Move, .Link }, mods: Modifiers = {}) -> bool {
 	#partial switch kind {
 	case .Drop_Enter, .Drop_Over, .Drop_Leave, .Drop:
 	case: return false
 	}
 	d := dnd_state(w)
-	if kind != .Drop_Enter && !d.over { return false }   // (no drag: as the system, nothing comes without an enter)
+	if kind != .Drop_Enter && !d.over do return false // (no drag: as the system, nothing comes without an enter)
 	if kind == .Drop_Enter {
 		_ctx_0 := context; _ctx_0.allocator = d.allocator; context = _ctx_0
 		drag_data_destroy(&d.data)
@@ -43,8 +74,8 @@ drop_inject :: proc(w: ^Window, kind: Event_Kind, pos: [2]f32, data: ^Drag_Data 
 		d.effect = nil
 	}
 	d.allowed = allowed
-	d.over = kind == .Drop_Enter || kind == .Drop_Over
-	inject_event(w, Event{kind = kind, pos = pos, mods = mods, drop_allowed = allowed})
+	d.over    = kind == .Drop_Enter || kind == .Drop_Over
+	inject_event(w, Event {.kind, .pos, .mods, drop_allowed = allowed})
 	return true
 }
 
@@ -55,6 +86,11 @@ drop_sync_set :: proc(w: ^Window, handler: Drop_Sync, user: rawptr) {
 	d.sync, d.sync_user = handler, user
 }
 
+drop_sync_get :: proc(w: ^Window) -> (Drop_Sync, rawptr) {
+	d := dnd_state(w)
+	return d.sync, d.sync_user
+}
+
 // Tests and remote control: the next drag_start from the window does not follow the mouse but `steps` (copied), with
 // the same data and drop target calls as a drag of the system that comes back over the window. True when this system
 // can do it.
@@ -62,14 +98,14 @@ drag_script :: proc(w: ^Window, steps: []Drag_Step) -> bool {
 	d := dnd_state(w)
 	_ctx_0 := context; _ctx_0.allocator = d.allocator; context = _ctx_0
 	collections.clear(&d.script)
-	collections.append_slice(&d.script, steps)
+	_ = collections.append_slice(&d.script, steps)
 	return true
 }
 
 // The picture the system holds for the last drag_start from the window (read back from the system after the app gave
 // it): its size and hot spot; ok = false when there was none or the system refused it.
 drag_image_held :: proc(w: ^Window) -> (size, offset: [2]int, ok: bool) {
-	if w.dnd == nil || !w.dnd.image_held { return }
+	if w.dnd == nil || !w.dnd.image_held do return
 	return w.dnd.image_size, w.dnd.image_offset, true
 }
 

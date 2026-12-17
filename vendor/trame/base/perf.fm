@@ -14,7 +14,7 @@ perf_enabled :: proc() -> bool {
 
 // True (and says so on the standard output) when the measurement `what` is not run.
 perf_skip :: proc(what: string) -> bool {
-	if perf_enabled() { return false }
+	if perf_enabled() do return false
 	_ = os.write_standard_output(fmt.to_string("perf: skipped ({}), set GUI_PERF=1 to run\n", what))
 	return true
 }

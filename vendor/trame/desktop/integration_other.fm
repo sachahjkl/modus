@@ -8,4 +8,4 @@
 @(private)
 platform_backend :: proc() -> ^Backend { return nil }
 
-set_process_identity :: proc(id: Identity) {}
+set_process_identity :: proc(id: Identity) { _ = id }

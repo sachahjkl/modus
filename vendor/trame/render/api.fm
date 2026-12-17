@@ -1,14 +1,11 @@
 #module render
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:os"
-@(require) #import "std:strings"   // (Vulkan's adapter_info)
-#import "std:sync"
+@(require) #import "std:strings" // (Vulkan's adapter_info)
 time :: #import "std:temporal"
 base :: #import "../base"
 #import "../platform"
-#import "std:collections"
 #import "std:memory"
 #import "std:math"
 #import "base:target"
@@ -68,21 +65,14 @@ active_backend :: proc() -> Backend {
 	} else #if !HAS_VULKAN {
 		return .D3D12
 	} else {
-		return active_backend_state.load(.Acquire) == 2 ? .Vulkan : .D3D12
+		return active_backend_state.load(.Acquire) == 2 ? .Vulkan: .D3D12
 	}
 }
 
 @(private)
 active_backend_set :: proc(b: Backend) {
 	#if HAS_D3D12 && HAS_VULKAN {
-		active_backend_state.store(b == .Vulkan ? i32(2) : i32(1), .Release)
-	}
-}
-
-@(private)
-active_backend_reset :: proc() {
-	#if HAS_D3D12 && HAS_VULKAN {
-		active_backend_state.store(0, .Release)
+		active_backend_state.store(b == .Vulkan ?i32(2): i32(1), .Release)
 	}
 }
 
@@ -104,8 +94,8 @@ is_d3d12 :: #force_inline proc(r: ^Renderer) -> bool {
 
 // The active backend of `r` (or the process's chosen backend when `r` is nil).
 renderer_backend :: proc(r: ^Renderer) -> Backend {
-	if r == nil { return active_backend() }
-	return is_vulkan(r) ? .Vulkan : .D3D12
+	if r == nil do return active_backend()
+	return is_vulkan(r) ? .Vulkan: .D3D12
 }
 
 // Picks the backend for this machine before opening the first window: on Windows `"auto"` builds, probes Direct3D 12
@@ -136,7 +126,7 @@ backend_choose :: proc(software: bool = false) -> (choice: Backend, why: string)
 	} else #if HAS_D3D12 {
 		ok, _, reason := d12_probe(software)
 		platform.set_gdi_presents(false)
-		if ok { return .D3D12, "" }
+		if ok do return .D3D12, ""
 		return .Vulkan, fmt.temp("Direct3D 12 cannot draw this program's shaders ({}): the Vulkan build draws here", reason)
 	} else {
 		#if target.OS == .Windows { platform.set_gdi_presents(true) }
@@ -146,15 +136,15 @@ backend_choose :: proc(software: bool = false) -> (choice: Backend, why: string)
 
 // The active backend name: "d3d12" or "vulkan". Pass `r` for a specific renderer, or nil for the process's chosen backend.
 backend_name :: proc(r: ^Renderer = nil) -> string {
-	b := r != nil ? renderer_backend(r) : active_backend()
-	return b == .Vulkan ? "vulkan" : "d3d12"
+	b := r != nil ?renderer_backend(r): active_backend()
+	return b == .Vulkan ?"vulkan": "d3d12"
 }
 
 // What draws the frames, for a person to send with a report of slowness: the adapter's name, the graphics API, and whether
 // it is a software rasterizer (WARP, lavapipe), which is slow whatever the program does. Strings in temp memory.
 Adapter_Info :: struct {
-	name:     string,   // "NVIDIA GeForce RTX 4070 SUPER", "llvmpipe (LLVM 19.1.7, 256 bits)", "Microsoft Basic Render Driver"
-	api:      string,   // "Direct3D 12", "Vulkan"
+	name:     string, // "NVIDIA GeForce RTX 4070 SUPER", "llvmpipe (LLVM 19.1.7, 256 bits)", "Microsoft Basic Render Driver"
+	api:      string, // "Direct3D 12", "Vulkan"
 	software: bool,
 }
 
@@ -162,11 +152,11 @@ Adapter_Info :: struct {
 // (Vulkan), or come from the device's own adapter object (Direct3D).
 adapter_info :: proc(r: ^Renderer) -> Adapter_Info {
 	#if HAS_VULKAN && HAS_D3D12 {
-		if is_vulkan(r) { name, _ := strings.clone(vk_adapter_name(r), context.temp_allocator); return {name = name, api = "Vulkan", software = r.vk.cpu_adapter} }
+		if is_vulkan(r) { name, _ := strings.clone(vk_adapter_name(r), context.temp_allocator); return { .name, api = "Vulkan", software = r.vk.cpu_adapter } }
 		return d12_adapter_info(r)
 	} else #if HAS_VULKAN {
 		name, _ := strings.clone(vk_adapter_name(r), context.temp_allocator)
-		return {name = name, api = "Vulkan", software = r.vk.cpu_adapter}
+		return {.name, api = "Vulkan", software = r.vk.cpu_adapter}
 	} else {
 		return d12_adapter_info(r)
 	}
@@ -189,29 +179,29 @@ init :: proc(r: ^Renderer, surface: platform.Surface_Handles, size: [2]int, tran
 	#if HAS_VULKAN && HAS_D3D12 {
 		want_vk := (active_backend_chosen() && active_backend() == .Vulkan) || platform.gdi_presents()
 		if want_vk {
-			r.backend = .Vulkan
+			r.backend        = .Vulkan
 			r.under_children = under_children
 			ok = vk_init(r, surface, size, transparent, space)
 		} else {
 			r.backend = .D3D12
-			ok = d12_init(r, surface, size, transparent, space, under_children)
+			ok        = d12_init(r, surface, size, transparent, space, under_children)
 			if !ok && (!transparent || platform.gdi_presents()) && (r.failure.error == .Shader_Model || r.failure.error == .No_Driver) && vulkan_can_draw(false) {
 				d12_release_device(r, nil)
-				r.failure = {}
-				r.backend = .Vulkan
+				r.failure        = {}
+				r.backend        = .Vulkan
 				r.under_children = under_children
 				ok = vk_init(r, surface, size, transparent, space)
 			}
 		}
 	} else #if HAS_VULKAN {
-		r.backend = .Vulkan
+		r.backend        = .Vulkan
 		r.under_children = under_children
 		ok = vk_init(r, surface, size, transparent, space)
 	} else {
 		r.backend = .D3D12
-		ok = d12_init(r, surface, size, transparent, space, under_children)
+		ok        = d12_init(r, surface, size, transparent, space, under_children)
 	}
-	if ok { r.id = renderer_live_alloc(); cpu_shadow_start(r) } else { init_release(r) }
+	if ok { srgb_tables_init(); renderer_kept_init(r); cpu_shadow_start(r) } else { init_release(r) }
 	return ok
 }
 
@@ -262,49 +252,13 @@ set_under_children :: proc(r: ^Renderer, on: bool) {
 	r.under_children = on
 }
 
-@(private) renderer_ids: Atomic(u64)
-
-// Live renderer ids: kept_release checks this before dereferencing a stored ^Renderer that may have been freed.
-@(private = "file")
-Live_Renderers :: struct {
-	lock: sync.Mutex,
-	ids:  collections.Map(u64, bool),
-}
-
-@(private = "file") live_renderers: Live_Renderers
-
-@(private)
-renderer_live_alloc :: proc() -> u64 {
-	id := renderer_ids.add(1, .Acq_Rel) + 1
-	sync.mutex_lock(&live_renderers.lock); defer sync.mutex_unlock(&live_renderers.lock)
-	if live_renderers.ids.allocator.procedure == nil {
-		live_renderers.ids = collections.map_make(u64, bool, 0, os.heap_allocator())
-	}
-	_ = collections.set(&live_renderers.ids, id, true)
-	return id
-}
-
-@(private)
-renderer_live_remove :: proc(id: u64) {
-	if id == 0 { return }
-	sync.mutex_lock(&live_renderers.lock); defer sync.mutex_unlock(&live_renderers.lock)
-	if (live_renderers.ids.entries != nil) { _ = collections.remove(&live_renderers.ids, id) }
-}
-
-@(private)
-renderer_live :: proc(id: u64) -> bool {
-	if id == 0 { return false }
-	sync.mutex_lock(&live_renderers.lock); defer sync.mutex_unlock(&live_renderers.lock)
-	return collections.has(&live_renderers.ids, id)
-}
-
 // A number no other renderer of this process has had (a renderer destroyed and made again at the same address is another one):
 // what caches of GPU objects keyed by renderer compare, together with `device_generation` (a device recovered keeps the id and
 // loses its textures' contents).
 renderer_id :: proc(r: ^Renderer) -> u64 { return r.id }
 
 destroy :: proc(r: ^Renderer) {
-	renderer_live_remove(r.id)
+	renderer_kept_drain(r, closing = true)
 	cpu_stage_destroy(r)
 	#if HAS_VULKAN && HAS_D3D12 {
 		if is_vulkan(r) { vk_destroy(r) } else { d12_destroy(r) }
@@ -327,34 +281,34 @@ init_offscreen :: proc(r: ^Renderer, size: [2]int, software: bool = false, space
 	#if HAS_VULKAN && HAS_D3D12 {
 		if active_backend_chosen() && active_backend() == .Vulkan {
 			r.backend = .Vulkan
-			ok = vk_init_offscreen(r, size, software, space)
+			ok        = vk_init_offscreen(r, size, software, space)
 		} else {
 			r.backend = .D3D12
-			ok = d12_init_offscreen(r, size, software, space)
+			ok        = d12_init_offscreen(r, size, software, space)
 			if !ok && (r.failure.error == .Shader_Model || r.failure.error == .No_Driver) && vulkan_can_draw(software) {
 				d12_release_device(r, nil)
 				r.failure = {}
 				r.backend = .Vulkan
-				ok = vk_init_offscreen(r, size, software, space)
+				ok        = vk_init_offscreen(r, size, software, space)
 			}
 		}
 	} else #if HAS_VULKAN {
 		r.backend = .Vulkan
-		ok = vk_init_offscreen(r, size, software, space)
+		ok        = vk_init_offscreen(r, size, software, space)
 	} else {
 		r.backend = .D3D12
-		ok = d12_init_offscreen(r, size, software, space)
+		ok        = d12_init_offscreen(r, size, software, space)
 	}
-	if ok { r.id = renderer_live_alloc(); cpu_shadow_start(r) } else { init_release(r) }
+	if ok { srgb_tables_init(); renderer_kept_init(r); cpu_shadow_start(r) } else { init_release(r) }
 	return ok
 }
 
 set_blend_space :: proc(r: ^Renderer, space: Blend_Space) {
 	#if CPU_FIRST {
 		if r.cpu.active {
-			if space == r.space { return }
+			if space == r.space do return
 			r.space, r.cpu.init.space = space, space
-			r.text = text_rendering_default(space)
+			r.text         = text_rendering_default(space)
 			r.space_epoch += 1
 			return
 		}
@@ -372,21 +326,21 @@ set_blend_space :: proc(r: ^Renderer, space: Blend_Space) {
 frame_is_half :: proc(r: ^Renderer) -> bool { return r.frame_format == .R16G16B16A16_FLOAT }
 
 // The bytes a texel of the frame takes: 8 in half floats, 4 in bytes.
-frame_texel_bytes :: proc(r: ^Renderer) -> int { return frame_is_half(r) ? 8 : 4 }
+frame_texel_bytes :: proc(r: ^Renderer) -> int { return frame_is_half(r) ?8: 4 }
 
 // The offscreen image (init_offscreen) after the last frame: RGBA8, `size.x * size.y * 4` bytes, premultiplied, as an
 // 8-bit frame holds it (its colour sRGB-encoded in a linear blend space). A half-float frame is encoded so, each value
 // clamped to [0, 1] as an 8-bit target clamps it (read_pixels_float gives its values as they are). nil: not offscreen.
 read_pixels :: proc(r: ^Renderer, allocator: Allocator = context.allocator) -> []u8 {
 	raw := read_frame_raw(r, context.allocator)
-	if raw == nil { return nil }
+	if raw == nil do return nil
 	defer memory.free(raw, context.allocator)
-	n := r.size.x * r.size.y
+	n      := r.size.x * r.size.y
 	out, _ := memory.make_slice(u8, int(n * 4), allocator)
 	if frame_is_half(r) {
 		half_texels_to_rgba8(out, raw, n, r.space)
 	} else {
-		swap_red_blue(raw_data(out), raw_data(raw), n)   // (stored B8G8R8A8)
+		swap_red_blue(raw_data(out), raw_data(raw), n) // (stored B8G8R8A8)
 	}
 	return out
 }
@@ -396,12 +350,14 @@ read_pixels :: proc(r: ^Renderer, allocator: Allocator = context.allocator) -> [
 // read_pixels encodes it. nil: not offscreen.
 read_pixels_bgra :: proc(r: ^Renderer, allocator: Allocator = context.allocator) -> []u8 {
 	raw := read_frame_raw(r, allocator)
-	if raw == nil || !frame_is_half(r) { return raw }
+	if raw == nil || !frame_is_half(r) do return raw
 	defer memory.free(raw, allocator)
-	n := r.size.x * r.size.y
+	n      := r.size.x * r.size.y
 	out, _ := memory.make_slice(u8, int(n * 4), allocator)
 	half_texels_to_rgba8(out, raw, n, r.space)
-	for i in 0 ..< n { out[i * 4], out[i * 4 + 2] = out[i * 4 + 2], out[i * 4] }
+
+	for i in 0..<n { out[i * 4], out[i * 4 + 2] = out[i * 4 + 2], out[i * 4] }
+
 	return out
 }
 
@@ -409,16 +365,17 @@ read_pixels_bgra :: proc(r: ^Renderer, allocator: Allocator = context.allocator)
 // unclamped (a value past [0, 1], an infinity or a NaN is kept); an 8-bit frame: its bytes / 255. nil: not offscreen.
 read_pixels_float :: proc(r: ^Renderer, allocator: Allocator = context.allocator) -> [][4]f32 {
 	raw := read_frame_raw(r, context.allocator)
-	if raw == nil { return nil }
+	if raw == nil do return nil
 	defer memory.free(raw, context.allocator)
-	n := r.size.x * r.size.y
-	out, _ := memory.make_slice([4]f32, int(n), allocator)
+	n      := r.size.x * r.size.y
+	out, _ := memory.make_slice([4]f32, n, allocator)
 	if frame_is_half(r) {
 		h := ([^]u16)(raw_data(raw))
-		for i in 0 ..< n { for k in 0 ..< 4 { out[i][k] = math.f16_to_f32(transmute(math.Float16)h[i * 4 + k]) } }
+
+		for i in 0..<n { for k in 0..<4 { out[i][k] = math.f16_to_f32(transmute(math.Float16) h[i * 4 + k]) } }
 	} else {
-		for i in 0 ..< n {
-			b := raw[i * 4:][:4]
+		for i in 0..<n {
+			b     := raw[i * 4:][:4]
 			out[i] = {f32(b[2]) / 255, f32(b[1]) / 255, f32(b[0]) / 255, f32(b[3]) / 255}
 		}
 	}
@@ -429,7 +386,7 @@ read_pixels_float :: proc(r: ^Renderer, allocator: Allocator = context.allocator
 @(private)
 read_frame_raw :: proc(r: ^Renderer, allocator: Allocator = context.allocator) -> []u8 {
 	#if HAS_VULKAN && HAS_D3D12 {
-		return is_vulkan(r) ? vk_read_frame_raw(r, allocator) : d12_read_frame_raw(r, allocator)
+		return is_vulkan(r) ?vk_read_frame_raw(r, allocator): d12_read_frame_raw(r, allocator)
 	} else #if HAS_VULKAN {
 		return vk_read_frame_raw(r, allocator)
 	} else {
@@ -441,8 +398,8 @@ read_frame_raw :: proc(r: ^Renderer, allocator: Allocator = context.allocator) -
 // surface (Vulkan); for an offscreen renderer (init_offscreen, a headless window) it remakes the offscreen target, so the
 // same call serves both and a headless app resizes its window the usual way.
 resize :: proc(r: ^Renderer, size: [2]int) {
-	if size.x <= 0 || size.y <= 0 || size == r.size { return }
-	if cpu_stage_active(r) { r.size = size; return }   // (the stage's end configures the surface at this size)
+	if size.x <= 0 || size.y <= 0 || size == r.size do return
+	if cpu_stage_active(r) { r.size = size; return } // (the stage's end configures the surface at this size)
 	if is_offscreen(r) { _ = resize_offscreen(r, size); return }
 	#if HAS_VULKAN && HAS_D3D12 {
 		if is_vulkan(r) { vk_resize(r, size) } else { d12_resize(r, size) }
@@ -456,10 +413,10 @@ resize :: proc(r: ^Renderer, size: [2]int) {
 // Resize an offscreen renderer (init_offscreen): the target is remade at `size`, whatever the backend. A no-op for a
 // renderer with a window (use `resize`). False: the new target could not be made (the old one is kept).
 resize_offscreen :: proc(r: ^Renderer, size: [2]int) -> bool {
-	if size.x <= 0 || size.y <= 0 || size == r.size { return size == r.size }
+	if size.x <= 0 || size.y <= 0 || size == r.size do return size == r.size
 	ok: bool
 	#if HAS_VULKAN && HAS_D3D12 {
-		ok = is_vulkan(r) ? vk_resize_offscreen(r, size) : d12_resize_offscreen(r, size)
+		ok = is_vulkan(r) ?vk_resize_offscreen(r, size): d12_resize_offscreen(r, size)
 	} else #if HAS_VULKAN {
 		ok = vk_resize_offscreen(r, size)
 	} else {
@@ -486,9 +443,9 @@ is_offscreen :: proc(r: ^Renderer) -> bool {
 // cost of input latency. False: the backend cannot (or has no window). It can be raised and lowered again at will: the surplus
 // the system leaves in the latency object when it is lowered is taken back (wait_frame_slot, wait_for_frame).
 set_max_frame_latency :: proc(r: ^Renderer, n: int) -> bool {
-	if cpu_stage_active(r) { return false }
+	if cpu_stage_active(r) do return false
 	#if HAS_VULKAN && HAS_D3D12 {
-		return is_vulkan(r) ? vk_set_max_frame_latency(r, n) : d12_set_max_frame_latency(r, n)
+		return is_vulkan(r) ?vk_set_max_frame_latency(r, n): d12_set_max_frame_latency(r, n)
 	} else #if HAS_VULKAN {
 		return vk_set_max_frame_latency(r, n)
 	} else {
@@ -501,10 +458,10 @@ set_fixed_surface :: proc(r: ^Renderer, max_size: [2]int) -> bool {
 	#if !HAS_D3D12 {
 		return false
 	} else {
-		if !is_d3d12(r) { return false }
+		if !is_d3d12(r) do return false
 		// (the CPU stage has no chain yet: the one made at its end takes the size, d12_swapchain_make)
 		if cpu_stage_active(r) {
-			if !r.transparent || max_size.x <= 0 || max_size.y <= 0 { return false }
+			if !r.transparent || max_size.x <= 0 || max_size.y <= 0 do return false
 			r.fixed_surface, r.surface_max = true, max_size
 			return true
 		}
@@ -513,10 +470,10 @@ set_fixed_surface :: proc(r: ^Renderer, max_size: [2]int) -> bool {
 }
 
 create_texture_r8 :: proc(r: ^Renderer, size: int) -> Texture {
-	if cpu_stage_active(r) { return cpu_texture_add(r, Texture_Data{size = size, w = size, h = size, kind = .R8}) }
+	if cpu_stage_active(r) { return cpu_texture_add(r, Texture_Data { .size, w = size, h = size, kind = .R8 }) }
 	t: Texture
 	#if HAS_VULKAN && HAS_D3D12 {
-		t = is_vulkan(r) ? vk_create_texture_r8(r, size) : d12_create_texture_r8(r, size)
+		t = is_vulkan(r) ?vk_create_texture_r8(r, size): d12_create_texture_r8(r, size)
 	} else #if HAS_VULKAN {
 		t = vk_create_texture_r8(r, size)
 	} else {
@@ -529,7 +486,7 @@ create_texture_r8 :: proc(r: ^Renderer, size: int) -> Texture {
 update_texture_r8 :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u8, pitch: int) {
 	texture_written(r, t)
 	if cpu_mirroring(r) && h > 0 && len(pixels) >= pitch * (h - 1) + w { cpu_mirror_write(r, t, x, y, w, h, raw_data(pixels), pitch) }
-	if cpu_stage_active(r) { return }
+	if cpu_stage_active(r) do return
 	#if HAS_VULKAN && HAS_D3D12 {
 		if is_vulkan(r) { vk_update_texture_r8(r, t, x, y, w, h, pixels, pitch) } else { d12_update_texture_r8(r, t, x, y, w, h, pixels, pitch) }
 	} else #if HAS_VULKAN {
@@ -541,7 +498,7 @@ update_texture_r8 :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u
 
 max_texture_size :: proc(r: ^Renderer) -> int {
 	#if HAS_VULKAN && HAS_D3D12 {
-		return is_vulkan(r) ? vk_max_texture_size(r) : d12_max_texture_size(r)
+		return is_vulkan(r) ?vk_max_texture_size(r): d12_max_texture_size(r)
 	} else #if HAS_VULKAN {
 		return vk_max_texture_size(r)
 	} else {
@@ -552,12 +509,12 @@ max_texture_size :: proc(r: ^Renderer) -> int {
 create_texture_rgba :: proc(r: ^Renderer, w, h: int, mips: bool = true) -> Texture {
 	if cpu_stage_active(r) {
 		limit := max_texture_size(r)
-		if w <= 0 || h <= 0 || w > limit || h > limit { return 0 }
-		return cpu_texture_add(r, Texture_Data{w = w, h = h, size = max(w, h), kind = .RGBA, space = r.space, mips = mips && (w > 1 || h > 1)})
+		if w <= 0 || h <= 0 || w > limit || h > limit do return 0
+		return cpu_texture_add(r, Texture_Data {.w, .h, size = max(w, h), kind = .RGBA, space = r.space, mips = mips && (w > 1 || h > 1)})
 	}
 	t: Texture
 	#if HAS_VULKAN && HAS_D3D12 {
-		t = is_vulkan(r) ? vk_create_texture_rgba(r, w, h, mips) : d12_create_texture_rgba(r, w, h, mips)
+		t = is_vulkan(r) ?vk_create_texture_rgba(r, w, h, mips): d12_create_texture_rgba(r, w, h, mips)
 	} else #if HAS_VULKAN {
 		t = vk_create_texture_rgba(r, w, h, mips)
 	} else {
@@ -580,7 +537,7 @@ update_texture_rgba :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: [
 	}
 	// (the copy holds the texels as the texture stores them: premultiplied in its space)
 	if cpu_mirroring(r) && int(t) > 0 && int(t) < r.textures.count && w > 0 && h > 0 {
-		pitch := stride > 0 ? stride : w * 4
+		pitch := stride > 0 ?stride: w * 4
 		if len(pixels) >= pitch * (h - 1) + w * 4 {
 			data, row, _ := premultiply_upload(r, &r.textures.data[int(t)], w, h, pixels, pitch)
 			cpu_mirror_write(r, t, x, y, w, h, data, row)
@@ -593,12 +550,12 @@ update_texture_rgba :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: [
 create_texture_data :: proc(r: ^Renderer, w, h: int, format: Data_Format = Data_Format.RGBA8, mips: bool = true) -> Texture {
 	if cpu_stage_active(r) {
 		limit := max_texture_size(r)
-		if w <= 0 || h <= 0 || w > limit || h > limit { return 0 }
-		return cpu_texture_add(r, Texture_Data{w = w, h = h, size = max(w, h), kind = .Data, data_format = format, mips = mips && (w > 1 || h > 1)})
+		if w <= 0 || h <= 0 || w > limit || h > limit do return 0
+		return cpu_texture_add(r, Texture_Data {.w, .h, size = max(w, h), kind = .Data, data_format = format, mips = mips && (w > 1 || h > 1)})
 	}
 	t: Texture
 	#if HAS_VULKAN && HAS_D3D12 {
-		t = is_vulkan(r) ? vk_create_texture_data(r, w, h, format, mips) : d12_create_texture_data(r, w, h, format, mips)
+		t = is_vulkan(r) ?vk_create_texture_data(r, w, h, format, mips): d12_create_texture_data(r, w, h, format, mips)
 	} else #if HAS_VULKAN {
 		t = vk_create_texture_data(r, w, h, format, mips)
 	} else {
@@ -613,11 +570,11 @@ create_texture_data :: proc(r: ^Renderer, w, h: int, format: Data_Format = Data_
 update_texture_data :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u8, stride: int = 0) {
 	texture_written(r, t)
 	if cpu_mirroring(r) && int(t) > 0 && int(t) < r.textures.count && w > 0 && h > 0 {
-		texel := r.textures.data[int(t)].data_format == .R8 ? 1 : 4
-		pitch := stride > 0 ? stride : w * texel
+		texel := r.textures.data[int(t)].data_format == .R8 ?1: 4
+		pitch := stride > 0 ?stride: w * texel
 		if len(pixels) >= pitch * (h - 1) + w * texel { cpu_mirror_write(r, t, x, y, w, h, raw_data(pixels), pitch) }
 	}
-	if cpu_stage_active(r) { return }
+	if cpu_stage_active(r) do return
 	#if HAS_VULKAN && HAS_D3D12 {
 		if is_vulkan(r) { vk_update_texture_data(r, t, x, y, w, h, pixels, stride) } else { d12_update_texture_data(r, t, x, y, w, h, pixels, stride) }
 	} else #if HAS_VULKAN {
@@ -639,6 +596,7 @@ destroy_texture :: proc(r: ^Renderer, t: Texture) {
 }
 
 frame_begin :: proc(r: ^Renderer, clear: [4]f32) {
+	renderer_kept_drain(r)
 	r.damage.have_region = false
 	r.damage.frame_clear = clear
 	#if DAMAGE_CHECK { r.damage.mode = .On }
@@ -646,7 +604,7 @@ frame_begin :: proc(r: ^Renderer, clear: [4]f32) {
 		// (the stage draws one frame, and one more at each size the window gets meanwhile; the next one ends it, and is
 		// drawn on the GPU when the device came)
 		// (a rest ends here, on a device; none came: the frame draws nothing, and the next tries again)
-		if r.cpu.resting && !cpu_stage_end(r) { return }
+		if r.cpu.resting && !cpu_stage_end(r) do return
 		another_size := r.size != r.cpu.drawn && r.cpu.frames < CPU_STAGE_FRAMES_MAX
 		if r.cpu.active && (r.cpu.frames == 0 || another_size || !cpu_stage_end(r)) {
 			cpu_frame_begin(r, clear)
@@ -676,10 +634,11 @@ present_may_block :: proc(r: ^Renderer) -> bool {
 	return false
 }
 
+// Waits for the next frame's slot. On Vulkan it reserves an image for this size, even if the next frame has no damage.
 wait_for_frame :: proc(r: ^Renderer, timeout_ms := FRAME_WAIT_TIMEOUT_MS) -> bool {
-	if cpu_stage_active(r) { return true }
+	if cpu_stage_active(r) do return true
 	#if HAS_VULKAN && HAS_D3D12 {
-		return is_vulkan(r) ? vk_wait_for_frame(r, timeout_ms) : d12_wait_for_frame(r, timeout_ms)
+		return is_vulkan(r) ?vk_wait_for_frame(r, timeout_ms): d12_wait_for_frame(r, timeout_ms)
 	} else #if HAS_VULKAN {
 		return vk_wait_for_frame(r, timeout_ms)
 	} else {
@@ -695,7 +654,7 @@ wait_for_frame :: proc(r: ^Renderer, timeout_ms := FRAME_WAIT_TIMEOUT_MS) -> boo
 // next wait takes back (src/md/infrastructure/frame-latency-object.md). A wait the renderer does not see would break that
 // count, so the object's handle is not given out.
 wait_frame_slot :: proc(r: ^Renderer, w: ^platform.Window, timeout_ms := FRAME_WAIT_TIMEOUT_MS, until_press: bool = false) -> bool {
-	if cpu_stage_active(r) { return true }
+	if cpu_stage_active(r) do return true
 	// (nil off Direct3D 12's waitable swap chain)
 	return latency_take(&r.present, r.latency_handle, timeout_ms, w, until_press)
 }
@@ -704,8 +663,8 @@ frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	defer readback_frame_done(f)
 	#if CPU_FIRST {
 		if r.cpu.active {
-			if r.cpu.resting { return }
-			t0 := time.monotonic_now()
+			if r.cpu.resting do return
+			t0         := time.monotonic_now()
 			r.cpu.exact = cpu_raster_frame(r, f)
 			r.cpu.raster_ms = time.duration_milliseconds(time.monotonic_since(t0))
 			return
@@ -721,6 +680,7 @@ frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 
 frame_end :: proc(r: ^Renderer, vsync: bool = true) {
 	r.present.drawn = time.monotonic_now()
+	#if HAS_D3D12 { r.present.dxgi_result = nil }
 	#if CPU_FIRST {
 		if r.cpu.active {
 			if !r.cpu.resting { cpu_frame_end(r) }
@@ -741,7 +701,7 @@ frame_end :: proc(r: ^Renderer, vsync: bool = true) {
 	r.present.input, r.present.read = {}, {}
 	if !r.first_present_noted && r.present.presents > 0 {
 		r.first_present_noted = true
-		first := base.start_mark("render: first frame shown")   // (the process's first: a later window prints no steps)
+		first := base.start_mark("render: first frame shown") // (the process's first: a later window prints no steps)
 		if render_trace() {
 			fmt.eprint("render: first present {:.0f} ms after the process started (backend {})\n", base.start_ms(), backend_name(r))
 			if first { base.start_print() }
@@ -752,10 +712,10 @@ frame_end :: proc(r: ^Renderer, vsync: bool = true) {
 // TOOLKIT_RENDER_TRACE=1 in the environment: timings of the renderer on stderr.
 @(private)
 render_trace :: proc() -> bool {
-	@(static) state: Atomic(int)   // 0: unknown, 1: off, 2: on (the process's: atomic, every thread reads the same environment)
+	@(static) state: Atomic(int) // 0: unknown, 1: off, 2: on (the process's: atomic, every thread reads the same environment)
 	s := state.load(.Acquire)
 	if s == 0 {
-		s = os.get_env("TOOLKIT_RENDER_TRACE", context.temp_allocator) != "" ? 2 : 1
+		s = os.get_env("TOOLKIT_RENDER_TRACE", context.temp_allocator) != "" ?2: 1
 		state.store(s, .Release)
 	}
 	return s == 2
@@ -773,9 +733,9 @@ heap_write :: proc(r: ^Renderer, kind: Heap_Kind, offset: int, data: rawptr, n: 
 }
 
 recover :: proc(r: ^Renderer) -> bool {
-	if cpu_stage_active(r) { return true }
+	if cpu_stage_active(r) do return true
 	#if HAS_VULKAN && HAS_D3D12 {
-		return is_vulkan(r) ? vk_recover(r) : d12_recover(r)
+		return is_vulkan(r) ?vk_recover(r): d12_recover(r)
 	} else #if HAS_VULKAN {
 		return vk_recover(r)
 	} else {
@@ -783,23 +743,10 @@ recover :: proc(r: ^Renderer) -> bool {
 	}
 }
 
-// The instances one page of a frame holds (a test's: the device's largest buffer else), so that a frame of a few
-// hundred instances is drawn from several pages. The pages made are released; the next frame makes them again.
-@(private)
-set_instance_page :: proc(r: ^Renderer, n: int) {
-	#if HAS_VULKAN && HAS_D3D12 {
-		if is_vulkan(r) { r.vk.inst_page = n } else { r.d12.inst_page = n }
-	} else #if HAS_VULKAN {
-		r.vk.inst_page = n
-	} else {
-		r.d12.inst_page = n
-	}
-}
-
 heap_grow :: proc(r: ^Renderer, kind: Heap_Kind, need: int) -> bool {
-	if cpu_stage_active(r) { return cpu_heap_grow(r, kind, need) }
+	if cpu_stage_active(r) do return cpu_heap_grow(r, kind, need)
 	#if HAS_VULKAN && HAS_D3D12 {
-		return is_vulkan(r) ? vk_heap_grow(r, kind, need) : d12_heap_grow(r, kind, need)
+		return is_vulkan(r) ?vk_heap_grow(r, kind, need): d12_heap_grow(r, kind, need)
 	} else #if HAS_VULKAN {
 		return vk_heap_grow(r, kind, need)
 	} else {
@@ -807,23 +754,12 @@ heap_grow :: proc(r: ^Renderer, kind: Heap_Kind, need: int) -> bool {
 	}
 }
 
-@(private)
-heaps_destroy :: proc(r: ^Renderer) {
-	#if HAS_VULKAN && HAS_D3D12 {
-		if is_vulkan(r) { vk_heaps_destroy(r) } else { d12_heaps_destroy(r) }
-	} else #if HAS_VULKAN {
-		vk_heaps_destroy(r)
-	} else {
-		d12_heaps_destroy(r)
-	}
-}
-
 // Slug text (Slug_Pipeline): the two glyph data textures a draw context fills, and a glyph page written into them.
 create_slug_textures :: proc(r: ^Renderer, rows: int) -> (curves, bands: Texture) {
 	if cpu_stage_active(r) {
-		if rows <= 0 || rows > max_texture_size(r) { return 0, 0 }
-		curves = cpu_texture_add(r, Texture_Data{w = SLUG_TEXTURE_WIDTH, h = rows, size = SLUG_TEXTURE_WIDTH, kind = .Slug_Curves})
-		bands = cpu_texture_add(r, Texture_Data{w = SLUG_TEXTURE_WIDTH, h = rows, size = SLUG_TEXTURE_WIDTH, kind = .Slug_Bands})
+		if rows <= 0 || rows > max_texture_size(r) do return 0, 0
+		curves = cpu_texture_add(r, Texture_Data {w = SLUG_TEXTURE_WIDTH, h = rows, size = SLUG_TEXTURE_WIDTH, kind = .Slug_Curves})
+		bands  = cpu_texture_add(r, Texture_Data {w = SLUG_TEXTURE_WIDTH, h = rows, size = SLUG_TEXTURE_WIDTH, kind = .Slug_Bands})
 		return
 	}
 	#if HAS_VULKAN && HAS_D3D12 {
@@ -843,7 +779,7 @@ update_slug_page :: proc(r: ^Renderer, curves, bands: Texture, page: int, c: [][
 		if len(c) > 0 { cpu_mirror_write(r, curves, 0, page, len(c), 1, raw_data(c), len(c) * TEXEL_BYTES_FP16) }
 		if len(b) > 0 { cpu_mirror_write(r, bands, 0, page, len(b), 1, raw_data(b), len(b) * 4) }
 	}
-	if cpu_stage_active(r) { return }
+	if cpu_stage_active(r) do return
 	#if HAS_VULKAN && HAS_D3D12 {
 		if is_vulkan(r) { vk_update_slug_page(r, curves, bands, page, c, b) } else { d12_update_slug_page(r, curves, bands, page, c, b) }
 	} else #if HAS_VULKAN {

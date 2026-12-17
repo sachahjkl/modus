@@ -3,7 +3,7 @@
 #import "std:testing"
 #import "std:memory"
 
-@(private = "file") LOST_TEST_SIZE :: [2]int{32, 16}
+@(private = "file") LOST_TEST_SIZE :: [32, 16]
 @(private = "file") BYTE_MAX :: 255
 
 // Errors said while the device was gone (calls on a lost device) are that device's: the device recovered draws its first
@@ -23,6 +23,6 @@ a_recovered_device_draws_its_first_frame :: proc(t: ^testing.T) {
 		px := read_pixels(&r)
 		defer memory.free(px, context.allocator)
 		if !testing.expect_value(t, len(px), LOST_TEST_SIZE.x * LOST_TEST_SIZE.y * 4) { return }
-		testing.expect_value(t, [3]u8{px[0], px[1], px[2]}, [3]u8{0, BYTE_MAX, 0})
+		testing.expect_value(t, [3]u8 {px[0], px[1], px[2]}, [3]u8 {0, BYTE_MAX, 0})
 	}
 }

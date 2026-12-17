@@ -4,10 +4,8 @@
 
 // Where the toolkit does not read the system's thumbnails: none (the program shows its own pictures or icons).
 
-#import "base:runtime"
+@(private)
+thumbnail_native :: proc(path: string, size: int, mode: Thumbnail_Mode, allocator: Allocator, missing_mime: ^string = nil) -> (thumb: Thumbnail, ok: bool) { _ = path; _ = size; _ = mode; _ = allocator; _ = missing_mime; return }
 
 @(private)
-thumbnail_native :: proc(path: string, size: int, mode: Thumbnail_Mode, allocator: Allocator) -> (thumb: Thumbnail, ok: bool) { return }
-
-@(private)
-thumbnail_store_native :: proc(path: string, rgba: []u8, width, height: int) -> bool { return false }
+thumbnail_store_native :: proc(path: string, rgba: []u8, width, height, step: int) -> bool { _ = path; _ = rgba; _ = width; _ = height; _ = step; return false }

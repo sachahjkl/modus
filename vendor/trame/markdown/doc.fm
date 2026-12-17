@@ -6,8 +6,7 @@
 //   doc: Doc                                        // the program keeps it, one per text shown
 //   markdown.view(&doc, "answer", text, cfg)        // at each build; the text is read again only when it changes
 //
-// Doc is the cache: the blocks of a text, read when the text changes (its place or its length), never at each frame. A text
-// that grows in its buffer (an answer that streams) has only its last block read again.
+// Doc caches the blocks until the source or its matcher changes. When the source grows in place, read only its suffix.
 #module markdown
 
 #import "std:math"
@@ -17,7 +16,6 @@ mem :: #import "std:memory"
 syntax :: #import "../syntax"
 #import "../ui"
 #import "std:collections"
-#import "std:os"
 
 // Odd 64-bit constants that spread the bits of what they multiply.
 @(private) HASH_MIX_A :: 0x9e3779b97f4a7c15
@@ -27,58 +25,83 @@ HEADING_LEVEL_MAX :: 6
 
 Block_Kind :: enum u8 { Para, Heading, Bullet, Number, Quote, Rule, Code, Table }
 
+// Literal text and optional link of a line accepted by Doc.match_block.
+Custom_Block :: struct {
+	text, target: string,
+}
+
 Block :: struct {
-	kind:   Block_Kind,
-	level:  int,      // heading level, list indent
-	marker: string,   // "3." of a numbered item, "•" of a bullet
-	lang:   string,   // a code block's language, as written after its fence
-	at:     int,      // where its first line starts in the text
-	first, count: int,   // its lines, in Doc.lines
-	closed: bool,     // a code block whose closing fence came (one still being written is not)
+	kind:         Block_Kind,
+	custom:       bool,
+	custom_block: Custom_Block,
+	custom_version: u64,
+	level:  int, // heading level, list indent
+	marker: string, // "3." of a numbered item, "•" of a bullet
+	lang:   string, // a code block's language, as written after its fence
+	at:     int, // where its first line starts in the text
+	first, count: int, // its lines, in Doc.lines
+	closed:       bool, // a code block whose closing fence came (one still being written is not)
 	// what a build makes of it, made once (block_text, block_runs, code_runs, the table): in the doc's memory, or for the
 	// last block in the doc's tail buffers
 	text:     string,
 	has_text: bool,
 	runs:     []ui.Rich_Run,
-	runs_key: u64,    // what the runs were made with (0: none yet)
+	images:   []Image_Run,
+	runs_key: u64, // what the runs were made with (0: none yet)
+	has_math: bool, // one or more cached runs use a math style
 	table:    ^Table,
 }
 
-// The blocks of a Markdown text, kept with the text they were read from (its place, its length): a build reads none of it
-// again. The text grows (an answer streams): only its last block is read again, from where it starts. Every block before
-// it is final: a line only ever goes to the last block, and a block that starts reads the same with or without what came
-// before it.
+// The blocks of a Markdown text, kept with the source and matcher used to read them.
+// With a matcher, an append resumes at the last open Markdown block before custom lines split it.
 // Memory: `alloc` (zero: context.allocator at the first read). What is read again is cleared and filled again, it does not
 // grow past the text; a final block's text, runs and table are made in `alloc`, once each. The text itself is the
 // program's: it must live (and stay where it is) as long as the doc shows it. A doc read once does not move (its last
 // block's table is in it).
 Doc :: struct {
-	alloc:  Allocator,
-	parses: int,      // how many times a text was read into it, whole or from its last block (statistics, tests)
-	read:   bool,     // a text was read into it
-	src:    rawptr,   // the text read: where it lies, how long it was
-	n:      int,
-	blocks: collections.Array(Block),
-	lines:  collections.Array(string),
-	tail_text:  collections.Array(u8),             // the last block's text, runs and table (read again as the text grows)
-	tail_runs:  collections.Array(ui.Rich_Run),
-	tail_table: Table,
+	alloc:        Allocator,
+	match_block:  proc(line: string, allocator: Allocator) -> (Custom_Block, bool), // Set before reading. The allocator is temporary.
+	matcher_read: proc(line: string, allocator: Allocator) -> (Custom_Block, bool),
+	matches:      collections.Array(Custom_Match),
+	match_text, match_target: collections.Array(u8),
+	resume_at, resume_block:  int,
+	parses:    int, // document revision (statistics, tests)
+	read:      bool, // a text was read into it
+	src:       rawptr, // the text read: where it lies, how long it was
+	n:         int,
+	blocks:    collections.Array(Block),
+	viewport:  ^Viewport,
+	lines:     collections.Array(string),
+	tail_text: collections.Array(u8), // the last block's text, runs and table (read again as the text grows)
+	tail_runs: collections.Array(ui.Rich_Run),
+	tail_images:     collections.Array(Image_Run),
+	tail_table:      Table,
 	tail_table_bufs: Table_Bufs,
-	markers:     collections.Array(f32),           // marker_widths, for markers_key
-	markers_key: [3]f32,                 // (the size, least and gap they were measured at; none once the text is read again)
+	markers:         collections.Array(f32), // marker_widths, for markers_key
+	markers_key:     [3]f32, // (the size, least and gap they were measured at; none once the text is read again)
 }
 
 // Frees what the doc holds (not the text it was read from). A doc in an arena needs none of it.
 doc_destroy :: proc(d: ^Doc) {
-	if !d.read { return }
+	if !d.read do return
+	if d.viewport != nil {
+		ui.vlist_destroy(&d.viewport.index)
+		collections.destroy(&d.viewport.rows)
+		mem.free(d.viewport, d.alloc)
+	}
 	drop_owned(d)
+	drop_matches(d, 0)
+	collections.destroy(&d.matches)
+	collections.destroy(&d.match_text)
+	collections.destroy(&d.match_target)
 	collections.destroy(&d.blocks)
 	collections.destroy(&d.lines)
 	collections.destroy(&d.tail_text)
 	collections.destroy(&d.tail_runs)
+	collections.destroy(&d.tail_images)
 	table_bufs_destroy(&d.tail_table_bufs)
 	collections.destroy(&d.markers)
-	d^ = {alloc = d.alloc}
+	d^ = {alloc = d.alloc, match_block = d.match_block}
 }
 
 // The lines of block `n` (a heading: its text; a table: its rows as written; code: its lines without the fences).
@@ -87,65 +110,91 @@ block_lines :: proc(d: ^Doc, n: int) -> []string {
 	return collections.to_slice(&d.lines)[bl.first:][:bl.count]
 }
 
-// Reads `src` into `d`: nothing when it is the text read last, its last block and what follows when it grew in its place,
-// else all of it.
+// Reads `src` into `d`. An unchanged source and matcher reuse the document. An append reads only the affected suffix.
 read :: proc(d: ^Doc, src: string) {
-	if d.read && d.src == raw_data(src) && d.n == len(src) { return }
+	same := d.read && d.src == raw_data(src) && d.matcher_read == d.match_block
+	if same && d.n == len(src) do return
 	if !d.read {
 		if d.alloc.procedure == nil { d.alloc = context.allocator }
 		d.blocks.allocator, d.lines.allocator, d.tail_text.allocator, d.tail_runs.allocator, d.markers.allocator = d.alloc, d.alloc, d.alloc, d.alloc, d.alloc
+		d.tail_images.allocator = d.alloc
+		d.matches.allocator     = d.alloc
+		d.match_text.allocator, d.match_target.allocator = d.alloc, d.alloc
 		table_bufs_init(&d.tail_table_bufs, d.alloc)
 	}
+	growing := same && d.n < len(src)
+	if d.match_block != nil {
+		read_custom(d, src, growing)
+		return
+	}
+	drop_matches(d, 0)
 	from := 0
-	if d.read && d.src == raw_data(src) && d.n < len(src) && d.blocks.count > 0 {
+	if growing && d.blocks.count > 0 {
 		// (the last block's text, runs and table are in the tail buffers: nothing of it to free)
 		last := d.blocks.data[d.blocks.count - 1]
-		from = last.at
-		_ = collections.resize(&d.blocks, d.blocks.count - 1)
-		_ = collections.resize(&d.lines, last.first)
+		from  = last.at
+		_     = collections.resize(&d.blocks, d.blocks.count - 1)
+		_     = collections.resize(&d.lines, last.first)
 	} else {
 		drop_owned(d)
 		collections.clear(&d.blocks)
 		collections.clear(&d.lines)
 	}
-	d.src, d.n, d.read = raw_data(src), len(src), true
-	d.parses += 1
-	d.markers_key = {}
+	finish_read(d, src)
 	parse_blocks(d, src, from)
+}
+
+@(private)
+finish_read :: proc(d: ^Doc, src: string) {
+	d.src, d.n, d.read, d.matcher_read = raw_data(src), len(src), true, d.match_block
+	d.parses     += 1
+	d.markers_key = {}
 }
 
 // Frees what the final blocks made in the doc's memory (the last block's is in the tail buffers).
 @(private)
 drop_owned :: proc(d: ^Doc) {
-	for &bl, i in collections.to_slice(&d.blocks) {
-		if i == d.blocks.count - 1 { break }
-		if bl.has_text && bl.kind != .Heading { mem.free(bl.text, d.alloc) }
-		if bl.runs_key != 0 { mem.free(bl.runs, d.alloc) }
-		if bl.table != nil { table_cache_free(bl.table, d.alloc) }
-	}
+	for i in 0..<max(0, d.blocks.count - 1) { drop_block_cache(d.blocks.data[i], d.alloc) }
 }
 
 @(private)
-parse_blocks :: proc(d: ^Doc, src: string, from: int) {
-	cur := -1   // the block lines go to (always the last one: a line only ever goes there)
+drop_block_cache :: proc(bl: Block, allocator: Allocator) {
+	if bl.has_text && bl.kind != .Heading { mem.free(bl.text, allocator) }
+	if bl.runs_key != 0 { mem.free(bl.runs, allocator) }
+	mem.free(bl.images, allocator)
+	if bl.table != nil { table_cache_free(bl.table, allocator) }
+}
+
+@(private)
+parse_blocks :: proc(d: ^Doc, src: string, from: int, matches: []Custom_Match = nil, resume: ^int = nil) {
+	resume := resume
+	cur    := -1 // the block lines go to (always the last one: a line only ever goes there)
 	add :: proc(d: ^Doc, b: Block) -> int {
-		b := b
+		b      := b
 		b.first = d.lines.count
-		collections.append(&d.blocks, b)
+		_       = collections.append(&d.blocks, b)
 		return d.blocks.count - 1
 	}
+
 	line_to :: proc(d: ^Doc, cur: int, l: string) {
-		collections.append(&d.lines, l)
+		_ = collections.append(&d.lines, l)
 		d.blocks.data[cur].count += 1
 	}
-	text := src[from:]
-	in_code := false
-	fence := ""
+	text        := src[from:]
+	in_code     := false
+	fence       := ""
+	match_index := 0
+
 	for len(text) > 0 {
-		at := len(src) - len(text)
+		at     := len(src) - len(text)
 		raw, _ := strings.lines_iterator(&text)
-		line := strings.trim_right(raw, "\r")
-		t := strings.trim_space(line)
+		line   := strings.trim_right(raw, "\r")
+		t      := strings.trim_space(line)
+		if resume != nil && len(text) == 0 && src[len(src) - 1] != '\n' {
+			// A partial line can still change its block kind or absorb a preceding paragraph.
+			resume^ = cur < 0 ?at: d.blocks.data[cur].at
+			resume  = nil
+		}
 		if in_code {
 			if strings.has_prefix(t, fence) && strings.trim_left(t, "`~") == "" { d.blocks.data[cur].closed = true; in_code = false; cur = -1; continue }
 			line_to(d, cur, line)
@@ -153,41 +202,55 @@ parse_blocks :: proc(d: ^Doc, src: string, from: int) {
 		}
 		if strings.has_prefix(t, "```") || strings.has_prefix(t, "~~~") {
 			n := 0
+
 			for n < len(t) && t[n] == t[0] { n += 1 }
-			fence = t[:n]
-			cur = add(d, {kind = .Code, lang = strings.trim_space(t[n:]), at = at})
+
+			fence   = t[:n]
+			cur     = add(d, {kind = .Code, lang = strings.trim_space(t[n:]), .at})
 			in_code = true
 			continue
 		}
 		if t == "" { cur = -1; continue }
+		if match_index < len(matches) && matches[match_index].at == at {
+			match       := matches[match_index]
+			match_index += 1
+			if match.ok {
+				n := add(d, {kind = .Para, .at, custom = true, custom_block = match.block, custom_version = match.version})
+				line_to(d, n, line)
+				cur = -1
+				continue
+			}
+		}
 		if t == "---" || t == "***" || t == "___" {
-			add(d, {kind = .Rule, at = at})
+			add(d, {kind = .Rule, .at})
 			cur = -1
 			continue
 		}
 		if t[0] == '#' {
 			lvl := 0
+
 			for lvl < len(t) && t[lvl] == '#' { lvl += 1 }
+
 			if lvl <= HEADING_LEVEL_MAX && lvl < len(t) && t[lvl] == ' ' {
-				h := add(d, {kind = .Heading, level = lvl, at = at})
+				h := add(d, {kind = .Heading, level = lvl, .at})
 				line_to(d, h, strings.trim_space(t[lvl:]))
 				cur = -1
 				continue
 			}
 		}
 		if t[0] == '|' {
-			if cur < 0 || d.blocks.data[cur].kind != .Table { cur = add(d, {kind = .Table, at = at}) }
+			if cur < 0 || d.blocks.data[cur].kind != .Table { cur = add(d, { kind = .Table, .at }) }
 			line_to(d, cur, t)
 			continue
 		}
 		if t[0] == '>' {
 			q := strings.trim_left(t[1:], " ")
-			if cur < 0 || d.blocks.data[cur].kind != .Quote { cur = add(d, {kind = .Quote, at = at}) }
+			if cur < 0 || d.blocks.data[cur].kind != .Quote { cur = add(d, { kind = .Quote, .at }) }
 			line_to(d, cur, q)
 			continue
 		}
 		if indent, marker, rest, ok := list_item(line); ok {
-			cur = add(d, {kind = marker == "•" ? .Bullet : .Number, level = indent, marker = marker, at = at})
+			cur = add(d, {kind = marker == "•" ? .Bullet: .Number, level = indent, .marker, .at})
 			line_to(d, cur, rest)
 			continue
 		}
@@ -196,27 +259,30 @@ parse_blocks :: proc(d: ^Doc, src: string, from: int) {
 			line_to(d, cur, t)
 			continue
 		}
-		cur = add(d, {kind = .Para, at = at})
+		cur = add(d, {kind = .Para, .at})
 		line_to(d, cur, t)
 	}
+
+	if resume != nil { resume^ = cur < 0 ?len(src): d.blocks.data[cur].at }
 }
 
 // What block `n` shows as one text: its lines joined (code: as lines; a heading: its line). Made once for a final block,
 // in the doc's memory; the last one's in the tail buffer, made again when the text grew.
 block_text :: proc(d: ^Doc, n: int) -> string {
 	bl := &d.blocks.data[n]
-	if bl.has_text { return bl.text }
+	if bl.custom do return bl.custom_block.text
+	if bl.has_text do return bl.text
 	lines := block_lines(d, n)
 	s: string
 	#partial switch bl.kind {
-	case .Heading:                        s = len(lines) > 0 ? lines[0] : ""
-	case .Code:                           s = (strings.join(lines, "\n", context.temp_allocator) or_else "")
+	case .Heading: s = len(lines) > 0 ?lines[0]: ""
+	case .Code: s = (strings.join(lines, "\n", context.temp_allocator) or_else "")
 	case .Para, .Quote, .Bullet, .Number: s = joined(lines)
 	}
 	if bl.kind != .Heading {
 		if n == d.blocks.count - 1 {
 			collections.clear(&d.tail_text)
-			collections.append_slice(&d.tail_text, transmute([]u8)(s))
+			_ = collections.append_slice(&d.tail_text, transmute([]u8)(s))
 			s = string(collections.to_slice(&d.tail_text))
 		} else {
 			s = (strings.clone(s, d.alloc) or_else "")
@@ -229,60 +295,90 @@ block_text :: proc(d: ^Doc, n: int) -> string {
 @(private)
 hash_floats :: proc(h: u64, fs: []f32) -> u64 {
 	h := h
-	for f in fs { h = (h ~ u64(transmute(u32)f)) * HASH_MIX_B }
-	return h | 1
+
+	for f in fs { h = (h ~ u64(transmute(u32) f)) * HASH_MIX_B }
+
+	return h
 }
 
 // What inline runs are made with: the base style and the inline options.
 @(private)
 runs_key :: proc(base: ui.Rich_Style, o: Inline) -> u64 {
 	c, k := base.color, o.code_color
-	return hash_floats(HASH_MIX_A ~ u64(base.font) * HASH_MIX_B, []f32{c[0], c[1], c[2], c[3], k[0], k[1], k[2], k[3], o.code_size, base.size, base.bold ? 1 : 0, base.italic ? 1 : 0})
+	return hash_floats(HASH_MIX_A ~ u64(base.font) * HASH_MIX_B, []f32 {c[0], c[1], c[2], c[3], k[0], k[1], k[2], k[3], o.code_size, base.size, base.bold ?1: 0, base.italic ?1: 0, base.code ?1: 0, f32(base.math), o.math ?1: 0}) | 1
 }
 
 // Keeps runs made in temp memory as block `n`'s: in the tail buffer for the last block, else in the doc's memory.
 @(private)
-keep_runs :: proc(d: ^Doc, n: int, list: []ui.Rich_Run, key: u64) -> []ui.Rich_Run {
+keep_runs :: proc(d: ^Doc, n: int, list: []ui.Rich_Run, key: u64, images: []Image_Run = nil) -> []ui.Rich_Run {
 	bl := &d.blocks.data[n]
 	if n == d.blocks.count - 1 {
 		collections.clear(&d.tail_runs)
-		collections.append_slice(&d.tail_runs, list)
+		_       = collections.append_slice(&d.tail_runs, list)
 		bl.runs = collections.to_slice(&d.tail_runs)
+		collections.clear(&d.tail_images)
+		_         = collections.append_slice(&d.tail_images, images)
+		bl.images = collections.to_slice(&d.tail_images)
 	} else {
 		if bl.runs_key != 0 { mem.free(bl.runs, d.alloc) }
 		bl.runs = (mem.make_slice(ui.Rich_Run, len(list), d.alloc) or_else nil)
 		copy(bl.runs, list)
+		mem.free(bl.images, d.alloc)
+		bl.images = nil
+		if len(images) > 0 {
+			bl.images = mem.make_slice(Image_Run, len(images), d.alloc) or_else nil
+			copy(bl.images, images)
+		}
 	}
 	bl.runs_key = key
+	bl.has_math = false
+
+	for r in list {
+		if r.style.math != .None { bl.has_math = true; break }
+	}
+
 	return bl.runs
 }
 
 // The inline runs of block `n` (inline_runs of block_text), made again only when what they are made with changed.
 block_runs :: proc(d: ^Doc, n: int, base: ui.Rich_Style, o: Inline = {}) -> []ui.Rich_Run {
+	o    := o
+	kind := d.blocks.data[n].kind
+	if kind == .Code { o.math = false }
 	key := runs_key(base, o)
-	if d.blocks.data[n].runs_key == key { return d.blocks.data[n].runs }
+	if d.blocks.data[n].runs_key == key do return d.blocks.data[n].runs
+	if bl := &d.blocks.data[n]; bl.custom {
+		run     := ui.Rich_Run {text = bl.custom_block.text, style = base}
+		run.link = bl.custom_block.target
+		if bl.custom_block.target != "" {
+			run.underline, run.color = true, {}
+		}
+		return keep_runs(d, n, []ui.Rich_Run {run}, key)
+	}
 	list := collections.array_make(ui.Rich_Run, 0, context.temp_allocator)
-	inline_runs(block_text(d, n), base, &list, o)
-	return keep_runs(d, n, collections.to_slice(&list), key)
+	lines: []string
+	if o.math && (kind == .Para || kind == .Quote || kind == .Bullet || kind == .Number) { lines = block_lines(d, n) }
+	images := collections.array_make(Image_Run, 0, context.temp_allocator)
+	inline_runs_joined(block_text(d, n), base, &list, o, lines, &images)
+	return keep_runs(d, n, collections.to_slice(&list), key, collections.to_slice(&images))
 }
 
 // The runs of code block `n`, each class of its language (syntax.language of its fence's word) in the theme's colour
 // (ui.code_runs); one run of `base` when the language is not known. Made again only when the base or the theme's code
 // colours changed.
 code_runs :: proc(d: ^Doc, n: int, base: ui.Rich_Style) -> []ui.Rich_Run {
-	cols: [5]ui.Color
-	for c, i in ([5]syntax.Class{.Keyword, .Str, .Comment, .Func, .Type}) { cols[i] = ui.code_color(c) }
-	b := base.color
-	key := hash_floats(HASH_MIX_B ~ u64(base.font) * HASH_MIX_A, []f32{b[0], b[1], b[2], b[3], base.size,
-		cols[0][0], cols[0][1], cols[0][2], cols[1][0], cols[1][1], cols[1][2], cols[2][0], cols[2][1], cols[2][2],
-		cols[3][0], cols[3][1], cols[3][2], cols[4][0], cols[4][1], cols[4][2]})
-	if d.blocks.data[n].runs_key == key { return d.blocks.data[n].runs }
+	palette  := ui.code_palette()
+	b        := base.color
+	channels := transmute([size_of(ui.Code_Palette) / size_of(f32)]f32) palette
+	key      := hash_floats(HASH_MIX_B ~ u64(base.font) * HASH_MIX_A, []f32 {b[0], b[1], b[2], b[3], base.size})
+	key       = hash_floats(key, channels) | 1
+	if d.blocks.data[n].runs_key == key do return d.blocks.data[n].runs
 	text := block_text(d, n)
 	list := collections.array_make(ui.Rich_Run, 0, context.temp_allocator)
 	if l, ok := syntax.language(d.blocks.data[n].lang); ok && d.blocks.data[n].lang != "" {
-		ui.code_runs(text, l, base, &list)
+		ui.code_runs(text, l, base, &list, &palette)
 	} else if text != "" {
-		collections.append(&list, ui.Rich_Run{text = text, style = base})
+		_ = collections.append(&list, ui.Rich_Run {.text, style = base})
 	}
 	return keep_runs(d, n, collections.to_slice(&list), key)
 }
@@ -292,11 +388,11 @@ Measure :: proc(face: font.Font_Id, s: string, size: f32) -> f32
 
 // The width of each block's marker column (list_marker_widths), measured again when the text (read) or the sizes changed.
 marker_widths :: proc(d: ^Doc, measure: Measure, face: font.Font_Id, size, least, gap: f32) -> []f32 {
-	key := [3]f32{size, least, gap}
+	key := [size, least, gap]
 	if d.markers_key == key && d.markers.count == d.blocks.count { return collections.to_slice(&d.markers) }
 	w := list_marker_widths(collections.to_slice(&d.blocks), measure, face, size, least, gap)
 	collections.clear(&d.markers)
-	collections.append_slice(&d.markers, w)
+	_ = collections.append_slice(&d.markers, w)
 	d.markers_key = key
 	return collections.to_slice(&d.markers)
 }
@@ -307,45 +403,62 @@ marker_widths :: proc(d: ^Doc, measure: Measure, face: font.Font_Id, size, least
 list_marker_widths :: proc(blocks: []Block, measure: Measure, face: font.Font_Id, size, least, gap: f32) -> []f32 {
 	out := (mem.make_slice(f32, len(blocks), context.temp_allocator) or_else nil)
 	is_item :: proc(b: Block) -> bool { return b.kind == .Bullet || b.kind == .Number }
+
 	for start := 0; start < len(blocks); {
 		if !is_item(blocks[start]) { start += 1; continue }
 		end := start
+
 		for end < len(blocks) && is_item(blocks[end]) { end += 1 }
+
 		widest := collections.map_make(int, f32, 0, context.temp_allocator)
+
 		for b in blocks[start:end] {
 			w := least
 			if b.kind == .Number { w = max(w, math.ceiling(measure(face, b.marker, size) + gap)) }
-			collections.set(&widest, b.level, max(collections.get(&widest, b.level) or_else 0, w))
+			_ = collections.set(&widest, b.level, max(collections.get(&widest, b.level) or_else 0, w))
 		}
+
 		for b, i in blocks[start:end] { out[start + i] = (collections.get(&widest, b.level) or_else {}) }
+
 		start = end
 	}
+
 	return out
 }
 
 @(private = "file")
 list_item :: proc(l: string) -> (indent: int, marker: string, rest: string, ok: bool) {
-	t := strings.trim_left(l, " \t")
+	t     := strings.trim_left(l, " \t")
 	indent = (len(l) - len(t)) / 2
 	if len(t) >= 2 && (t[0] == '-' || t[0] == '*' || t[0] == '+') && t[1] == ' ' { return indent, "•", t[2:], true }
 	j := 0
+
 	for j < len(t) && t[j] >= '0' && t[j] <= '9' { j += 1 }
+
 	if j > 0 && j + 1 < len(t) && (t[j] == '.' || t[j] == ')') && t[j + 1] == ' ' { return indent, t[:j + 1], t[j + 2:], true }
 	return
 }
 
 // The lines of a block joined as one paragraph (a line break where the source ends a line with two spaces or "\").
-@(private = "file")
+@(private)
 joined :: proc(lines: []string) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
+
 	for l, i in lines {
 		if i > 0 {
 			prev := lines[i - 1]
-			if strings.has_suffix(prev, "  ") || strings.has_suffix(prev, "\\") { strings.builder_write_byte(&b, '\n') } else { strings.builder_write_byte(&b, ' ') }
+			if strings.has_suffix(prev, "  ") || strings.has_suffix(prev, "\\") { _ = strings.builder_write_byte(&b, '\n') } else { _ = strings.builder_write_byte(&b, ' ') }
 		}
-		strings.builder_write_string(&b, strings.trim_right(strings.trim_suffix(l, "\\"), " "))
+		_, _ = strings.builder_write_string(&b, joined_line(l))
 	}
+
 	return strings.to_string(&b)
+}
+
+// Keep the line's text and omit the bytes that specify a Markdown break.
+@(private)
+joined_line :: proc(line: string) -> string {
+	return strings.trim_right(strings.trim_suffix(line, "\\"), " ")
 }
 
 // A name for a piece of the source (where its bytes lie, how far, at which size): the rich layout cache finds the block by
@@ -353,8 +466,8 @@ joined :: proc(lines: []string) -> string {
 // is a new name (rich_paragraph mixes in the paragraph's box, so two texts never share one).
 @(private)
 source_version :: proc(first, last: string, size: f32) -> u64 {
-	if len(first) == 0 && len(last) == 0 { return 0 }
+	if len(first) == 0 && len(last) == 0 do return 0
 	a := u64(uintptr(raw_data(first)))
 	b := u64(uintptr(raw_data(last))) + u64(len(last))
-	return ((a * HASH_MIX_A) ~ (b * HASH_MIX_B) ~ u64(transmute(u32)size)) | 1
+	return ((a * HASH_MIX_A) ~ (b * HASH_MIX_B) ~ u64(transmute(u32) size)) | 1
 }

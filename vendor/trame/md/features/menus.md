@@ -1,21 +1,34 @@
-# Every menu filters what is typed
+# Menus
 
 A program's author reads [docs/menus.md](../../../docs/menus.md). This file keeps why the menus type as they do
 (`src/ui/popups.fm`).
 
+## Hover timing
+
+Submenus and tooltips answer the first hover frame. The opening frame must paint the measured popup:
+a transparent measurement frame adds a delay even with a zero timer. The menu takes priority over
+its opener's tooltip, even when the button built that tooltip before it opened the menu.
+Controls inside the menu can still show their own tips.
+
+`Feel.no_delay` bypasses only the two hover waits. It keeps both durations so switching it off restores
+the person's settings. The diagonal corridor protects a pointer in transit. It is not an opening delay.
+
 ## The decision
 
-- Every menu filters what is typed: a context menu, a menu bar's, a tool bar's, a drop-down's list, a field's menu.
-  `menu_open` has no option for it. The person expects the filter in every menu; a menu where a letter did something
-  else was a menu that seemed broken.
+- Menus filter what the user types by default. A caller can disable search with `ui.menu(id, search = false)` for a menu
+  that only needs an action list. Remove the whole search band and its width constraint. A hidden band with an active
+  query can still hide actions.
+- If a caller disables an active filter, rebuild the unfiltered rows before using them for keyboard navigation.
+  The menu still owns keyboard input. Its actions keep the same keyboard and accessibility paths.
 - The filter is fuzzy (`fuzzy_score`, the palette's). A field at the menu's top (`search_band`) shows the letters.
   The first match is selected, so Enter chooses it.
 - The field is a level's own only for level 0 and a nested menu (`menu_query_owner`). A submenu has none: its items
   come up into its menu's filter. A letter typed while submenus are open closes them and goes to the menu's field.
   The menu's level does it at its own build, before its rows (`menu_letter_waits`); a submenu built before its menu
-  (a tool's menu folded into a bar's "…") leaves the letter in the queue for it.
-- A level filters from its first build, then only if it built an item (`Menu_Level.filters`, `had_items`). Measured with
-  its field from the first, invisible frame, it keeps its place: a field that came a frame later made it taller after its
+  (a tool's menu folded into a bar's "…") leaves the letter in the queue for it. If the owner disables search, typing
+  leaves its submenus open. A nested menu has its own search policy.
+- If search is on, a level filters from its first build, then only if it built an item (`Menu_Level.filters`, `had_items`). Measured with
+  its field on the opening frame, it keeps its place: a field that came a frame later made it taller after its
   place was held, and it ran past the anchor it opened above. A panel opened as a menu with no item (a slider's) loses
   the field before it is shown: there is nothing to filter.
 - Until something is typed, Space chooses and Left, Right, Home and End move in the menu. A filter does not start with
@@ -62,10 +75,8 @@ pointer, and a person who works with the keys could not reach its menus.
 
 ## Refused
 
-- **A mode where a typed letter selects the next item that starts with it** (`menu_open`'s `search = false`, the tool
-  bar's `menu_search = false`). It was there for "a menu of a few fixed choices". The filter's first match gives the
-  same, and one way to type in every menu is one thing to learn. Before 1.0 nothing is kept for compatibility: an
-  option that no menu must use goes.
+- **A mode where a typed letter selects the next item that starts with it.** Search already selects the first match.
+  When search is off, typing does not move the selection.
 - **A field in each submenu.** Each level would show a band, and a letter would filter only the level the pointer left
   open. The menu's filter already reaches its submenus' items.
 - **The field only once a letter is typed.** The menu would grow under the pointer at the first letter, and its hint
@@ -84,7 +95,7 @@ pointer, and a person who works with the keys could not reach its menus.
 
 ## Subtle points
 
-- A panel opened as a menu with its own field (a vault's search) still has the menu's field when it builds an item.
+- If menu search is on, a panel opened as a menu with its own field (a vault's search) also has the menu's field when it builds an item.
   Once its own field has the focus, the keys are that field's (`overlay_capture_keys`).
 - The menu's field takes its keys through the menu (`Search_Band_Options.owner_keys`): it never has the focus, so a
   field of the program keeps its own.

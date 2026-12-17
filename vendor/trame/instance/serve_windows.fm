@@ -22,6 +22,6 @@ wake_free :: proc(w: ^Wake) { win.CloseHandle(w.event) }
 // Until the instance's window has a message or serve_stop rings.
 @(private)
 serve_wait :: proc(s: ^Server) {
-	handles := [1]win.HANDLE{s.wake.event}
+	handles := [1]win.HANDLE {s.wake.event}
 	win.MsgWaitForMultipleObjects(1, &handles[0], false, win.INFINITE, win.QS_ALLINPUT)
 }

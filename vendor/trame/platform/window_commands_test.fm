@@ -1,0 +1,54 @@
+#module platform
+
+#import "base:target"
+#import "std:collections"
+#import "std:testing"
+
+#if target.OS == .Linux || target.OS == .Windows {
+	@(test)
+	window_commands_keep_request_order :: proc(t: ^testing.T) {
+		window: Window
+		set_fullscreen(&window, true)
+		minimize(&window)
+		toggle_maximize(&window)
+		set_integrated_title(&window, true)
+		testing.expect(t, is_integrated_title(&window))
+		set_fullscreen(&window, false)
+		set_integrated_title(&window, false)
+		testing.expect(t, !is_integrated_title(&window))
+		request_close(&window)
+		testing.expect(t, events_waiting(&window))
+
+		commands := window_commands_take(&window)
+		defer window_commands_free(&commands)
+		defer window_commands_free(&window.commands)
+		expected := [7]Window_Command {
+			.Fullscreen, .Minimize, .Toggle_Maximize, .Integrated_Title, .Exit_Fullscreen, .System_Title, .Close,
+		}
+		if !testing.expect_value(t, commands.count, len(expected)) do return
+
+		for request, index in collections.to_slice(&commands) {
+			testing.expect_value(t, request.command, expected[index])
+		}
+
+		testing.expect(t, !events_waiting(&window))
+		request_close(&window)
+		testing.expect_value(t, commands.count, len(expected))
+		testing.expect_value(t, window.commands.count, 1)
+	}
+
+	@(test)
+	window_commands_leave_close_to_the_owner :: proc(t: ^testing.T) {
+		window := open_window_offscreen("Close request", {16, 16})
+		if !testing.expect(t, window != nil) do return
+		defer destroy_window(window)
+		request_close(window)
+		testing.expect(t, events_waiting(window))
+		testing.expect(t, !is_closed(window))
+		events := poll_events(window, false)
+		if testing.expect_value(t, len(events), 1) { testing.expect_value(t, events[0].kind, Event_Kind.Close) }
+		testing.expect(t, is_closed(window))
+		cancel_close(window)
+		testing.expect(t, !is_closed(window))
+	}
+}

@@ -12,9 +12,9 @@
 // buffer).
 Body_Part :: struct {
 	bytes:    []u8,
-	status:   int,   // the answer's (a 2xx: receive gives no chunk of another)
-	received: i64,   // the bytes given so far, this chunk's included
-	length:   i64,   // the body's length (its Content-Length); -1: not known (none, or Request.compressed)
+	status:   int, // the answer's (a 2xx: receive gives no chunk of another)
+	received: i64, // the bytes given so far, this chunk's included
+	length:   i64, // the body's length (its Content-Length); -1: not known (none, or Request.compressed)
 }
 
 // What receive calls for each chunk, on the request's thread: .Stop ends the transfer at once (receive returns .None).
@@ -30,16 +30,18 @@ receive :: proc(method, url: string, req: Request, on_part: Part_Proc, user: raw
 	if err = request_check(method, url, req); err != .None { return }
 	r := req
 	if r.timeout <= 0 { r.timeout = STREAM_SILENCE }
-	sink := Receive_Sink{on_part = on_part, user = user, max_bytes = i64(max(r.max_bytes, 0)), length = -1}
+	sink    := Receive_Sink {.on_part, .user, max_bytes = i64(max(r.max_bytes, 0)), length = -1}
 	res, err = receive_system(method, url, r, &sink, stop, allocator)
 	if err == .None && r.compressed {
 		// (as request: a body given decoded says no encoding and no encoded length)
 		n := 0
+
 		for h in res.headers {
 			if ascii.equal_fold(h.name, "Content-Encoding") || ascii.equal_fold(h.name, "Content-Length") { continue }
 			res.headers[n] = h
 			n += 1
 		}
+
 		res.headers = res.headers[:n]
 	}
 	return
@@ -50,23 +52,23 @@ receive :: proc(method, url: string, req: Request, on_part: Part_Proc, user: raw
 Receive_Sink :: struct {
 	on_part:   Part_Proc,
 	user:      rawptr,
-	max_bytes: i64,    // 0: no bound
-	status:    int,    // the answer's, once its head came (0: none yet)
+	max_bytes: i64, // 0: no bound
+	status:    int, // the answer's, once its head came (0: none yet)
 	length:    i64,
 	received:  i64,
-	refused:   bool,   // not 2xx: no chunk is given
-	by_caller: bool,   // on_part said .Stop
-	too_large: bool,   // past max_bytes
+	refused:   bool, // not 2xx: no chunk is given
+	by_caller: bool, // on_part said .Stop
+	too_large: bool, // past max_bytes
 }
 
 // The head of the answer that is kept (after the redirects): its status, and its length when the body comes as sent.
 @(private)
 receive_head :: proc(s: ^Receive_Sink, status: int, headers: []Header, compressed: bool) {
-	s.status = status
+	s.status  = status
 	s.refused = status < 200 || status > 299
-	s.length = -1
+	s.length  = -1
 	// (a body decoded as it is read is longer than the bytes the header counts)
-	if compressed { return }
+	if compressed do return
 	if v, ok := header_value(headers, "Content-Length"); ok {
 		if n, parsed := strconv.parse_i64(strings.trim_space(v), 10); parsed && n >= 0 { s.length = n }
 	}
@@ -80,7 +82,7 @@ receive_feed :: proc(s: ^Receive_Sink, bytes: []u8) -> bool {
 		return false
 	}
 	s.received += i64(len(bytes))
-	if s.on_part(s.user, {bytes = bytes, status = s.status, received = s.received, length = s.length}) == .Stop {
+	if s.on_part(s.user, { .bytes, status = s.status, received = s.received, length = s.length }) == .Stop {
 		s.by_caller = true
 		return false
 	}
@@ -90,9 +92,9 @@ receive_feed :: proc(s: ^Receive_Sink, bytes: []u8) -> bool {
 // The Response of a transfer: its status, the address that answered and its head's text (cloned with `allocator`).
 @(private)
 receive_response :: proc(status: int, url, head: string, allocator: Allocator = context.allocator) -> (res: Response) {
-	res.status = status
-	res.url = (strings.clone(url, allocator) or_else "")
+	res.status      = status
+	res.url         = (strings.clone(url, allocator) or_else "")
 	res.header_text = (strings.clone(head, allocator) or_else "")
-	res.headers = headers_parse(res.header_text, allocator)
+	res.headers     = headers_parse(res.header_text, allocator)
 	return
 }

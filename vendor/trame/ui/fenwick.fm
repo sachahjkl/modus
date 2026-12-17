@@ -12,7 +12,7 @@
 // The tree is 1-based: tree[0] is not used, and value i (0-based) is under node i + 1.
 
 @(private)
-Fenwick :: struct($T: typeid) {
+Fenwick :: struct ($T: typeid) {
 	tree: collections.Array(T),
 }
 
@@ -58,7 +58,8 @@ fenwick_leaves :: proc(f: ^Fenwick($T), n: int) -> (leaves: []T) {
 @(private)
 fenwick_build :: proc(f: ^Fenwick($T)) {
 	n := f.tree.count - 1
-	for p in 1 ..= n {
+
+	for p in 1..=n {
 		q := p + (p & -p)
 		if q <= n { f.tree.data[q] += f.tree.data[p] }
 	}
@@ -74,6 +75,7 @@ fenwick_add :: proc(f: ^Fenwick($T), i: int, d: T) {
 @(private)
 fenwick_sum :: proc(f: ^Fenwick($T), i: int) -> (sum: T) {
 	for p := min(i, f.tree.count - 1); p > 0; p -= p & -p { sum += f.tree.data[p] }
+
 	return
 }
 
@@ -82,9 +84,11 @@ fenwick_sum :: proc(f: ^Fenwick($T), i: int) -> (sum: T) {
 fenwick_get :: proc(f: ^Fenwick($T), i: int) -> (v: T) {
 	p := i + 1
 	if i < 0 || p >= f.tree.count { return }
-	v = f.tree.data[p]
+	v     = f.tree.data[p]
 	stop := p - (p & -p)
+
 	for q := p - 1; q > stop; q -= q & -q { v -= f.tree.data[q] }
+
 	return
 }
 
@@ -93,14 +97,17 @@ fenwick_get :: proc(f: ^Fenwick($T), i: int) -> (v: T) {
 @(private)
 fenwick_find :: proc(f: ^Fenwick($T), limit: T) -> int {
 	pos, rest := 0, limit
-	step := 1
+	step      := 1
+
 	for step * 2 < f.tree.count { step *= 2 }
-	for ; step > 0; step /= 2 {
+
+	for; step > 0; step /= 2 {
 		if pos + step < f.tree.count && f.tree.data[pos + step] <= rest {
-			pos += step
+			pos  += step
 			rest -= f.tree.data[pos]
 		}
 	}
+
 	return pos
 }
 
@@ -110,15 +117,18 @@ fenwick_find :: proc(f: ^Fenwick($T), limit: T) -> int {
 @(private)
 fenwick_find_by :: proc(f: ^Fenwick($T), limit: $W, weigh: proc(node: T, span: int, arg: W) -> W, arg: W) -> int {
 	pos, rest := 0, limit
-	step := 1
+	step      := 1
+
 	for step * 2 < f.tree.count { step *= 2 }
-	for ; step > 0; step /= 2 {
+
+	for; step > 0; step /= 2 {
 		if pos + step >= f.tree.count { continue }
 		w := weigh(f.tree.data[pos + step], step, arg)
 		if w <= rest {
-			pos += step
+			pos  += step
 			rest -= w
 		}
 	}
+
 	return pos
 }

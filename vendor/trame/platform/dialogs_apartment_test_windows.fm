@@ -8,6 +8,7 @@
 
 #import "std:testing"
 win :: #import "std:sys/windows"
+thread :: #import "std:threads"
 
 @(test)
 the_file_dialog_has_a_single_threaded_apartment_of_its_own :: proc(t: ^testing.T) {
@@ -15,4 +16,19 @@ the_file_dialog_has_a_single_threaded_apartment_of_its_own :: proc(t: ^testing.T
 	defer if mta >= 0 { win.CoUninitialize() }
 	testing.expect(t, mta >= 0, "the caller's thread is in the multithreaded apartment")
 	testing.expect_value(t, dialog_thread_apartment(), win.S_OK)
+}
+
+// The apartment the dialog's thread opens, for the test: what CoInitializeEx answered there.
+@(private)
+dialog_thread_apartment :: proc() -> win.HRESULT {
+	hr: win.HRESULT
+	t := thread.create_and_start_with_data(rawptr(&hr), proc(data: rawptr) {
+			r := (^win.HRESULT)(data)
+			r^ = win.CoInitializeEx(nil, .APARTMENTTHREADED)
+			if r^ >= 0 { win.CoUninitialize() }
+		})
+	if t == nil do return -1
+	thread.join(t)
+	thread.destroy(t)
+	return hr
 }

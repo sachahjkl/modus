@@ -6,12 +6,13 @@
 //   ui.task(s, work, done, data)   // work(data) on a thread of the chores; then done(data, 0) at the start of s's next
 //                                  // build, on its thread (ui.post). The window wakes for it.
 //
-// The chores are the program's one pool for that (trame:tasks: a few threads, more while some hang), started at its first
-// use. A program that has its own (a pool per connection, newest first) makes a tasks.Pool and posts with ui.post.
+// The chores are the program's pool. Its workers admit submissions from the interface.
+// A program that has its own pool posts with ui.post.
 
 #import "base:intrinsics"
-#import "base:runtime"
+#import "base:target"
 #import "std:strings"
+#import "std:collections"
 #import "std:sync"
 time :: #import "std:temporal"
 base :: #import "../base"
@@ -36,16 +37,26 @@ CHORES_GROW :: 6
 // The program's pool for what the interface must not wait for, started at the first call, and again at the first call
 // after chores_stop.
 chores :: proc() -> ^tasks.Pool {
+	if pool := intrinsics.atomic_load(&chores_pool); pool != nil do return pool
 	sync.mutex_lock(&chores_lock)
 	defer sync.mutex_unlock(&chores_lock)
-	if chores_pool == nil {
-		context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	if chores_pool == nil && !chores_stopping {
+		context = Context {allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
 		_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
-		p := (memory.new(tasks.Pool, context.allocator) or_else nil)
-		tasks.start(p, {threads = CHORES_THREADS, grow = CHORES_GROW})
-		chores_pool = p
+		p := memory.new(tasks.Pool, context.allocator) or_else nil
+		tasks.start(p, {threads = CHORES_THREADS, grow = CHORES_GROW, submission_capacity = POST_CAPACITY_DEFAULT})
+		#if target.OS == .Windows { platform.clipboard_worker_start() }
+		intrinsics.atomic_store(&chores_pool, p)
 	}
 	return chores_pool
+}
+
+// Submit immediate work to the running chores without waiting or waking a worker on the caller's thread.
+// False leaves data with the caller: the submission ring is full, or the chores have not started or have stopped.
+@(nonblocking)
+chore_submit :: proc(work: tasks.Work, data: rawptr, options: tasks.Add_Options = {}) -> bool {
+	p := intrinsics.atomic_load(&chores_pool)
+	return tasks.submit(p, work, data, options)
 }
 
 // How long a program's end waits for its chores: a chore that hangs (a disk asleep, a share that does not answer) must
@@ -58,12 +69,20 @@ CHORES_STOP_BOUND :: 2 * time.Second
 chores_stop :: proc(bound := CHORES_STOP_BOUND) -> (all: bool) {
 	sync.mutex_lock(&chores_lock)
 	p := chores_pool
-	if p == nil || chores_stopping { sync.mutex_unlock(&chores_lock); return true }
+	if chores_stopping || target.OS != .Windows && p == nil { sync.mutex_unlock(&chores_lock); return true }
 	chores_stopping = true
 	sync.mutex_unlock(&chores_lock)
-	all = tasks.stop(p, bound = bound)
+	#if target.OS == .Windows {
+		began := time.monotonic_now()
+		all    = platform.clipboard_worker_stop(bound)
+		left  := bound > 0 ?max(bound - time.monotonic_since(began), time.Nanosecond): 0
+		if p != nil { all = tasks.stop(p, bound = left) && all }
+	} else {
+		all = tasks.stop(p, bound = bound)
+	}
 	sync.mutex_lock(&chores_lock)
-	chores_pool, chores_stopping = nil, false
+	intrinsics.atomic_store(&chores_pool, nil)
+	chores_stopping = false
 	sync.mutex_unlock(&chores_lock)
 	return
 }
@@ -71,16 +90,17 @@ chores_stop :: proc(bound := CHORES_STOP_BOUND) -> (all: bool) {
 // Where the tasks of a State post their results: shared by the State and its tasks (counted), so that a task ending after
 // ui.destroy finds it shut instead of a State freed.
 Task_Box :: struct {
-	lock: sync.Mutex,
-	s:    ^State,   // nil once shut
-	refs: int,      // (atomic) the State's and each task's: never under the lock, which a task holds while it posts
+	reads: collections.Map(string, ^Shared_Read),
+	lock:  sync.Mutex,
+	s:     ^State, // nil once shut
+	refs:  int, // (atomic) the State's and each task's: never under the lock, which a task holds while it posts
 }
 
 @(private)
 task_box_of :: proc(s: ^State) -> ^Task_Box {
 	if s.task_box == nil {
-		s.task_box = (memory.new(Task_Box, os.heap_allocator()) or_else nil)
-		s.task_box^ = {s = s, refs = 1}
+		s.task_box  = (memory.new(Task_Box, os.heap_allocator()) or_else nil)
+		s.task_box^ = {.s, refs = 1}
 	}
 	return s.task_box
 }
@@ -94,37 +114,134 @@ task_box_release :: proc(b: ^Task_Box) {
 @(private)
 task_box_shut :: proc(s: ^State) {
 	b := s.task_box
-	if b == nil { return }
+	if b == nil do return
 	post_queue_close(&s.posts)
 	sync.mutex_lock(&b.lock)
 	b.s = nil
 	sync.mutex_unlock(&b.lock)
 	s.task_box = nil
+
+	for entry in b.reads.entries {
+		if entry.state == .Occupied { read_finish(entry.value, false) }
+	}
+
+	collections.destroy(&b.reads)
 	task_box_release(b)
 }
 
 @(private = "file")
 Task :: struct {
-	box:  ^Task_Box,
-	work: tasks.Work,
-	done: Post_Proc,
-	lost: tasks.Work,
-	data: rawptr,
+	box:    ^Task_Box,
+	work:   tasks.Work,
+	done:   Post_Proc,
+	lost:   tasks.Work,
+	data:   rawptr,
+	ticket: ^Task_Ticket,
+}
+
+@(private)
+View_Request :: struct {
+	purpose: string,
+	slot:    Task_Slot,
+}
+
+@(private)
+view_requests_cancel :: proc(r: ^View_Record) {
+	for &request in collections.to_slice(&r.requests) {
+		task_cancel(&request.slot)
+		memory.free(request.purpose, r.allocator)
+	}
+
+	collections.destroy(&r.requests)
+}
+
+// Keep delivery on the owner even when this build belongs to a temporary detached window.
+view_task_latest :: proc(v: ^View, purpose: string, work: tasks.Work, done: Post_Proc, data: rawptr, lost: tasks.Work, urgent: bool = false) {
+	assert(purpose != "" && lost != nil, "view_task_latest: give a purpose and a disposal callback")
+	r := v.record
+	if r.owner == nil || r.machine.state == .Closed { lost(data); return }
+	task_latest(r.owner, view_request_slot(r, purpose), work, done, data, lost, urgent)
+}
+
+@(private)
+view_request_slot :: proc(r: ^View_Record, purpose: string) -> ^Task_Slot {
+	assert(purpose != "")
+
+	for &request in collections.to_slice(&r.requests) {
+		if request.purpose == purpose do return &request.slot
+	}
+
+	ctx := context
+	ctx.allocator = r.allocator
+	context       = ctx
+	_ = collections.append(&r.requests, View_Request {purpose = strings.clone(purpose, r.allocator) or_else ""})
+	return &r.requests.data[r.requests.count - 1].slot
+}
+
+Task_Slot :: struct {
+	ticket: ^Task_Ticket,
+}
+
+@(private)
+Task_Ticket :: struct {
+	read:       ^Shared_Read,
+	prev, next: ^Task_Ticket,
+	done:       Shared_Done,
+	user:       rawptr,
+	deliver_if: proc(data: rawptr) -> bool,
+	refs:       int,
+	cancelled:  int,
+}
+
+@(private)
+task_ticket_release :: proc(ticket: ^Task_Ticket) {
+	if ticket != nil && intrinsics.atomic_sub(&ticket.refs, 1) == 1 { memory.free(ticket, os.heap_allocator()) }
+}
+
+// The worker can outlive the slot and the application data that contained it.
+task_cancel :: proc(slot: ^Task_Slot) {
+	ticket := slot.ticket
+	if ticket == nil do return
+	slot.ticket = nil
+	if ticket.read != nil { read_detach(ticket) }
+	intrinsics.atomic_store(&ticket.cancelled, 1)
+	task_ticket_release(ticket)
+}
+
+// The slot holds the last reference after delivery or disposal, even if the worker never posted.
+task_pending :: proc(slot: ^Task_Slot) -> bool {
+	return slot.ticket != nil && intrinsics.atomic_load(&slot.ticket.refs) > 1
+}
+
+// The worker can reject an unchanged result before waking the window. In that case lost disposes of it.
+task_latest :: proc(s: ^State, slot: ^Task_Slot, work: tasks.Work, done: Post_Proc, data: rawptr, lost: tasks.Work, urgent: bool = false, deliver_if: proc(data: rawptr) -> bool = nil) {
+	assert(done != nil && lost != nil, "task_latest: give both the delivery and disposal callbacks")
+	task_cancel(slot)
+	ticket     := memory.new(Task_Ticket, os.heap_allocator()) or_else nil
+	ticket^     = {refs = 2, .deliver_if}
+	slot.ticket = ticket
+	task_submit(s, work, done, data, lost, ticket, urgent)
 }
 
 // `work(data)` on the chores, then `done(data, 0)` on the interface's thread of `s` at the start of its next build.
-// Call it on that thread. When `s` is destroyed by then (or the chores stopped while it waited), `done` never runs:
+// Call it on that thread. False means it could not submit the work. If submission fails or `s` is destroyed,
+// `done` never runs:
 // `lost(data)` does, on the thread that found it out, to free the data (nil: nothing). That holds for an answer already
 // queued and not yet run when `s` goes too. `done` nil: nothing comes back.
-task :: proc(s: ^State, work: tasks.Work, done: Post_Proc, data: rawptr, lost: tasks.Work = nil) {
+task :: proc(s: ^State, work: tasks.Work, done: Post_Proc, data: rawptr, lost: tasks.Work = nil) -> bool {
+	return task_submit(s, work, done, data, lost, nil, false)
+}
+
+@(private)
+task_submit :: proc(s: ^State, work: tasks.Work, done: Post_Proc, data: rawptr, lost: tasks.Work, ticket: ^Task_Ticket, urgent: bool, priority: ^tasks.Priority = nil) -> bool {
 	b := task_box_of(s)
 	intrinsics.atomic_add(&b.refs, 1)
-	t := (memory.new(Task, os.heap_allocator()) or_else nil)
-	t^ = {b, work, done, lost, data}
-	// (the chores' queue is the process's: it grows in the heap, not in the caller's allocator, which may be a frame's
-	// or a test's tracker)
-	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
-	if !tasks.add(chores(), task_run, t) { task_end(t, false) }
+	t     := (memory.new(Task, os.heap_allocator()) or_else nil)
+	t^     = {b, work, done, lost, data, ticket}
+	queue := intrinsics.atomic_load(&chores_pool)
+	if tasks.submit(queue, task_run, t, { .urgent, .priority }) do return true
+	task_end(t, false)
+	return false
 }
 
 // From a thread of the program's own that holds a reference to `box` (a watching thread): `done(data, 0)` at the start of
@@ -134,7 +251,7 @@ task :: proc(s: ^State, work: tasks.Work, done: Post_Proc, data: rawptr, lost: t
 task_post :: proc(box: ^Task_Box, done: Post_Proc, data: rawptr, lost: tasks.Work = nil) {
 	intrinsics.atomic_add(&box.refs, 1)
 	t := (memory.new(Task, os.heap_allocator()) or_else nil)
-	t^ = {box, nil, done, lost, data}
+	t^ = {box, nil, done, lost, data, nil}
 	task_run(t)
 }
 
@@ -153,6 +270,16 @@ task_link_post :: proc(link: ^Task_Box, done: Post_Proc, data: rawptr, lost: tas
 	task_post(link, done, data, lost)
 }
 
+// Wakes a State after a worker publishes a flag. A full queue already has work for the State to drain.
+// The worker must be able to finish even if the owner stops draining its queue.
+task_link_wake :: proc(link: ^Task_Box) {
+	if link == nil do return
+	// A producer holding the lock already wakes the owner, or the owner is closing.
+	if !sync.mutex_try_lock(&link.lock) do return
+	defer sync.mutex_unlock(&link.lock)
+	if link.s != nil { post_queue_wake_only(&link.s.posts) }
+}
+
 // The link is no longer used. Any thread.
 task_link_release :: proc(link: ^Task_Box) {
 	if link != nil { task_box_release(link) }
@@ -169,7 +296,10 @@ chore_add :: proc(work: tasks.Work, data: rawptr) -> bool {
 @(private = "file")
 task_run :: proc(d: rawptr) {
 	t := (^Task)(d)
+	if t.ticket != nil && intrinsics.atomic_load(&t.ticket.cancelled) != 0 { task_end(t, false); return }
 	if t.work != nil { t.work(t.data) }
+	if t.ticket != nil && intrinsics.atomic_load(&t.ticket.cancelled) != 0 { task_end(t, false); return }
+	if t.ticket != nil && t.ticket.deliver_if != nil && !t.ticket.deliver_if(t.data) { task_end(t, false); return }
 	if t.done == nil { task_end(t, true); return }
 	posted := false
 	// (the box held here, not read through t: once posted, the answer may run on the interface's thread and free t
@@ -186,8 +316,10 @@ task_run :: proc(d: rawptr) {
 
 // The answer, at a build of the State: `done`, then the task goes.
 @(private)
-task_answer :: proc(d: rawptr, word: u64) {
+task_answer :: proc(d: rawptr, _: u64) {
 	t := (^Task)(d)
+	// A later request can supersede an answer that already reached the queue.
+	if t.ticket != nil && intrinsics.atomic_load(&t.ticket.cancelled) != 0 { task_end(t, false); return }
 	t.done(t.data, 0)
 	task_end(t, true)
 }
@@ -199,6 +331,7 @@ task_dropped :: proc(d: rawptr) { task_end((^Task)(d), false) }
 @(private = "file")
 task_end :: proc(t: ^Task, delivered: bool) {
 	if !delivered && t.lost != nil { t.lost(t.data) }
+	task_ticket_release(t.ticket)
 	task_box_release(t.box)
 	memory.free(t, os.heap_allocator())
 }
@@ -215,9 +348,9 @@ restricted_open_words :: proc() -> string {
 
 // What ui.open asks of the system.
 Open_Kind :: enum u8 {
-	Url,      // a web address, in the browser
-	Path,     // a file or a folder, with its program
-	Reveal,   // a file shown selected in its folder
+	Url, // a web address, in the browser
+	Path, // a file or a folder, with its program
+	Reveal, // a file shown selected in its folder
 }
 
 // Opens `target` with the system's program, on the chores (a launch can wait on the disk, the shell, a D-Bus call):
@@ -231,16 +364,18 @@ open :: proc(target: string, kind: Open_Kind = Open_Kind.Path) {
 	work :: proc(d: rawptr) {
 		o := (^Open)(d)
 		switch o.kind {
-		case .Url:    _ = platform.open_url(o.target)
-		case .Path:   _ = platform.open_path(o.target)
+		case .Url: _ = platform.open_url(o.target)
+		case .Path: _ = platform.open_path(o.target)
 		case .Reveal: _ = platform.reveal_in_folder(o.target)
 		}
 		memory.free(o.target, os.heap_allocator())
 		memory.free(o, os.heap_allocator())
 	}
-	if !tasks.add(chores(), work, o) {
+
+	lost :: proc(d: rawptr) {
+		o := (^Open)(d)
 		memory.free(o.target, os.heap_allocator())
 		memory.free(o, os.heap_allocator())
 	}
+	if !chore_submit(work, o) { lost(o) }
 }
-

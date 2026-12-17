@@ -6,9 +6,7 @@
 // the home folder is.
 
 #import "base:intrinsics"
-#import "base:runtime"
 fmt :: #import "std:format"
-#import "std:io"
 mem :: #import "std:memory"
 #import "std:os"
 filepath :: #import "std:path"
@@ -56,20 +54,24 @@ file_source_is_local :: proc(src: ^File_Source) -> bool { return src.list == loc
 // What the local source reads once per State: its places, its first folder and the person's folders.
 @(private)
 File_Local :: struct {
-	ready:  bool,             // read (the places below are there)
-	asked:  bool,             // a reading is on its way
-	places: collections.Array(platform.File_Place),   // (strings in the heap)
+	ready:  bool, // read (the places below are there)
+	asked:  bool, // a reading is on its way
+	places: collections.Array(platform.File_Place), // (strings in the heap)
 	home:   string,
-	known:  [platform.Known_Folder]string,  // the person's folders that are there ("": none; heap)
+	known:  [platform.Known_Folder]string, // the person's folders that are there ("": none; heap)
 }
 
 @(private)
 file_local_destroy :: proc(l: ^File_Local) {
 	a := os.heap_allocator()
+
 	for p in collections.to_slice(&l.places) { mem.free(p.name, a); mem.free(p.path, a) }
+
 	collections.destroy(&l.places)
 	mem.free(l.home, a)
+
 	for k in l.known { mem.free(k, a) }
+
 	l^ = {}
 }
 
@@ -86,35 +88,40 @@ Local_Warm :: struct {
 @(private)
 file_local_warm :: proc(s: ^State) {
 	h := file_pickers_of(s)
-	if h.local.ready || h.local.asked { return }
+	if h.local.ready || h.local.asked do return
 	h.local.asked = true
-	w := (mem.new(Local_Warm, os.heap_allocator()) or_else nil)
-	w.state = s
+	w       := (mem.new(Local_Warm, os.heap_allocator()) or_else nil)
+	w.state  = s
 	w.places = collections.array_make(platform.File_Place, 0, os.heap_allocator())
 	work :: proc(d: rawptr) {
 		w := (^Local_Warm)(d)
 		a := os.heap_allocator()
 		Known :: struct { k: platform.Known_Folder, name, icon: string }
 		// (the English: tr is read when the place is shown, in the language then in use)
-		known := [7]Known{
+		known := [7]Known {
 			{.Home, i18n.later("Home"), lucide.HOME}, {.Desktop, i18n.later("Desktop"), lucide.MONITOR},
 			{.Documents, i18n.later("Documents"), lucide.FILE_TEXT}, {.Downloads, i18n.later("Downloads"), lucide.DOWNLOAD},
 			{.Pictures, i18n.later("Pictures"), lucide.IMAGE}, {.Music, i18n.later("Music"), lucide.MUSIC},
 			{.Videos, i18n.later("Videos"), lucide.VIDEO},
 		}
+
 		for k in known {
 			p := platform.known_folder_path(k.k, a)
-			if p == "" { continue }
+			if p == "" do continue
 			// (a folder the system names but the person never made is no place)
 			if k.k != .Home && !os.is_dir(p) { mem.free(p, a); continue }
 			if k.k == .Home { w.home = (strings.clone(p, a) or_else "") }
-			w.known[k.k] = (strings.clone(p, a) or_else "")   // (a dialog's start_known: local_known)
-			collections.append(&w.places, platform.File_Place{name = (strings.clone(k.name, a) or_else ""), path = p, icon = k.icon})
+			w.known[k.k] = (strings.clone(p, a) or_else "") // (a dialog's start_known: local_known)
+			_ = collections.append(&w.places, platform.File_Place {name = (strings.clone(k.name, a) or_else ""), path = p, icon = k.icon})
 		}
+
 		roots := platform.file_roots(a)
-		for r in roots { collections.append(&w.places, platform.File_Place{name = (strings.clone(r, a) or_else ""), path = r, icon = lucide.HARD_DRIVE}) }
+
+		for r in roots { _ = collections.append(&w.places, platform.File_Place { name = (strings.clone(r, a) or_else ""), path = r, icon = lucide.HARD_DRIVE }) }
+
 		mem.free(roots, a)
 	}
+
 	done :: proc(d: rawptr, _: u64) {
 		w := (^Local_Warm)(d)
 		if h := w.state.files; h != nil {
@@ -123,12 +130,16 @@ file_local_warm :: proc(s: ^State) {
 			mem.free(w, os.heap_allocator())
 			// (every picker of the State: a list first, a picker that answers at once may start another)
 			waiting := collections.array_make(^File_Picker, 0, context.temp_allocator)
-			for _me0 in h.live.entries { if _me0.state != .Occupied do continue; fp := _me0.value; collections.append(&waiting, fp) }
+
+			for _me0 in h.live.entries { if _me0.state != .Occupied do continue; fp := _me0.value; _ = collections.append(&waiting, fp) }
+
 			for fp in collections.to_slice(&waiting) { file_picker_local_ready(fp) }
+
 			return
 		}
-		local_warm_free(w)   // (the pickers went meanwhile: nothing holds what was read)
+		local_warm_free(w) // (the pickers went meanwhile: nothing holds what was read)
 	}
+
 	lost :: proc(d: rawptr) { local_warm_free((^Local_Warm)(d)) }
 	task(s, work, done, w, lost)
 }
@@ -136,32 +147,38 @@ file_local_warm :: proc(s: ^State) {
 @(private = "file")
 local_warm_free :: proc(w: ^Local_Warm) {
 	a := os.heap_allocator()
+
 	for p in collections.to_slice(&w.places) { mem.free(p.name, a); mem.free(p.path, a) }
+
 	collections.destroy(&w.places)
 	mem.free(w.home, a)
+
 	for k in w.known { mem.free(k, a) }
+
 	mem.free(w, a)
 }
 
 // (what the State's reading found; nothing before it came)
 @(private = "file")
-local_places :: proc(src: ^File_Source, allocator: Allocator) -> []platform.File_Place {
+local_places :: proc(_: ^File_Source, allocator: Allocator) -> []platform.File_Place {
 	if current == nil || current.files == nil || !current.files.local.ready { return nil }
-	l := &current.files.local
+	l   := &current.files.local
 	out := (mem.make_slice(platform.File_Place, l.places.count, allocator) or_else nil)
-	for p, i in collections.to_slice(&l.places) { out[i] = {name = i18n.tr(p.name), path = (strings.clone(p.path, allocator) or_else ""), icon = p.icon} }
+
+	for p, i in collections.to_slice(&l.places) { out[i] = { name = i18n.tr(p.name), path = (strings.clone(p.path, allocator) or_else ""), icon = p.icon } }
+
 	return out
 }
 
 @(private = "file")
-local_start :: proc(src: ^File_Source, allocator: Allocator) -> string {
-	if current == nil || current.files == nil { return "" }
+local_start :: proc(_: ^File_Source, allocator: Allocator) -> string {
+	if current == nil || current.files == nil do return ""
 	return (strings.clone(current.files.local.home, allocator) or_else "")
 }
 
 // (what the State's reading found: a folder the person never made is none; nothing before it came)
 @(private = "file")
-local_known :: proc(src: ^File_Source, folder: platform.Known_Folder, allocator: Allocator) -> string {
+local_known :: proc(_: ^File_Source, folder: platform.Known_Folder, allocator: Allocator) -> string {
 	if current == nil || current.files == nil || !current.files.local.ready { return "" }
 	return (strings.clone(current.files.local.known[folder], allocator) or_else "")
 }
@@ -169,24 +186,24 @@ local_known :: proc(src: ^File_Source, folder: platform.Known_Folder, allocator:
 // One call of the local source, carried to the chores and back.
 @(private = "file")
 Local_Job :: struct {
-	reply:    File_Reply,
-	path:     string,
-	max:      int,
-	entries:  collections.Array(File_Entry),   // (names in the heap)
-	bytes:    []u8,
-	size:     i64,
-	failed:   bool,
-	refused:  bool,
-	missing:  bool,
-	message:  string,                // (in the heap)
-	to:       string,                // a rename's new path (in the heap)
+	reply:   File_Reply,
+	path:    string,
+	max:     int,
+	entries: collections.Array(File_Entry), // (names in the heap)
+	bytes:   []u8,
+	size:    i64,
+	failed:  bool,
+	refused: bool,
+	missing: bool,
+	message: string, // (in the heap)
+	to:      string, // a rename's new path (in the heap)
 }
 
 @(private = "file")
 local_job :: proc(path: string, max: int, reply: File_Reply) -> ^Local_Job {
-	a := os.heap_allocator()
-	j := (mem.new(Local_Job, a) or_else nil)
-	j^ = {reply = reply, path = (strings.clone(path, a) or_else ""), max = max, size = -1}
+	a        := os.heap_allocator()
+	j        := (mem.new(Local_Job, a) or_else nil)
+	j^        = {.reply, path = (strings.clone(path, a) or_else ""), .max, size = -1}
 	j.entries = collections.array_make(File_Entry, 0, a)
 	return j
 }
@@ -202,7 +219,9 @@ local_job_free :: proc(d: rawptr) {
 @(private = "file")
 local_job_free_fields :: proc(j: ^Local_Job) {
 	a := os.heap_allocator()
+
 	for e in collections.to_slice(&j.entries) { mem.free(e.name, a) }
+
 	collections.destroy(&j.entries)
 	mem.free(j.bytes, a)
 	mem.free(j.message, a)
@@ -215,7 +234,7 @@ local_job_free_fields :: proc(j: ^Local_Job) {
 local_job_done :: proc(d: rawptr, _: u64) {
 	j := (^Local_Job)(d)
 	switch {
-	case j.failed:            file_reply_failed(j.reply, j.message, j.refused, j.missing)
+	case j.failed: file_reply_failed(j.reply, j.message, j.refused, j.missing)
 	case j.reply.kind == .List: file_reply_listed(j.reply, collections.to_slice(&j.entries))
 	case j.reply.kind == .Read: file_reply_read(j.reply, j.bytes, j.size)
 	case j.reply.kind == .Make: file_reply_made(j.reply)
@@ -228,16 +247,16 @@ local_job_done :: proc(d: rawptr, _: u64) {
 // What went wrong, in the person's words (`what`: a format of the system's reason).
 @(private = "file")
 local_fail :: proc(j: ^Local_Job, err: os.Error, what: string) {
-	j.failed = true
-	j.refused = err == os.Error.Permission_Denied
-	j.missing = err == os.Error.Not_Found
-	a := os.heap_allocator()
+	j.failed  = true
+	j.refused = err == .Permission_Denied
+	j.missing = err == .Not_Found
+	a        := os.heap_allocator()
 	mem.free(j.message, a)
 	switch {
 	case j.refused: j.message = (strings.clone(i18n.tr("You are not allowed to read it."), a) or_else "")
 	case j.missing: j.message = (strings.clone(i18n.tr("It is not there any more."), a) or_else "")
-	case err == os.Error.Already_Exists: j.message = (strings.clone(i18n.tr("Something of this name is there already."), a) or_else "")
-	case:           j.message = fmt.to_string(what, os.error_string(err), allocator = a)
+	case err == .Already_Exists: j.message = (strings.clone(i18n.tr("Something of this name is there already."), a) or_else "")
+	case: j.message = fmt.to_string(what, os.error_string(err), allocator = a)
 	}
 }
 
@@ -246,12 +265,12 @@ local_fail :: proc(j: ^Local_Job, err: os.Error, what: string) {
 // of the search. A link is what it points to: a folder to enter, a file to choose.
 @(private = "file")
 local_entry :: proc(f: fsx.Folder_Entry, dir: string, sep: u8, allocator: Allocator) -> File_Entry {
-	e := File_Entry{name = f.name, kind = .File, size = f.size, modified = f.modified, hidden = f.hidden}
+	e := File_Entry {name = f.name, kind = .File, size = f.size, modified = f.modified, hidden = f.hidden}
 	switch f.kind {
 	case .Directory: e.kind = .Folder
 	case .Link:
 		e.link = true
-		full := fsx.path_join(dir, f.name, sep, allocator)
+		full  := fsx.path_join(dir, f.name, sep, allocator)
 		defer mem.free(full, allocator)
 		if kind, size := fsx.stat_follow(full); kind != .Absent {
 			if kind == .Directory { e.kind = .Folder }
@@ -264,7 +283,7 @@ local_entry :: proc(f: fsx.Folder_Entry, dir: string, sep: u8, allocator: Alloca
 }
 
 @(private = "file")
-local_list :: proc(src: ^File_Source, path: string, reply: File_Reply) {
+local_list :: proc(_: ^File_Source, path: string, reply: File_Reply) {
 	work :: proc(d: rawptr) {
 		j := (^Local_Job)(d)
 		a := os.heap_allocator()
@@ -273,11 +292,12 @@ local_list :: proc(src: ^File_Source, path: string, reply: File_Reply) {
 			return
 		}
 		defer fsx.folder_entries_delete(found, a)
-		collections.reserve(&j.entries, len(found))
+		_ = collections.reserve(&j.entries, len(found))
+
 		for f in found {
-			e := local_entry(f, j.path, LOCAL_SEPARATOR, a)
+			e     := local_entry(f, j.path, LOCAL_SEPARATOR, a)
 			e.name = (strings.clone(f.name, a) or_else "")
-			collections.append(&j.entries, e)
+			_      = collections.append(&j.entries, e)
 		}
 	}
 	task(reply.state, work, local_job_done, local_job(path, 0, reply), local_job_free)
@@ -286,10 +306,10 @@ local_list :: proc(src: ^File_Source, path: string, reply: File_Reply) {
 // A share's or a file's URI typed (trame:location): its path, the share mounted first when it is not (Linux: gvfs, which
 // may ask for a password through the session's agent). On the chores: the mounts are read, a mount may take long.
 @(private = "file")
-local_resolve :: proc(src: ^File_Source, text: string, reply: File_Reply) {
+local_resolve :: proc(_: ^File_Source, text: string, reply: File_Reply) {
 	work :: proc(d: rawptr) {
-		j := (^Local_Job)(d)
-		a := os.heap_allocator()
+		j    := (^Local_Job)(d)
+		a    := os.heap_allocator()
 		r, e := location.resolve(j.path, context.temp_allocator)
 		if e == .Not_Mounted {
 			ok, why := location.mount(r.uri, context.temp_allocator)
@@ -320,8 +340,8 @@ local_resolve :: proc(src: ^File_Source, text: string, reply: File_Reply) {
 // walk may end after ui.destroy freed the picker.
 @(private)
 File_Find_Stop :: struct {
-	generation: u64,   // (atomic)
-	refs:       int,   // (atomic) the picker's and each walk's
+	generation: u64, // (atomic)
+	refs:       int, // (atomic) the picker's and each walk's
 }
 
 // The walks on their way stop (nothing when none was started).
@@ -338,7 +358,7 @@ file_find_stop_release :: proc(st: ^File_Find_Stop) {
 // One entry found, and its score (fuzzy_score of its path relative to the folder).
 @(private = "file")
 Local_Found :: struct {
-	entry: File_Entry,   // (its name in the heap)
+	entry: File_Entry, // (its name in the heap)
 	score: int,
 }
 
@@ -346,12 +366,12 @@ Local_Found :: struct {
 @(private = "file")
 Local_Find :: struct {
 	using job:  Local_Job,
-	query:      string,      // (in the heap)
+	query:      string, // (in the heap)
 	limit:      int,
 	sep:        u8,
 	stop:       ^File_Find_Stop,
-	generation: u64,         // the stop's value when this find began
-	stopped:    bool,        // given up for a newer one: nothing to answer
+	generation: u64, // the stop's value when this find began
+	stopped:    bool, // given up for a newer one: nothing to answer
 	found:      collections.Array(Local_Found),
 }
 
@@ -359,18 +379,18 @@ Local_Find :: struct {
 local_find :: proc(src: ^File_Source, folder, query: string, limit: int, reply: File_Reply) {
 	// (the picker's stop: its own finds stop each other, another picker's go on)
 	fp := file_picker_by_id(reply.state, reply.picker, reply.serial)
-	if fp == nil { return }
+	if fp == nil do return
 	a := os.heap_allocator()
 	if fp.find_stop == nil {
-		fp.find_stop = (mem.new(File_Find_Stop, a) or_else nil)
+		fp.find_stop      = (mem.new(File_Find_Stop, a) or_else nil)
 		fp.find_stop.refs = 1
 	}
-	j := (mem.new(Local_Find, a) or_else nil)
-	j.job = {reply = reply, path = (strings.clone(folder, a) or_else ""), size = -1, entries = collections.array_make(File_Entry, 0, a)}
-	j.query, j.limit, j.sep = (strings.clone(query, a) or_else ""), max(limit, 1), src.separator != 0 ? src.separator : '/'
+	j    := (mem.new(Local_Find, a) or_else nil)
+	j.job = {.reply, path = (strings.clone(folder, a) or_else ""), size = -1, entries = collections.array_make(File_Entry, 0, a)}
+	j.query, j.limit, j.sep = (strings.clone(query, a) or_else ""), max(limit, 1), src.separator != 0 ?src.separator: '/'
 	j.found = collections.array_make(Local_Found, 0, a)
 	// (a newer find stops the older one: its own generation from here)
-	j.stop = fp.find_stop
+	j.stop       = fp.find_stop
 	j.generation = intrinsics.atomic_add(&j.stop.generation, 1) + 1
 	intrinsics.atomic_add(&j.stop.refs, 1)
 	task(reply.state, local_find_work, local_find_done, j, local_find_free)
@@ -385,46 +405,49 @@ local_find_work :: proc(d: rawptr) {
 	// (each folder's reading and scoring in `scratch`, freed after it; the folders to walk in `paths`; the needle in
 	// `keep`: the walk's own memory, whatever the chores' thread had)
 	scratch := mem.growing_arena_make(os.page_allocator())
-	paths := mem.growing_arena_make(os.page_allocator())
-	keep := mem.growing_arena_make(os.page_allocator())
+	paths   := mem.growing_arena_make(os.page_allocator())
+	keep    := mem.growing_arena_make(os.page_allocator())
 	defer { mem.growing_arena_destroy(&scratch); mem.growing_arena_destroy(&paths); mem.growing_arena_destroy(&keep) }
 	_ctx_0 := context; _ctx_0.temp_allocator = mem.growing_arena_allocator(&scratch); context = _ctx_0
-	needle := fuzzy_needle(j.query, mem.growing_arena_allocator(&keep))
+	needle  := fuzzy_needle(j.query, mem.growing_arena_allocator(&keep))
 	folders := collections.array_make(string, 0, a)
 	defer collections.destroy(&folders)
-	collections.append(&folders, "")
+	_    = collections.append(&folders, "")
 	low := collections.array_make(u8, 0, a)
 	defer collections.destroy(&low)
 	visited := 0
+
 	walk: for head := 0; head < folders.count; head += 1 {
-		rel := folders.data[head]
-		full := rel == "" ? j.path : fsx.path_join(j.path, rel, j.sep)
+		rel  := folders.data[head]
+		full := rel == "" ?j.path: fsx.path_join(j.path, rel, j.sep)
 		found := fsx.read_folder(full, context.temp_allocator) or err {
 			// (the folder itself: said; a subfolder that cannot be read: left out)
 			if rel == "" { local_fail(&j.job, err, i18n.tr("The folder could not be read: {}.")); return }
 			continue
 		}
+
 		for f in found {
 			if intrinsics.atomic_load(&j.stop.generation) != j.generation { j.stopped = true; break walk }
 			visited += 1
-			if visited > FILE_FIND_VISIT_MAX { break walk }
+			if visited > FILE_FIND_VISIT_MAX do break walk
 			// (before local_entry: a hidden link is not followed for nothing)
-			if !j.reply.hidden && file_entry_hidden({name = f.name, hidden = f.hidden}) { continue }
-			e := local_entry(f, full, j.sep, context.temp_allocator)
-			path := rel == "" ? f.name : fsx.path_join(rel, f.name, j.sep)
+			if !j.reply.hidden && file_entry_hidden({ name = f.name, hidden = f.hidden }) { continue }
+			e    := local_entry(f, full, j.sep, context.temp_allocator)
+			path := rel == "" ?f.name: fsx.path_join(rel, f.name, j.sep)
 			// (a link is not entered: a link to a folder above would loop)
-			if f.kind == .Directory { collections.append(&folders, (strings.clone(path, mem.growing_arena_allocator(&paths)) or_else "")) }
+			if f.kind == .Directory { _ = collections.append(&folders, (strings.clone(path, mem.growing_arena_allocator(&paths)) or_else "")) }
 			_ = collections.resize(&low, len(path))
 			fold_lower_into(collections.to_slice(&low), path)
-			score, _, ok := fuzzy_score_folded(needle, Fuzzy_Text{path, string(collections.to_slice(&low))}, context.temp_allocator)
-			if !ok { continue }
-			e.name = (strings.clone(path, a) or_else "")
-			collections.append(&j.found, Local_Found{entry = e, score = score})
+			score, _ := fuzzy_score_folded(needle, Fuzzy_Text {path, string(collections.to_slice(&low))}, context.temp_allocator) or_continue
+			e.name    = (strings.clone(path, a) or_else "")
+			_         = collections.append(&j.found, Local_Found {entry = e, .score})
 			// (trimmed now and then, not at each entry: a sort per 2 * limit found)
 			if j.found.count >= 2 * j.limit { local_find_trim(j) }
 		}
+
 		mem.growing_arena_clear(&scratch)
 	}
+
 	local_find_trim(j)
 }
 
@@ -432,11 +455,13 @@ local_find_work :: proc(d: rawptr) {
 @(private = "file")
 local_find_trim :: proc(j: ^Local_Find) {
 	slice.sort_by(collections.to_slice(&j.found), proc(x, y: Local_Found) -> bool {
-		if x.score != y.score { return x.score > y.score }
-		if len(x.entry.name) != len(y.entry.name) { return len(x.entry.name) < len(y.entry.name) }
-		return x.entry.name < y.entry.name
-	})
-	for i in j.limit ..< j.found.count { mem.free(j.found.data[i].entry.name, os.heap_allocator()) }
+			if x.score != y.score do return x.score > y.score
+			if len(x.entry.name) != len(y.entry.name) { return len(x.entry.name) < len(y.entry.name) }
+			return x.entry.name < y.entry.name
+		})
+
+	for i in j.limit..<j.found.count { mem.free(j.found.data[i].entry.name, os.heap_allocator()) }
+
 	if j.found.count > j.limit { _ = collections.resize(&j.found, j.limit) }
 }
 
@@ -449,7 +474,9 @@ local_find_done :: proc(d: rawptr, _: u64) {
 	case j.failed: file_reply_failed(j.reply, j.message, j.refused, j.missing)
 	case:
 		entries := (mem.make_slice(File_Entry, j.found.count, context.temp_allocator) or_else nil)
+
 		for f, i in collections.to_slice(&j.found) { entries[i] = f.entry }
+
 		file_reply_found(j.reply, entries)
 	}
 	local_find_free(j)
@@ -459,7 +486,9 @@ local_find_done :: proc(d: rawptr, _: u64) {
 local_find_free :: proc(d: rawptr) {
 	j := (^Local_Find)(d)
 	a := os.heap_allocator()
+
 	for f in collections.to_slice(&j.found) { mem.free(f.entry.name, a) }
+
 	collections.destroy(&j.found)
 	mem.free(j.query, a)
 	file_find_stop_release(j.stop)
@@ -468,7 +497,7 @@ local_find_free :: proc(d: rawptr) {
 }
 
 @(private = "file")
-local_read :: proc(src: ^File_Source, path: string, max: int, reply: File_Reply) {
+local_read :: proc(_: ^File_Source, path: string, max: int, reply: File_Reply) {
 	work :: proc(d: rawptr) {
 		j := (^Local_Job)(d)
 		a := os.heap_allocator()
@@ -476,7 +505,7 @@ local_read :: proc(src: ^File_Source, path: string, max: int, reply: File_Reply)
 			local_fail(j, err, i18n.tr("The file could not be read: {}."))
 			return
 		}
-		defer os.close(f)
+		defer _ = os.close(f)
 		if fi, fi_err := os.fstat(f, a); fi_err == .None {
 			j.size = fi.size
 			os.file_info_destroy(fi, a)
@@ -484,19 +513,21 @@ local_read :: proc(src: ^File_Source, path: string, max: int, reply: File_Reply)
 		want := j.max
 		if j.size >= 0 { want = int(min(i64(want), j.size)) }
 		buf := (mem.make_slice(u8, want, a) or_else nil)
-		n := 0
+		n   := 0
+
 		for n < len(buf) {
 			got, read_err := os.read(f, buf[n:])
 			n += got
-			if read_err != .None || got == 0 { break }
+			if read_err != .None || got == 0 do break
 		}
+
 		j.bytes = buf[:n]
 	}
 	task(reply.state, work, local_job_done, local_job(path, max, reply), local_job_free)
 }
 
 @(private = "file")
-local_make_folder :: proc(src: ^File_Source, path: string, reply: File_Reply) {
+local_make_folder :: proc(_: ^File_Source, path: string, reply: File_Reply) {
 	work :: proc(d: rawptr) {
 		j := (^Local_Job)(d)
 		if err := os.make_directory(j.path); err != .None { local_fail(j, err, i18n.tr("The folder could not be made: {}.")) }
@@ -510,16 +541,16 @@ local_make_folder :: proc(src: ^File_Source, path: string, reply: File_Reply) {
 // (os.rename replaces a file on POSIX: a name taken is refused first; a change of its case alone is let through, on
 // Windows the "other" name is the same file)
 @(private = "file")
-local_rename :: proc(src: ^File_Source, path, name: string, reply: File_Reply) {
+local_rename :: proc(_: ^File_Source, path, name: string, reply: File_Reply) {
 	work :: proc(d: rawptr) {
 		j := (^Local_Job)(d)
 		if !file_name_case_only(file_path_name(j.path, LOCAL_SEPARATOR), file_path_name(j.to, LOCAL_SEPARATOR)) && fsx.path_kind(j.to) != .Absent {
-			local_fail(j, os.Error.Already_Exists, "")
+			local_fail(j, .Already_Exists, "")
 			return
 		}
 		if err := os.rename(j.path, j.to); err != .None { local_fail(j, err, i18n.tr("It could not be renamed: {}.")) }
 	}
-	j := local_job(path, 0, reply)
+	j   := local_job(path, 0, reply)
 	j.to = fsx.path_join(file_path_parent(path, LOCAL_SEPARATOR), name, LOCAL_SEPARATOR, os.heap_allocator())
 	task(reply.state, work, local_job_done, j, local_job_free)
 }
@@ -528,19 +559,21 @@ local_rename :: proc(src: ^File_Source, path, name: string, reply: File_Reply) {
 @(private = "file")
 Local_Trash :: struct {
 	reply:  File_Reply,
-	items:  collections.Array(File_Trashed),   // (strings in the heap)
+	items:  collections.Array(File_Trashed), // (strings in the heap)
 	moved:  collections.Array(bool),
 	failed: int,
 }
 
 @(private = "file")
 local_trash_job :: proc(reply: File_Reply, items: []File_Trashed) -> ^Local_Trash {
-	a := os.heap_allocator()
-	j := (mem.new(Local_Trash, a) or_else nil)
+	a      := os.heap_allocator()
+	j      := (mem.new(Local_Trash, a) or_else nil)
 	j.reply = reply
 	j.items = collections.array_make(File_Trashed, len(items), a)
 	j.moved = (proc(_a: Allocator, _n: int) -> collections.Array(bool) { _arr := collections.array_make(bool, _n, _a); _ = collections.resize(&_arr, _n); return _arr })(a, len(items))
-	for it in items { collections.append(&j.items, File_Trashed{path = (strings.clone(it.path, a) or_else ""), token = (strings.clone(it.token, a) or_else "")}) }
+
+	for it in items { _ = collections.append(&j.items, File_Trashed { path = (strings.clone(it.path, a) or_else ""), token = (strings.clone(it.token, a) or_else "") }) }
+
 	return j
 }
 
@@ -548,7 +581,9 @@ local_trash_job :: proc(reply: File_Reply, items: []File_Trashed) -> ^Local_Tras
 local_trash_free :: proc(d: rawptr) {
 	j := (^Local_Trash)(d)
 	a := os.heap_allocator()
+
 	for it in collections.to_slice(&j.items) { mem.free(it.path, a); mem.free(it.token, a) }
+
 	collections.destroy(&j.items)
 	collections.destroy(&j.moved)
 	mem.free(j, a)
@@ -557,23 +592,29 @@ local_trash_free :: proc(d: rawptr) {
 // Each path to the system's trash (platform.move_to_trash); the answer has the ones that moved, each with its path in
 // the trash (what local_restore puts back).
 @(private = "file")
-local_trash :: proc(src: ^File_Source, paths: []string, reply: File_Reply) {
+local_trash :: proc(_: ^File_Source, paths: []string, reply: File_Reply) {
 	items := (mem.make_slice(File_Trashed, len(paths), context.temp_allocator) or_else nil)
+
 	for p, i in paths { items[i].path = p }
+
 	work :: proc(d: rawptr) {
 		j := (^Local_Trash)(d)
 		a := os.heap_allocator()
+
 		for &it, i in collections.to_slice(&j.items) {
 			in_trash := platform.move_to_trash(it.path, a) or { j.failed += 1; continue }
 			mem.free(it.token, a)
 			it.token, j.moved.data[i] = in_trash, true
 		}
 	}
+
 	done :: proc(d: rawptr, _: u64) {
-		j := (^Local_Trash)(d)
+		j     := (^Local_Trash)(d)
 		moved := collections.array_make(File_Trashed, 0, context.temp_allocator)
-		for it, i in collections.to_slice(&j.items) { if j.moved.data[i] { collections.append(&moved, it) } }
-		message := j.failed == 0 ? "" : fmt.temp(i18n.tr(j.failed, "{} item could not be moved to the trash.", "{} items could not be moved to the trash."), j.failed)
+
+		for it, i in collections.to_slice(&j.items) { if j.moved.data[i] { _ = collections.append(&moved, it) } }
+
+		message := j.failed == 0 ?"": fmt.temp(i18n.tr(j.failed, "{} item could not be moved to the trash.", "{} items could not be moved to the trash."), j.failed)
 		if moved.count == 0 { file_reply_failed(j.reply, message) } else { file_reply_trashed(j.reply, collections.to_slice(&moved), message) }
 		local_trash_free(j)
 	}
@@ -583,11 +624,13 @@ local_trash :: proc(src: ^File_Source, paths: []string, reply: File_Reply) {
 // Each item back where it was (platform.put_back: never over a name taken again). Some that failed: said, and the
 // picker reads the folder again for the others.
 @(private = "file")
-local_restore :: proc(src: ^File_Source, items: []File_Trashed, reply: File_Reply) {
+local_restore :: proc(_: ^File_Source, items: []File_Trashed, reply: File_Reply) {
 	work :: proc(d: rawptr) {
 		j := (^Local_Trash)(d)
+
 		for it in collections.to_slice(&j.items) { if !platform.put_back(it.token, it.path) { j.failed += 1 } }
 	}
+
 	done :: proc(d: rawptr, _: u64) {
 		j := (^Local_Trash)(d)
 		if j.failed == 0 {

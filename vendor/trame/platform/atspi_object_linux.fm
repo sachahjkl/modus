@@ -1,0 +1,296 @@
+#+build linux
+#module platform
+
+#import "../dbus"
+#import "std:collections"
+#import "std:text/utf8"
+
+@(private) ATSPI_ACCESSIBLE :: "org.a11y.atspi.Accessible"
+@(private) ATSPI_COMPONENT :: "org.a11y.atspi.Component"
+@(private) ATSPI_ACTION :: "org.a11y.atspi.Action"
+@(private) ATSPI_APPLICATION :: "org.a11y.atspi.Application"
+
+@(private)
+atspi_ref :: proc(w: ^dbus.Writer, bus, path: string) {
+	dbus.w_struct(w)
+	dbus.w_string(w, bus)
+	dbus.w_string(w, path)
+}
+
+@(private)
+atspi_queue :: proc(n: ^Atspi_Node, request: A11y_Request) {
+	b       := n.bridge
+	req     := request
+	address := atspi_address(b, req.target)
+	req.tree, req.target = address.tree, address.id
+	if req.data == .Text_Selection || req.data == .Text_Edit {
+		req.sel[0] = atspi_address(b, req.sel[0]).id
+		req.sel[2] = atspi_address(b, req.sel[2]).id
+	}
+	if req.action == .Set_Text_Selection {
+		for &prior in collections.to_slice(&b.requests) {
+			if prior.tree == req.tree && prior.target == req.target && prior.action == req.action { prior = req; return }
+		}
+	}
+	_ = collections.append(&b.requests, req)
+}
+
+@(private)
+atspi_role :: proc(role: A11y_Role) -> u32 {
+	#partial switch role {
+	case .Application: return 75
+	case .Window: return 23
+	case .Document, .Pdf_Root: return 82
+	case .Root_Web_Area, .Web_View: return 95
+	case .Embedded_Object: return 78
+	case .Iframe: return 28
+	case .Heading: return 83
+	case .Link: return 88
+	case .Paragraph: return 73
+	case .Dialog: return 16
+	case .Alert: return 2
+	case .Status: return 54
+	case .Button, .Default_Button: return 43
+	case .Radio_Button: return 44
+	case .Check_Box, .Switch: return 7
+	case .Label: return 29
+	case .Text_Input, .Search_Input: return 79
+	case .Multiline_Text_Input: return 61
+	case .Password_Input: return 40
+	case .Slider: return 51
+	case .Spin_Button: return 52
+	case .Progress_Indicator: return 42
+	case .List: return 31
+	case .List_Box: return 98
+	case .List_Box_Option, .List_Item: return 32
+	case .Tab: return 37
+	case .Tab_List: return 38
+	case .Tree: return 65
+	case .Tree_Item: return 91
+	case .Menu: return 33
+	case .Menu_Item: return 35
+	case .Menu_Bar: return 34
+	}
+	return 39
+}
+
+@(private)
+atspi_states :: proc(n: ^Atspi_Node, node: A11y_Node) -> u64 {
+	f := node.flags
+	states: u64
+	if .Hidden not_in f { states |= 1 << 25 | 1 << 30 }
+	if .Disabled not_in f { states |= 1 << 8 | 1 << 24 }
+	if .Focus in node.actions { states |= 1 << 11 }
+	if n.bridge.active && node.id != 0 {
+		if node.id == n.bridge.root { states |= 1 << 1 }
+		if node.id == n.bridge.focus { states |= 1 << 12 }
+	}
+	if .Set_Text_Selection in node.actions { states |= 1 << 38 }
+	if atspi_has_editable(node) { states |= 1 << 7 }
+	if .Read_Only in f { states |= 1 << 43 }
+	if .Busy in f { states |= 1 << 3 }
+	if .Required in f { states |= 1 << 33 }
+	if .Modal in f { states |= 1 << 16 }
+	if .Has_Selected in f { states |= 1 << 22 }
+	if .Selected in f { states |= 1 << 23 }
+	if .Has_Expanded in f { states |= 1 << 9 }
+	if .Expanded in f { states |= 1 << 10 }
+	if A11y_Role(node.role) == .Multiline_Text_Input { states |= 1 << 17 }
+	if node.id != 0 {
+		for p in a11y_node_props(&n.data, 0) {
+			if p.kind == .Toggled {
+				states |= 1 << 41
+				if p.a == u64(A11y_Toggled.True) { states |= 1 << 4 }
+			}
+		}
+	}
+	return states
+}
+
+@(private)
+atspi_object_handler :: proc(user: rawptr, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
+	n := (^Atspi_Node)(user)
+	w := dbus.body_writer()
+	// The registry assigns the application id after Socket.Embed.
+	if n == &n.bridge.app && msg.iface == PROPS_IFACE && msg.member == "Set" && msg.signature == "ssv" {
+		r := dbus.msg_reader(msg)
+		if dbus.r_string(&r) != ATSPI_APPLICATION || dbus.r_string(&r) != "Id" || dbus.r_variant_sig(&r) != "i" { return false }
+		id := dbus.r_i32(&r)
+		if r.err do return false
+		n.bridge.app_id = id
+		dbus.reply_return(c, msg, "", nil)
+		return true
+	}
+	sig := atspi_reply(n, dbus.conn_name(c), msg, &w)
+	if sig == "" do return false
+	if sig == "void" { sig = "" }
+	dbus.reply_return(c, msg, sig, collections.to_slice(&w.buf))
+	return true
+}
+
+@(private)
+atspi_metadata :: proc(n: ^Atspi_Node) -> (node: A11y_Node, name, description: string, children: []u64, click: bool) {
+	b := n.bridge
+	if n == &b.app {
+		if b.root != 0 { children = (^[1]u64)(&b.root)[:] }
+		return A11y_Node {role = u32(A11y_Role.Application)}, "Trame", "", children, false
+	}
+	node        = n.data.nodes.data[0]
+	role       := A11y_Role(node.role)
+	name        = a11y_node_string(&n.data, 0, role == .Label ? .Value: .Label)
+	description = a11y_node_string(&n.data, 0, .Description)
+	if !atspi_has_text(role) && role != .Password_Input { children = a11y_node_children(&n.data, 0) }
+	click = .Click in node.actions && .Disabled not_in node.flags
+	return
+}
+
+@(private)
+atspi_write_states :: proc(w: ^dbus.Writer, n: ^Atspi_Node, node: A11y_Node) {
+	states := atspi_states(n, node)
+	a, z   := dbus.w_array_begin(w, 4)
+	dbus.w_u32(w, u32(states))
+	dbus.w_u32(w, u32(states >> 32))
+	dbus.w_array_end(w, a, z)
+}
+
+@(private)
+atspi_write_interfaces :: proc(w: ^dbus.Writer, app, click: bool, node: A11y_Node) {
+	a, z := dbus.w_array_begin(w, 4)
+	dbus.w_string(w, ATSPI_ACCESSIBLE)
+	dbus.w_string(w, ATSPI_COLLECTION)
+	if app { dbus.w_string(w, ATSPI_APPLICATION) } else { dbus.w_string(w, ATSPI_COMPONENT) }
+	if click { dbus.w_string(w, ATSPI_ACTION) }
+	if atspi_has_text(A11y_Role(node.role)) { dbus.w_string(w, ATSPI_TEXT) }
+	if atspi_has_editable(node) { dbus.w_string(w, ATSPI_EDITABLE) }
+	dbus.w_array_end(w, a, z)
+}
+
+@(private)
+atspi_reply :: proc(n: ^Atspi_Node, bus: string, msg: ^dbus.Message, w: ^dbus.Writer) -> string {
+	b   := n.bridge
+	app := n == &b.app
+	node, name, description, children, click := atspi_metadata(n)
+	role := A11y_Role(node.role)
+	r    := dbus.msg_reader(msg)
+	switch msg.iface {
+	case ATSPI_COLLECTION:
+		return atspi_collection(n, msg, w)
+	case ATSPI_EDITABLE:
+		if !app do return atspi_editable(n, msg, w)
+	case ATSPI_TEXT:
+		if !app do return atspi_text(n, msg, w)
+	case PROPS_IFACE:
+		if msg.member != "Get" || msg.signature != "ss" do return ""
+		iface := dbus.r_string(&r)
+		key   := dbus.r_string(&r)
+		if r.err do return ""
+		switch iface {
+		case ATSPI_COLLECTION, ATSPI_EDITABLE:
+			if key != "version" || (iface == ATSPI_EDITABLE && !atspi_has_editable(node)) { return "" }
+			dbus.w_signature(w, "u")
+			dbus.w_u32(w, 1)
+		case ATSPI_ACCESSIBLE:
+			switch key {
+			case "Name": dbus.arg_variant_string(w, name)
+			case "Description": dbus.arg_variant_string(w, description)
+			case "ChildCount": dbus.arg_variant_i32(w, i32(len(children)))
+			case "Parent":
+				dbus.w_signature(w, "(so)")
+				if app { atspi_ref(w, ATSPI_REGISTRY, ATSPI_ROOT_PATH) } else { atspi_ref(w, bus, atspi_path(n.parent)) }
+			case: return ""
+			}
+		case ATSPI_TEXT:
+			if !atspi_has_text(role) do return ""
+			switch key {
+			case "CharacterCount": dbus.arg_variant_i32(w, i32(utf8.rune_count_in_string(a11y_node_string(&n.data, 0, .Value))))
+			case "CaretOffset":
+				dbus.arg_variant_i32(w, i32(n.focus))
+			case: return ""
+			}
+		case ATSPI_ACTION:
+			if key != "NActions" do return ""
+			dbus.arg_variant_i32(w, click ?1: 0)
+		case ATSPI_APPLICATION:
+			switch key {
+			case "ToolkitName": dbus.arg_variant_string(w, "Trame")
+			case "Id": dbus.arg_variant_i32(w, b.app_id)
+			case: return ""
+			}
+		case: return ""
+		}
+		return "v"
+	case ATSPI_ACCESSIBLE:
+		switch msg.member {
+		case "GetApplication":
+			atspi_ref(w, bus, ATSPI_ROOT_PATH)
+			return "(so)"
+		case "GetRole":
+			dbus.w_u32(w, atspi_role(role))
+			return "u"
+		case "GetState":
+			atspi_write_states(w, n, node)
+			return "au"
+		case "GetInterfaces":
+			atspi_write_interfaces(w, app, click, node)
+			return "as"
+		case "GetAttributes":
+			a, z := dbus.w_array_begin(w, 8)
+			dbus.w_array_end(w, a, z)
+			return "a{ss}"
+		case "GetChildCount":
+			dbus.w_i32(w, i32(len(children)))
+			return "i"
+		case "GetIndexInParent":
+			dbus.w_i32(w, i32(n.index))
+			return "i"
+		case "GetChildren":
+			a, z := dbus.w_array_begin(w, 8)
+
+			for id in children { atspi_ref(w, bus, atspi_path(id)) }
+
+			dbus.w_array_end(w, a, z)
+			return "a(so)"
+		case "GetChildAtIndex":
+			i := int(dbus.r_i32(&r))
+			if r.err || i < 0 || i >= len(children) do return ""
+			atspi_ref(w, bus, atspi_path(children[i]))
+			return "(so)"
+		}
+	case ATSPI_COMPONENT:
+		switch msg.member {
+		case "GrabFocus":
+			valid := .Focus in node.actions && .Disabled not_in node.flags
+			if valid { atspi_queue(n, { target = node.id, action = .Focus }) }
+			dbus.w_bool(w, valid)
+			return "b"
+		case "GetExtents":
+			rect  := node.bounds
+			x, y  := i32(rect[0]), i32(rect[1])
+			coord := dbus.r_u32(&r)
+			if coord == 0 {
+				if pos, ok := b.position.?; ok { x += i32(pos[0]); y += i32(pos[1]) }
+			} else if coord == 2 {
+				if parent, ok := collections.get(&b.nodes, n.parent); ok {
+					x -= i32(parent.data.nodes.data[0].bounds[0])
+					y -= i32(parent.data.nodes.data[0].bounds[1])
+				}
+			}
+			dbus.w_struct(w)
+			dbus.w_i32(w, x); dbus.w_i32(w, y)
+			dbus.w_i32(w, i32(rect[2] - rect[0])); dbus.w_i32(w, i32(rect[3] - rect[1]))
+			return "(iiii)"
+		}
+	case ATSPI_ACTION:
+		if !click || msg.signature != "i" || dbus.r_i32(&r) != 0 || r.err do return ""
+		switch msg.member {
+		case "GetName", "GetLocalizedName":
+			dbus.w_string(w, "click")
+			return "s"
+		case "DoAction":
+			atspi_queue(n, {target = node.id, action = .Click})
+			dbus.w_bool(w, true)
+			return "b"
+		}
+	}
+	return ""
+}

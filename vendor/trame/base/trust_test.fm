@@ -20,7 +20,7 @@ trust_path_rules :: proc(t: ^testing.T) {
 @(test)
 a_test_is_not_restricted :: proc(t: ^testing.T) {
 	testing.expect(t, TRAME_ELEVATED_UNRESTRICTED, "a test build")
-	restrict_if_elevated()   // (what a program's start says: in a test build, nothing)
+	restrict_if_elevated() // (what a program's start says: in a test build, nothing)
 	testing.expect(t, !restricted(), "not restricted, whatever its token")
 	testing.expect(t, may_start("anything"), "an unrestricted process starts what it wants")
 }

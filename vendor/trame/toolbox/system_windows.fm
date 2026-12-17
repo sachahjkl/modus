@@ -10,7 +10,7 @@ base :: #import "../base"
 // reads no zip archive).
 system_program :: proc(name: string) -> string {
 	buf: [win.MAX_PATH]u16
-	n := win.GetSystemDirectoryW(win.wstring(&buf[0]), win.MAX_PATH)
+	n      := win.GetSystemDirectoryW(win.wstring(&buf[0]), win.MAX_PATH)
 	dir, _ := base.utf16_to_utf8(buf[:n], context.temp_allocator)
 	return fmt.temp("{}\\{}.exe", dir, name)
 }
@@ -19,9 +19,9 @@ system_program :: proc(name: string) -> string {
 // opened as data and the group looked for.
 exe_has_icon :: proc(path: string) -> bool {
 	module := win.LoadLibraryExW(base.utf8_to_wstring(path), nil, {.LOAD_LIBRARY_AS_DATAFILE, .LOAD_LIBRARY_AS_IMAGE_RESOURCE})
-	if module == nil { return false }
+	if module == nil do return false
 	defer win.FreeLibrary(module)
-	return win.FindResourceW(module, transmute(win.LPCWSTR)uintptr(1), transmute(win.LPCWSTR)win.RT_GROUP_ICON) != nil
+	return win.FindResourceW(module, transmute(win.LPCWSTR) uintptr(1), transmute(win.LPCWSTR) win.RT_GROUP_ICON) != nil
 }
 
 // What a stamp file ends with (the ones PowerShell's Set-Content wrote end so on Windows, and stay valid).
@@ -32,6 +32,6 @@ CRASH_LINKER_FLAGS :: "/MAP"
 // The exit code of a finished process; -1 when it did not exit. Windows gives it as an unsigned number: it is read back as the
 // program's 32-bit int (`exit(-1)` is -1, a crash's NTSTATUS is negative).
 exit_code :: proc(state: os.Process_State) -> int {
-	if !state.exited { return -1 }
+	if !state.exited do return -1
 	return int(i32(u32(state.exit_code)))
 }

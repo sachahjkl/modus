@@ -1,0 +1,11 @@
+#+build !linux
+#module desktop
+
+#import "std:testing"
+
+@(test)
+svg_render_reports_no_engine :: proc(t: ^testing.T) {
+	document := `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32"/></svg>`
+	icon, ok := svg_render(transmute([]u8) document, 32, context.allocator)
+	testing.expect(t, !ok && icon.rgba == nil && icon.size == [2]int {})
+}

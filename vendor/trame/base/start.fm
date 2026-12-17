@@ -12,7 +12,6 @@
 // The process's start is the system's: Windows' process creation time, Linux's start time in /proc/self/stat (in
 // clock ticks, 10 ms). Read once, before main (start_init); elsewhere the clock starts there.
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:sync"
 time :: #import "std:temporal"
@@ -27,16 +26,16 @@ Start_Step :: struct {
 // The most steps kept: the later ones are not.
 START_STEPS_MAX :: 48
 
-@(private = "file") start_origin: time.Monotonic_Instant                           // the process's start on the monotonic clock
-@(private = "file") start_lock: sync.Mutex                            // guards start_kept and start_count
+@(private = "file") start_origin: time.Monotonic_Instant // the process's start on the monotonic clock
+@(private = "file") start_lock: sync.Mutex // guards start_kept and start_count
 @(private = "file") start_kept: [START_STEPS_MAX]Start_Step
 @(private = "file") start_count: int
 
 @(init, private = "file")
 start_init :: proc "contextless" () {
-	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
-	now := time.monotonic_now()
-	age := process_age_ns()   // (0: the system does not say: the clock starts here)
+	context      = Context {allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	now         := time.monotonic_now()
+	age         := process_age_ns() // (0: the system does not say: the clock starts here)
 	start_origin = time.Monotonic_Instant(i64(now) - age)
 }
 
@@ -52,8 +51,10 @@ start_ms :: proc "contextless" () -> f64 {
 start_mark :: proc(what: string) -> bool {
 	ms := start_ms()
 	sync.mutex_lock(&start_lock); defer sync.mutex_unlock(&start_lock)
-	if start_count >= START_STEPS_MAX { return false }
-	for s in start_kept[:start_count] { if s.what == what { return false } }
+	if start_count >= START_STEPS_MAX do return false
+
+	for s in start_kept[:start_count] { if s.what == what do return false }
+
 	start_kept[start_count] = {what, ms}
 	start_count += 1
 	return true
@@ -69,5 +70,6 @@ start_steps :: proc(buf: []Start_Step) -> []Start_Step {
 // The steps on standard error, one per line: "start: <ms> ms  <what>".
 start_print :: proc() {
 	buf: [START_STEPS_MAX]Start_Step
-	for s in start_steps(buf[:]) { _ = os.write_standard_error(fmt.to_string("start: {:>7.1f} ms  {}\n", s.ms, s.what)) }
+
+	for s in start_steps(buf) { _ = os.write_standard_error(fmt.to_string("start: {:>7.1f} ms  {}\n", s.ms, s.what)) }
 }

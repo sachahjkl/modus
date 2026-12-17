@@ -3,10 +3,9 @@
 // The value kinds (Value_Kind): what each reads, refuses and shows.
 
 #import "std:testing"
-fmt :: #import "std:format"
 
 @(private = "file")
-VALUE_DEFS := [13]Def{
+VALUE_DEFS := [13]Def {
 	{name = "cache.size", kind = .Int, default = {i = 4 << 20}, value_kind = .Size},
 	{name = "cache.size_kib", kind = .Int, default = {i = 1024}, value_kind = .Size, unit = .Kibibyte},
 	{name = "input.delay", kind = .Int, default = {i = 300}, value_kind = .Duration},
@@ -25,7 +24,7 @@ VALUE_DEFS := [13]Def{
 @(private = "file")
 value_prefs :: proc() -> Prefs {
 	p := prefs_make()
-	register(&p, VALUE_DEFS[:])
+	register(&p, VALUE_DEFS)
 	return p
 }
 
@@ -35,14 +34,16 @@ value_prefs :: proc() -> Prefs {
 a_size_typed_with_a_suffix :: proc(t: ^testing.T) {
 	p := value_prefs()
 	defer prefs_destroy(&p)
-	cases := []struct { text: string, bytes: i64 }{
+	cases := []struct { text: string, bytes: i64 } {
 		{"4 MiB", 4 << 20}, {"4M", 4 << 20}, {"4mib", 4 << 20}, {"2 MB", 2_000_000}, {"1.5 KiB", 1536}, {"512", 512},
 		{"512 B", 512}, {"1 GiB", 1 << 30},
 	}
+
 	for c in cases {
 		testing.expectf(t, set_from_string(&p, "cache.size", c.text, .User) == .None, "{:q} is a size", c.text)
 		testing.expectf(t, int_of(&p, "cache.size") == c.bytes, "{:q}: {} bytes, not {}", c.text, c.bytes, int_of(&p, "cache.size"))
 	}
+
 	testing.expect_value(t, set_from_string(&p, "cache.size", "4 ms", .User), Set_Error.Bad_Type)
 	testing.expect_value(t, set_from_string(&p, "cache.size", "-1 KiB", .User), Set_Error.Out_Of_Range)
 	// (a setting kept in KiB: the suffix converts to its unit)
@@ -58,14 +59,16 @@ a_size_shows_in_its_largest_exact_unit :: proc(t: ^testing.T) {
 	p := value_prefs()
 	defer prefs_destroy(&p)
 	d := entry(&p, ref_of(&p, "cache.size")).def
-	cases := []struct { bytes: i64, shown: string }{
+	cases := []struct { bytes: i64, shown: string } {
 		{4 << 20, "4 MiB"}, {1536, "1.5 KiB"}, {1000, "1000 B"}, {(1 << 30) + 1, "1073741825 B"},
 	}
+
 	for c in cases {
 		testing.expect_value(t, shown_text(d, {i = c.bytes}), c.shown)
 		v, err := parse_value(d, c.shown)
 		testing.expectf(t, err == .None && v.i == c.bytes, "{:q} reads back as {}", c.shown, c.bytes)
 	}
+
 	// (97.65625 MiB is not exact to two decimals: the next unit down that is)
 	testing.expect_value(t, shown_text(d, {i = 100_000 << 10}), "100000 KiB")
 	kib := entry(&p, ref_of(&p, "cache.size_kib")).def
@@ -125,13 +128,17 @@ a_fraction_is_shown_in_percent :: proc(t: ^testing.T) {
 a_color_that_does_not_parse_is_refused :: proc(t: ^testing.T) {
 	p := value_prefs()
 	defer prefs_destroy(&p)
-	for bad in ([]string{"red", "#12", "#12345", "#gggggg", "e8743b", "#e8743b0"}) {
+
+	for bad in ([]string { "red", "#12", "#12345", "#gggggg", "e8743b", "#e8743b0" }) {
 		testing.expectf(t, set_from_string(&p, "look.accent", bad, .User) == .Bad_Type, "{:q} is no colour", bad)
 	}
+
 	testing.expect_value(t, string_of(&p, "look.accent"), "#e8743b")
-	for good in ([]string{"#fff", "#ffff", "#1a2b3c", "#1A2B3C80", ""}) {
+
+	for good in ([]string { "#fff", "#ffff", "#1a2b3c", "#1A2B3C80", "" }) {
 		testing.expectf(t, set_from_string(&p, "look.accent", good, .User) == .None, "{:q} is a colour", good)
 	}
+
 	testing.expect(t, value_hint(entry(&p, ref_of(&p, "look.accent")).def) != "", "a refused colour says what is taken")
 	testing.expect_value(t, set_from_string(&p, "update.url", "example.org/updates", .User), Set_Error.Bad_Type)
 	testing.expect_value(t, set_from_string(&p, "update.url", "https:", .User), Set_Error.Bad_Type)
@@ -165,15 +172,19 @@ the_units_belong_to_their_kinds :: proc(t: ^testing.T) {
 			testing.expectf(t, UNITS[u].kind == vk, "{} is a unit of {}", (proc "contextless" (_v: Unit) -> string { #partial switch _v { case .None: return "None"; case .Byte: return "Byte"; case .Kibibyte: return "Kibibyte"; case .Mebibyte: return "Mebibyte"; case .Millisecond: return "Millisecond"; case .Second: return "Second"; case .Minute: return "Minute"; case .Hour: return "Hour"; case .Day: return "Day"; case .Pixel: return "Pixel"; case .Em: return "Em"; case .Milli_Em: return "Milli_Em"; case .Percent: return "Percent"; case .Times: return "Times"; case .Per_Second: return "Per_Second"; case .Pixel_Per_Second: return "Pixel_Per_Second"; }; return "" })(u), (proc "contextless" (_v: Value_Kind) -> string { #partial switch _v { case .Plain: return "Plain"; case .Font_Family: return "Font_Family"; case .Theme: return "Theme"; case .Color: return "Color"; case .Path: return "Path"; case .Address: return "Address"; case .Keys: return "Keys"; case .Size: return "Size"; case .Duration: return "Duration"; case .Fraction: return "Fraction"; case .Length: return "Length"; case .Factor: return "Factor"; case .Rate: return "Rate"; }; return "" })(vk))
 			testing.expectf(t, i > 0 || UNITS[u].symbol != "", "{} has a symbol", (proc "contextless" (_v: Unit) -> string { #partial switch _v { case .None: return "None"; case .Byte: return "Byte"; case .Kibibyte: return "Kibibyte"; case .Mebibyte: return "Mebibyte"; case .Millisecond: return "Millisecond"; case .Second: return "Second"; case .Minute: return "Minute"; case .Hour: return "Hour"; case .Day: return "Day"; case .Pixel: return "Pixel"; case .Em: return "Em"; case .Milli_Em: return "Milli_Em"; case .Percent: return "Percent"; case .Times: return "Times"; case .Per_Second: return "Per_Second"; case .Pixel_Per_Second: return "Pixel_Per_Second"; }; return "" })(u))
 		}
+
 		if is_measure(vk) { testing.expectf(t, !value_kind_stores(vk, .String), "{} is a number", (proc "contextless" (_v: Value_Kind) -> string { #partial switch _v { case .Plain: return "Plain"; case .Font_Family: return "Font_Family"; case .Theme: return "Theme"; case .Color: return "Color"; case .Path: return "Path"; case .Address: return "Address"; case .Keys: return "Keys"; case .Size: return "Size"; case .Duration: return "Duration"; case .Fraction: return "Fraction"; case .Length: return "Length"; case .Factor: return "Factor"; case .Rate: return "Rate"; }; return "" })(vk)) }
-		name := VALUE_KIND_NAMES[vk]
+		name     := VALUE_KIND_NAMES[vk]
 		back, ok := value_kind_of(name)
 		testing.expectf(t, ok && back == vk, "{:q} names {}", name, (proc "contextless" (_v: Value_Kind) -> string { #partial switch _v { case .Plain: return "Plain"; case .Font_Family: return "Font_Family"; case .Theme: return "Theme"; case .Color: return "Color"; case .Path: return "Path"; case .Address: return "Address"; case .Keys: return "Keys"; case .Size: return "Size"; case .Duration: return "Duration"; case .Fraction: return "Fraction"; case .Length: return "Length"; case .Factor: return "Factor"; case .Rate: return "Rate"; }; return "" })(vk))
 	}
+
 	for u in Unit {
-		if u == .None { continue }
+		if u == .None do continue
 		found := false
+
 		for k in KIND_UNITS[UNITS[u].kind] { if k == u { found = true } }
+
 		testing.expectf(t, found, "{} is listed with its kind", (proc "contextless" (_v: Unit) -> string { #partial switch _v { case .None: return "None"; case .Byte: return "Byte"; case .Kibibyte: return "Kibibyte"; case .Mebibyte: return "Mebibyte"; case .Millisecond: return "Millisecond"; case .Second: return "Second"; case .Minute: return "Minute"; case .Hour: return "Hour"; case .Day: return "Day"; case .Pixel: return "Pixel"; case .Em: return "Em"; case .Milli_Em: return "Milli_Em"; case .Percent: return "Percent"; case .Times: return "Times"; case .Per_Second: return "Per_Second"; case .Pixel_Per_Second: return "Pixel_Per_Second"; }; return "" })(u))
 	}
 }

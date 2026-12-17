@@ -16,24 +16,42 @@ Exported :: struct {
 
 Object_Handler :: proc(user: rawptr, c: ^Conn, msg: ^Message) -> bool
 
-connect_bus :: proc(bus: Bus_Kind, allocator: Allocator = context.allocator, unix_fds: bool = false) -> ^Conn { return nil }
-connect_bus_address :: proc(addr: string, allocator: Allocator = context.allocator, unix_fds: bool = false) -> ^Conn { return nil }
-conn_fd    :: proc(c: ^Conn) -> i32 { return -1 }
-conn_name  :: proc(c: ^Conn) -> string { return "" }
-conn_unix_fds :: proc(c: ^Conn) -> bool { return false }
-call_with_fds :: proc(c: ^Conn, destination, path, iface, member, signature: string, body: []u8, fds: []i32, timeout_ms := DEFAULT_CALL_TIMEOUT_MS) -> (msg: Message, ok: bool) { return {}, false }
-conn_alive :: proc(c: ^Conn) -> bool { return false }
-conn_close :: proc(c: ^Conn) {}
-dispatch   :: proc(c: ^Conn) {}
+connect_bus :: proc(_: Bus_Kind, _: Allocator = context.allocator, _: bool = false) -> ^Conn { return nil }
 
-call :: proc(c: ^Conn, destination, path, iface, member, signature: string, body: []u8, timeout_ms := DEFAULT_CALL_TIMEOUT_MS, interactive: bool = false) -> (msg: Message, ok: bool) { return {}, false }
-call_async :: proc(c: ^Conn, destination, path, iface, member, signature: string, body: []u8, handler: Reply_Handler, user: rawptr, deadline_ms := DEFAULT_CALL_TIMEOUT_MS, interactive: bool = false) -> bool { return false }
-call_noreply :: proc(c: ^Conn, destination, path, iface, member, signature: string, body: []u8) -> bool { return false }
-emit_signal :: proc(c: ^Conn, path, iface, member, signature: string, body: []u8) -> bool { return false }
-reply_return :: proc(c: ^Conn, to: ^Message, signature: string, body: []u8) -> bool { return false }
-reply_error :: proc(c: ^Conn, to: ^Message, error_name, message: string) -> bool { return false }
-subscribe :: proc(c: ^Conn, sender, path, iface, member: string, handler: Signal_Handler, user: rawptr) -> u32 { return 0 }
-unsubscribe :: proc(c: ^Conn, id: u32) {}
-export_object :: proc(c: ^Conn, path: string, handler: Object_Handler, user: rawptr) {}
-export_remove :: proc(c: ^Conn, path: string) {}
-request_name :: proc(c: ^Conn, name: string, flags: u32 = 0) -> bool { return false }
+connect_bus_address :: proc(_: string, _: Allocator = context.allocator, _: bool = false) -> ^Conn { return nil }
+
+conn_fd :: proc(_: ^Conn) -> i32 { return -1 }
+
+conn_name :: proc(_: ^Conn) -> string { return "" }
+
+conn_unix_fds :: proc(_: ^Conn) -> bool { return false }
+
+call_with_fds :: proc(_: ^Conn, _, _, _, _, _: string, _: []u8, _: []i32, _ := DEFAULT_CALL_TIMEOUT_MS) -> (msg: Message, ok: bool) { return {}, false }
+
+conn_alive :: proc(_: ^Conn) -> bool { return false }
+
+conn_close :: proc(_: ^Conn) {}
+
+dispatch :: proc(_: ^Conn) {}
+
+call :: proc(_: ^Conn, _, _, _, _, _: string, _: []u8, _ := DEFAULT_CALL_TIMEOUT_MS, _: bool = false) -> (msg: Message, ok: bool) { return {}, false }
+
+call_async :: proc(_: ^Conn, _, _, _, _, _: string, _: []u8, _: Reply_Handler, _: rawptr, _ := DEFAULT_CALL_TIMEOUT_MS, _: bool = false) -> bool { return false }
+
+call_noreply :: proc(_: ^Conn, _, _, _, _, _: string, _: []u8) -> bool { return false }
+
+emit_signal :: proc(_: ^Conn, _, _, _, _: string, _: []u8) -> bool { return false }
+
+reply_return :: proc(_: ^Conn, _: ^Message, _: string, _: []u8) -> bool { return false }
+
+reply_error :: proc(_: ^Conn, _: ^Message, _, _: string) -> bool { return false }
+
+subscribe :: proc(_: ^Conn, _, _, _, _: string, _: Signal_Handler, _: rawptr) -> u32 { return 0 }
+
+unsubscribe :: proc(_: ^Conn, _: u32) {}
+
+export_object :: proc(_: ^Conn, _: string, _: Object_Handler, _: rawptr) {}
+
+export_remove :: proc(_: ^Conn, _: string) {}
+
+request_name :: proc(_: ^Conn, _: string, _: u32 = 0) -> bool { return false }

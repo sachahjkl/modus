@@ -1,0 +1,97 @@
+#module ui
+
+store :: #import "../store"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+@(private)
+View_Storage :: struct {
+	entries:    collections.Array(store.Entry),
+	index:      collections.Map(string, int),
+	persistent: bool,
+	file:       store.Store,
+}
+
+// Restore the initial snapshot before any view opens. The file is owned by the drain after this point.
+@(private)
+view_storage_open :: proc(storage: ^View_Storage, path: string, allocator: Allocator) {
+	if path == "" do return
+	_ = store.open_queued(&storage.file, path, os.heap_allocator())
+
+	for entry in store.list(&storage.file) {
+		_ = view_storage_set(storage, entry.key, entry.value, allocator)
+	}
+
+	storage.persistent = true
+}
+
+@(private)
+view_storage_get :: proc(storage: ^View_Storage, key: string) -> (string, bool) {
+	index := collections.get(&storage.index, key) or { return "", false }
+	return (strings.clone(storage.entries.data[index].value, context.temp_allocator) or_else ""), true
+}
+
+@(private)
+view_storage_keys :: proc(storage: ^View_Storage) -> []string {
+	keys := memory.make_slice(string, storage.entries.count, context.temp_allocator) or_else nil
+
+	for entry, index in collections.to_slice(&storage.entries) {
+		keys[index] = strings.clone(entry.key, context.temp_allocator) or_else ""
+	}
+
+	return keys
+}
+
+@(private)
+view_storage_set :: proc(storage: ^View_Storage, key, value: string, allocator: Allocator) -> bool {
+	if key == "" || strings.index_any(key, "\t\r\n") >= 0 || strings.index_any(value, "\r\n") >= 0 do return false
+	if storage.entries.allocator.procedure == nil {
+		storage.entries = collections.array_make(store.Entry, 0, allocator)
+		storage.index   = collections.map_make(string, int, 0, allocator)
+	}
+	if index, found := collections.get(&storage.index, key); found {
+		entry := &storage.entries.data[index]
+		if entry.value == value do return true
+		copy := strings.clone(value, allocator) or { return false }
+		memory.free(entry.value, allocator)
+		entry.value = copy
+	} else {
+		entry_key   := strings.clone(key, allocator) or { return false }
+		entry_value := strings.clone(value, allocator) or { memory.free(entry_key, allocator); return false }
+		_ = collections.set(&storage.index, entry_key, storage.entries.count)
+		_ = collections.append(&storage.entries, store.Entry {entry_key, entry_value})
+	}
+	return !storage.persistent || store.set_later(&storage.file, key, value)
+}
+
+@(private)
+view_storage_remove :: proc(storage: ^View_Storage, key: string) {
+	index := collections.get(&storage.index, key) or { return }
+	entry := storage.entries.data[index]
+	if storage.persistent { _ = store.remove_later(&storage.file, entry.key) }
+	collections.remove(&storage.index, entry.key)
+	collections.ordered_remove(&storage.entries, index)
+
+	for slot in index..<storage.entries.count {
+		_ = collections.set(&storage.index, storage.entries.data[slot].key, slot)
+	}
+
+	memory.free(entry.key, storage.entries.allocator)
+	memory.free(entry.value, storage.entries.allocator)
+}
+
+@(private)
+view_storage_close :: proc(storage: ^View_Storage) {
+	if storage.persistent { store.close(&storage.file) }
+	allocator := storage.entries.allocator
+
+	for entry in collections.to_slice(&storage.entries) {
+		memory.free(entry.key, allocator)
+		memory.free(entry.value, allocator)
+	}
+
+	collections.destroy(&storage.entries)
+	collections.destroy(&storage.index)
+}

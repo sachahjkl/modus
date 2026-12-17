@@ -19,7 +19,6 @@
 // A copy in a folder that takes no file from this process (an install for everyone: Program Files, /opt) is updated by
 // an administrator: its phase is Administered, and nothing is checked nor written there.
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:strings"
 #import "std:sync"
@@ -49,46 +48,46 @@ Channel :: struct {
 }
 
 Updater_Options :: struct {
-	product:     Product,
+	product: Product,
 	// the URL of the folder of the release's files, "/" at the end: its manifest, .sig and program. A product with channels:
 	// "" takes each channel's own folder; set, it holds every channel's files (a mirror: their manifests' names differ)
 	folder:      string,
-	channels:    []Channel,       // a product with channels: each one's folder (nil: none; the caller's, read at the start only)
-	channel:     string,          // the channel followed, a name of `channels` ("": a product without channels); set_channel changes it
-	current:     string,          // the running version (X.Y.Z)
-	exe:         string,          // the running program, the one replaced ("": its own executable, found on the updater's thread)
-	user_agent:  string,          // "": tk_http's
-	every:       time.Duration,   // between two checks (0: CHECK_EVERY)
-	retry:       time.Duration,   // after a check that failed (0: RETRY_AFTER)
-	first_check: time.Duration,   // after the start (0: FIRST_CHECK)
+	channels:    []Channel, // a product with channels: each one's folder (nil: none; the caller's, read at the start only)
+	channel:     string, // the channel followed, a name of `channels` ("": a product without channels); set_channel changes it
+	current:     string, // the running version (X.Y.Z)
+	exe:         string, // the running program, the one replaced ("": its own executable, found on the updater's thread)
+	user_agent:  string, // "": tk_http's
+	every:       time.Duration, // between two checks (0: CHECK_EVERY)
+	retry:       time.Duration, // after a check that failed (0: RETRY_AFTER)
+	first_check: time.Duration, // after the start (0: FIRST_CHECK)
 	// Called on the updater's thread when status changed (never after updater_stop returned): the program posts to its
 	// interface's thread (ui.post), which reads status. nil: the program reads status when it likes.
-	news:        proc(user: rawptr),
-	user:        rawptr,
+	news: proc(user: rawptr),
+	user: rawptr,
 }
 
 Phase :: enum {
-	Idle,          // nothing on offer: the last check found nothing newer, or none was made
+	Idle, // nothing on offer: the last check found nothing newer, or none was made
 	Checking,
-	Available,     // a newer version, signed and checked, not installed (the mode is not Install)
-	Downloading,   // and put in place
-	Installed,     // the new program is in place: it runs at the next start
-	Managed,       // a package manager updates this copy: nothing is checked
+	Available, // a newer version, signed and checked, not installed (the mode is not Install)
+	Downloading, // and put in place
+	Installed, // the new program is in place: it runs at the next start
+	Managed, // a package manager updates this copy: nothing is checked
 	// an administrator updates this copy (an install for everyone): its folder takes no file from this process, so
 	// nothing is checked nor downloaded that could not be put in place
 	Administered,
-	Refused,       // this process runs with more rights than its user's files (base.restricted): nothing is checked nor placed
+	Refused, // this process runs with more rights than its user's files (base.restricted): nothing is checked nor placed
 }
 
 // What the updater is at, for the program to show. Strings in the caller's temporary allocator.
 Status :: struct {
 	phase:   Phase,
-	version: string,   // Available, Downloading, Installed: the version on offer
-	result:  string,   // what the last check or install found ("" none yet): "up to date", a failure's reason...
-	failed:  bool,     // that result is a failure
-	asked:   bool,     // that result answers check_now or install_now: the program says it, even "up to date"
-	install: bool,     // that result is an install's (install_now, or the mode Install), not a check's
-	serial:  int,      // grows at each change: a program says each result once
+	version: string, // Available, Downloading, Installed: the version on offer
+	result:  string, // what the last check or install found ("" none yet): "up to date", a failure's reason...
+	failed:  bool, // that result is a failure
+	asked:   bool, // that result answers check_now or install_now: the program says it, even "up to date"
+	install: bool, // that result is an install's (install_now, or the mode Install), not a check's
+	serial:  int, // grows at each change: a program says each result once
 	// Downloading: the bytes come so far, of the program's signed size (the manifest's: always known). The serial grows
 	// at each whole percent, so a program redraws its bar a hundred times at most.
 	received, size: i64,
@@ -96,33 +95,42 @@ Status :: struct {
 
 // How far the download is, 0..1 (0 out of Downloading).
 progress :: proc(st: Status) -> f32 {
-	if st.phase != .Downloading || st.size <= 0 { return 0 }
+	if st.phase != .Downloading || st.size <= 0 do return 0
 	return f32(clamp(f64(st.received) / f64(st.size), 0, 1))
 }
 
 Updater :: struct {
-	options:   Updater_Options,   // (its strings owned)
+	published: Atomic(^Published_Status),
+	readers:   Atomic(int),
+	retired:   ^Published_Status,
+	options:   Updater_Options, // (its strings owned)
 	mutex:     sync.Mutex,
 	cond:      sync.Cond,
 	phase:     Phase,
-	offer:     Manifest,          // Available, Downloading (owned)
-	version:   string,            // Installed (owned)
-	result:    string,            // (owned)
+	offer:     Manifest, // Available, Downloading (owned)
+	version:   string, // Installed (owned)
+	result:    string, // (owned)
 	failed:    bool,
 	asked:     bool,
-	install:   bool,              // the result is an install's
+	install:   bool, // the result is an install's
 	serial:    int,
-	received:  i64,               // Downloading: the bytes come so far
-	percent:   int,               // Downloading: the whole percent last told
+	received:  i64, // Downloading: the bytes come so far
+	percent:   int, // Downloading: the whole percent last told
 	auto:      Auto_Mode,
 	want_check, want_install: bool,
-	want_asked: bool,             // the check or install wanted was asked by the user
+	want_asked: bool, // the check or install wanted was asked by the user
 	next_check: time.Instant,
-	stopped:   bool,
-	stop_flag: Atomic(bool),      // atomic mirror of stopped: polled unlocked while writing <exe>.update
-	placing:   bool,              // true while place_with_stop has <exe>.update open on disk
-	place_done: sync.Cond,        // signalled when placing clears so updater_stop waits before exit
-	holders:   int,               // the program and the thread: the last one frees it
+	stopped:    bool,
+	stop_flag:  Atomic(bool), // atomic mirror of stopped: polled unlocked while writing <exe>.update
+	placing:    bool, // true while place_with_stop has <exe>.update open on disk
+	place_done: sync.Cond, // signalled when placing clears so updater_stop waits before exit
+	holders:    Atomic(int), // program, updater thread and queued requests
+}
+
+@(private)
+Published_Status :: struct {
+	value: Status,
+	next:  ^Published_Status,
 }
 
 @(private = "file")
@@ -132,37 +140,41 @@ heap :: proc() -> Allocator { return os.heap_allocator() }
 // earlier update left beside the program is removed first, on its thread (remove_leftovers): nothing here touches the disk.
 updater_start :: proc(o: Updater_Options) -> ^Updater {
 	u, _ := memory.new(Updater, heap())
-	o := o
-	o.folder, _ = strings.clone(o.folder, heap())
+	o    := o
+	o.folder, _  = strings.clone(o.folder, heap())
 	channels, _ := memory.make_slice(Channel, len(o.channels), heap())
+
 	for c, i in o.channels {
-		cname, _ := strings.clone(c.name, heap())
+		cname, _   := strings.clone(c.name, heap())
 		cfolder, _ := strings.clone(c.folder, heap())
 		channels[i] = {cname, cfolder}
 	}
-	o.channels = channels
-	o.channel, _ = strings.clone(o.channel, heap())
-	o.current, _ = strings.clone(o.current, heap())
-	o.exe, _ = strings.clone(o.exe, heap())
+
+	o.channels      = channels
+	o.channel, _    = strings.clone(o.channel, heap())
+	o.current, _    = strings.clone(o.current, heap())
+	o.exe, _        = strings.clone(o.exe, heap())
 	o.user_agent, _ = strings.clone(o.user_agent, heap())
 	if o.every <= 0 { o.every = CHECK_EVERY }
 	if o.retry <= 0 { o.retry = RETRY_AFTER }
 	if o.first_check <= 0 { o.first_check = FIRST_CHECK }
-	u.options = o
+	u.options    = o
 	u.next_check = time.instant_add(time.instant_now(), o.first_check)
 	// (an elevated process, or the machine copy, never downloads nor places a program: the file it writes is one an
 	// administrator's process then runs; base.restricted)
 	if base.restricted() {
 		u.phase = .Refused
-		u.holders = 1
+		u.holders.store(1, .Relaxed)
+		publish_status(u)
 		return u
 	}
-	if strings.has_prefix(o.exe, "/nix/store/") {   // (desktop.in_nix_store: Nix updates it)
+	if strings.has_prefix(o.exe, "/nix/store/") { // (desktop.in_nix_store: Nix updates it)
 		u.phase = .Managed
-		u.holders = 1
+		u.holders.store(1, .Relaxed)
+		publish_status(u)
 		return u
 	}
-	u.holders = 2
+	u.holders.store(2, .Relaxed)
 	// (the thread frees itself when it ends, maybe after the caller's allocator: it is the heap's, like the rest)
 	_ctx_0 := context; _ctx_0.allocator = heap(); context = _ctx_0
 	thread.create_and_start_with_poly_data(u, updater_run, self_cleanup = true)
@@ -176,20 +188,21 @@ updater_start :: proc(o: Updater_Options) -> ^Updater {
 // waits (bounded) for it to close and remove `<exe>.update` so kernel process teardown never sweeps
 // a half-written executable handle.
 updater_stop :: proc(u: ^Updater) {
-	if u == nil { return }
+	if u == nil do return
 	sync.mutex_lock(&u.mutex)
 	u.stopped = true
 	u.stop_flag.store(true, .Release)
 	sync.cond_signal(&u.cond)
 	if u.placing {
 		deadline := time.instant_add(time.instant_now(), STOP_PLACE_WAIT)
+
 		for u.placing {
 			left := time.instant_difference(time.instant_now(), deadline)
-			if left <= 0 { break }
+			if left <= 0 do break
 			_ = sync.cond_wait_with_timeout(&u.place_done, &u.mutex, left)
 		}
 	}
-	updater_release(u)   // (unlocks)
+	updater_release(u) // (unlocks)
 }
 
 // What the updater does by itself: nothing (check_now and install_now only), check (after the start, then every
@@ -206,20 +219,26 @@ set_auto :: proc(u: ^Updater, mode: Auto_Mode) {
 // version is being installed or is installed.
 check_now :: proc(u: ^Updater) {
 	sync.mutex_lock(&u.mutex); defer sync.mutex_unlock(&u.mutex)
-	if u.phase == .Managed { u.result, u.failed, u.asked, u.install = replace(u.result, i18n.tr("a package manager updates this copy")), false, true, false; u.serial += 1; return }
-	if u.phase == .Administered { u.result, u.failed, u.asked, u.install = replace(u.result, i18n.tr("an administrator updates this copy")), false, true, false; u.serial += 1; return }
-	if u.phase == .Refused { u.asked = true; u.serial += 1; return }
+	if u.stopped do return
+	if u.phase == .Managed || u.phase == .Administered || u.phase == .Refused {
+		if u.phase == .Managed { u.result = replace(u.result, i18n.tr("a package manager updates this copy")) }
+		if u.phase == .Administered { u.result = replace(u.result, i18n.tr("an administrator updates this copy")) }
+		u.failed, u.asked, u.install = false, true, false
+		tell(u)
+		return
+	}
 	if u.phase == .Checking || u.phase == .Downloading || u.phase == .Installed { return }
 	u.want_check, u.want_asked = true, true
 	sync.cond_signal(&u.cond)
 }
 
-// Installs the version on offer (Available).
-install_now :: proc(u: ^Updater) {
+// Request the current offer. A nonnegative serial rejects an offer that changed since the user saw it.
+install_now :: proc(u: ^Updater, serial: int = -1) -> bool {
 	sync.mutex_lock(&u.mutex); defer sync.mutex_unlock(&u.mutex)
-	if u.phase != .Available { return }
+	if u.stopped || u.phase != .Available || (serial >= 0 && serial != u.serial) do return false
 	u.want_install, u.want_asked = true, true
 	sync.cond_signal(&u.cond)
+	return true
 }
 
 // Follows `channel` (a name of Updater_Options.channels) from now on. What was on offer was the other channel's: it is
@@ -227,9 +246,9 @@ install_now :: proc(u: ^Updater) {
 // was asked for). With set_auto on, the new channel is checked at once.
 set_channel :: proc(u: ^Updater, channel: string) {
 	sync.mutex_lock(&u.mutex); defer sync.mutex_unlock(&u.mutex)
-	if u.options.channel == channel { return }
+	if u.options.channel == channel do return
 	u.options.channel = replace(u.options.channel, channel)
-	if u.phase == .Managed || u.phase == .Administered { return }
+	if u.phase == .Managed || u.phase == .Administered do return
 	if u.phase == .Available {
 		manifest_destroy(&u.offer, heap())
 		u.phase = .Idle
@@ -242,49 +261,81 @@ set_channel :: proc(u: ^Updater, channel: string) {
 
 // The folder of `channel`'s files: Updater_Options.folder when set, else the channel's own.
 folder_of :: proc(o: Updater_Options, channel: string) -> string {
-	if o.folder != "" { return o.folder }
-	for c in o.channels { if c.name == channel { return c.folder } }
+	if o.folder != "" do return o.folder
+
+	for c in o.channels { if c.name == channel do return c.folder }
+
 	return ""
 }
 
 // The folder of the files of a GitHub repository's latest release ("owner/name"), "/" at the end: what
 // Updater_Options.folder takes for a product published there.
 latest_release_folder :: proc(repository: string, allocator: Allocator = context.allocator) -> string {
-	out, _ := strings.concatenate([]string{"https://github.com/", repository, "/releases/latest/download/"}, allocator)
+	out, _ := strings.concatenate([]string {"https://github.com/", repository, "/releases/latest/download/"}, allocator)
 	return out
 }
 
+// A reader enters before loading the pointer. The writer retires the old pointer before checking for readers.
+@(nonblocking)
 status :: proc(u: ^Updater, allocator: Allocator = context.temp_allocator) -> Status {
-	sync.mutex_lock(&u.mutex); defer sync.mutex_unlock(&u.mutex)
-	version := u.phase == .Installed ? u.version : (u.phase == .Available || u.phase == .Downloading) ? u.offer.version : ""
-	size := u.phase == .Downloading ? u.offer.size : 0
-	received := u.phase == .Downloading ? u.received : 0
-	ver_copy, _ := strings.clone(version, allocator)
-	res_copy, _ := strings.clone(u.result, allocator)
-	return {u.phase, ver_copy, res_copy, u.failed, u.asked, u.install, u.serial, received, size}
+	_ = u.readers.add(1, .Seq_Cst)
+	defer _ = u.readers.sub(1, .Seq_Cst)
+	p := u.published.load(.Seq_Cst)
+	if p == nil do return {}
+	value := p.value
+	value.version, _ = strings.clone(value.version, allocator)
+	value.result, _  = strings.clone(value.result, allocator)
+	return value
+}
+
+@(private = "file")
+publish_status :: proc(u: ^Updater) {
+	p        := memory.new(Published_Status, heap()) or { return }
+	version  := u.phase == .Installed ?u.version: (u.phase == .Available || u.phase == .Downloading) ?u.offer.version: ""
+	size     := u.phase == .Downloading ?u.offer.size: 0
+	received := u.phase == .Downloading ?u.received: 0
+	ver_copy, _ := strings.clone(version, heap())
+	res_copy, _ := strings.clone(u.result, heap())
+	p.value      = {u.phase, ver_copy, res_copy, u.failed, u.asked, u.install, u.serial, received, size}
+	if old := u.published.exchange(p, .Seq_Cst); old != nil {
+		old.next  = u.retired
+		u.retired = old
+	}
+	if u.readers.load(.Seq_Cst) == 0 { release_retired(u) }
+}
+
+@(private = "file")
+release_retired :: proc(u: ^Updater) {
+	for u.retired != nil {
+		p        := u.retired
+		u.retired = p.next
+		memory.free(p.value.version, heap())
+		memory.free(p.value.result, heap())
+		memory.free(p, heap())
+	}
 }
 
 // The state in a sentence, for the Updates page (prefs_page): the one place that says the whole state. A program's bar
 // shows the state with prefs_page.update_badge, and says only `notice`.
 status_words :: proc(st: Status, allocator: Allocator = context.temp_allocator) -> string {
 	switch st.phase {
-	case .Managed:     return i18n.tr("A package manager updates this copy.")
+	case .Managed: return i18n.tr("A package manager updates this copy.")
 	case .Administered: return i18n.tr("An administrator updates this copy: this account cannot write its folder.")
-	case .Refused:     return base.restricted_words(.Updates)
-	case .Checking:    return i18n.tr("Checking for a newer version…")
+	case .Refused: return base.restricted_words(.Updates)
+	case .Checking: return i18n.tr("Checking for a newer version…")
 	case .Downloading:
 		// (the sizes, which the bar under it does not say; its share is the bar's)
 		return fmt.to_string(i18n.tr("Downloading version {}: {} of {}."), st.version, timefmt.size(st.received), timefmt.size(st.size), allocator = allocator)
 	case .Available:
 		if st.failed && st.install { return fmt.to_string(i18n.tr("Version {} is available. The update failed: {}."), st.version, st.result, allocator = allocator) }
 		return fmt.to_string(i18n.tr("Version {} is available."), st.version, allocator = allocator)
-	case .Installed:   return fmt.to_string(i18n.tr("Version {} is installed: it runs at the next start."), st.version, allocator = allocator)
+	case .Installed: return fmt.to_string(i18n.tr("Version {} is installed: it runs at the next start."), st.version, allocator = allocator)
 	case .Idle:
 	}
 	switch {
-	case st.result == "":           return i18n.tr("Not checked yet.")
-	case st.failed && st.install:   return fmt.to_string(i18n.tr("The update failed: {}."), st.result, allocator = allocator)
-	case st.failed:                 return fmt.to_string(i18n.tr("The last check failed: {}."), st.result, allocator = allocator)
+	case st.result == "": return i18n.tr("Not checked yet.")
+	case st.failed && st.install: return fmt.to_string(i18n.tr("The update failed: {}."), st.result, allocator = allocator)
+	case st.failed: return fmt.to_string(i18n.tr("The last check failed: {}."), st.result, allocator = allocator)
 	}
 	return i18n.tr("Up to date.")
 }
@@ -296,14 +347,14 @@ status_words :: proc(st: Status, allocator: Allocator = context.temp_allocator) 
 // give ("Up to date.", a failure, a package manager). `bad`: a failure.
 notice :: proc(st: Status, allocator: Allocator = context.temp_allocator) -> (words: string, bad: bool) {
 	if st.failed && st.install { return fmt.to_string(i18n.tr("The update failed: {}."), st.result, allocator = allocator), true }
-	if !st.asked { return "", false }
+	if !st.asked do return "", false
 	#partial switch st.phase {
 	case .Managed: return i18n.tr("A package manager updates this copy."), false
 	case .Administered: return i18n.tr("An administrator updates this copy: this account cannot write its folder."), false
 	case .Refused: return base.restricted_words(.Updates), false
 	case .Idle, .Available:
 		if st.failed { return fmt.to_string(i18n.tr("The last check failed: {}."), st.result, allocator = allocator), true }
-		if st.phase == .Idle { return i18n.tr("Up to date."), false }
+		if st.phase == .Idle do return i18n.tr("Up to date."), false
 	}
 	return "", false
 }
@@ -321,13 +372,26 @@ replace :: proc(old, new_text: string) -> string {
 // (called locked; unlocks)
 @(private = "file")
 updater_release :: proc(u: ^Updater) {
-	u.holders -= 1
-	last := u.holders == 0
 	sync.mutex_unlock(&u.mutex)
-	if !last { return }
+	release(u)
+}
+
+// Keep the updater alive for one queued request. The caller must own a live reference.
+retain :: proc(u: ^Updater) { _ = u.holders.add(1, .Relaxed) }
+
+// Release a request's reference even when its queue refused it.
+release :: proc(u: ^Updater) {
+	if u.holders.sub(1, .Acq_Rel) != 1 do return
+	if p := u.published.load(.Relaxed); p != nil {
+		p.next    = u.retired
+		u.retired = p
+	}
+	release_retired(u)
 	o := &u.options
 	memory.free(o.folder, heap()); memory.free(o.channel, heap()); memory.free(o.current, heap()); memory.free(o.exe, heap()); memory.free(o.user_agent, heap())
+
 	for c in o.channels { memory.free(c.name, heap()); memory.free(c.folder, heap()) }
+
 	memory.free(o.channels, heap())
 	manifest_destroy(&u.offer, heap())
 	memory.free(u.version, heap()); memory.free(u.result, heap())
@@ -338,6 +402,7 @@ updater_release :: proc(u: ^Updater) {
 @(private = "file")
 tell :: proc(u: ^Updater) {
 	u.serial += 1
+	publish_status(u)
 	if u.options.news != nil && !u.stopped { u.options.news(u.options.user) }
 }
 
@@ -349,10 +414,10 @@ updater_run :: proc(u: ^Updater) {
 		exe := process.executable_path(heap())
 		sync.mutex_lock(&u.mutex)
 		u.options.exe = exe
-		if strings.has_prefix(exe, "/nix/store/") {   // (desktop.in_nix_store: Nix updates it)
+		if strings.has_prefix(exe, "/nix/store/") { // (desktop.in_nix_store: Nix updates it)
 			u.phase = .Managed
 			tell(u)
-			updater_release(u)   // (unlocks)
+			updater_release(u) // (unlocks)
 			return
 		}
 		sync.mutex_unlock(&u.mutex)
@@ -363,14 +428,15 @@ updater_run :: proc(u: ^Updater) {
 		sync.mutex_lock(&u.mutex)
 		u.phase = .Administered
 		tell(u)
-		updater_release(u)   // (unlocks)
+		updater_release(u) // (unlocks)
 		return
 	}
 	remove_leftovers(u.options.exe)
 	sync.mutex_lock(&u.mutex)
+
 	for !u.stopped {
 		install := u.want_install && u.phase == .Available
-		check := u.want_check || (u.auto != .Off && time.instant_difference(time.instant_now(), u.next_check) <= 0)
+		check   := u.want_check || (u.auto != .Off && time.instant_difference(time.instant_now(), u.next_check) <= 0)
 		if u.phase == .Installed { check, install = false, false }
 		if !install && !check {
 			if u.auto != .Off && u.phase != .Installed {
@@ -390,6 +456,7 @@ updater_run :: proc(u: ^Updater) {
 		}
 		memory.free_all(context.temp_allocator)
 	}
+
 	updater_release(u)
 }
 
@@ -421,18 +488,18 @@ updater_check :: proc(u: ^Updater, asked: bool) {
 	switch {
 	case why != "":
 		u.result, u.failed = replace(u.result, why), true
-		u.phase = before == .Available ? .Available : .Idle   // (a check that failed says nothing against what was on offer)
+		u.phase      = before == .Available ? .Available: .Idle // (a check that failed says nothing against what was on offer)
 		u.next_check = time.instant_add(time.instant_now(), o.retry)
 	case nothing_new:
 		u.result, u.failed = replace(u.result, i18n.tr("up to date")), false
 		manifest_destroy(&u.offer, heap())
-		u.phase = .Idle
+		u.phase      = .Idle
 		u.next_check = time.instant_add(time.instant_now(), o.every)
 	case:
 		manifest_destroy(&u.offer, heap())
 		u.offer = m
 		u.result, u.failed = replace(u.result, fmt.temp(i18n.tr("version {} is available"), m.version)), false
-		u.phase = .Available
+		u.phase      = .Available
 		u.next_check = time.instant_add(time.instant_now(), o.every)
 	}
 	tell(u)
@@ -447,13 +514,13 @@ updater_install :: proc(u: ^Updater, asked: bool) {
 	u.result, u.failed = replace(u.result, ""), false
 	tell(u)
 	o := u.options
-	m := u.offer   // (stays u's: only this thread changes the offer)
+	m := u.offer // (stays u's: only this thread changes the offer)
 	sync.mutex_unlock(&u.mutex)
 	why := ""
 	// (in chunks, not http.get: each one says how far it is, for the program's bar)
-	d := Download{u = u, data = collections.array_make(u8, int(m.size), heap())}
+	d := Download {.u, data = collections.array_make(u8, int(m.size), heap())}
 	// (the folder of the channel the offer came from, whatever the channel followed is by now)
-	dl_url, _ := strings.concatenate([]string{folder_of(o, m.channel), m.file}, context.temp_allocator)
+	dl_url, _ := strings.concatenate([]string {folder_of(o, m.channel), m.file}, context.temp_allocator)
 	res, err := http.receive("GET", dl_url,
 		{max_bytes = int(m.size), user_agent = o.user_agent}, download_part, &d, allocator = context.temp_allocator)
 	switch {
@@ -471,7 +538,7 @@ updater_install :: proc(u: ^Updater, asked: bool) {
 		u.placing = false
 		sync.cond_broadcast(&u.place_done)
 		if place_err != .None {
-			why = u.stopped ? i18n.tr("stopped") : error_text(place_err)
+			why = u.stopped ?i18n.tr("stopped"): error_text(place_err)
 		} else if !u.stopped {
 			// Warm Windows Defender on the freshly swapped binary off the UI thread and without holding u.mutex.
 			sync.mutex_unlock(&u.mutex)
@@ -503,7 +570,7 @@ updater_install :: proc(u: ^Updater, asked: bool) {
 @(private = "file")
 Download :: struct {
 	u:    ^Updater,
-	data: collections.Array(u8),   // (the heap's)
+	data: collections.Array(u8), // (the heap's)
 }
 
 // A chunk of the program (the updater's thread, unlocked): kept, and the program told at each whole percent. A stop
@@ -511,7 +578,7 @@ Download :: struct {
 @(private = "file")
 download_part :: proc(user: rawptr, part: http.Body_Part) -> http.Keep_Going {
 	d := (^Download)(user)
-	_ = collections.append_slice(&d.data, part.bytes)
+	_  = collections.append_slice(&d.data, part.bytes)
 	u := d.u
 	sync.mutex_lock(&u.mutex); defer sync.mutex_unlock(&u.mutex)
 	u.received = part.received
@@ -521,30 +588,30 @@ download_part :: proc(user: rawptr, part: http.Body_Part) -> http.Keep_Going {
 			tell(u)
 		}
 	}
-	return u.stopped ? .Stop : .Continue
+	return u.stopped ? .Stop: .Continue
 }
 
 // The release's manifest and signature, checked. why: a failure; nothing_new: no newer version (or none for this system).
 @(private = "file")
 fetch_release :: proc(o: Updater_Options) -> (m: Manifest, why: string, nothing_new: bool) {
-	name := manifest_name(PLATFORM, o.channel, context.temp_allocator)
+	name   := manifest_name(PLATFORM, o.channel, context.temp_allocator)
 	folder := folder_of(o, o.channel)
 	if folder == "" { return {}, fmt.temp(i18n.tr("the channel {} has no address"), o.channel), false }
-	req := http.Request{max_bytes = MAX_MANIFEST, user_agent = o.user_agent, timeout = MANIFEST_TIMEOUT}
-	m_url, _ := strings.concatenate([]string{folder, name}, context.temp_allocator)
+	req      := http.Request {max_bytes = MAX_MANIFEST, user_agent = o.user_agent, timeout = MANIFEST_TIMEOUT}
+	m_url, _ := strings.concatenate([]string {folder, name}, context.temp_allocator)
 	status, manifest, err := http.get(m_url, req, context.temp_allocator)
-	if err != .None { return {}, http.error_text(err), false }
-	if status == 404 { return {}, "", true }   // (no release for this system yet)
+	if err != .None do return {}, http.error_text(err), false
+	if status == 404 do return {}, "", true // (no release for this system yet)
 	if status != 200 { return {}, fmt.temp(i18n.tr("the server answered {}"), status), false }
 	sig_req := req
 	sig_req.max_bytes = MAX_SIGNATURE_TEXT
-	sig_url, _ := strings.concatenate([]string{folder, name, ".sig"}, context.temp_allocator)
+	sig_url, _       := strings.concatenate([]string {folder, name, ".sig"}, context.temp_allocator)
 	sig_status, signature, sig_err := http.get(sig_url, sig_req, context.temp_allocator)
 	if sig_err != .None { return {}, http.error_text(sig_err), false }
 	if sig_status != 200 { return {}, i18n.tr("the update has no signature: refused"), false }
 	found, e := check_release(o.product, manifest, strings.trim_space(string(signature)), {platform = PLATFORM, channel = o.channel, current = o.current}, heap())
 	#partial switch e {
-	case .None:      return found, "", false
+	case .None: return found, "", false
 	case .Not_Newer: return {}, "", true
 	}
 	return {}, error_text(e), false

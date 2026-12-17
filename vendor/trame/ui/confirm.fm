@@ -5,7 +5,6 @@ mem :: #import "std:memory"
 #import "std:strings"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
-#import "std:os"
 
 // The question before an act that is not taken back (a file deleted for good, a process killed, a service stopped): a
 // view, home Dialog. A title, a note in the weak text (what comes of it), what it acts on a line each, then
@@ -23,7 +22,7 @@ lucide :: #import "../lucide"
 // opens: its strings and its lines can be temporary.
 
 // The words of a confirmation that are not the caller's own question (zero: confirm_default_labels).
-Confirm_Labels :: struct { cancel, more, enter: string }   // more: "{}" the lines not shown ("": the toolkit's, by count); enter: "{}" the button's word
+Confirm_Labels :: struct { cancel, more, enter: string } // more: "{}" the lines not shown ("": the toolkit's, by count); enter: "{}" the button's word
 // The toolkit's words of a confirmation, in the language in use.
 confirm_default_labels :: proc() -> Confirm_Labels {
 	// (no `more`: the toolkit's takes the form of its count, which one format cannot)
@@ -31,14 +30,14 @@ confirm_default_labels :: proc() -> Confirm_Labels {
 }
 
 Confirm_Options :: struct {
-	title:          string,
-	note:           string,     // what comes of it ("": none)
-	lines:          []string,   // what it acts on, a line each, when there is more than one (CONFIRM_LINES_MAX shown)
-	act:            string,     // the act's button: "Delete", "Kill"
-	act_intent:     Maybe(Intent),   // the act's colour (nil: Danger; with `enter_confirms`, Success)
-	enter_confirms: bool,       // Enter acts (a safe act, asked for); else Enter cancels
-	width_em:       f32,        // its least width (0: DIALOG_WIDTH_EM), given by the first opening of its id
-	labels:         Confirm_Labels,   // zero: confirm_default_labels()
+	title:      string,
+	note:       string, // what comes of it ("": none)
+	lines:      []string, // what it acts on, a line each, when there is more than one (CONFIRM_LINES_MAX shown)
+	act:        string, // the act's button: "Delete", "Kill"
+	act_intent: Maybe(Intent), // the act's colour (nil: Danger; with `enter_confirms`, Success)
+	enter_confirms: bool, // Enter acts (a safe act, asked for); else Enter cancels
+	width_em:       f32, // its least width (0: DIALOG_WIDTH_EM), given by the first opening of its id
+	labels:         Confirm_Labels, // zero: confirm_default_labels()
 }
 
 // The answer of a confirmation or a prompt: none yet, the act, or given up (Cancel, Escape, the close cross, a press
@@ -53,17 +52,18 @@ CONFIRM_LINES_MAX :: 8
 // Opens the confirmation `id` (registered the first time). One already open takes these options.
 confirm_open :: proc(id: string, o: Confirm_Options, instance: string = "") {
 	vs := views()
-	if !view_registered(vs, id) { view_register(vs, id, confirm_view, View_Options{width_em = o.width_em}) }
+	if !view_registered(vs, id) { view_register(vs, id, confirm_view, View_Options { panel = { size_em = { o.width_em, 0 } },
+				dialog = {width_em = o.width_em}})}
 	c := (mem.new(Confirm_View, vs.allocator) or_else nil)
 	c.o, c.allocator = confirm_clone(o, vs.allocator), vs.allocator
 	r := view_open_raw(vs, id, c, typeid_of(Confirm_View), instance, nil)
-	ready_made_own(r, c, confirm_view_free, o.title, o.enter_confirms ? lucide.INFO : lucide.ALERT_TRIANGLE)
+	ready_made_own(r, c, confirm_view_free, o.title, o.enter_confirms ?lucide.INFO: lucide.ALERT_TRIANGLE)
 }
 
 // The answer, taken once: .None until it is answered.
 confirm_answer :: proc(id: string, instance: string = "") -> Confirm_Answer {
 	code := view_ended(views(), id, instance) or { return .None }
-	return code == CONFIRM_ACT ? .Confirmed : .Cancelled
+	return code == CONFIRM_ACT ? .Confirmed: .Cancelled
 }
 
 @(private = "file")
@@ -77,7 +77,9 @@ confirm_clone :: proc(o: Confirm_Options, allocator: Allocator) -> Confirm_Optio
 	c := o
 	c.title, c.note, c.act = (strings.clone(o.title, allocator) or_else ""), (strings.clone(o.note, allocator) or_else ""), (strings.clone(o.act, allocator) or_else "")
 	c.lines = (mem.make_slice(string, len(o.lines), allocator) or_else nil)
+
 	for l, i in o.lines { c.lines[i] = (strings.clone(l, allocator) or_else "") }
+
 	c.labels = {(strings.clone(o.labels.cancel, allocator) or_else ""), (strings.clone(o.labels.more, allocator) or_else ""), (strings.clone(o.labels.enter, allocator) or_else "")}
 	return c
 }
@@ -87,17 +89,19 @@ confirm_view_free :: proc(p: rawptr) {
 	c := (^Confirm_View)(p)
 	_ctx_0 := context; _ctx_0.allocator = c.allocator; context = _ctx_0
 	mem.free(c.o.title, context.allocator); mem.free(c.o.note, context.allocator); mem.free(c.o.act, context.allocator)
+
 	for l in c.o.lines { mem.free(l, context.allocator) }
+
 	mem.free(c.o.lines, context.allocator)
 	mem.free(c.o.labels.cancel, context.allocator); mem.free(c.o.labels.more, context.allocator); mem.free(c.o.labels.enter, context.allocator)
 	mem.free(c, context.allocator)
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 confirm_view :: proc(v: ^View, c: ^Confirm_View) {
-	o := c.o
-	labels := o.labels == {} ? confirm_default_labels() : o.labels
-	em := font_size()
+	o      := c.o
+	labels := o.labels == {}?confirm_default_labels(): o.labels
+	em     := font_size()
 	if dialog_body("confirm_body") {
 		if o.note != "" {
 			if tags("weak") {
@@ -108,30 +112,32 @@ confirm_view :: proc(v: ^View, c: ^Confirm_View) {
 		// (each one by its name: what the act takes is seen before it acts)
 		if len(o.lines) > 1 {
 			spacer(px(em * 0.5))
+
 			for l, i in o.lines {
-				if i == CONFIRM_LINES_MAX { break }
+				if i == CONFIRM_LINES_MAX do break
 				next({width = fill(), height = px(em * 1.5), text_pad = em * 0.6})
 				label(fmt.temp("{}###confirm_line_{}", text_shown(l), i))
 			}
+
 			if more := len(o.lines) - CONFIRM_LINES_MAX; more > 0 {
 				if tags("weak") {
 					next({width = fill(), height = px(em * 1.5), text_pad = em * 0.6})
-					more_words := labels.more != "" ? labels.more : i18n.tr(more, "and {} more", "and {} more")
+					more_words := labels.more != "" ?labels.more: i18n.tr(more, "and {} more", "and {} more")
 					label(fmt.temp("{}###confirm_more", fmt.temp(more_words, more)))
 				}
 			}
 		}
 	}
 	if dialog_buttons("confirm_buttons") {
-		cancel_word := o.enter_confirms ? labels.cancel : fmt.temp(labels.enter, labels.cancel)
-		if button("confirm_cancel", cancel_word, lucide.X, {icon_font = lucide_icons()}).clicked || (!o.enter_confirms && key_press(.Return)) {
+		cancel_word := o.enter_confirms ?labels.cancel: fmt.temp(labels.enter, labels.cancel)
+		if button("confirm_cancel", cancel_word, lucide.X, { icon_font = lucide_icons() }).clicked || (!o.enter_confirms && key_press(.Return)) {
 			view_end(v, VIEW_CANCELLED)
 		}
 		// (an act asked for as safe confirms as any OK does; else it is the one not taken back)
-		act_word := o.enter_confirms ? fmt.temp(labels.enter, o.act) : o.act
-		act_intent := o.act_intent.? or_else (o.enter_confirms ? Intent.Success : Intent.Danger)
-		act_glyph := act_intent == .Danger ? lucide.TRASH_2 : lucide.CHECK
-		if button("confirm_act", act_word, act_glyph, {icon_font = lucide_icons(), intent = act_intent}).clicked || (o.enter_confirms && key_press(.Return)) {
+		act_word   := o.enter_confirms ?fmt.temp(labels.enter, o.act): o.act
+		act_intent := o.act_intent.? or_else (o.enter_confirms ?Intent.Success: Intent.Danger)
+		act_glyph  := act_intent == .Danger ?lucide.TRASH_2: lucide.CHECK
+		if button("confirm_act", act_word, act_glyph, { icon_font = lucide_icons(), intent = act_intent }).clicked || (o.enter_confirms && key_press(.Return)) {
 			view_end(v, CONFIRM_ACT)
 		}
 	}
@@ -165,31 +171,32 @@ ready_made_own :: proc(r: ^View_Record, owned: rawptr, free_proc: proc(p: rawptr
 // The words of a prompt that are not the caller's own question (zero: prompt_default_labels).
 Prompt_Labels :: struct { cancel, ok: string }
 // The toolkit's words of a prompt, in the language in use.
-prompt_default_labels :: proc() -> Prompt_Labels { return {cancel = i18n.tr("Cancel"), ok = i18n.tr("OK")} }
+prompt_default_labels :: proc() -> Prompt_Labels { return { cancel = i18n.tr("Cancel"), ok = i18n.tr("OK") } }
 
 Prompt_Options :: struct {
 	title:       string,
-	note:        string,          // the sentence: what to type ("": none)
-	placeholder: string,          // the empty field's hint
-	secret:      bool,            // a password: bullets, neither copied nor cut
-	reveal:      ^bool,           // with `secret`: the eye that shows it, and whether it is shown (nil: no eye; the caller's)
-	act:         string,          // the OK button's word ("": labels.ok)
-	width_em:    f32,             // its least width (0: DIALOG_WIDTH_EM), given by the first opening of its id
-	labels:      Prompt_Labels,   // zero: prompt_default_labels()
+	note:        string, // the sentence: what to type ("": none)
+	placeholder: string, // the empty field's hint
+	secret:      bool, // a password: bullets, neither copied nor cut
+	reveal:      ^bool, // with `secret`: the eye that shows it, and whether it is shown (nil: no eye; the caller's)
+	act:         string, // the OK button's word ("": labels.ok)
+	width_em:    f32, // its least width (0: DIALOG_WIDTH_EM), given by the first opening of its id
+	labels:      Prompt_Labels, // zero: prompt_default_labels()
 }
 
 // Opens the prompt `id` (registered the first time) on `field`. One already open takes these options.
 prompt_open :: proc(id: string, field: ^Line_Edit, o: Prompt_Options, instance: string = "") {
 	vs := views()
 	// (a question to type is summoned by a key, Rename's F2: quick, views.md 3.4)
-	if !view_registered(vs, id) { view_register(vs, id, prompt_view, View_Options{width_em = o.width_em, quick = true}) }
+	if !view_registered(vs, id) { view_register(vs, id, prompt_view, View_Options { panel = { size_em = { o.width_em, 0 } },
+				dialog = {width_em = o.width_em, quick = true}})}
 	p := (mem.new(Prompt_View, vs.allocator) or_else nil)
 	p.field, p.allocator = field, vs.allocator
 	p.o = o
 	p.o.title, p.o.note, p.o.placeholder, p.o.act = (strings.clone(o.title, vs.allocator) or_else ""), (strings.clone(o.note, vs.allocator) or_else ""), (strings.clone(o.placeholder, vs.allocator) or_else ""), (strings.clone(o.act, vs.allocator) or_else "")
 	p.o.labels = {(strings.clone(o.labels.cancel, vs.allocator) or_else ""), (strings.clone(o.labels.ok, vs.allocator) or_else "")}
-	r := view_open_raw(vs, id, p, typeid_of(Prompt_View), instance, nil)
-	ready_made_own(r, p, prompt_view_free, o.title, o.secret ? lucide.KEY_ROUND : lucide.PENCIL)
+	r         := view_open_raw(vs, id, p, typeid_of(Prompt_View), instance, nil)
+	ready_made_own(r, p, prompt_view_free, o.title, o.secret ?lucide.KEY_ROUND: lucide.PENCIL)
 }
 
 // The answer, taken once: .None until it is answered. The text is the field's.
@@ -215,10 +222,10 @@ prompt_view_free :: proc(p: rawptr) {
 
 @(private = "file")
 prompt_view :: proc(v: ^View, p: ^Prompt_View) {
-	s := gs()
-	o := p.o
-	labels := o.labels == {} ? prompt_default_labels() : o.labels
-	em := font_size()
+	s      := gs()
+	o      := p.o
+	labels := o.labels == {}?prompt_default_labels(): o.labels
+	em     := font_size()
 	if dialog_body("prompt_body") {
 		if o.note != "" {
 			next({width = fill()})
@@ -226,18 +233,18 @@ prompt_view :: proc(v: ^View, p: ^Prompt_View) {
 			spacer(px(em * 0.6))
 		}
 		next({width = fill(), height = px(dense(em * 2.2))})
-		res := line_edit("###prompt_field", p.field, {placeholder = o.placeholder, kind = o.secret ? .Secret : .Plain, reveal = o.secret ? o.reveal : nil})
+		res := line_edit("###prompt_field", p.field, {placeholder = o.placeholder, kind = o.secret ? .Secret: .Plain, reveal = o.secret ?o.reveal: nil})
 		// (the keyboard is the field's as the dialog opens: it took it from the page)
 		if s.focus_key == 0 { s.focus_key = res.box.key }
 		if res.committed { view_end(v, CONFIRM_ACT) }
 		if res.cancelled { view_end(v, VIEW_CANCELLED) }
 	}
 	if dialog_buttons("prompt_buttons") {
-		if button("prompt_cancel", labels.cancel, lucide.X, {icon_font = lucide_icons()}).clicked {
+		if button("prompt_cancel", labels.cancel, lucide.X, { icon_font = lucide_icons() }).clicked {
 			view_end(v, VIEW_CANCELLED)
 		}
-		act := o.act != "" ? o.act : labels.ok
-		if button("prompt_ok", act, lucide.CHECK, {icon_font = lucide_icons(), intent = .Primary}).clicked {
+		act := o.act != "" ?o.act: labels.ok
+		if button("prompt_ok", act, lucide.CHECK, { icon_font = lucide_icons(), intent = .Primary }).clicked {
 			view_end(v, CONFIRM_ACT)
 		}
 	}

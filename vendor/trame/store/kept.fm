@@ -10,11 +10,10 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 Kept :: struct {
 	file:   ^Store,
-	values: collections.Map(string, f64),   // (keys owned)
+	values: collections.Map(string, f64), // (keys owned)
 	least:  f64,
 	most:   f64,
 }
@@ -24,10 +23,15 @@ Kept :: struct {
 kept_load :: proc(k: ^Kept, file: ^Store, least: f64 = 0, most: f64 = 0) {
 	kept_destroy(k)
 	k.file, k.least, k.most = file, least, most
+	if file.saver.thread != nil {
+		store_enable_queue(file)
+		flush(file)
+	}
+
 	for e in list(file) {
-		v := strconv.parse_f64(e.value) or { continue }
+		v        := strconv.parse_f64(e.value) or { continue }
 		k_key, _ := strings.clone(e.key, context.allocator)
-		collections.set(&k.values, k_key, kept_clamp(k, v))
+		_         = collections.set(&k.values, k_key, kept_clamp(k, v))
 	}
 }
 
@@ -35,39 +39,52 @@ kept_load :: proc(k: ^Kept, file: ^Store, least: f64 = 0, most: f64 = 0) {
 kept_of :: proc(k: ^Kept, id: string, rest: f64) -> f64 { return collections.get(&k.values, id) or_else rest }
 
 // `id`'s value from now on: `rest` forgets it (it follows the rest again); another is kept and written.
+@(nonblocking)
 kept_set :: proc(k: ^Kept, id: string, value, rest: f64) {
-	if id == "" { return }
+	if id == "" do return
 	v := kept_clamp(k, value)
 	if v == rest {
 		kept_forget(k, id)
 		return
 	}
 	if collections.has(&k.values, id) {
-		collections.set(&k.values, id, v)
+		_ = collections.set(&k.values, id, v)
 	} else {
 		id_copy, _ := strings.clone(id, context.allocator)
-		collections.set(&k.values, id_copy, v)
+		_ = collections.set(&k.values, id_copy, v)
 	}
-	if k.file != nil { set(k.file, id, fmt.temp("{}", v)) }   // ({}: read back, the same number)
+	if file := k.file; file != nil {
+		text := fmt.temp("{}", v)
+		if file.saver.thread != nil {
+			set_later(file, id, text)
+		} else if fits(file, id, text) {
+			ready(file, context.allocator)
+			set_locked(file, id, text)
+		}
+	}
 }
 
 // `id` kept no longer (its subject is gone: a session deleted, a shell closed).
+@(nonblocking)
 kept_forget :: proc(k: ^Kept, id: string) {
-	if !collections.has(&k.values, id) { return }
+	if !collections.has(&k.values, id) do return
 	key, _, _ := collections.remove_kv(&k.values, id)
+	if file := k.file; file != nil {
+		if file.saver.thread != nil { remove_later(file, key) } else { remove_locked(file, key) }
+	}
 	memory.free(key, context.allocator)
-	if k.file != nil { remove(k.file, id) }
 }
 
 // The memory of `k` (its Store is the program's to close).
 kept_destroy :: proc(k: ^Kept) {
 	for _me0 in k.values.entries { if _me0.state != .Occupied do continue; key := _me0.key; memory.free(key, context.allocator) }
+
 	collections.destroy(&k.values)
 	k.values = {}
 }
 
 @(private = "file")
 kept_clamp :: proc(k: ^Kept, v: f64) -> f64 {
-	if k.least == 0 && k.most == 0 { return v }
+	if k.least == 0 && k.most == 0 do return v
 	return clamp(v, k.least, k.most)
 }

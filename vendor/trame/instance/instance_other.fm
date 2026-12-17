@@ -15,17 +15,14 @@ Owner :: struct {
 }
 
 @(private)
-Reply :: enum u8 { No_Window, Accepted, Other_Instance, Refused, Timeout }
+forward_once :: proc(name, identity: string, message: []byte, timeout_ms: int) -> Reply { _ = name; _ = identity; _ = message; _ = timeout_ms; return .No_Window }
 
-@(private)
-forward_once :: proc(name, identity: string, message: []byte, timeout_ms: int) -> Reply { return .No_Window }
-
-send :: proc(o: Instance_Options, message: []byte) -> Outcome { return .Unresponsive }
-
-acquire :: proc(o: Instance_Options, message: []byte) -> (Outcome, Owner) { return .First, Owner{name = o.name, identity = o.identity, state = .Claimed} }
+acquire :: proc(o: Instance_Options, message: []byte) -> (Outcome, Owner) { _ = message; return .First, Owner { name = o.name, identity = o.identity, state = .Claimed } }
 
 owner_start :: proc(o: ^Owner, handler: Handler, user: rawptr) -> bool {
-	if o.state != .Claimed { return false }
+	_ = handler
+	_ = user
+	if o.state != .Claimed do return false
 	o.state = .Serving
 	return true
 }
@@ -36,6 +33,6 @@ owner_stop :: proc(o: ^Owner) { o.state = .None }
 
 is_elevated :: proc() -> bool { return false }
 
-raise_window :: proc(handle: rawptr) {}
+raise_window :: proc(handle: rawptr) { _ = handle }
 
 pump_messages :: proc() {}

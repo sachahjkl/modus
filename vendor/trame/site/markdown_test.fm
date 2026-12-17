@@ -3,7 +3,6 @@
 fmt :: #import "std:format"
 #import "std:strings"
 #import "std:testing"
-#import "std:os"
 
 @(private = "file") has :: proc(t: ^testing.T, html, part: string, loc := #caller_location) {
 	testing.expect(t, strings.contains(html, part), fmt.temp("{:q} is not in {:q}", part, html), loc = loc)
@@ -45,8 +44,8 @@ markdown_inline_constructs :: proc(t: ^testing.T) {
 	has(t, html("<https://a.b> and <me@a.b>"), `<a href="https://a.b" rel="noopener">https://a.b</a> and <a href="mailto:me@a.b" rel="noopener">me@a.b</a>`)
 	has(t, html("one  \ntwo"), "one  <br>\ntwo")
 	// a link's address as the project's rule makes it
-	rule :: proc(href: string, user: rawptr) -> string { res, _ := strings.concatenate([]string{"pages/", href}, context.temp_allocator); return res }
-	ctx := Markdown_Context{link = rule}
+	rule :: proc(href: string, user: rawptr) -> string { res, _ := strings.concatenate([]string { "pages/", href }, context.temp_allocator); return res }
+	ctx := Markdown_Context {link = rule}
 	has(t, render_markdown("[a](x.md) and ![b](y.png)", &ctx, context.temp_allocator).html, `<a href="pages/x.md">a</a> and <img src="pages/y.png"`)
 }
 
@@ -82,8 +81,8 @@ code_blocks_are_coloured :: proc(t: ^testing.T) {
 	has(t, out, `<div class="code"><pre><code>plain &lt;b&gt;</code></pre></div>`)
 	has(t, out, `<div class="code"><div class="file"></div><pre><code>as is</code></pre></div>`)
 	// a project's own language comes before the others
-	mine := []Code_Language{{names = {"formula", "mine"}, label = "Mine", highlight = true, keywords = {"main"}}}
-	b := strings.builder_make(0, context.temp_allocator)
+	mine := []Code_Language {{names = {"formula", "mine"}, label = "Mine", highlight = true, keywords = {"main"}}}
+	b    := strings.builder_make(0, context.temp_allocator)
 	write_code_block(&b, "main x", "formula", mine)
 	testing.expect_value(t, strings.to_string(&b), "<div class=\"code\"><div class=\"file\">Mine</div><pre><code><span class=\"k\">main</span> x</code></pre></div>\n")
 	strings.clear(&b)

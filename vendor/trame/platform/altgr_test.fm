@@ -17,11 +17,11 @@ altgr_suppresses_synthetic_ctrl_alt_and_preserves_typing :: proc(t: ^testing.T) 
 	// Pressing E (for €) or 0 (for @) reports no Ctrl or Alt modifiers.
 	testing.expect(t, !altgr_step(&s, .Other, true, false, false), "normal key is not suppressed")
 	mods := altgr_filter_mods(s, {lctrl = true, ralt = true})
-	testing.expect_value(t, mods, Modifiers{})
+	testing.expect_value(t, mods, Modifiers {})
 
 	// Shift + AltGr keeps Shift (fourth layout level) without Ctrl or Alt.
 	mods_shift := altgr_filter_mods(s, {lctrl = true, ralt = true, lshift = true})
-	testing.expect_value(t, mods_shift, Modifiers{.Shift})
+	testing.expect_value(t, mods_shift, Modifiers {.Shift})
 
 	// Releasing AltGr: synthetic LCtrl up paired with extended RAlt up.
 	testing.expect(t, altgr_step(&s, .Control, false, false, true), "synthetic LCtrl up is suppressed")
@@ -35,38 +35,38 @@ altgr_preserves_genuine_ctrl_alt_shortcuts :: proc(t: ^testing.T) {
 	// Genuine LCtrl + LAlt (not paired, LAlt is non-extended).
 	testing.expect(t, !altgr_step(&s, .Control, true, false, false), "physical LCtrl is emitted")
 	testing.expect(t, !altgr_step(&s, .Menu, true, false, false), "physical LAlt is emitted")
-	testing.expect_value(t, altgr_filter_mods(s, {lctrl = true, lalt = true}), Modifiers{.Ctrl, .Alt})
+	testing.expect_value(t, altgr_filter_mods(s, {lctrl = true, lalt = true}), Modifiers {.Ctrl, .Alt})
 	testing.expect(t, !altgr_step(&s, .Menu, false, false, false), "physical LAlt release is emitted")
 	testing.expect(t, !altgr_step(&s, .Control, false, false, false), "physical LCtrl release is emitted")
 
 	// Genuine RCtrl + LAlt and RCtrl + RAlt.
 	testing.expect(t, !altgr_step(&s, .Control, true, true, false), "RCtrl is emitted")
 	testing.expect(t, !altgr_step(&s, .Menu, true, true, false), "RAlt without synthetic LCtrl is emitted")
-	testing.expect_value(t, altgr_filter_mods(s, {rctrl = true, ralt = true}), Modifiers{.Ctrl, .Alt})
-	testing.expect_value(t, altgr_filter_mods(s, {rctrl = true, lalt = true}), Modifiers{.Ctrl, .Alt})
+	testing.expect_value(t, altgr_filter_mods(s, {rctrl = true, ralt = true}), Modifiers {.Ctrl, .Alt})
+	testing.expect_value(t, altgr_filter_mods(s, {rctrl = true, lalt = true}), Modifiers {.Ctrl, .Alt})
 	testing.expect(t, !altgr_step(&s, .Menu, false, true, false), "plain RAlt up is emitted")
 	testing.expect(t, !altgr_step(&s, .Control, false, true, false), "RCtrl up is emitted")
 
 	// Genuine LCtrl + RAlt on US layout (LCtrl pressed first without paired RAlt).
 	testing.expect(t, !altgr_step(&s, .Control, true, false, false), "US LCtrl down")
 	testing.expect(t, !altgr_step(&s, .Menu, true, true, false), "US RAlt down")
-	testing.expect_value(t, altgr_filter_mods(s, {lctrl = true, ralt = true}), Modifiers{.Ctrl, .Alt})
+	testing.expect_value(t, altgr_filter_mods(s, {lctrl = true, ralt = true}), Modifiers {.Ctrl, .Alt})
 }
 
 @(test)
 altgr_handles_focus_loss_preheld_altgr_and_missed_keyup :: proc(t: ^testing.T) {
 	// AltGr held before window gained focus: LCtrl+RAlt down with no physical LCtrl press.
 	s: AltGr_State
-	testing.expect_value(t, altgr_filter_mods(s, {lctrl = true, ralt = true}), Modifiers{})
+	testing.expect_value(t, altgr_filter_mods(s, {lctrl = true, ralt = true}), Modifiers {})
 
 	// Physical LCtrl held together with AltGr keeps Ctrl while stripping Alt.
 	_ = altgr_step(&s, .Control, true, false, false)
 	_ = altgr_step(&s, .Control, true, false, true)
 	_ = altgr_step(&s, .Menu, true, true, false)
-	testing.expect_value(t, altgr_filter_mods(s, {lctrl = true, ralt = true}), Modifiers{.Ctrl})
+	testing.expect_value(t, altgr_filter_mods(s, {lctrl = true, ralt = true}), Modifiers {.Ctrl})
 
 	// Missed RAlt key-up never sticks once physical RAlt is no longer held.
-	testing.expect_value(t, altgr_filter_mods(s, {lctrl = true, ralt = false}), Modifiers{.Ctrl})
+	testing.expect_value(t, altgr_filter_mods(s, {lctrl = true, ralt = false}), Modifiers {.Ctrl})
 
 	// Focus loss resets all state cleanly.
 	altgr_reset(&s)

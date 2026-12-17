@@ -1,0 +1,144 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "../draw"
+
+Timeline_Item :: struct {
+	id:         u64,
+	start, end: i64,
+	label:      string,
+}
+
+Timeline_Selection :: struct {
+	id:         u64,
+	start, end: i64,
+}
+
+Timeline_Options :: struct {
+	bar_color:   draw.Color,
+	hide_labels: bool,
+}
+
+@(private = "file")
+timeline_after :: proc(items: []Timeline_Item, tick: i64) -> int {
+	lo, hi := 0, len(items)
+
+	for lo < hi {
+		mid := lo + (hi - lo) / 2
+		if items[mid].end <= tick { lo = mid + 1 } else { hi = mid }
+	}
+
+	return lo
+}
+
+// One lane of ordered, disjoint intervals. Zero means no selection request.
+timeline :: proc(id, name: string, items: []Timeline_Item, origin, limit: i64, selected: Timeline_Selection, options: Timeline_Options = {}) -> Timeline_Selection {
+	first := timeline_after(items, origin)
+	last  := first
+	if limit > origin {
+		last = timeline_after(items, limit)
+		if last < len(items) && items[last].start < limit { last += 1 }
+	}
+	current := -1
+	if selected.id != 0 {
+		at := timeline_after(items, selected.start)
+		if at >= first && at < last && items[at].id == selected.id { current = at }
+	}
+
+	next_default({width = fill(), height = px(2 * font_size()), bg = color("background")})
+	lane := row_box({.Clip, .Draw_Background, .Focusable, .Clickable, .Text_Input}, id)
+	_     = signal(lane)
+	push_parent(lane)
+	defer pop_parent()
+
+	choice := -1
+	s      := gs()
+	if first < last && s.focus_key == lane.key {
+		if key_press(.Home) { choice = first }
+		if key_press(.End) { choice = last - 1 }
+		if key_press(.Right) { choice = current < 0 ?first: min(current + 1, last - 1) }
+		if key_press(.Left) { choice = current < 0 ?last - 1: max(current - 1, first) }
+	}
+	if choice >= 0 { current = choice }
+
+	// The first layout has no measured width. Percentages follow the actual lane on resize.
+	width := lane.size.x > 0 ?lane.size.x: s.window_size.x
+	if lane.pref[.X].kind == .Pixels { width = lane.pref[.X].value }
+	pixels    := max(1, int(min(width, s.window_size.x)))
+	span      := i128(limit) - i128(origin)
+	coloured  := options.bar_color.a > 0
+	text, bar := color("text"), color("background")
+	if coloured {
+		bar   = draw.mix(lane.bg, options.bar_color, options.bar_color.a)
+		bar.a = 1
+		text  = ink_on(bar)
+	}
+	low_contrast      := coloured && contrast(bar, lane.bg) < 3
+	edge, small, mark := text, bar, text
+	if low_contrast {
+		edge  = ink_on(lane.bg)
+		small = readable(bar, lane.bg, 3)
+		mark  = ink_on(small)
+	}
+	active: Key
+	cursor := 0
+
+	for i := first; i < last; {
+		start, end := max(items[i].start, origin), min(items[i].end, limit)
+		left       := max(cursor, int((i128(start) - i128(origin)) * i128(pixels) / span))
+		right      := max(left + 1, int((i128(end) - i128(origin)) * i128(pixels) / span))
+		// Only a subpixel interval can cover later intervals completely.
+		after := i + 1
+		if right == left + 1 && after < last {
+			right_edge := i64(i128(origin) + span * i128(right) / i128(pixels))
+			if items[after].end <= right_edge { after += timeline_after(items[after:last], right_edge) }
+		}
+		index := current >= i && current < after ?current: i
+		item  := items[index]
+		if left > cursor { spacer(pct(f32(left - cursor) / f32(pixels), 1)) }
+		cursor = right
+		i      = after
+		ink, paper := text, bar
+		flags      := Box_Flags {.Clickable, .Draw_Background, .Clip}
+		// A border covers a one-pixel selection. Keep the full label in the accessibility tree.
+		if right - left < 4 {
+			if coloured {
+				ink, paper = mark, small
+			} else {
+				paper = index == current ?ink: draw.mix(paper, ink, 0.18)
+			}
+		} else {
+			if !options.hide_labels { flags += { .Draw_Text } }
+			if !coloured || low_contrast || index == current { flags += { .Draw_Border } }
+			if index == current {
+				if low_contrast { ink, paper = lane.bg, edge }
+				if !coloured { ink, paper = paper, ink }
+			}
+		}
+		next({width = pct(f32(right - left) / f32(pixels), 1), height = pct(1), bg = paper, fg = ink,
+				border = edge, text_align = .Center, radius = 0, cursor = .Hand})
+		b := build_box(flags, fmt.temp("{}###interval_{}", options.hide_labels ?"": item.label, item.id))
+		if coloured && right - left < 4 && index == current {
+			// Keep both colours visible even when the selection ink matches the track.
+			b.custom = proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+				r       := b.rect
+				inset   := (r.max.y - r.min.y) * 0.25
+				r.min.y += inset
+				r.max.y -= inset
+				draw.rect(dc, r, b.text_color)
+			}
+		}
+		if signal(b).pressed {
+			s.focus_key     = lane.key
+			s.focus_visible = false
+			choice = index
+		}
+		if index == current { active = b.key }
+		a11y_default(b, {role = .List_Box_Option, name = item.label, selected = index == current, position = index + 1, set_size = len(items)})
+	}
+
+	a11y_default(lane, {role = .List_Box, .name, active_descendant = active})
+	if choice < 0 || items[choice].id == selected.id do return {}
+	item := items[choice]
+	return {item.id, item.start, item.end}
+}

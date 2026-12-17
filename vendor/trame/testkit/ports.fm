@@ -7,7 +7,6 @@
 // unless the application keeps a package of its own by that name.
 #module testkit
 
-#import "base:runtime"
 #import "std:os"
 #import "std:text/strconv"
 #import "std:strings"
@@ -37,21 +36,21 @@
 // The block's ports share their first three digits and differ only in the last (8765 ..< 8770): a readable default that
 // keeps `url` a simple scan. The default range is `default_base ..< default_base + span`.
 Ports :: struct {
-	base_env:     string,   // the environment variable that carries the run's base port ("" never overrides the default)
-	default_base: int,      // the base port the tools write and the default block starts at
-	span:         int,      // how many consecutive ports a block holds
+	base_env:     string, // the environment variable that carries the run's base port ("" never overrides the default)
+	default_base: int, // the base port the tools write and the default block starts at
+	span:         int, // how many consecutive ports a block holds
 	// filled in lazily, guarded by `lock`:
-	cached:       int,
-	lock:         sync.Mutex,
+	cached: int,
+	lock:   sync.Mutex,
 	// url() results kept for the life of the process (the heap, never freed): an address may be handed to anything that
 	// keeps it. Tests allocate a bounded set of these.
-	interned:     collections.Map(string, string),
+	interned: collections.Map(string, string),
 }
 
 // The base port of this run: `base_env` from the environment if it is a usable port, else `default_base`.
 base_port :: proc(p: ^Ports) -> int {
 	sync.mutex_lock(&p.lock); defer sync.mutex_unlock(&p.lock)
-	if p.cached != 0 { return p.cached }
+	if p.cached != 0 do return p.cached
 	b := p.default_base
 	if p.base_env != "" {
 		if v := os.get_env(p.base_env, context.temp_allocator); v != "" {
@@ -69,14 +68,14 @@ port :: proc(p: ^Ports, offset: int = 0) -> int { return base_port(p) + offset }
 // number, not inside another number) moved to the run's block. On the default block, `s` itself. The result is interned,
 // so the same address is rewritten once and may be handed to anything that keeps it.
 url :: proc(p: ^Ports, s: string) -> string {
-	b := base_port(p)
-	prefix := port_prefix(p.default_base)   // e.g. ":876" for 8765
+	b      := base_port(p)
+	prefix := port_prefix(p.default_base) // e.g. ":876" for 8765
 	if b == p.default_base || prefix == "" || !strings.contains(s, prefix) { return s }
 	sync.mutex_lock(&p.lock); defer sync.mutex_unlock(&p.lock)
 	if r, ok := collections.get(&p.interned, s); ok { return r }
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
 	if p.interned.entries == nil { p.interned = collections.map_make(string, string, 0, context.allocator) }
-	r := rewrite(p, s, b)
+	r         := rewrite(p, s, b)
 	cloned, _ := strings.clone(s, context.allocator)
 	_ = collections.set(&p.interned, cloned, r)
 	return r
@@ -86,13 +85,13 @@ url :: proc(p: ^Ports, s: string) -> string {
 // simple scheme covers (1000 ..= 9990): an application should keep ports whose block shares the first three digits.
 @(private)
 port_prefix :: proc(default_base: int) -> string {
-	if default_base < PREFIX_BASE_MIN || default_base > PREFIX_BASE_MAX { return "" }
+	if default_base < PREFIX_BASE_MIN || default_base > PREFIX_BASE_MAX do return ""
 	n := default_base / 10
 	buf: [PORT_PREFIX_BYTES]u8
-	buf[0] = ':'
-	buf[1] = u8('0' + (n / 100) % 10)
-	buf[2] = u8('0' + (n / 10) % 10)
-	buf[3] = u8('0' + n % 10)
+	buf[0]  = ':'
+	buf[1]  = u8('0' + (n / 100) % 10)
+	buf[2]  = u8('0' + (n / 10) % 10)
+	buf[3]  = u8('0' + n % 10)
 	res, _ := strings.clone(string(buf[:]), context.temp_allocator)
 	return res
 }
@@ -100,17 +99,19 @@ port_prefix :: proc(default_base: int) -> string {
 @(private)
 rewrite :: proc(p: ^Ports, s: string, b: int) -> string {
 	last := p.default_base % 10
-	out := strings.builder_make(len(s) + REWRITE_SLACK_BYTES, context.allocator)
+	out  := strings.builder_make(len(s) + REWRITE_SLACK_BYTES, context.allocator)
+
 	for i := 0; i < len(s); {
 		if d, ok := default_port_at(p, s, i); ok {
-			_ = strings.builder_write_byte(&out, ':')
+			_    = strings.builder_write_byte(&out, ':')
 			_, _ = strings.builder_write_i64(&out, i64(b + (d - last)))
-			i += PORT_TEXT_BYTES
+			i   += PORT_TEXT_BYTES
 			continue
 		}
-		_ = strings.builder_write_byte(&out, s[i])
+		_  = strings.builder_write_byte(&out, s[i])
 		i += 1
 	}
+
 	return strings.to_string(&out)
 }
 
@@ -118,17 +119,17 @@ rewrite :: proc(p: ^Ports, s: string, b: int) -> string {
 // another digit. Returns the last digit's value.
 @(private)
 default_port_at :: proc(p: ^Ports, s: string, i: int) -> (digit: int, ok: bool) {
-	prefix := port_prefix(p.default_base)   // ":876"
-	plen := len(prefix)
-	if plen == 0 || i == 0 || i + plen + 1 > len(s) { return 0, false }
-	if s[i:i + plen] != prefix { return 0, false }
+	prefix := port_prefix(p.default_base) // ":876"
+	plen   := len(prefix)
+	if plen == 0 || i == 0 || i + plen + 1 > len(s) do return 0, false
+	if s[i:i + plen] != prefix do return 0, false
 	c_digit := s[i + plen]
-	if c_digit < '0' || c_digit > '9' { return 0, false }
-	d := int(c_digit - '0')
+	if c_digit < '0' || c_digit > '9' do return 0, false
+	d    := int(c_digit - '0')
 	last := p.default_base % 10
-	if d < last || d >= last + p.span { return 0, false }
+	if d < last || d >= last + p.span do return 0, false
 	next := i + plen + 1
-	if next < len(s) && s[next] >= '0' && s[next] <= '9' { return 0, false }
+	if next < len(s) && s[next] >= '0' && s[next] <= '9' do return 0, false
 	c := s[i - 1]
 	if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ']') { return 0, false }
 	return d, true

@@ -11,20 +11,20 @@
 // The runs of a rich paragraph's box, as built (nil: the box is no rich paragraph): what a test or a tool reads of its
 // styles, a highlight's background among them.
 box_rich_runs :: proc(b: ^Box) -> []Rich_Run {
-	if b == nil || b.custom != rich_draw || b.custom_user == nil { return nil }
+	if b == nil || b.custom != rich_draw || b.custom_user == nil do return nil
 	return (^Rich_Draw)(b.custom_user).runs
 }
 
 box_text :: proc(b: ^Box) -> string {
-	if b == nil { return "" }
+	if b == nil do return ""
 	if b.custom == rich_draw && b.custom_user != nil {
 		return rich_text((^Rich_Draw)(b.custom_user).runs)
 	}
 	// (a field: its text as shown, else the hint it shows)
 	if b.custom == line_edit_draw && b.custom_user != nil {
 		d := (^Line_Edit_Draw)(b.custom_user)
-		if d.text != "" { return d.text }
-		return !d.focused || d.placeholder_focused ? d.placeholder : ""
+		if d.text != "" do return d.text
+		return !d.focused || d.placeholder_focused ?d.placeholder: ""
 	}
 	return b.text
 }
@@ -32,20 +32,21 @@ box_text :: proc(b: ^Box) -> string {
 // What a tool (Chrome's DevTools) imposes on a box, whatever the program builds: applied after each build, before the layout.
 Box_Edit_Field :: enum { Background, Border, Text_Color, Opacity, Radius, Font_Size, Padding, Width, Height, Text, Removed, Aria_Label }
 Box_Edit :: struct {
-	set:                   bit_set[Box_Edit_Field],
+	set: bit_set[Box_Edit_Field],
 	bg, border, text_color: Color,
-	opacity, radius, font_size, padding, width, height: f32,   // (frame pixels)
-	text:                  string,   // owned
-	aria_label:            string,   // owned: the name a reader gets
+	opacity, radius, font_size, padding, width, height: f32, // (frame pixels)
+	text:       string, // owned
+	aria_label: string, // owned: the name a reader gets
 }
 
 box_edit :: proc(s: ^State, key: Key) -> ^Box_Edit {
-	if !collections.has(&s.edits, key) { collections.set(&s.edits, key, {}) }
+	if !collections.has(&s.edits, key) { _ = collections.set(&s.edits, key, {}) }
 	return collections.get_ptr(&s.edits, key)
 }
 
 box_edits_clear :: proc(s: ^State) {
 	for _me0 in s.edits.entries { if _me0.state != .Occupied do continue; e := _me0.value; memory.free(e.text, context.allocator); memory.free(e.aria_label, context.allocator) }
+
 	collections.clear(&s.edits)
 }
 
@@ -53,9 +54,9 @@ box_edits_clear :: proc(s: ^State) {
 box_edits_apply :: proc(s: ^State) {
 	for _me0 in s.edits.entries { if _me0.state != .Occupied do continue; key := _me0.key; e := _me0.value;
 		b := (collections.get(&s.boxes, key) or_else {})
-		if !box_current(s, b) || e.set == {} { continue }
-		if .Background in e.set { b.target_bg, b.bg = e.bg, e.bg; b.flags += {.Draw_Background} }
-		if .Border in e.set { b.target_border, b.border = e.border, e.border; b.flags += {.Draw_Border} }
+		if !box_current(s, b) || e.set == {} do continue
+		if .Background in e.set { b.target_bg, b.bg = e.bg, e.bg; b.flags += { .Draw_Background } }
+		if .Border in e.set { b.target_border, b.border = e.border, e.border; b.flags += { .Draw_Border } }
 		if .Text_Color in e.set { b.target_text, b.text_color = e.text_color, e.text_color }
 		if .Opacity in e.set { b.transparency = 1 - e.opacity }
 		if .Radius in e.set { b.radius = e.radius }
@@ -68,17 +69,17 @@ box_edits_apply :: proc(s: ^State) {
 			if b.custom == rich_draw && b.custom_user != nil {
 				d := (^Rich_Draw)(b.custom_user)
 				if len(d.runs) > 0 {
-					d.runs = d.runs[:1]
+					d.runs         = d.runs[:1]
 					d.runs[0].text = text
-					d.version = 0   // (its hash: the text changed)
+					d.version      = 0 // (its hash: the text changed)
 				}
 			} else {
 				b.text = text
 			}
 		}
-		if e.set & {.Text, .Font_Size} != {} && b.text != "" {
-			m := font.metrics(s.fonts, b.font, b.font_size)
-			b.text_dim = {font.text_width(s.fonts, b.font, b.font_size, b.text), m.line_height}
+		if e.set & { .Text, .Font_Size } != {} && b.text != "" {
+			m         := font.metrics(s.fonts, b.font, b.font_size)
+			b.text_dim = {overlay_text_width(s, b.font, b.font_size, b.text), m.line_height}
 		}
 		if .Aria_Label in e.set {
 			if b.a11y == nil { b.a11y = (memory.new(A11y_Info, frame_allocator()) or_else nil) }
@@ -104,13 +105,14 @@ box_current :: proc(s: ^State, b: ^Box) -> bool { return b != nil && b.last_buil
 
 // The box with the focus, the one under the pointer (last build).
 focus_key_of :: proc(s: ^State) -> Key { return s.focus_key }
+
 hot_key_of :: proc(s: ^State) -> Key { return s.hot_key }
 
 // What the last build cost (milliseconds), and the items of its lazy columns that were built. total_ms runs from
 // begin_build to the end of end_build, the app's own code and the accessibility tree included.
 Build_Metrics :: struct {
 	build_ms, layout_ms, total_ms: f64,
-	lazy_built:                    int,
+	lazy_built: int,
 }
 
 build_metrics :: proc(s: ^State) -> Build_Metrics { return s.metrics }
@@ -121,5 +123,5 @@ build_events :: proc(s: ^State) -> []platform.Event { return collections.to_slic
 // The box of a key, if the last build made it.
 box_of :: proc(s: ^State, key: Key) -> ^Box {
 	b := (collections.get(&s.boxes, key) or_else {}) if key != 0 else nil
-	return box_current(s, b) ? b : nil
+	return box_current(s, b) ?b: nil
 }

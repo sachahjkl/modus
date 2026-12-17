@@ -33,28 +33,30 @@ damage_px :: proc(s: ^Session) -> (px: int, active: bool) {
 // package of such scenes passed its time.)
 damage_settle :: proc(s: ^Session, frames := DAMAGE_SETTLE_FRAMES) -> (most: int) {
 	quiet := 0
-	for _ in 0 ..< frames {
+
+	for _ in 0..<frames {
 		frame(s)
 		px, active := damage_px(s)
-		most = max(most, px)
-		quiet = active && px == 0 ? quiet + 1 : 0
-		if quiet >= DAMAGE_QUIET_FRAMES { break }
+		most        = max(most, px)
+		quiet       = active && px == 0 ?quiet + 1: 0
+		if quiet >= DAMAGE_QUIET_FRAMES do break
 	}
+
 	return
 }
 
 // Every partial frame was the whole frame to the bit (in the frame's format), and the last frame is opaque
 // (expect_opaque).
 damage_expect_exact :: proc(t: ^testing.T, s: ^Session, what: string, loc := #caller_location) {
-	format := render.frame_is_half(s.renderer) ? "half floats" : "8 bits"
-	n := render.damage_verify_differences(s.renderer)
+	format := render.frame_is_half(s.renderer) ?"half floats": "8 bits"
+	n      := render.damage_verify_differences(s.renderer)
 	testing.expectf(t, n == 0, "{} ({}): {} partial frames differ from the whole frame", what, format, n, loc = loc)
 	expect_opaque(t, s, what, loc)
 }
 
 // The last frame's values: finite, in [0, 1], alpha 1 (each within OPAQUE_MARGIN): a window shows nothing behind it.
 expect_opaque :: proc(t: ^testing.T, s: ^Session, what: string, loc := #caller_location) {
-	format := render.frame_is_half(s.renderer) ? "half floats" : "8 bits"
+	format   := render.frame_is_half(s.renderer) ?"half floats": "8 bits"
 	n, at, v := out_of_range(capture_float(s), least_alpha = 1 - OPAQUE_MARGIN, margin = OPAQUE_MARGIN)
 	testing.expectf(t, n == 0, "{} ({}): {} pixels out of [0, 1] or not opaque, the first at [{}, {}]: [{}, {}, {}, {}]", what, format, n, at[0], at[1], v[0], v[1], v[2], v[3], loc = loc)
 }

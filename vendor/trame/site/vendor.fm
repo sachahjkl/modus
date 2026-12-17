@@ -4,7 +4,7 @@
 // imprint and publishes its site under this author, so a change of address or of VAT status is one edit here.
 
 // The seller of every program of Froment Software: its imprint, as Wren's names it.
-SELLER_FROMENT :: Seller{
+SELLER_FROMENT :: Seller {
 	name       = "Froment Software",
 	owner      = "Sacha Froment",
 	status     = "sole proprietor (<em>entrepreneur individuel</em>)",
@@ -26,17 +26,17 @@ NETWORK_UPDATES_ONLY :: "It connects to the network for its updates only: the in
 // A program's Meta: its own fields given, the vendor's filled (the author and the publisher from SELLER_FROMENT, so the
 // footer and the imprint say the same). `card`: the sharing picture in the site. A site that differs changes a field after.
 meta_default :: proc(name, url, repository, tagline, theme, accent: string, card: string = "img/main.png") -> Meta {
-	return Meta{
-		url            = url,
-		name           = name,
-		repository     = repository,
-		tagline        = tagline,
-		changes        = "CHANGELOG.md",
-		card           = card,
-		logo           = "img/logo.png",
-		logo_file      = "site/img/logo.png",
-		theme          = theme,
-		accent         = accent,
+	return Meta {
+		.url,
+		.name,
+		.repository,
+		.tagline,
+		changes = "CHANGELOG.md",
+		.card,
+		logo      = "img/logo.png",
+		logo_file = "site/img/logo.png",
+		.theme,
+		.accent,
 		author         = SELLER_FROMENT.owner,
 		author_url     = SELLER_FROMENT.url,
 		publisher      = SELLER_FROMENT.name,

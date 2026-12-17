@@ -7,7 +7,6 @@ turn :: #import "../turn"
 #import "../platform"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // The exploded view (src/md/features/exploded-view.md): instead of the page, one plane per depth of the box tree, each
 // box drawn without its children, each parent behind its children, the whole turned with the mouse. The nesting of a
@@ -29,41 +28,41 @@ Exploded_Mode :: enum u8 { Layers, Depths, Outlines }
 // `fit` the share of the window the stack is shrunk to. `t` goes from 0 (the page, flat) to 1 (the view, open) while
 // `on`, and back while not: the picture is the view's while t > 0.
 Exploded_View :: struct {
-	on:          bool,
-	mode:        Exploded_Mode,
-	yaw:         f32,
-	pitch:       f32,
-	spread:      f32,
-	fit:         f32,
-	t:           f32,
-	dragging:    bool,   // the left button went down on the planes: moves turn it
-	at:          Vec2,   // where the drag was at its last move
-	panel_held:  bool,   // the left button went down on the panel: the pointer is the panel's until its release
-	in_panel:    bool,   // the pointer's last place was on the panel: the page sees it there
+	on:       bool,
+	mode:     Exploded_Mode,
+	yaw:      f32,
+	pitch:    f32,
+	spread:   f32,
+	fit:      f32,
+	t:        f32,
+	dragging: bool, // the left button went down on the planes: moves turn it
+	at:       Vec2, // where the drag was at its last move
+	panel_held: bool, // the left button went down on the panel: the pointer is the panel's until its release
+	in_panel:   bool, // the pointer's last place was on the panel: the page sees it there
 }
 
 // Turns the view on or off: it eases from the flat page to its angles, or back (EXPLODED_TRANSITION_MS). Its panel, a
 // view of the window's Views (EXPLODED_VIEW), opens as it eases in and closes as it eases out.
 set_exploded :: proc(s: ^State, on: bool) {
 	v := &s.exploded
-	if v.on == on { return }
-	v.on = on
+	if v.on == on do return
+	v.on       = on
 	v.dragging = false
 	if on && v.spread == 0 { exploded_reset(v) }
 	if on && v.t == 0 {
 		// (the page takes no input meanwhile: nothing stays hot or held under the pointer)
 		s.mouse_valid = false
-		s.active_key = {}
+		s.active_key  = {}
 		// (what partial redraw remembers is of the other picture)
 		draw.damage_memory_reset(&s.damage)
 	}
 	vs := state_views(s)
 	if on {
 		if !view_registered(vs, EXPLODED_VIEW) {
-			view_register(vs, EXPLODED_VIEW, exploded_view_build, View_Options{
-				title = "Exploded view", home = .Panel, home_place = {edge = .Right}, first = .Internal,
-				float_edge = .Right, width_em = EXPLODED_PANEL_EM, extent_em = EXPLODED_PANEL_EM,
-			})
+			view_register(vs, EXPLODED_VIEW, exploded_view_build, View_Options {title = "Exploded view", home = .Panel, first = .Internal,
+					panel  = {place = {edge = .Right}, extent_em = EXPLODED_PANEL_EM},
+					dialog = {width_em = EXPLODED_PANEL_EM},
+					floating = {edge = .Right}})
 		}
 		view_open(vs, EXPLODED_VIEW, v, exploded_instance(s), s)
 	} else {
@@ -122,13 +121,13 @@ exploded_reset :: proc(v: ^Exploded_View) {
 // Deeper boxes share the last plane: each plane is a texture of the window's size.
 @(private = "file") EXPLODED_MAX_PLANES :: 48
 // The ground: a deep blue at the top fading to near black, a vignette at its edges.
-@(private = "file") EXPLODED_GROUND_TOP :: Color{0.09, 0.12, 0.22, 1}
-@(private = "file") EXPLODED_GROUND_FOOT :: Color{0.02, 0.02, 0.04, 1}
-@(private = "file") EXPLODED_VIGNETTE :: Color{0, 0, 0, 0.55}
+@(private = "file") EXPLODED_GROUND_TOP :: Color {0.09, 0.12, 0.22, 1}
+@(private = "file") EXPLODED_GROUND_FOOT :: Color {0.02, 0.02, 0.04, 1}
+@(private = "file") EXPLODED_VIGNETTE :: Color {0, 0, 0, 0.55}
 // A plane's colour: its hue moves this far (turns) from one plane to the next (a golden angle: neighbours differ).
 @(private = "file") EXPLODED_HUE_STEP :: 137.5 / 360
-@(private = "file") EXPLODED_TINT :: 0.10      // how much of its colour a plane's boxes wear (Depths)
-@(private = "file") EXPLODED_EDGE :: 0.9       // the outline's opacity
+@(private = "file") EXPLODED_TINT :: 0.10 // how much of its colour a plane's boxes wear (Depths)
+@(private = "file") EXPLODED_EDGE :: 0.9 // the outline's opacity
 
 // The key, read at the start of a build in a build with the debug window (as the wireframe's). While the view is on,
 // exploded_events takes the key itself.
@@ -138,7 +137,7 @@ EXPLODED_KEY :: DEBUG_WINDOW
 @(private)
 exploded_keys :: proc(s: ^State) {
 	#if EXPLODED_KEY {
-		if !s.exploded.on && key_press_any(.E, {.Ctrl, .Alt, .Shift}) { set_exploded(s, true) }
+		if !s.exploded.on && key_press_any(.E, { .Ctrl, .Alt, .Shift }) { set_exploded(s, true) }
 	}
 }
 
@@ -149,13 +148,14 @@ exploded_keys :: proc(s: ^State) {
 @(private)
 exploded_events :: proc(s: ^State, events: []platform.Event) -> []platform.Event {
 	v := &s.exploded
-	if !exploded_shown(s) { return events }
+	if !exploded_shown(s) do return events
 	vs := state_views(s)
 	// (the view's close cross, or its Escape: the view goes with its panel)
 	if _, ended := view_ended(vs, EXPLODED_VIEW, exploded_instance(s)); ended && v.on { set_exploded(s, false) }
 	kept := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	panel, has_panel := exploded_panel_rect(s)
-	off, toggle := false, false
+	off, toggle      := false, false
+
 	for e in events {
 		#partial switch e.kind {
 		case .Mouse_Press, .Mouse_Move, .Mouse_Release, .Scroll:
@@ -165,7 +165,7 @@ exploded_events :: proc(s: ^State, events: []platform.Event) -> []platform.Event
 				if e.button == .Left && e.kind == .Mouse_Press { v.panel_held = true }
 				if e.button == .Left && e.kind == .Mouse_Release { v.panel_held = false }
 				// (the wheel stays out: the page's scrolling views under the panel would take it)
-				if e.kind != .Scroll { collections.append(&kept, e) }
+				if e.kind != .Scroll { _ = collections.append(&kept, e) }
 				v.in_panel = true
 				if !over && !v.panel_held { exploded_leave_panel(v, &kept) }
 				continue
@@ -179,32 +179,33 @@ exploded_events :: proc(s: ^State, events: []platform.Event) -> []platform.Event
 			if v.dragging {
 				d := e.pos - v.at
 				// (held in -0.5..0.5, the panel's slider's range: a turn past it comes round the other side)
-				v.yaw = math.mod(v.yaw + d.x * EXPLODED_TURN_PER_PX + 1.5, 1) - 0.5
-				v.pitch = clamp(v.pitch - d.y * EXPLODED_TURN_PER_PX, -EXPLODED_PITCH_MAX, EXPLODED_PITCH_MAX)
-				v.at = e.pos
+				v.yaw       = math.mod(v.yaw + d.x * EXPLODED_TURN_PER_PX + 1.5, 1) - 0.5
+				v.pitch     = clamp(v.pitch - d.y * EXPLODED_TURN_PER_PX, -EXPLODED_PITCH_MAX, EXPLODED_PITCH_MAX)
+				v.at        = e.pos
 				s.anim_busy = true
 			}
 		case .Mouse_Release:
 			if e.button == .Left { v.dragging = false }
 		case .Scroll:
-			v.spread = clamp(v.spread * math.pow(f32(EXPLODED_SPREAD_STEP), -e.delta.y), EXPLODED_SPREAD_MIN, EXPLODED_SPREAD_MAX)
+			v.spread    = clamp(v.spread * math.pow(f32(EXPLODED_SPREAD_STEP), -e.delta.y), EXPLODED_SPREAD_MIN, EXPLODED_SPREAD_MAX)
 			s.anim_busy = true
 		case .Key_Press:
 			if e.key == .Escape && e.mods == {} { off = true }
-			if e.key == .Tab && (e.mods == {} || e.mods == {.Shift}) {
-				n := len(Exploded_Mode)
-				v.mode = Exploded_Mode((int(v.mode) + (e.mods == {} ? 1 : n - 1)) % n)
+			if e.key == .Tab && (e.mods == {} || e.mods == { .Shift }) {
+				n     := len(Exploded_Mode)
+				v.mode = Exploded_Mode((int(v.mode) + (e.mods == {}?1: n - 1)) % n)
 				s.anim_busy = true
 			}
-			#if EXPLODED_KEY { if e.key == .E && e.mods == {.Ctrl, .Alt, .Shift} { toggle = true } }
+			#if EXPLODED_KEY { if e.key == .E && e.mods == { .Ctrl, .Alt, .Shift } { toggle = true } }
 		case .Key_Release, .Text, .Pointer_Down, .Pointer_Move, .Pointer_Up:
 		case .Mouse_Leave:
 			v.in_panel = false
-			collections.append(&kept, e)
+			_ = collections.append(&kept, e)
 		case:
-			collections.append(&kept, e)
+			_ = collections.append(&kept, e)
 		}
 	}
+
 	// (the pointer on the planes: the page sees none)
 	if !v.in_panel { s.mouse_valid = false }
 	if off { set_exploded(s, false) }
@@ -217,8 +218,8 @@ exploded_events :: proc(s: ^State, events: []platform.Event) -> []platform.Event
 // The pointer left the panel for the planes: the page sees it go, so nothing of the panel stays hot.
 @(private = "file")
 exploded_leave_panel :: proc(v: ^Exploded_View, kept: ^collections.Array(platform.Event)) {
-	if !v.in_panel { return }
-	collections.append(kept, platform.Event{kind = .Mouse_Leave})
+	if !v.in_panel do return
+	_ = collections.append(kept, platform.Event {kind = .Mouse_Leave})
 	v.in_panel = false
 }
 
@@ -227,13 +228,13 @@ exploded_leave_panel :: proc(v: ^Exploded_View, kept: ^collections.Array(platfor
 @(private = "file")
 exploded_step :: proc(s: ^State) {
 	v := &s.exploded
-	target: f32 = v.on ? 1 : 0
-	if v.t == target { return }
+	target: f32 = v.on ?1: 0
+	if v.t == target do return
 	if s.anim_rate == 0 {
 		v.t = target
 	} else {
 		step := min(s.dt, EXPLODED_STEP_DT_MAX) * 1000 / EXPLODED_TRANSITION_MS
-		v.t = v.on ? min(v.t + step, 1) : max(v.t - step, 0)
+		v.t   = v.on ?min(v.t + step, 1): max(v.t - step, 0)
 	}
 	s.anim_busy = true
 	if v.t == 0 {
@@ -251,7 +252,7 @@ exploded_ease :: proc(t: f32) -> f32 { return t * t * (3 - 2 * t) }
 // of its own: then the planes' window has all of its pointer.
 @(private = "file")
 exploded_panel_key :: proc(s: ^State) -> Key {
-	if s.views == nil { return 0 }
+	if s.views == nil do return 0
 	return view_box_in(s.views, EXPLODED_VIEW, s, exploded_instance(s))
 }
 
@@ -259,7 +260,7 @@ exploded_panel_key :: proc(s: ^State) -> Key {
 @(private = "file")
 exploded_panel_rect :: proc(s: ^State) -> (Rect, bool) {
 	b := collections.get(&s.boxes, exploded_panel_key(s)) or_else nil
-	if b == nil || b.last_build + 1 < s.build_index { return {}, false }
+	if b == nil || b.last_build + 1 < s.build_index do return {}, false
 	return b.rect, true
 }
 
@@ -268,7 +269,7 @@ exploded_panel_rect :: proc(s: ^State) -> (Rect, bool) {
 // wherever the view is (floating, docked, in its own window): `v` is the planes' window's.
 @(private = "file")
 exploded_view_build :: proc(view: ^View, v: ^Exploded_View) {
-	em := font_size()
+	em     := font_size()
 	before := v^
 	next({width = fill(), height = children_sum(), axis = .X})
 	if row() {
@@ -276,8 +277,8 @@ exploded_view_build :: proc(view: ^View, v: ^Exploded_View) {
 		next({width = fill(), height = children_sum(), axis = .Y})
 		if column() {
 			space(INNER_PAD)
-			words := []string{"Layers", "Depths", "Outlines"}
-			mode := int(v.mode)
+			words := []string {"Layers", "Depths", "Outlines"}
+			mode  := int(v.mode)
 			next({width = fill()})
 			if segmented("###exploded_mode", words, &mode) { v.mode = Exploded_Mode(mode) }
 			space(ITEM_GAP)
@@ -298,7 +299,7 @@ exploded_view_build :: proc(view: ^View, v: ^Exploded_View) {
 			next({width = fill(), height = children_sum(), axis = .X})
 			if row(.Center) {
 				spacer(fill())
-				if button("exploded_reset", "Reset", o = {face = .Ghost}).clicked { exploded_reset(v) }
+				if button("exploded_reset", "Reset", o = { face = .Ghost }).clicked { exploded_reset(v) }
 			}
 			space(INNER_PAD)
 		}
@@ -324,17 +325,17 @@ exploded_slider_row :: proc(name, id: string, value: ^f32, lo, hi, step: f32, fo
 @(private = "file")
 Exploded_Entry :: struct {
 	b:       ^Box,
-	clip:    Rect,   // its ancestors' clips (.Clip), when `clipped`
+	clip:    Rect, // its ancestors' clips (.Clip), when `clipped`
 	clipped: bool,
 }
 
 @(private)
 exploded_draw :: proc(s: ^State, dc: ^draw.Context) {
-	if s.root == nil { return }
+	if s.root == nil do return
 	// (every plane moves when the view turns: no part of the last picture stays)
 	draw.damage_whole(dc)
-	win := s.root.rect
-	v := &s.exploded
+	win  := s.root.rect
+	v    := &s.exploded
 	mode := v.mode
 	// (the way in starts from the page as drawn: no angle, no spread, no shrink, the view's marks and ground faded out)
 	e := exploded_ease(v.t)
@@ -343,21 +344,24 @@ exploded_draw :: proc(s: ^State, dc: ^draw.Context) {
 	exploded_ground(dc, win)
 	draw.pop_alpha(dc)
 
-	levels := collections.array_make(collections.Array(Exploded_Entry), 16, context.temp_allocator)
+	levels    := collections.array_make(collections.Array(Exploded_Entry), 16, context.temp_allocator)
 	panel_key := exploded_panel_key(s)
-	least := EXPLODED_LAYER_LEAST_EM * math.round(s.base_style.font_size * s.scale)
+	least     := EXPLODED_LAYER_LEAST_EM * math.round(s.base_style.font_size * s.scale)
 	// (`plane`: the box's plane; Layers: its parent's, one further when it is a layer of its own)
 	walk :: proc(s: ^State, b: ^Box, plane: int, mode: Exploded_Mode, least: f32, panel_key: Key, clip: Rect, clipped: bool, levels: ^collections.Array(collections.Array(Exploded_Entry))) {
 		// (the panel is drawn flat over the planes, not in them)
-		if !box_current(s, b) || (panel_key != 0 && b.key == panel_key) { return }
+		if !box_current(s, b) || (panel_key != 0 && b.key == panel_key) do return
 		d := min(plane, EXPLODED_MAX_PLANES - 1)
-		for levels.count <= d { collections.append(levels, collections.array_make(Exploded_Entry, 16, context.temp_allocator)) }
-		collections.append(&levels^.data[d], Exploded_Entry{b = b, clip = clip, clipped = clipped})
+
+		for levels.count <= d { _ = collections.append(levels, collections.array_make(Exploded_Entry, 16, context.temp_allocator)) }
+
+		_ = collections.append(&levels^.data[d], Exploded_Entry {.b, .clip, .clipped})
 		inner, inner_clipped := clip, clipped
 		if .Clip in b.flags {
-			inner = clipped ? draw.rect_intersect(clip, b.rect) : b.rect
+			inner         = clipped ?draw.rect_intersect(clip, b.rect): b.rect
 			inner_clipped = true
 		}
+
 		for c := b.first; c != nil; c = c.next {
 			next := plane + 1
 			if mode == .Layers && !is_a_layer(c, least) { next = plane }
@@ -366,18 +370,19 @@ exploded_draw :: proc(s: ^State, dc: ^draw.Context) {
 	}
 	walk(s, s.root, 0, mode, least, panel_key, {}, false, &levels)
 	n := levels.count
-	if n == 0 { return }
+	if n == 0 do return
 
-	size := Vec2{win.max.x - win.min.x, win.max.y - win.min.y}
-	mid := (win.min + win.max) * 0.5
-	eye := EXPLODED_EYE * max(size.x, size.y)
-	fit := math.lerp(f32(1), v.fit, e)
+	size := Vec2 {win.max.x - win.min.x, win.max.y - win.min.y}
+	mid  := (win.min + win.max) * 0.5
+	eye  := EXPLODED_EYE * max(size.x, size.y)
+	fit  := math.lerp(f32(1), v.fit, e)
 	// (the stack's half depth, shrunk by the fit, stays in front of the eye)
 	spread := e * min(v.spread * s.scale, EXPLODED_DEPTH_SHARE * 2 * eye / (f32(n) * fit))
 	turned := exploded_turn(e * v.yaw, e * v.pitch, fit, eye)
-	line := max(1, math.round(s.scale))
+	line   := max(1, math.round(s.scale))
 
-	items := (memory.make_slice(draw.Plane_Item, int(n), context.temp_allocator) or_else nil)
+	items := (memory.make_slice(draw.Plane_Item, n, context.temp_allocator) or_else nil)
+
 	for level, d in collections.to_slice(&levels) {
 		hue := draw.hsv(f32(d) * EXPLODED_HUE_STEP, 0.65, 1, EXPLODED_EDGE * e)
 		draw.push_plane(dc, win, 1, {mips = true})
@@ -388,8 +393,9 @@ exploded_draw :: proc(s: ^State, dc: ^draw.Context) {
 			if mode == .Outlines { ground.a *= 1 - e }
 			draw.rect(dc, win, ground)
 		}
+
 		for en in collections.to_slice(&level) {
-			r := en.b.rect
+			r        := en.b.rect
 			has_area := r.max.x > r.min.x && r.max.y > r.min.y
 			if en.clipped { draw.push_clip(dc, en.clip) }
 			if mode != .Outlines {
@@ -401,7 +407,7 @@ exploded_draw :: proc(s: ^State, dc: ^draw.Context) {
 				draw.pop_alpha(dc)
 			}
 			if mode == .Depths && has_area && .Gap not_in en.b.flags {
-				tint := hue
+				tint  := hue
 				tint.a = EXPLODED_TINT * e
 				draw.rect(dc, r, tint)
 			}
@@ -410,12 +416,14 @@ exploded_draw :: proc(s: ^State, dc: ^draw.Context) {
 			if outline { draw.rect(dc, r, hue, 0, line) }
 			if en.clipped { draw.pop_clip(dc) }
 		}
-		layer := draw.pop_plane(dc)
-		z := (f32(d) - f32(n - 1) * 0.5) * spread
-		at := draw.Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -mid.x, -mid.y, z, 1}
-		back := draw.Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, mid.x, mid.y, 0, 1}
+
+		layer   := draw.pop_plane(dc)
+		z       := (f32(d) - f32(n - 1) * 0.5) * spread
+		at      := draw.Mat4 {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -mid.x, -mid.y, z, 1}
+		back    := draw.Mat4 {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, mid.x, mid.y, 0, 1}
 		items[d] = draw.plane_item(layer, draw.mat4_mul(back, draw.mat4_mul(turned, at)))
 	}
+
 	draw.draw_planes(dc, items)
 	// (flat, over the planes: real widgets, read as the page's)
 	if p := collections.get(&s.boxes, panel_key) or_else nil; panel_key != 0 && box_current(s, p) {
@@ -430,20 +438,20 @@ exploded_draw :: proc(s: ^State, dc: ^draw.Context) {
 // a band) is a part of its parent's layer: on a plane in front, it crossed the words beside it.
 @(private = "file")
 is_a_layer :: proc(b: ^Box, least: f32) -> bool {
-	if .Draw_Background not_in b.flags && b.custom == nil { return false }
+	if .Draw_Background not_in b.flags && b.custom == nil do return false
 	return b.rect.max.x - b.rect.min.x >= least && b.rect.max.y - b.rect.min.y >= least
 }
 
 // The ground under the planes: a deep blue fading down to near black, darker at its edges.
 @(private = "file")
 exploded_ground :: proc(dc: ^draw.Context, win: Rect) {
-	h := win.max.y - win.min.y
-	w := win.max.x - win.min.x
-	down := [2]draw.Gradient_Stop{{color = EXPLODED_GROUND_TOP, pos = 0}, {color = EXPLODED_GROUND_FOOT, pos = 1}}
+	h    := win.max.y - win.min.y
+	w    := win.max.x - win.min.x
+	down := [2]draw.Gradient_Stop {{color = EXPLODED_GROUND_TOP, pos = 0}, {color = EXPLODED_GROUND_FOOT, pos = 1}}
 	draw.gradient(dc, win, {kind = .Linear, start = {0, 0}, end = {0, h}, stops = down[:], dither = true})
-	clear := EXPLODED_VIGNETTE
+	clear  := EXPLODED_VIGNETTE
 	clear.a = 0
-	edge := [2]draw.Gradient_Stop{{color = clear, pos = 0.55}, {color = EXPLODED_VIGNETTE, pos = 1}}
+	edge   := [2]draw.Gradient_Stop {{color = clear, pos = 0.55}, {color = EXPLODED_VIGNETTE, pos = 1}}
 	draw.gradient(dc, win, {kind = .Radial, center = {w * 0.5, h * 0.45}, radii = {w * 0.75, h * 0.75}, stops = edge[:], dither = true})
 }
 
@@ -451,12 +459,12 @@ exploded_ground :: proc(dc: ^draw.Context, win: Rect) {
 // perspective of an eye `eye` pixels in front (+z comes toward the eye: the deeper boxes, in front of their parents).
 @(private = "file")
 exploded_turn :: proc(yaw, pitch, k, eye: f32) -> draw.Mat4 {
-	sy, cy := turn.sincos(yaw)
-	sp, cp := turn.sincos(pitch)
-	ry := draw.Mat4{cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1}
-	rx := draw.Mat4{1, 0, 0, 0, 0, cp, sp, 0, 0, -sp, cp, 0, 0, 0, 0, 1}
-	fit := draw.Mat4{k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1}
-	persp := draw.MAT4_IDENTITY
+	sy, cy   := turn.sincos(yaw)
+	sp, cp   := turn.sincos(pitch)
+	ry       := draw.Mat4 {cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1}
+	rx       := draw.Mat4 {1, 0, 0, 0, 0, cp, sp, 0, 0, -sp, cp, 0, 0, 0, 0, 1}
+	fit      := draw.Mat4 {k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1}
+	persp    := draw.MAT4_IDENTITY
 	persp[11] = -1 / eye
 	return draw.mat4_mul(persp, draw.mat4_mul(fit, draw.mat4_mul(rx, ry)))
 }

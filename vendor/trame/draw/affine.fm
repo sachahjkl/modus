@@ -16,7 +16,7 @@ turn :: #import "../turn"
 // Screen space is y-down, so a positive rotation turns clockwise on screen (as CSS `rotate()` does).
 Affine :: struct { a, b, c, d, e, f: f32 }
 
-AFFINE_IDENTITY :: Affine{a = 1, d = 1}
+AFFINE_IDENTITY :: Affine {a = 1, d = 1}
 
 // `m` after `n`: affine_apply(affine_mul(m, n), p) == affine_apply(m, affine_apply(n, p)).
 // CSS `transform: t1 t2` is affine_mul(t1, t2); a child's screen transform is affine_mul(parent, child).
@@ -28,25 +28,29 @@ affine_mul :: proc(m, n: Affine) -> Affine {
 	}
 }
 
-affine_translate :: proc(t: Vec2) -> Affine { return {a = 1, d = 1, e = t.x, f = t.y} }
-affine_scale :: proc(s: Vec2) -> Affine { return {a = s.x, d = s.y} }
+affine_translate :: proc(t: Vec2) -> Affine { return { a = 1, d = 1, e = t.x, f = t.y } }
+
+affine_scale :: proc(s: Vec2) -> Affine { return { a = s.x, d = s.y } }
+
 // A rotation by `turns` (a whole circle is 1), clockwise on screen for a positive angle, like CSS rotate(). A quarter
 // turn gives an exact matrix (0 and ±1).
 affine_rotate :: proc(turns: f32) -> Affine {
 	s, c := turn.sincos(turns)
 	return {a = c, b = s, c = -s, d = c}
 }
+
 // CSS skew(ax, ay), the angles in turns: x' = x + tan(ax)*y, y' = y + tan(ay)*x.
-affine_skew :: proc(ax: f32, ay: f32 = 0) -> Affine { return {a = 1, b = turn.tan(ay), c = turn.tan(ax), d = 1} }
+affine_skew :: proc(ax: f32, ay: f32 = 0) -> Affine { return { a = 1, b = turn.tan(ay), c = turn.tan(ax), d = 1 } }
 
 // `m` applied around `origin` instead of (0, 0) (CSS transform-origin): translate(origin) * m * translate(-origin).
 affine_around :: proc(m: Affine, origin: Vec2) -> Affine {
 	return affine_mul(affine_translate(origin), affine_mul(m, affine_translate(-origin)))
 }
 
-affine_apply :: proc(m: Affine, p: Vec2) -> Vec2 { return {m.a * p.x + m.c * p.y + m.e, m.b * p.x + m.d * p.y + m.f} }
+affine_apply :: proc(m: Affine, p: Vec2) -> Vec2 { return { m.a * p.x + m.c * p.y + m.e, m.b * p.x + m.d * p.y + m.f } }
+
 // Directions and sizes: no translation.
-affine_apply_vector :: proc(m: Affine, v: Vec2) -> Vec2 { return {m.a * v.x + m.c * v.y, m.b * v.x + m.d * v.y} }
+affine_apply_vector :: proc(m: Affine, v: Vec2) -> Vec2 { return { m.a * v.x + m.c * v.y, m.b * v.x + m.d * v.y } }
 
 affine_determinant :: proc(m: Affine) -> f32 { return m.a * m.d - m.b * m.c }
 
@@ -54,7 +58,7 @@ affine_determinant :: proc(m: Affine) -> f32 { return m.a * m.d - m.b * m.c }
 // the identity is returned.
 affine_inverse :: proc(m: Affine) -> (inv: Affine, ok: bool) {
 	det := affine_determinant(m)
-	if abs(det) < AFFINE_SINGULAR_DET { return AFFINE_IDENTITY, false }
+	if abs(det) < AFFINE_SINGULAR_DET do return AFFINE_IDENTITY, false
 	k := 1 / det
 	inv.a, inv.b, inv.c, inv.d = m.d * k, -m.b * k, -m.c * k, m.a * k
 	inv.e = -(inv.a * m.e + inv.c * m.f)
@@ -79,4 +83,4 @@ affine_scale_factor :: proc(m: Affine) -> f32 { return math.sqrt(abs(affine_dete
 // Uniform positive scale + translation only: what the draw layer bakes on the CPU (no GPU transform needed).
 affine_is_scale_translate :: proc(m: Affine) -> bool { return m.b == 0 && m.c == 0 && m.a == m.d && m.a > 0 }
 
-affine_from_xform :: proc(x: Xform) -> Affine { return {a = x.scale, d = x.scale, e = x.offset.x, f = x.offset.y} }
+affine_from_xform :: proc(x: Xform) -> Affine { return { a = x.scale, d = x.scale, e = x.offset.x, f = x.offset.y } }

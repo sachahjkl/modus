@@ -13,7 +13,7 @@ RECENT_CAP_DEFAULT :: 20
 
 Recent :: struct {
 	kept:     Kept,
-	items:    collections.Array(string),   // newest first (owned strings)
+	items:    collections.Array(string), // newest first (owned strings)
 	cap:      int,
 	next_seq: f64,
 }
@@ -27,25 +27,28 @@ Recent_Entry :: struct {
 // Loads the recent items from `file`, ordered newest first and capped to `cap` (<= 0 uses RECENT_CAP_DEFAULT).
 recent_load :: proc(r: ^Recent, file: ^Store, cap: int = RECENT_CAP_DEFAULT) {
 	recent_destroy(r)
-	r.cap = cap > 0 ? cap : RECENT_CAP_DEFAULT
+	r.cap = cap > 0 ?cap: RECENT_CAP_DEFAULT
 	kept_load(&r.kept, file)
 	entries := collections.array_make(Recent_Entry, 0, context.temp_allocator)
 	max_seq := f64(0)
+
 	for e in r.kept.values.entries {
-		if e.state != .Occupied { continue }
-		collections.append(&entries, Recent_Entry{id = e.key, seq = e.value})
+		if e.state != .Occupied do continue
+		_ = collections.append(&entries, Recent_Entry {id = e.key, seq = e.value})
 		if e.value > max_seq { max_seq = e.value }
 	}
+
 	r.next_seq = max_seq
-	s := collections.to_slice(&entries)
+	s         := collections.to_slice(&entries)
 	slice.sort_by(s, proc(a, b: Recent_Entry) -> bool {
-		if a.seq != b.seq { return a.seq > b.seq }
-		return a.id < b.id
-	})
+			if a.seq != b.seq do return a.seq > b.seq
+			return a.id < b.id
+		})
+
 	for e, i in s {
 		if i < r.cap {
 			copy_id, _ := strings.clone(e.id, context.allocator)
-			collections.append(&r.items, copy_id)
+			_ = collections.append(&r.items, copy_id)
 		} else {
 			kept_forget(&r.kept, e.id)
 		}
@@ -54,8 +57,9 @@ recent_load :: proc(r: ^Recent, file: ^Store, cap: int = RECENT_CAP_DEFAULT) {
 
 // Moves `id` to the front (newest) and trims anything past `r.cap`. Empty strings are ignored.
 recent_add :: proc(r: ^Recent, id: string) {
-	if id == "" { return }
+	if id == "" do return
 	if r.cap <= 0 { r.cap = RECENT_CAP_DEFAULT }
+
 	for existing, i in collections.to_slice(&r.items) {
 		if existing == id {
 			memory.free(existing, context.allocator)
@@ -63,16 +67,20 @@ recent_add :: proc(r: ^Recent, id: string) {
 			break
 		}
 	}
+
 	copy_id, _ := strings.clone(id, context.allocator)
-	collections.append(&r.items, copy_id)
+	_ = collections.append(&r.items, copy_id)
+
 	for i := r.items.count - 1; i > 0; i -= 1 {
 		r.items.data[i] = r.items.data[i - 1]
 	}
+
 	r.items.data[0] = copy_id
-	r.next_seq += 1
+	r.next_seq     += 1
 	kept_set(&r.kept, id, r.next_seq, 0)
+
 	for r.items.count > r.cap {
-		dropped := r.items.data[r.items.count - 1]
+		dropped       := r.items.data[r.items.count - 1]
 		r.items.count -= 1
 		kept_forget(&r.kept, dropped)
 		memory.free(dropped, context.allocator)
@@ -81,7 +89,8 @@ recent_add :: proc(r: ^Recent, id: string) {
 
 // Forgets `id` from both memory and the backing store.
 recent_remove :: proc(r: ^Recent, id: string) {
-	if id == "" { return }
+	if id == "" do return
+
 	for existing, i in collections.to_slice(&r.items) {
 		if existing == id {
 			memory.free(existing, context.allocator)
@@ -89,6 +98,7 @@ recent_remove :: proc(r: ^Recent, id: string) {
 			break
 		}
 	}
+
 	kept_forget(&r.kept, id)
 }
 
@@ -98,6 +108,7 @@ recent_clear :: proc(r: ^Recent) {
 		kept_forget(&r.kept, existing)
 		memory.free(existing, context.allocator)
 	}
+
 	collections.clear(&r.items)
 }
 
@@ -107,6 +118,7 @@ recent_items :: proc(r: ^Recent) -> []string { return collections.to_slice(&r.it
 // Frees memory owned by `r` (the caller still owns and closes its backing Store).
 recent_destroy :: proc(r: ^Recent) {
 	for existing in collections.to_slice(&r.items) { memory.free(existing, context.allocator) }
+
 	collections.destroy(&r.items)
 	kept_destroy(&r.kept)
 	r^ = {}

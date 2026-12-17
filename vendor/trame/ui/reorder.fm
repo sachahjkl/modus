@@ -20,8 +20,8 @@
 @(private = "file")
 Reorder_Press :: struct {
 	dragging: bool,
-	over:     bool,  // the drag was cancelled (reorder_cancel): this press drags nothing more, its release is no click
-	grab:     f32,   // where the pointer holds it: pointer minus the item's leading edge, at the press
+	over:     bool, // the drag was cancelled (reorder_cancel): this press drags nothing more, its release is no click
+	grab:     f32, // where the pointer holds it: pointer minus the item's leading edge, at the press
 }
 
 // The drag of the last build, for the build of its release: the press and its data have ended before that build reads
@@ -37,14 +37,14 @@ Reorder_Last :: struct {
 // The left button's press on box `item` (another button drags nothing); nil when it holds no such box.
 @(private = "file")
 reorder_press :: proc(item: Key) -> ^Reorder_Press {
-	if item == 0 || active_key() != item { return nil }
+	if item == 0 || active_key() != item do return nil
 	return press_data(Reorder_Press, item)
 }
 
 // The size of each of `n` items sharing `avail`: an equal share between `min_size` and `max_size` (the maximum wins
 // when they cross).
 reorder_item_size :: proc(avail: f32, n: int, min_size, max_size: f32) -> f32 {
-	if n <= 0 { return max_size }
+	if n <= 0 do return max_size
 	return clamp(avail / f32(n), min(min_size, max_size), max_size)
 }
 
@@ -52,10 +52,10 @@ reorder_item_size :: proc(avail: f32, n: int, min_size, max_size: f32) -> f32 {
 // changed), moved just enough to show item `current` whole.
 reorder_offset :: proc(offset: f32, n: int, pitch, view: f32, current: int, follow: bool) -> f32 {
 	limit := max(f32(n) * pitch - view, 0)
-	o := offset
+	o     := offset
 	if follow && current >= 0 && current < n {
 		lead := f32(current) * pitch
-		o = view_reveal_offset(o, lead, lead + pitch, view)
+		o     = view_reveal_offset(o, lead, lead + pitch, view)
 	}
 	return clamp(o, 0, limit)
 }
@@ -64,15 +64,15 @@ reorder_offset :: proc(offset: f32, n: int, pitch, view: f32, current: int, foll
 // either side: the half-open range [first, last). A list that scrolls (more items than fit) builds only these, not all
 // `n`, so a frame's cost stays flat whatever the list's length.
 reorder_visible :: proc(offset, view, pitch: f32, n, margin: int) -> (first, last: int) {
-	if n <= 0 || pitch <= 0 { return 0, 0 }
+	if n <= 0 || pitch <= 0 do return 0, 0
 	first = clamp(int(math.floor(offset / pitch)) - margin, 0, n)
-	last = clamp(int(math.ceiling((offset + view) / pitch)) + margin, first, n)
+	last  = clamp(int(math.ceiling((offset + view) / pitch)) + margin, first, n)
 	return
 }
 
 // The slot of an item whose leading edge is at `pos` (list coordinates, scroll included): the one its middle is over.
 reorder_slot :: proc(pos, pitch: f32, n: int) -> int {
-	if n <= 0 || pitch <= 0 { return 0 }
+	if n <= 0 || pitch <= 0 do return 0
 	return clamp(int(math.floor((pos + pitch * 0.5) / pitch)), 0, n - 1)
 }
 
@@ -85,35 +85,41 @@ reorder_slot :: proc(pos, pitch: f32, n: int) -> int {
 // One call moves the item as many places as the pointer went, in one direction.
 reorder_slot_sized :: proc(pos, origin, gap: f32, sizes: []f32, current: int, into: f32 = 0.5, hysteresis: f32 = 0) -> int {
 	n := len(sizes)
-	if n <= 0 { return 0 }
-	if current < 0 || current >= n { return clamp(current, 0, n - 1) }
+	if n <= 0 do return 0
+	if current < 0 || current >= n do return clamp(current, 0, n - 1)
 	// the others in order, without the dragged item: the one after it when it is at slot t is other(t), before it other(t - 1)
-	other :: proc(sizes: []f32, current, k: int) -> f32 { return sizes[k < current ? k : k + 1] }
-	d := sizes[current]
-	f := clamp(into, 0, 1)
+	other :: proc(sizes: []f32, current, k: int) -> f32 { return sizes[k < current ?k:k + 1] }
+	d    := sizes[current]
+	f    := clamp(into, 0, 1)
 	lead := origin
-	for k in 0 ..< current { lead += sizes[k] + gap }
+
+	for k in 0..<current { lead += sizes[k] + gap }
+
 	t := current
+
 	for t + 1 < n {
-		o := other(sizes, current, t)
+		o       := other(sizes, current, t)
 		next_at := lead + d + gap
-		if pos + d <= next_at + o * f + hysteresis { break }
+		if pos + d <= next_at + o * f + hysteresis do break
 		lead += o + gap
-		t += 1
+		t    += 1
 	}
-	if t != current { return t }
+
+	if t != current do return t
+
 	for t > 0 {
-		o := other(sizes, current, t - 1)
+		o        := other(sizes, current, t - 1)
 		prev_end := lead - gap
-		if pos >= prev_end - o * f - hysteresis { break }
+		if pos >= prev_end - o * f - hysteresis do break
 		lead -= o + gap
-		t -= 1
+		t    -= 1
 	}
+
 	return t
 }
 
 // Moves the element at `from` to `to`, shifting those between; returns where the element at `current` went.
-list_move :: proc(list: []$T, from, to, current: int) -> int {
+list_move :: proc(list: [] $T, from, to, current: int) -> int {
 	if from == to || from < 0 || to < 0 || from >= len(list) || to >= len(list) { return current }
 	v := list[from]
 	if from < to { copy(list[from:to], list[from + 1:to + 1]) } else { copy(list[to + 1:from + 1], list[to:from]) }
@@ -135,7 +141,7 @@ reorder_index_after :: proc(from, to, current: int) -> int {
 // The scroll target that shows an item held at `pos` (`size` long) when it is past an edge of the view (`view_off`,
 // `view`); `target` otherwise. `limit`: the largest scroll.
 reorder_edge_scroll :: proc(pos, size, view_off, view, limit, target: f32) -> f32 {
-	if pos < view_off { return clamp(pos, 0, limit) }
+	if pos < view_off do return clamp(pos, 0, limit)
 	if pos + size > view_off + view { return clamp(pos + size - view, 0, limit) }
 	return target
 }
@@ -143,8 +149,8 @@ reorder_edge_scroll :: proc(pos, size, view_off, view, limit, target: f32) -> f3
 // How far a press has moved for the threshold: along the axis, and across it too when `across` (a gesture of its own
 // starts that way, such as dragging an item out of its list).
 reorder_moved :: proc(delta: Vec2, axis: Axis, across: bool) -> f32 {
-	along, other := axis == .X ? abs(delta.x) : abs(delta.y), axis == .X ? abs(delta.y) : abs(delta.x)
-	return max(along, across ? other : 0)
+	along, other := axis == .X ?abs(delta.x): abs(delta.y), axis == .X ?abs(delta.y): abs(delta.x)
+	return max(along, across ?other: 0)
 }
 
 // Whether the item whose box is `item` is dragged.
@@ -158,7 +164,7 @@ reorder_dragging :: proc(item: Key) -> bool {
 // reorder_item_pos is given. Once per press: false when it drags already.
 reorder_begin :: proc(item: Key, moved, threshold, press, slot: f32) -> bool {
 	p := reorder_press(item)
-	if p == nil || p.dragging || p.over || moved <= threshold { return false }
+	if p == nil || p.dragging || p.over || moved <= threshold do return false
 	p^ = {dragging = true, grab = press - slot}
 	return true
 }
@@ -167,7 +173,7 @@ reorder_begin :: proc(item: Key, moved, threshold, press, slot: f32) -> bool {
 // slot, and the press drags nothing more until it ends. False when it was not dragged.
 reorder_cancel :: proc(item: Key) -> bool {
 	p := reorder_press(item)
-	if p == nil || !p.dragging { return false }
+	if p == nil || !p.dragging do return false
 	p.dragging, p.over = false, true
 	return true
 }
@@ -194,15 +200,15 @@ REORDER_ANIM_RATE :: 30
 // list's box and the item's id): its `slot`, animated (`rate` as `anim`), or, while it is dragged, the pointer less the
 // grab, within `lo` .. `hi` (the release then slides from there).
 reorder_item_pos :: proc(item: Key, slot, pointer, lo, hi: f32, rate: f32 = REORDER_ANIM_RATE) -> (pos: f32, dragging: bool) {
-	k := key_from_string(item, "###reorder_pos")   // (the item's own box may animate on its key)
+	k := key_from_string(item, "###reorder_pos") // (the item's own box may animate on its key)
 	s := gs()
 	if p := reorder_press(item); p != nil && p.dragging {
 		pos = clamp(pointer - p.grab, lo, hi)
-		_ = anim(k, pos, rate, pos)
-		s.reorder_last = {item = item, build = s.build_index, pos = pos}
+		_   = anim(k, pos, rate, pos)
+		s.reorder_last = {.item, build = s.build_index, .pos}
 		return pos, true
 	} else if p != nil && p.over {
-		s.reorder_last = {item = item, build = s.build_index, cancelled = true}
+		s.reorder_last = {.item, build = s.build_index, cancelled = true}
 	}
 	return math.round(anim(k, slot, rate, slot)), false
 }

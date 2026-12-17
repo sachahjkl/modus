@@ -1,0 +1,56 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "../draw"
+
+Reading_Column :: struct {
+	width, margin: f32,
+	unit, available, gutter: f32,
+}
+
+reading_column :: proc(available, preferred: f32, zoom: f32 = 1, gutter_em: f32 = 1.5) -> Reading_Column {
+	unit := scale() * zoom
+	assert(unit > 0 && preferred > 0 && gutter_em >= 0)
+	gutter := min(max(0, available) * 0.25, font_size() * gutter_em)
+	width  := clamp(preferred * unit, 0, max(0, available - 2 * gutter))
+	return {width, (available - width) * 0.5, unit, available, gutter}
+}
+
+// Build in the fixed parent, not in the scrolling content. The splitter keeps the initial width on press.
+reading_column_handles :: proc(id, label: string, c: Reading_Column, width: ^f32, minimum, maximum, top, height: f32) -> (finished: bool) {
+	grab  := math.round(font_size() * 0.9)
+	limit := min(maximum, (c.available - 2 * c.gutter) / c.unit)
+	if height <= 0 || c.margin < grab || limit <= minimum do return
+
+	for right in ([2]bool { false, true }) {
+		x := right ?c.margin + c.width: c.margin - grab
+		next({fixed_x = math.round(x), fixed_y = math.round(top), height = px(height)})
+		a11y({name = label})
+		key   := fmt.temp("###{}_{}", id, right ?"right": "left")
+		shown := min(width^, limit)
+		r     := splitter(key, .X, &shown, minimum, limit, {after = !right, thickness = grab, flush = false, unit = c.unit * 0.5, step = 10})
+		if r.changed { width^ = clamp(math.round(shown), minimum, limit) }
+		if r.finished { finished = true }
+		d      := (^Splitter_Draw)(r.sig.box.custom_user)
+		ink    := d.hot ?color("accent"): color("weak text")
+		ink.a   = 1
+		d.color = readable(ink, color("background"), 3.2)
+		r.sig.box.custom = reading_grip
+	}
+
+	return
+}
+
+@(private)
+reading_grip :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d      := (^Splitter_Draw)(user)
+	p      := d.line
+	center := draw.rect_center(b.rect)
+	h      := math.round(9 * scale())
+
+	for sign in ([2]f32 { -1, 1 }) {
+		x := math.round(center.x + sign * 1.5 * p - 0.5 * p)
+		draw.rect(dc, {{x, center.y - h}, {x + p, center.y + h}}, d.color, p * 0.5)
+	}
+}

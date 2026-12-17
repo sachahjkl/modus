@@ -23,34 +23,34 @@ i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
 #import "std:memory"
-#import "std:os"
 
 // What the inspector keeps between frames. Its fields are made for one node: another node (or `node` set to 0, after the
 // program changed the parameters itself: an undo) makes them again.
 Node_Inspector :: struct {
-	node:        u64,                                   // the node the fields were made for
-	texts:       [flowgraph.PARAMS_MAX]Line_Edit,      // Text and Folder
+	node:        u64, // the node the fields were made for
+	texts:       [flowgraph.PARAMS_MAX]Line_Edit, // Text and Folder
 	color:       Color_Pick,
-	color_open:  int,                                   // the parameter whose picker is open, plus one (0: none)
-	last_change: [2]u64,                                // the node and the parameter (plus one) of the last change ({}: none)
+	color_open:  int, // the parameter whose picker is open, plus one (0: none)
+	last_change: [2]u64, // the node and the parameter (plus one) of the last change ({}: none)
 }
 
 Node_Inspector_Options :: struct {
-	user:  rawptr,
-	lists: proc(user: rawptr, n: ^flowgraph.Node, param: flowgraph.Param_Def) -> []string,   // a List parameter's names
-	default_text: string,   // a List's first entry, its empty value, when its placeholder is "" ("The default")
+	user:         rawptr,
+	lists:        proc(user: rawptr, n: ^flowgraph.Node, param: flowgraph.Param_Def) -> []string, // a List parameter's names
+	default_text: string, // a List's first entry, its empty value, when its placeholder is "" ("The default")
 }
 
 Node_Inspector_Result :: struct {
-	changed:     int,               // the parameter changed this frame (-1: none)
-	value:       flowgraph.Param,   // its new value (its text in the temp allocator: param_set copies it)
-	new_step:    bool,              // the change starts a new undo step: another parameter or node than the last change
-	pick_folder: int,               // a Folder's "Choose…" was pressed (-1: none): the program opens the dialog off this thread
-	typing:      bool,              // a text field has the keyboard: the program's own keys wait
+	changed:     int, // the parameter changed this frame (-1: none)
+	value:       flowgraph.Param, // its new value (its text in the temp allocator: param_set copies it)
+	new_step:    bool, // the change starts a new undo step: another parameter or node than the last change
+	pick_folder: int, // a Folder's "Choose…" was pressed (-1: none): the program opens the dialog off this thread
+	typing:      bool, // a text field has the keyboard: the program's own keys wait
 }
 
 node_inspector_destroy :: proc(ins: ^Node_Inspector) {
 	for &f in ins.texts { line_edit_destroy(&f) }
+
 	color_pick_destroy(&ins.color)
 	ins^ = {}
 }
@@ -59,21 +59,22 @@ node_inspector_destroy :: proc(ins: ^Node_Inspector) {
 node_inspector :: proc(id: string, ins: ^Node_Inspector, cat: ^flowgraph.Catalog, n: ^flowgraph.Node, o: Node_Inspector_Options = {}) -> (res: Node_Inspector_Result) {
 	res.changed, res.pick_folder = -1, -1
 	def := flowgraph.node_def(cat, n)
-	if def == nil { return }
+	if def == nil do return
 	if ins.node != n.id {
 		// (another node, or the parameters changed under the fields: they show its values)
-		ins.node = n.id
+		ins.node       = n.id
 		ins.color_open = 0
+
 		for d, i in def.params {
-			if i >= flowgraph.PARAMS_MAX { break }
+			if i >= flowgraph.PARAMS_MAX do break
 			if d.type == .Text || d.type == .Folder { line_edit_set(&ins.texts[i], n.params[i].text) }
 		}
 	}
 	em := font_size()
-	if !gs().has_next { next({width = fill(), height = children_sum()}) }
+	if !gs().has_next { next({ width = fill(), height = children_sum() }) }
 	if column(id = id) {
 		for d, i in def.params {
-			if i >= flowgraph.PARAMS_MAX { break }
+			if i >= flowgraph.PARAMS_MAX do break
 			if i > 0 { spacer(px(math.round(em * 0.5))) }
 			next({width = fill(), height = children_sum()})
 			if column(id = fmt.temp("###param_{}", i)) {
@@ -84,7 +85,7 @@ node_inspector :: proc(id: string, ins: ^Node_Inspector, cat: ^flowgraph.Catalog
 				value, changed := node_param_control(ins, n, i, d, em, o, &res)
 				if changed {
 					res.changed, res.value = i, value
-					key := [2]u64{n.id, u64(i + 1)}
+					key         := [2]u64 {n.id, u64(i + 1)}
 					res.new_step = ins.last_change != key
 					ins.last_change = key
 				}
@@ -97,7 +98,7 @@ node_inspector :: proc(id: string, ins: ^Node_Inspector, cat: ^flowgraph.Catalog
 // One parameter's control: its new value when it changed.
 @(private = "file")
 node_param_control :: proc(ins: ^Node_Inspector, n: ^flowgraph.Node, i: int, d: flowgraph.Param_Def, em: f32, o: Node_Inspector_Options, res: ^Node_Inspector_Result) -> (value: flowgraph.Param, changed: bool) {
-	p := n.params[i]
+	p    := n.params[i]
 	value = p
 	row_height := px(math.round(em * 1.9))
 	switch d.type {
@@ -121,21 +122,23 @@ node_param_control :: proc(ins: ^Node_Inspector, n: ^flowgraph.Node, i: int, d: 
 		on := p.number != 0
 		next({width = fill(), height = row_height})
 		toggle("###toggle", i18n.tr(d.title), &on)
-		if on != (p.number != 0) { value.number, changed = on ? 1 : 0, true }
+		if on != (p.number != 0) { value.number, changed = on ?1: 0, true }
 	case .Choice:
 		chosen := clamp(int(p.number), 0, max(len(d.choices) - 1, 0))
-		was := chosen
+		was    := chosen
 		next({width = fill(), height = row_height})
 		words := (memory.make_slice(string, len(d.choices), context.temp_allocator) or_else nil)
+
 		for c, k in d.choices { words[k] = i18n.tr(c) }
+
 		if len(words) <= 3 { segmented("choice", words, &chosen) } else { dropdown("###choice", words, &chosen) }
 		if chosen != was { value.number, changed = f64(chosen), true }
 	case .Color:
 		open := ins.color_open == i + 1
 		next({width = fill(), height = row_height})
 		if button("###color", flowgraph.color_text(p.color), lucide.PALETTE).clicked {
-			ins.color_open = open ? 0 : i + 1
-			if !open { color_pick_set(&ins.color, srgba_of_rgba8(p.color), {format = .Hex}) }
+			ins.color_open = open ?0: i + 1
+			if !open { color_pick_set(&ins.color, srgba_of_rgba8(p.color), { format = .Hex }) }
 		}
 		if open {
 			spacer(px(math.round(em * 0.4)))
@@ -169,23 +172,25 @@ node_param_control :: proc(ins: ^Node_Inspector, n: ^flowgraph.Node, i: int, d: 
 			if p.text != "" {
 				spacer(px(math.round(em * 0.3)))
 				next({width = row_height, height = row_height})
-				if button("clear_keys", icon = lucide.X, o = {tip = i18n.tr("No shortcut")}).clicked { value.text, changed = "", true }
+				if button("clear_keys", icon = lucide.X, o = { tip = i18n.tr("No shortcut") }).clicked { value.text, changed = "", true }
 			}
 		}
 	case .List:
 		names: []string
 		if o.lists != nil { names = o.lists(o.user, n, d) }
-		items := (memory.make_slice(string, len(names) + 1, context.temp_allocator) or_else nil)
-		items[0] = d.placeholder != "" ? i18n.tr(d.placeholder) : (o.default_text != "" ? i18n.tr(o.default_text) : i18n.tr("The default"))
-		chosen := 0
+		items   := (memory.make_slice(string, len(names) + 1, context.temp_allocator) or_else nil)
+		items[0] = d.placeholder != "" ?i18n.tr(d.placeholder): (o.default_text != "" ?i18n.tr(o.default_text): i18n.tr("The default"))
+		chosen  := 0
+
 		for name, k in names {
 			items[k + 1] = name
 			if name == p.text { chosen = k + 1 }
 		}
+
 		was := chosen
 		next({width = fill(), height = row_height})
 		dropdown("###list", items, &chosen)
-		if chosen != was { value.text, changed = chosen > 0 ? names[chosen - 1] : "", true }
+		if chosen != was { value.text, changed = chosen > 0 ?names[chosen - 1]: "", true }
 	}
 	return
 }

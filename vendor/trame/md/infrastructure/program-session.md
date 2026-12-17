@@ -44,6 +44,35 @@ connection (`cdp.connect_wait`) and the waits that let a tool drop its sleeps.
 - **Linux only through sway.** The session's file has no system suffix: `sway_start` already says why it does not run
   elsewhere, and the session returns that.
 
+## Application startup
+
+When the first frame needs saved state, the program can call `tasks.run_startup` before `host_open`.
+The caller joins one worker before it reads the results. Only writes to a queued store are asynchronous.
+The worker opens the store at its final address because its saver keeps a pointer to it.
+Deferring the initial read past the join would expose an empty store to the first frame.
+The join lets the caller pass stack data. The worker's heap allocations can survive the join.
+The worker's temporary allocations expire when it exits.
+
+`host.program_start` installs the logger and crash handlers on the initial thread. The Linux alternate signal stack
+and the Windows stack guarantee apply to the thread that installs them. After installation, one startup worker
+creates the session marker and then finds the previous report. The order lets the worker find unclean reports
+that it just created. The worker returns a heap path, which the initial thread copies into the owner's allocator.
+`no_session` skips the worker. If the worker cannot complete, startup logs the failure and exits with status 1.
+
+On Linux, installing the crash handler can load the unwinder during its first backtrace.
+Windows can resolve a default state folder through the shell when `LOCALAPPDATA` is missing.
+These operations remain part of initial setup. The logger's writer handles all log file access during startup.
+
+The blocking contract rejects calls from nonblocking code. A caller already marked as an interface thread
+cannot start this worker, even between frames. Tests that need blocking fixtures after a frame use
+`testkit.run_worker`.
+
+The test runner can retain its interface mark between tests. Resolve the artifact directory on a fixture worker.
+For a standalone session, prime the system theme on the same worker before the first frame.
+An attached application owns its theme setup. The joined worker returns a heap string, independent of its temporary allocator.
+Use the same ownership rule for required fixture bytes. Report a read failure at the requesting test after the worker returns.
+When a test waits for a new file, absence is not yet a failure. Return the read status and allocate in the caller's chosen storage.
+
 ## Waits
 
 A tool waits for a condition, with a bound; it never sleeps a guess. The window answers the conditions it can see:

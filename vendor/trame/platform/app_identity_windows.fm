@@ -23,7 +23,7 @@ shell32_identity :: #foreign "system:Shell32.lib"
 // none.
 @(private)
 app_icon_load :: proc(instance: win.HINSTANCE, size: i32) -> win.HICON {
-	return win.HICON(win.LoadImageW(instance, transmute(win.LPCWSTR)uintptr(1), win.IMAGE_ICON, size, size, win.LR_DEFAULTCOLOR))
+	return win.HICON(win.LoadImageW(instance, transmute(win.LPCWSTR) uintptr(1), win.IMAGE_ICON, size, size, win.LR_DEFAULTCOLOR))
 }
 
 // The build's AppUserModelID for the process, unless the program set one already (desktop.set_process_identity,

@@ -9,14 +9,13 @@ ink :: #import "../ink"
 tk_undo :: #import "../undo"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 ////////////////////////////////
 // Shapes
 
 @(private)
 shape_clone :: proc(s: Shape) -> Shape {
-	out := s
+	out        := s
 	out.samples = nil
 	if s.samples.count > 0 {
 		out.samples = (proc(_a: Allocator, _n: int) -> collections.Array(ink.Sample) { _arr := collections.array_make(ink.Sample, _n, _a); _ = collections.resize(&_arr, _n); return _arr })(context.allocator, s.samples.count)
@@ -25,8 +24,8 @@ shape_clone :: proc(s: Shape) -> Shape {
 	out.text = (strings.clone(s.text, context.allocator) or_else "")
 	// Omit s.curve (derived cache for arrows): snapshot_restore, duplicate, and flatten rebuild it via arrow_trace.
 	out.points, out.curve = nil, nil
-	if s.points.count > 0 { collections.append_slice(&out.points, collections.to_slice(&s.points)) }
-	out.polygon = (slice.clone(s.polygon, context.allocator) or_else nil)
+	if s.points.count > 0 { _ = collections.append_slice(&out.points, collections.to_slice(&s.points)) }
+	out.polygon   = (slice.clone(s.polygon, context.allocator) or_else nil)
 	out.triangles = (slice.clone(s.triangles, context.allocator) or_else nil)
 	return out
 }
@@ -47,14 +46,18 @@ shapes_free :: proc(list: []Shape) { for &s in list { shape_free(&s) } }
 
 @(private)
 shapes_equal :: proc(x, y: []Shape) -> bool {
-	if len(x) != len(y) { return false }
-	for i in 0 ..< len(x) {
+	if len(x) != len(y) do return false
+
+	for i in 0..<len(x) {
 		p, q := x[i], y[i]
 		if p.kind != q.kind || p.a != q.a || p.b != q.b || p.bend != q.bend || p.style != q.style || p.text != q.text { return false }
 		if p.samples.count != q.samples.count || p.points.count != q.points.count { return false }
-		for k in 0 ..< p.samples.count { if p.samples.data[k].at != q.samples.data[k].at { return false } }
-		for k in 0 ..< p.points.count { if p.points.data[k] != q.points.data[k] { return false } }
+
+		for k in 0..<p.samples.count { if p.samples.data[k].at != q.samples.data[k].at do return false }
+
+		for k in 0..<p.points.count { if p.points.data[k] != q.points.data[k] do return false }
 	}
+
 	return true
 }
 
@@ -75,7 +78,7 @@ shape_refresh :: proc(doc: ^Doc, s: ^Shape) {
 // The pen's ink of a shape: doc.pen at the style's width (its tapers in proportion), through trame:ink.
 pen_of :: proc(doc: ^Doc, s: ^Shape) -> ink.Pen {
 	w := max(stroke_px(doc, s), 0.1)
-	return doc.pen.width > 0 ? ink.scaled(doc.pen, w / doc.pen.width) : ink.Pen{nib = .Round, width = w}
+	return doc.pen.width > 0 ?ink.scaled(doc.pen, w / doc.pen.width): ink.Pen {nib = .Round, width = w}
 }
 
 @(private)
@@ -84,9 +87,9 @@ pen_trace :: proc(doc: ^Doc, s: ^Shape) {
 	memory.free(s.triangles, context.allocator)
 	o := ink.outline(collections.to_slice(&s.samples), pen_of(doc, s))
 	defer ink.outline_destroy(&o)
-	s.polygon = ink.polygon(o)
+	s.polygon   = ink.polygon(o)
 	s.triangles = ink.triangles(o)
-	r := shape_box(doc, s)
+	r       := shape_box(doc, s)
 	s.a, s.b = r.min, r.max
 }
 
@@ -94,10 +97,15 @@ pen_trace :: proc(doc: ^Doc, s: ^Shape) {
 shape_translate :: proc(s: ^Shape, d: Vec) {
 	s.a += d
 	s.b += d
+
 	for &p in collections.to_slice(&s.samples) { p.at += d }
+
 	for &p in collections.to_slice(&s.points) { p += d }
+
 	for &p in collections.to_slice(&s.curve) { p += d }
+
 	for &p in s.polygon { p += d }
+
 	for &t in s.triangles { for &p in t { p += d } }
 }
 
@@ -112,19 +120,19 @@ shape_resize :: proc(s: ^Shape, handle: Handle, a, b, d: Vec, shift: bool) {
 	}
 	if handle == .Start || handle == .End {
 		s.a, s.b = a, b
-		if handle == .Start { s.a = shift ? snap_45(b, a + d) : a + d } else { s.b = shift ? snap_45(a, b + d) : b + d }
+		if handle == .Start { s.a = shift ?snap_45(b, a + d): a + d } else { s.b = shift ?snap_45(a, b + d): b + d }
 		return
 	}
 	r := box_of(a, b)
 	#partial switch handle {
-	case .Top_Left:     r.min += d
-	case .Top:          r.min.y += d.y
-	case .Top_Right:    r.min.y += d.y; r.max.x += d.x
-	case .Right:        r.max.x += d.x
+	case .Top_Left: r.min += d
+	case .Top: r.min.y += d.y
+	case .Top_Right: r.min.y += d.y; r.max.x += d.x
+	case .Right: r.max.x += d.x
 	case .Bottom_Right: r.max += d
-	case .Bottom:       r.max.y += d.y
-	case .Bottom_Left:  r.max.y += d.y; r.min.x += d.x
-	case .Left:         r.min.x += d.x
+	case .Bottom: r.max.y += d.y
+	case .Bottom_Left: r.max.y += d.y; r.min.x += d.x
+	case .Left: r.min.x += d.x
 	}
 	// (dragged past the other side: the box turns over, as it does in every editor)
 	s.a, s.b = r.min, r.max
@@ -134,11 +142,11 @@ shape_resize :: proc(s: ^Shape, handle: Handle, a, b, d: Vec, shift: bool) {
 // anchor (a text's top left, a drawing's top left) by how far the handle went along its diagonal.
 @(private)
 shape_scale :: proc(doc: ^Doc, s: ^Shape, was: ^Shape, d: Vec) {
-	box := shape_box(doc, was)
-	anchor := was.kind == .Pen || was.kind == .Arrow ? box.min : was.a
-	diag := box.max - anchor
-	l2 := diag.x * diag.x + diag.y * diag.y
-	if l2 <= 0 { return }
+	box    := shape_box(doc, was)
+	anchor := was.kind == .Pen || was.kind == .Arrow ?box.min: was.a
+	diag   := box.max - anchor
+	l2     := diag.x * diag.x + diag.y * diag.y
+	if l2 <= 0 do return
 	q := box.max + d - anchor
 	f := (q.x * diag.x + q.y * diag.y) / l2
 	#partial switch s.kind {
@@ -147,11 +155,15 @@ shape_scale :: proc(doc: ^Doc, s: ^Shape, was: ^Shape, d: Vec) {
 		shape_refresh(doc, s)
 	case .Pen:
 		f = max(f, SCALE_MIN)
+
 		for p, i in collections.to_slice(&was.samples) { if i < s.samples.count { s.samples.data[i].at = anchor + (p.at - anchor) * f } }
+
 		pen_trace(doc, s)
 	case .Arrow:
 		f = max(f, SCALE_MIN)
+
 		for p, i in collections.to_slice(&was.points) { if i < s.points.count { s.points.data[i] = anchor + (p - anchor) * f } }
+
 		s.a, s.b = anchor + (was.a - anchor) * f, anchor + (was.b - anchor) * f
 		arrow_trace(s)
 	}
@@ -164,6 +176,7 @@ shape_scale :: proc(doc: ^Doc, s: ^Shape, was: ^Shape, d: Vec) {
 @(private)
 select_only :: proc(doc: ^Doc, i: int) {
 	for &s in collections.to_slice(&doc.shapes) { s.picked = false }
+
 	doc.selected = -1
 	if i >= 0 && i < doc.shapes.count {
 		doc.shapes.data[i].picked = true
@@ -178,18 +191,20 @@ select_only :: proc(doc: ^Doc, i: int) {
 picks_update :: proc(doc: ^Doc) {
 	doc.picked_count, doc.picked_kinds = 0, {}
 	last := -1
+
 	for s, i in collections.to_slice(&doc.shapes) {
-		if !s.picked { continue }
+		if !s.picked do continue
 		doc.picked_count += 1
 		doc.picked_kinds += {s.kind}
 		last = i
 	}
+
 	if doc.selected < 0 || doc.selected >= doc.shapes.count || !doc.shapes.data[doc.selected].picked { doc.selected = last }
 }
 
 // Shape i alone selected (-1: none): what a click on it does.
 select :: proc(m: ^Model, i: int) {
-	if !idle(m) { return }
+	if !idle(m) do return
 	select_only(&m.doc, i)
 	m.changes += 1
 }
@@ -205,11 +220,11 @@ has_selection :: proc(m: ^Model) -> bool { return m.doc.selected >= 0 && m.doc.s
 
 // The shape the bar shows: the one picked last.
 selected_shape :: proc(m: ^Model) -> ^Shape {
-	return has_selection(m) ? &m.doc.shapes.data[m.doc.selected] : nil
+	return has_selection(m) ? & m.doc.shapes.data[m.doc.selected]: nil
 }
 
 deselect :: proc(m: ^Model) -> bool {
-	if !idle(m) || m.doc.selected < 0 { return false }
+	if !idle(m) || m.doc.selected < 0 do return false
 	select_only(&m.doc, -1)
 	m.changes += 1
 	return true
@@ -217,8 +232,10 @@ deselect :: proc(m: ^Model) -> bool {
 
 // Every shape selected (Ctrl+A).
 select_all :: proc(m: ^Model) -> bool {
-	if !idle(m) || m.doc.shapes.count == 0 { return false }
+	if !idle(m) || m.doc.shapes.count == 0 do return false
+
 	for &s in collections.to_slice(&m.doc.shapes) { s.picked = true }
+
 	picks_update(&m.doc)
 	m.changes += 1
 	return true
@@ -229,8 +246,10 @@ select_all :: proc(m: ^Model) -> bool {
 
 @(private)
 snapshot_take :: proc(doc: ^Doc) -> Snapshot {
-	out := Snapshot{shapes = (memory.make_slice(Shape, doc.shapes.count, context.allocator) or_else nil), crop = doc.crop, has_crop = doc.has_crop}
+	out := Snapshot {shapes = (memory.make_slice(Shape, doc.shapes.count, context.allocator) or_else nil), crop = doc.crop, has_crop = doc.has_crop}
+
 	for s, i in collections.to_slice(&doc.shapes) { out.shapes[i] = shape_clone(s) }
+
 	return out
 }
 
@@ -246,10 +265,12 @@ snapshot_free :: proc(s: ^Snapshot) {
 snapshot_restore :: proc(doc: ^Doc, s: Snapshot) {
 	shapes_free(collections.to_slice(&doc.shapes))
 	collections.clear(&doc.shapes)
-	collections.append_slice(&doc.shapes, s.shapes)
+	_ = collections.append_slice(&doc.shapes, s.shapes)
 	memory.free(s.shapes, context.allocator)
+
 	// Rebuild derived arrow curves omitted from undo snapshots.
 	for &sh in collections.to_slice(&doc.shapes) { if sh.kind == .Arrow { arrow_trace(&sh) } }
+
 	doc.crop, doc.has_crop = s.crop, s.has_crop
 	select_only(doc, -1)
 }
@@ -265,7 +286,7 @@ change_begin :: proc(doc: ^Doc) {
 @(private)
 change_end :: proc(doc: ^Doc) {
 	picks_update(doc)
-	if !doc.has_pending { return }
+	if !doc.has_pending do return
 	doc.has_pending = false
 	p := doc.pending
 	doc.pending = {}
@@ -281,23 +302,24 @@ change_end :: proc(doc: ^Doc) {
 changed :: proc(m: ^Model) -> bool { return tk_undo.can_undo(&m.doc.history) }
 
 can_undo :: proc(m: ^Model) -> bool { return tk_undo.can_undo(&m.doc.history) && idle(m) }
+
 can_redo :: proc(m: ^Model) -> bool { return tk_undo.can_redo(&m.doc.history) && idle(m) }
 
 undo :: proc(m: ^Model) -> bool {
-	if !can_undo(m) { return false }
+	if !can_undo(m) do return false
 	back, _ := tk_undo.undo(&m.doc.history, snapshot_take(&m.doc))
 	snapshot_restore(&m.doc, back)
 	m.doc.edits += 1
-	m.changes += 1
+	m.changes   += 1
 	return true
 }
 
 redo :: proc(m: ^Model) -> bool {
-	if !can_redo(m) { return false }
+	if !can_redo(m) do return false
 	again, _ := tk_undo.redo(&m.doc.history, snapshot_take(&m.doc))
 	snapshot_restore(&m.doc, again)
 	m.doc.edits += 1
-	m.changes += 1
+	m.changes   += 1
 	return true
 }
 
@@ -307,7 +329,7 @@ redo :: proc(m: ^Model) -> bool {
 // Adds a shape (taken: its samples and text are the document's now) on top, alone selected; one undo step.
 add :: proc(m: ^Model, s: Shape) -> int {
 	change_begin(&m.doc)
-	collections.append(&m.doc.shapes, s)
+	_  = collections.append(&m.doc.shapes, s)
 	i := m.doc.shapes.count - 1
 	shape_refresh(&m.doc, &m.doc.shapes.data[i])
 	select_only(&m.doc, i)
@@ -318,13 +340,15 @@ add :: proc(m: ^Model, s: Shape) -> int {
 
 // The shapes picked taken away; one undo step.
 delete_selection :: proc(m: ^Model) -> bool {
-	if !idle(m) || !has_selection(m) { return false }
+	if !idle(m) || !has_selection(m) do return false
 	change_begin(&m.doc)
+
 	#reverse for &s, i in collections.to_slice(&m.doc.shapes) {
-		if !s.picked { continue }
+		if !s.picked do continue
 		shape_free(&s)
 		collections.ordered_remove(&m.doc.shapes, i)
 	}
+
 	m.doc.selected = -1
 	change_end(&m.doc)
 	m.changes += 1
@@ -333,7 +357,7 @@ delete_selection :: proc(m: ^Model) -> bool {
 
 // Every shape taken away (the crop stays); one undo step.
 delete_all :: proc(m: ^Model) -> bool {
-	if !idle(m) || m.doc.shapes.count == 0 { return false }
+	if !idle(m) || m.doc.shapes.count == 0 do return false
 	change_begin(&m.doc)
 	shapes_free(collections.to_slice(&m.doc.shapes))
 	collections.clear(&m.doc.shapes)
@@ -350,30 +374,36 @@ Order :: enum u8 { Front, Back, Forward, Backward }
 // nothing is picked). Several picked keep their order among themselves; one step moves each past one other.
 @(private)
 order_plan :: proc(m: ^Model, o: Order) -> (order: []int, changed: bool) {
-	if !idle(m) || !has_selection(m) { return }
+	if !idle(m) || !has_selection(m) do return
 	shapes := collections.to_slice(&m.doc.shapes)
-	n := len(shapes)
-	order = (memory.make_slice(int, int(n), context.temp_allocator) or_else nil)
+	n      := len(shapes)
+	order   = (memory.make_slice(int, n, context.temp_allocator) or_else nil)
 	switch o {
 	case .Front, .Back:
 		j := 0
-		for pass in 0 ..< 2 {
+
+		for pass in 0..<2 {
 			// (Front: the others, then the picked; Back: the other way)
 			want := (pass == 0) == (o == .Back)
+
 			for s, i in shapes { if s.picked == want { order[j] = i; j += 1 } }
 		}
 	case .Forward:
-		for i in 0 ..< n { order[i] = i }
+		for i in 0..<n { order[i] = i }
+
 		for i := n - 2; i >= 0; i -= 1 {
 			if shapes[order[i]].picked && !shapes[order[i + 1]].picked { order[i], order[i + 1] = order[i + 1], order[i] }
 		}
 	case .Backward:
-		for i in 0 ..< n { order[i] = i }
-		for i in 1 ..< n {
+		for i in 0..<n { order[i] = i }
+
+		for i in 1..<n {
 			if shapes[order[i]].picked && !shapes[order[i - 1]].picked { order[i], order[i - 1] = order[i - 1], order[i] }
 		}
 	}
+
 	for v, i in order { if v != i { changed = true } }
+
 	return
 }
 
@@ -386,12 +416,14 @@ can_order :: proc(m: ^Model, o: Order) -> bool {
 order :: proc(m: ^Model, o: Order) -> bool {
 	plan := order_plan(m, o) or { return false }
 	change_begin(&m.doc)
-	was := (slice.clone(collections.to_slice(&m.doc.shapes), context.temp_allocator) or_else nil)
+	was   := (slice.clone(collections.to_slice(&m.doc.shapes), context.temp_allocator) or_else nil)
 	shown := m.doc.selected
+
 	for v, i in plan {
 		m.doc.shapes.data[i] = was[v]
 		if v == shown { m.doc.selected = i }
 	}
+
 	change_end(&m.doc)
 	m.changes += 1
 	return true
@@ -400,20 +432,22 @@ order :: proc(m: ^Model, o: Order) -> bool {
 // A copy of each shape picked, a little below and right of it, on top; the copies are the selection then. One undo
 // step.
 duplicate :: proc(m: ^Model) -> bool {
-	if !idle(m) || !has_selection(m) { return false }
+	if !idle(m) || !has_selection(m) do return false
 	doc := &m.doc
 	change_begin(doc)
-	n := doc.shapes.count
+	n     := doc.shapes.count
 	shown := -1
-	for i in 0 ..< n {
-		if !doc.shapes.data[i].picked { continue }
+
+	for i in 0..<n {
+		if !doc.shapes.data[i].picked do continue
 		c := shape_clone(doc.shapes.data[i])
-		shape_translate(&c, Vec{1, 1} * (DUPLICATE_PX * doc.scale))
+		shape_translate(&c, Vec {1, 1} * (DUPLICATE_PX * doc.scale))
 		if c.kind == .Arrow { arrow_trace(&c) }
 		doc.shapes.data[i].picked = false
 		if i == doc.selected { shown = doc.shapes.count }
-		collections.append(&doc.shapes, c)
+		_ = collections.append(&doc.shapes, c)
 	}
+
 	doc.selected = shown
 	change_end(doc)
 	m.changes += 1
@@ -422,9 +456,11 @@ duplicate :: proc(m: ^Model) -> bool {
 
 // Moves the shapes picked by d picture pixels (the arrow keys); one undo step.
 nudge :: proc(m: ^Model, d: Vec) -> bool {
-	if !idle(m) || !has_selection(m) { return false }
+	if !idle(m) || !has_selection(m) do return false
 	change_begin(&m.doc)
+
 	for &s in collections.to_slice(&m.doc.shapes) { if s.picked { shape_translate(&s, d) } }
+
 	change_end(&m.doc)
 	m.changes += 1
 	return true
@@ -441,15 +477,15 @@ tool_set :: proc(m: ^Model, t: Tool) {
 tool_kind :: proc(t: Tool) -> (k: Kind, ok: bool) {
 	switch t {
 	case .Select, .Crop: return
-	case .Rectangle:   return .Rectangle, true
-	case .Ellipse:     return .Ellipse, true
-	case .Arrow:       return .Arrow, true
-	case .Line:        return .Line, true
-	case .Pen:         return .Pen, true
+	case .Rectangle: return .Rectangle, true
+	case .Ellipse: return .Ellipse, true
+	case .Arrow: return .Arrow, true
+	case .Line: return .Line, true
+	case .Pen: return .Pen, true
 	case .Highlighter: return .Highlighter, true
-	case .Text:        return .Text, true
-	case .Pixelate:    return .Pixelate, true
-	case .Blur:        return .Blur, true
+	case .Text: return .Text, true
+	case .Pixelate: return .Pixelate, true
+	case .Blur: return .Blur, true
 	}
 	return
 }
@@ -457,15 +493,15 @@ tool_kind :: proc(t: Tool) -> (k: Kind, ok: bool) {
 // The tool that draws a kind: its style is that tool's.
 kind_tool :: proc(k: Kind) -> Tool {
 	switch k {
-	case .Rectangle:   return .Rectangle
-	case .Ellipse:     return .Ellipse
-	case .Arrow:       return .Arrow
-	case .Line:        return .Line
-	case .Pen:         return .Pen
+	case .Rectangle: return .Rectangle
+	case .Ellipse: return .Ellipse
+	case .Arrow: return .Arrow
+	case .Line: return .Line
+	case .Pen: return .Pen
 	case .Highlighter: return .Highlighter
-	case .Text:        return .Text
-	case .Pixelate:    return .Pixelate
-	case .Blur:        return .Blur
+	case .Text: return .Text
+	case .Pixelate: return .Pixelate
+	case .Blur: return .Blur
 	}
 	return .Select
 }
@@ -481,7 +517,7 @@ style_shown :: proc(m: ^Model) -> (style: Style, props: Props) {
 		// (the path is the Arrow tool's, how it draws the next arrow: shown while it is chosen, never a drawn shape's)
 		style, props = s.style, props - {.Path}
 		if m.tool == .Arrow {
-			props += {.Path}
+			props     += {.Path}
 			style.path = m.styles[.Arrow].path
 		}
 		return
@@ -495,16 +531,16 @@ style_shown :: proc(m: ^Model) -> (style: Style, props: Props) {
 @(private)
 style_merge :: proc(to, was, now: Style) -> Style {
 	out := to
-	if was.color != now.color             { out.color = now.color }
-	if was.fill_color != now.fill_color   { out.fill_color = now.fill_color }
-	if was.width != now.width             { out.width = now.width }
-	if was.text_size != now.text_size     { out.text_size = now.text_size }
-	if was.text_look != now.text_look     { out.text_look = now.text_look }
-	if was.bold != now.bold               { out.bold = now.bold }
-	if was.dash != now.dash               { out.dash = now.dash }
-	if was.radius != now.radius           { out.radius = now.radius }
-	if was.heads != now.heads             { out.heads = now.heads }
-	if was.pixel_size != now.pixel_size   { out.pixel_size = now.pixel_size }
+	if was.color != now.color { out.color = now.color }
+	if was.fill_color != now.fill_color { out.fill_color = now.fill_color }
+	if was.width != now.width { out.width = now.width }
+	if was.text_size != now.text_size { out.text_size = now.text_size }
+	if was.text_look != now.text_look { out.text_look = now.text_look }
+	if was.bold != now.bold { out.bold = now.bold }
+	if was.dash != now.dash { out.dash = now.dash }
+	if was.radius != now.radius { out.radius = now.radius }
+	if was.heads != now.heads { out.heads = now.heads }
+	if was.pixel_size != now.pixel_size { out.pixel_size = now.pixel_size }
 	if was.blur_radius != now.blur_radius { out.blur_radius = now.blur_radius }
 	return out
 }
@@ -512,57 +548,59 @@ style_merge :: proc(to, was, now: Style) -> Style {
 // The one field that differs between two styles, when it is one a run goes through; None: another, or several.
 @(private)
 run_field :: proc(a, b: Style) -> Run_Field {
-	x, y := a, b
+	x, y  := a, b
 	field := Run_Field.None
 	if x.color != y.color { field = .Color; x.color = y.color }
-	if x.fill_color != y.fill_color { if field != .None { return .None }; field = .Fill_Color; x.fill_color = y.fill_color }
-	if x.width != y.width { if field != .None { return .None }; field = .Width; x.width = y.width }
-	if x.radius != y.radius { if field != .None { return .None }; field = .Radius; x.radius = y.radius }
-	return x == y ? field : .None
+	if x.fill_color != y.fill_color { if field != .None do return .None; field = .Fill_Color; x.fill_color = y.fill_color }
+	if x.width != y.width { if field != .None do return .None; field = .Width; x.width = y.width }
+	if x.radius != y.radius { if field != .None do return .None; field = .Radius; x.radius = y.radius }
+	return x == y ?field: .None
 }
 
 // A style set from a bar: on the shapes picked (one undo step) and on the tool that draws the one shown, else on the
 // current tool. The values of one field that a slider runs through, one after the other on one selection, are one step.
 style_set :: proc(m: ^Model, style: Style) -> bool {
-	if !idle(m) { return false }
+	if !idle(m) do return false
 	if s := selected_shape(m); s != nil {
-		style := style
+		selected_style := style
 		// (the path goes to the Arrow tool alone, with no undo step: a drawn arrow keeps its own)
-		path_changed := m.tool == .Arrow && style.path != m.styles[.Arrow].path
+		path_changed := m.tool == .Arrow && selected_style.path != m.styles[.Arrow].path
 		if path_changed {
-			m.styles[.Arrow].path = style.path
+			m.styles[.Arrow].path = selected_style.path
 			m.changes += 1
 		}
-		style.path = s.style.path
-		if s.style == style { return path_changed }
-		was := s.style
-		field := run_field(was, style)
-		run := field != .None && m.run_field == field && m.run_shape == m.doc.selected + 1 && m.run_undo == m.doc.history.undo.count && !tk_undo.can_redo(&m.doc.history)
+		selected_style.path = s.style.path
+		if s.style == selected_style do return path_changed
+		was   := s.style
+		field := run_field(was, selected_style)
+		run   := field != .None && m.run_field == field && m.run_shape == m.doc.selected + 1 && m.run_undo == m.doc.history.undo.count && !tk_undo.can_redo(&m.doc.history)
 		if !run { change_begin(&m.doc) }
+
 		for &x in collections.to_slice(&m.doc.shapes) {
-			if !x.picked { continue }
-			x.style = style_merge(x.style, was, style)
+			if !x.picked do continue
+			x.style = style_merge(x.style, was, selected_style)
 			shape_refresh(&m.doc, &x)
 		}
+
 		if run { m.doc.edits += 1 } else { change_end(&m.doc) }
-		m.run_field, m.run_shape, m.run_undo = field, field != .None ? m.doc.selected + 1 : 0, m.doc.history.undo.count
-		m.styles[kind_tool(m.doc.shapes.data[m.doc.selected].kind)] = style_merge(m.styles[kind_tool(m.doc.shapes.data[m.doc.selected].kind)], was, style)
+		m.run_field, m.run_shape, m.run_undo = field, field != .None ?m.doc.selected + 1: 0, m.doc.history.undo.count
+		m.styles[kind_tool(m.doc.shapes.data[m.doc.selected].kind)] = style_merge(m.styles[kind_tool(m.doc.shapes.data[m.doc.selected].kind)], was, selected_style)
 		m.changes += 1
 		return true
 	}
 	if _, ok := tool_kind(m.tool); !ok { return false }
-	if m.styles[m.tool] == style { return false }
+	if m.styles[m.tool] == style do return false
 	m.styles[m.tool] = style
-	m.changes += 1
+	m.changes       += 1
 	return true
 }
 
 // Takes the crop away (one undo step).
 crop_clear :: proc(m: ^Model) -> bool {
-	if !idle(m) || !m.doc.has_crop { return false }
+	if !idle(m) || !m.doc.has_crop do return false
 	change_begin(&m.doc)
 	m.doc.has_crop = false
-	m.doc.crop = {}
+	m.doc.crop     = {}
 	change_end(&m.doc)
 	m.changes += 1
 	return true
@@ -571,11 +609,11 @@ crop_clear :: proc(m: ^Model) -> bool {
 // The crop set to box (picture pixels, within the picture); one undo step. False: it keeps all of the picture, or it is
 // the crop already.
 crop_set :: proc(m: ^Model, box: Box) -> bool {
-	if !idle(m) { return false }
-	r := Box{picture_clamp(&m.doc, box.min), picture_clamp(&m.doc, box.max)}
+	if !idle(m) do return false
+	r    := Box {picture_clamp(&m.doc, box.min), picture_clamp(&m.doc, box.max)}
 	size := box_size(r)
-	if size.x < 1 || size.y < 1 || (r.min == {0, 0} && r.max == m.doc.size) { return false }
-	if m.doc.has_crop && m.doc.crop == r { return false }
+	if size.x < 1 || size.y < 1 || (r.min == { 0, 0 } && r.max == m.doc.size) { return false }
+	if m.doc.has_crop && m.doc.crop == r do return false
 	change_begin(&m.doc)
 	m.doc.crop, m.doc.has_crop = r, true
 	change_end(&m.doc)
@@ -620,18 +658,18 @@ step_mode :: proc(m: ^Model, e: Event) -> bool {
 			drawing_follow(m, s, to_picture(m.view, v.at), v.shift, v.time, v.pressure, v.tilt)
 			return true
 		case Release:
-			if v.button != .Left { return false }
+			if v.button != .Left do return false
 			sh := &doc.shapes.data[s.index]
 			if sh.kind != .Pen { drawing_follow(m, s, to_picture(m.view, v.at), v.shift, 0, 0, {}) }
 			// (a press with no drag drew nothing worth keeping: a box or a line too small to see; a pen's dot stays)
-			r := shape_box(doc, sh)
+			r     := shape_box(doc, sh)
 			small := max(r.max.x - r.min.x, r.max.y - r.min.y) * m.view.zoom < SMALL_PX
 			if small && sh.kind != .Pen {
 				shape_free(sh)
 				collections.ordered_remove(&doc.shapes, s.index)
 				select_only(doc, -1)
 				change_end(doc)
-				m.mode = Idle{}
+				m.mode = Idle {}
 				return true
 			}
 			if sh.kind == .Pen { pen_trace(doc, sh) }
@@ -643,7 +681,7 @@ step_mode :: proc(m: ^Model, e: Event) -> bool {
 				arrow_trace(sh)
 			}
 			change_end(doc)
-			m.mode = Idle{}
+			m.mode = Idle {}
 			return true
 		}
 	case Moving:
@@ -654,11 +692,11 @@ step_mode :: proc(m: ^Model, e: Event) -> bool {
 			s.last = p
 			return true
 		case Release:
-			if v.button != .Left { return false }
+			if v.button != .Left do return false
 			p := to_picture(m.view, v.at)
 			picked_translate(doc, p - s.last)
 			change_end(doc)
-			m.mode = Idle{}
+			m.mode = Idle {}
 			return true
 		}
 	case Resizing:
@@ -667,25 +705,25 @@ step_mode :: proc(m: ^Model, e: Event) -> bool {
 			resizing_follow(m, s, to_picture(m.view, v.at), v.shift)
 			return true
 		case Release:
-			if v.button != .Left { return false }
+			if v.button != .Left do return false
 			resizing_follow(m, s, to_picture(m.view, v.at), v.shift)
 			if s.index < 0 {
 				r := box_size(doc.crop)
-				if r.x < 1 || r.y < 1 { doc.has_crop, doc.crop = false, Box{} }
+				if r.x < 1 || r.y < 1 { doc.has_crop, doc.crop = false, Box {} }
 			}
 			change_end(doc)
-			m.mode = Idle{}
+			m.mode = Idle {}
 			return true
 		}
 	case Panning:
 		#partial switch v in e {
 		case Move:
 			m.view.offset += v.at - s.last
-			s.last = v.at
+			s.last         = v.at
 			return true
 		case Release:
 			m.view.offset += v.at - s.last
-			m.mode = Idle{}
+			m.mode         = Idle {}
 			return true
 		}
 	case Cropping:
@@ -694,12 +732,12 @@ step_mode :: proc(m: ^Model, e: Event) -> bool {
 			cropping_follow(m, s.start, to_picture(m.view, v.at), v.shift)
 			return true
 		case Release:
-			if v.button != .Left { return false }
+			if v.button != .Left do return false
 			cropping_follow(m, s.start, to_picture(m.view, v.at), v.shift)
 			r := box_size(doc.crop) * m.view.zoom
-			if r.x < SMALL_PX || r.y < SMALL_PX { doc.has_crop, doc.crop = false, Box{} }   // (a click: no crop)
+			if r.x < SMALL_PX || r.y < SMALL_PX { doc.has_crop, doc.crop = false, Box {} } // (a click: no crop)
 			change_end(doc)
-			m.mode = Idle{}
+			m.mode = Idle {}
 			return true
 		}
 	case Selecting:
@@ -708,27 +746,27 @@ step_mode :: proc(m: ^Model, e: Event) -> bool {
 			s.at = to_picture(m.view, v.at)
 			return true
 		case Release:
-			if v.button != .Left { return false }
-			s.at = to_picture(m.view, v.at)
-			box := box_of(s.start, s.at)
+			if v.button != .Left do return false
+			s.at  = to_picture(m.view, v.at)
+			box  := box_of(s.start, s.at)
 			size := box_size(box) * m.view.zoom
 			if max(size.x, size.y) >= SMALL_PX {
 				// (what it touches, as a press takes a shape near its stroke)
 				for &x, i in collections.to_slice(&doc.shapes) {
-					if !box_touches(box, shape_box(doc, &x)) { continue }
-					x.picked = true
+					if !box_touches(box, shape_box(doc, &x)) do continue
+					x.picked     = true
 					doc.selected = i
 				}
 			}
 			picks_update(doc)
-			m.mode = Idle{}
+			m.mode = Idle {}
 			return true
 		}
 	case Typing:
 		#partial switch v in e {
 		case Typed:
 			sh := &doc.shapes.data[s.index]
-			if sh.text == v.text { return false }
+			if sh.text == v.text do return false
 			memory.free(sh.text, context.allocator)
 			sh.text = (strings.clone(v.text, context.allocator) or_else "")
 			shape_refresh(doc, sh)
@@ -756,17 +794,17 @@ picked_translate :: proc(doc: ^Doc, d: Vec) {
 idle_press :: proc(m: ^Model, v: Press) -> bool {
 	doc := &m.doc
 	if v.button == .Middle || (v.button == .Left && v.pan) {
-		m.mode = Panning{last = v.at}
+		m.mode     = Panning {last = v.at}
 		m.view.fit = false
 		return true
 	}
-	p := to_picture(m.view, v.at)
+	p         := to_picture(m.view, v.at)
 	tolerance := HIT_PX / m.view.zoom
 	if v.button == .Right {
 		// (a right press on a shape selects it, with any tool: the widget opens its menu; on a shape of the selection,
 		// the selection stays, for its menu; elsewhere it means nothing)
 		h := hit(doc, p, tolerance)
-		if h < 0 { return false }
+		if h < 0 do return false
 		if doc.shapes.data[h].picked { doc.selected = h } else { select_only(doc, h) }
 		return true
 	}
@@ -774,13 +812,13 @@ idle_press :: proc(m: ^Model, v: Press) -> bool {
 		// (the crop's handles adjust it; a press elsewhere draws another)
 		crop_handle_hit(doc, p, HANDLE_PX / m.view.zoom) or h {
 			change_begin(doc)
-			m.mode = Resizing{index = -1, handle = h, start = p, a = doc.crop.min, b = doc.crop.max}
+			m.mode = Resizing {index = -1, handle = h, start = p, a = doc.crop.min, b = doc.crop.max}
 			return true
 		}
 		change_begin(doc)
 		start := picture_clamp(doc, p)
-		m.mode = Cropping{start = start}
-		doc.crop, doc.has_crop = Box{start, start}, true
+		m.mode = Cropping {.start}
+		doc.crop, doc.has_crop = Box {start, start}, true
 		return true
 	}
 	// (the selected shape's handles first, with any tool: a shape just drawn is resized at once)
@@ -796,10 +834,10 @@ idle_press :: proc(m: ^Model, v: Press) -> bool {
 				return true
 			}
 			at, _ := handles(doc, sh)
-			m.mode = Resizing{index = doc.selected, handle = h, start = p, a = at[.Bend]}
+			m.mode = Resizing {index = doc.selected, handle = h, start = p, a = at[.Bend]}
 			return true
 		}
-		m.mode = Resizing{index = doc.selected, handle = h, start = p, a = sh.a, b = sh.b}
+		m.mode = Resizing {index = doc.selected, handle = h, start = p, a = sh.a, b = sh.b}
 		return true
 	}
 	h := hit(doc, p, tolerance)
@@ -815,28 +853,28 @@ idle_press :: proc(m: ^Model, v: Press) -> bool {
 			picks_update(doc)
 			return true
 		}
-		m.mode = Selecting{start = p, at = p, add = true}
+		m.mode = Selecting {start = p, at = p, add = true}
 		return true
 	}
 	// (Select takes any shape; a drawing tool takes one of the selection, and draws over the others)
 	if h >= 0 && (m.tool == .Select || doc.shapes.data[h].picked) {
 		if doc.shapes.data[h].picked { doc.selected = h } else { select_only(doc, h) }
 		change_begin(doc)
-		m.mode = Moving{last = p}
+		m.mode = Moving {last = p}
 		return true
 	}
 	kind := tool_kind(m.tool) or {
 		// (Select on nothing: a box that picks what it touches)
 		select_only(doc, -1)
-		m.mode = Selecting{start = p, at = p}
+		m.mode = Selecting {start = p, at = p}
 		return true
 	}
 	change_begin(doc)
-	sh := Shape{kind = kind, a = p, b = p, style = m.styles[m.tool]}
-	if kind == .Pen { collections.append(&sh.samples, ink.Sample{at = p, time = v.time, pressure = v.pressure, tilt = v.tilt}) }
+	sh := Shape {.kind, a = p, b = p, style = m.styles[m.tool]}
+	if kind == .Pen { _ = collections.append(&sh.samples, ink.Sample { at = p, time = v.time, pressure = v.pressure, tilt = v.tilt }) }
 	// (a freehand arrow is one point until the pointer moves: freehand() is false, its curve the point)
-	if kind == .Arrow && sh.style.path == .Freehand { collections.append(&sh.points, p) }
-	collections.append(&doc.shapes, sh)
+	if kind == .Arrow && sh.style.path == .Freehand { _ = collections.append(&sh.points, p) }
+	_  = collections.append(&doc.shapes, sh)
 	i := doc.shapes.count - 1
 	select_only(doc, i)
 	if kind == .Arrow { arrow_trace(&doc.shapes.data[i]) }
@@ -846,7 +884,7 @@ idle_press :: proc(m: ^Model, v: Press) -> bool {
 		return true
 	}
 	if kind == .Pen { pen_trace(doc, &doc.shapes.data[i]) }
-	m.mode = Drawing{index = i}
+	m.mode = Drawing {index = i}
 	return true
 }
 
@@ -855,26 +893,26 @@ drawing_follow :: proc(m: ^Model, s: Drawing, p: Vec, shift: bool, time: f64, pr
 	sh := &m.doc.shapes.data[s.index]
 	#partial switch sh.kind {
 	case .Rectangle, .Ellipse, .Highlighter, .Pixelate, .Blur:
-		sh.b = shift ? square(sh.a, p) : p
+		sh.b = shift ?square(sh.a, p): p
 	case .Arrow:
 		if sh.points.count > 0 {
 			// (the pointer's path as it comes, a point a window pixel apart: simplified at the release)
-			if length(p - sh.points.data[sh.points.count - 1]) * m.view.zoom < 1 { return }
-			collections.append(&sh.points, p)
+			if length(p - sh.points.data[sh.points.count - 1]) * m.view.zoom < 1 do return
+			_    = collections.append(&sh.points, p)
 			sh.b = p
-			if sh.points.count == 2 { collections.clear(&sh.curve); collections.append(&sh.curve, sh.points.data[0]) }
-			collections.append(&sh.curve, p)
+			if sh.points.count == 2 { collections.clear(&sh.curve); _ = collections.append(&sh.curve, sh.points.data[0]) }
+			_ = collections.append(&sh.curve, p)
 			return
 		}
-		sh.b = shift ? snap_45(sh.a, p) : p
+		sh.b = shift ?snap_45(sh.a, p): p
 		arrow_trace(sh)
 	case .Line:
-		sh.b = shift ? snap_45(sh.a, p) : p
+		sh.b = shift ?snap_45(sh.a, p): p
 	case .Pen:
 		// (a sample only where the pointer went far enough: a held mouse adds none)
 		last := sh.samples.data[sh.samples.count - 1].at
-		if length(p - last) * m.view.zoom < 1 { return }
-		collections.append(&sh.samples, ink.Sample{at = p, time = time, pressure = pressure, tilt = tilt})
+		if length(p - last) * m.view.zoom < 1 do return
+		_ = collections.append(&sh.samples, ink.Sample {at = p, .time, .pressure, .tilt})
 		pen_trace(&m.doc, sh)
 	}
 }
@@ -887,14 +925,14 @@ resizing_follow :: proc(m: ^Model, s: Resizing, p: Vec, shift: bool) {
 	if s.index < 0 {
 		box: Shape
 		shape_resize(&box, s.handle, s.a, s.b, p - s.start, false)
-		doc.crop = box_of(picture_clamp(doc, box.a), picture_clamp(doc, box.b))
+		doc.crop     = box_of(picture_clamp(doc, box.a), picture_clamp(doc, box.b))
 		doc.has_crop = true
 		return
 	}
 	sh := &doc.shapes.data[s.index]
 	if s.handle == .Scale {
 		// (the shape as the gesture found it: change_begin kept the whole document)
-		if !doc.has_pending || s.index >= len(doc.pending.shapes) { return }
+		if !doc.has_pending || s.index >= len(doc.pending.shapes) do return
 		shape_scale(doc, sh, &doc.pending.shapes[s.index], p - s.start)
 		return
 	}
@@ -904,7 +942,7 @@ resizing_follow :: proc(m: ^Model, s: Resizing, p: Vec, shift: bool) {
 
 @(private)
 cropping_follow :: proc(m: ^Model, start, p: Vec, shift: bool) {
-	q := picture_clamp(&m.doc, shift ? square(start, p) : p)
+	q         := picture_clamp(&m.doc, shift ?square(start, p): p)
 	m.doc.crop = box_of(start, q)
 	m.doc.has_crop = true
 }
@@ -912,13 +950,13 @@ cropping_follow :: proc(m: ^Model, start, p: Vec, shift: bool) {
 @(private)
 wheel :: proc(m: ^Model, v: Wheel) -> bool {
 	if v.zoom {
-		if v.delta.y == 0 { return false }
+		if v.delta.y == 0 do return false
 		view_zoom(m, math.pow(f32(ZOOM_STEP), -v.delta.y), v.at)
 		return true
 	}
-	d := v.sideways ? Vec{v.delta.y, v.delta.x} : v.delta
+	d := v.sideways ?Vec {v.delta.y, v.delta.x}: v.delta
 	m.view.offset -= d * WHEEL_PAN_PX
-	m.view.fit = false
+	m.view.fit     = false
 	return true
 }
 
@@ -927,14 +965,14 @@ typing_start :: proc(m: ^Model, index: int, fresh: bool) {
 	// (a new text was added inside a change already begun; an old one begins its change here)
 	if !fresh { change_begin(&m.doc) }
 	select_only(&m.doc, index)
-	m.mode = Typing{index = index, before = (strings.clone(m.doc.shapes.data[index].text, context.allocator) or_else ""), fresh = fresh}
+	m.mode    = Typing {.index, before = (strings.clone(m.doc.shapes.data[index].text, context.allocator) or_else ""), .fresh}
 	m.typing += 1
 }
 
 @(private)
 typing_end :: proc(m: ^Model, s: Typing, keep: bool) {
 	doc := &m.doc
-	sh := &doc.shapes.data[s.index]
+	sh  := &doc.shapes.data[s.index]
 	if !keep {
 		memory.free(sh.text, context.allocator)
 		sh.text = (strings.clone(s.before, context.allocator) or_else "")
@@ -950,5 +988,5 @@ typing_end :: proc(m: ^Model, s: Typing, keep: bool) {
 	}
 	memory.free(s.before, context.allocator)
 	change_end(doc)
-	m.mode = Idle{}
+	m.mode = Idle {}
 }

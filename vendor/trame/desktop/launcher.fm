@@ -15,9 +15,8 @@
 #import "std:os"
 #import "std:strings"
 #import "../fsx"
-#import "std:collections"
 
-@(private = "file") LAUNCHER_MAX_BYTES :: 16 << 20   // (a file larger than any launcher is not read to be searched)
+@(private = "file") LAUNCHER_MAX_BYTES :: 16 << 20 // (a file larger than any launcher is not read to be searched)
 
 // The console launcher the build embedded, and its mark ("": none, as in a check from Linux or a test).
 BUILT_LAUNCHER_FILE :: #config(TRAME_CONSOLE_LAUNCHER, "")
@@ -30,17 +29,17 @@ BUILT_LAUNCHER_MARK :: #config(TRAME_CONSOLE_LAUNCHER_MARK, "")
 }
 
 // The launcher these options write: theirs, else the one the build embedded.
-launcher_bytes :: proc(o: ^Integration_Options) -> []byte { return len(o.launcher) > 0 ? o.launcher : built_launcher() }
+launcher_bytes :: proc(o: ^Integration_Options) -> []byte { return len(o.launcher) > 0 ?o.launcher: built_launcher() }
 
 // What a launcher of this identity carries: its own mark, else the embedded launcher's.
-launcher_mark_of :: proc(id: Identity) -> string { return id.launcher_mark != "" ? id.launcher_mark : BUILT_LAUNCHER_MARK }
+launcher_mark_of :: proc(id: Identity) -> string { return id.launcher_mark != "" ?id.launcher_mark: BUILT_LAUNCHER_MARK }
 
 // launcher_file(exe): the console launcher of the executable `exe` (Windows: `<dir>\<stem>.com`; "" on other platforms).
 
 // Is the file at `path` a launcher of ours (it carries the identity's mark)? Never without a mark.
 launcher_is_ours :: proc(o: ^Integration_Options, path: string) -> bool {
 	mark := launcher_mark_of(o.identity)
-	if mark == "" || path == "" || !os.is_file(path) { return false }
+	if mark == "" || path == "" || !os.is_file(path) do return false
 	if info, err := os.stat(path, context.temp_allocator); err != .None || info.size <= 0 || info.size > LAUNCHER_MAX_BYTES { return false }
 	data, err := os.read_entire_file(path, context.temp_allocator)
 	return err == .None && strings.contains(string(data), mark)
@@ -56,13 +55,13 @@ launcher_current :: proc(o: ^Integration_Options) -> bool {
 // as a running program's file can be renamed, not overwritten.
 launcher_write :: proc(o: ^Integration_Options) -> Result {
 	bytes := launcher_bytes(o)
-	if len(bytes) == 0 { return {} }
+	if len(bytes) == 0 do return {}
 	path := launcher_file(o.exe)
-	if path == "" { return {} }
+	if path == "" do return {}
 	had := os.exists(path)
 	if had {
 		if !launcher_is_ours(o, path) {
-			return {.Io, (strings.concatenate([]string{path, " exists and is not ", o.identity.name, "'s console launcher: it is left as it is, so the program does not run from a terminal through it"}, context.temp_allocator) or_else "")}
+			return {.Io, (strings.concatenate([]string {path, " exists and is not ", o.identity.name, "'s console launcher: it is left as it is, so the program does not run from a terminal through it"}, context.temp_allocator) or_else "")}
 		}
 		if same, err := os.read_entire_file(path, context.temp_allocator); err == .None && string(same) == string(bytes) { return {} }
 	}
@@ -74,26 +73,26 @@ launcher_write :: proc(o: ^Integration_Options) -> Result {
 // place; the `.old` is deleted at once unless it is held, and the next write or removal gets it.
 @(private)
 write_in_use :: proc(path: string, bytes: []byte) -> Result {
-	had := os.exists(path)
-	fresh := (strings.concatenate([]string{path, ".new"}, context.temp_allocator) or_else "")
-	old := (strings.concatenate([]string{path, OLD_SUFFIX}, context.temp_allocator) or_else "")
-	parts := [1][]byte{bytes}
+	had   := os.exists(path)
+	fresh := (strings.concatenate([]string {path, ".new"}, context.temp_allocator) or_else "")
+	old   := (strings.concatenate([]string {path, OLD_SUFFIX}, context.temp_allocator) or_else "")
+	parts := [1][]byte {bytes}
 	// Flush binary buffers (FlushFileBuffers on Windows) before close/rename so immediate launches do not stall.
-	if !fsx.write_parts(fresh, parts[:], flush = true) {
+	if !fsx.write_parts(fresh, parts, flush = true) {
 		_ = os.remove(fresh)
-		return {.Io, (strings.concatenate([]string{"cannot write ", fresh}, context.temp_allocator) or_else "")}
+		return {.Io, (strings.concatenate([]string {"cannot write ", fresh}, context.temp_allocator) or_else "")}
 	}
 	if had {
 		_ = os.remove(old)
 		os.rename(path, old) or {
 			_ = os.remove(fresh)
-			return {.Io, (strings.concatenate([]string{"cannot move ", path, " aside (is it running?)"}, context.temp_allocator) or_else "")}
+			return {.Io, (strings.concatenate([]string {"cannot move ", path, " aside (is it running?)"}, context.temp_allocator) or_else "")}
 		}
 	}
 	os.rename(fresh, path) or {
 		_ = os.remove(fresh)
 		if had { _ = os.rename(old, path) }
-		return {.Io, (strings.concatenate([]string{"cannot write ", path}, context.temp_allocator) or_else "")}
+		return {.Io, (strings.concatenate([]string {"cannot write ", path}, context.temp_allocator) or_else "")}
 	}
 	if had { _ = os.remove(old) }
 	return {}
@@ -103,13 +102,13 @@ write_in_use :: proc(path: string, bytes: []byte) -> Result {
 // deleted: it is renamed aside so that the name is free, and the next removal gets it.
 launcher_remove :: proc(o: ^Integration_Options, exe: string) -> Result {
 	path := launcher_file(exe)
-	if path == "" { return {} }
-	old := (strings.concatenate([]string{path, OLD_SUFFIX}, context.temp_allocator) or_else "")
+	if path == "" do return {}
+	old := (strings.concatenate([]string {path, OLD_SUFFIX}, context.temp_allocator) or_else "")
 	if launcher_is_ours(o, old) { _ = os.remove(old) }
-	if !launcher_is_ours(o, path) { return {} }
+	if !launcher_is_ours(o, path) do return {}
 	if err := os.remove(path); err != .None {
 		_ = os.remove(old)
-		if os.rename(path, old) != .None { return {.Io, (strings.concatenate([]string{"cannot delete ", path}, context.temp_allocator) or_else "")} }
+		if os.rename(path, old) != .None { return { .Io, (strings.concatenate([]string { "cannot delete ", path }, context.temp_allocator) or_else "") } }
 	}
 	return {}
 }

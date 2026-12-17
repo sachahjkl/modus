@@ -1,0 +1,164 @@
+#module syntax
+
+#import "std:collections"
+#import "std:lang/lexer"
+#import "std:memory"
+#import "std:strings"
+
+@(private = "file")
+FORMULA_RANGE_TARGET :: 768
+
+@(private = "file")
+FORMULA_SMALL_RANGE :: 1024
+
+@(private = "file")
+Formula_Annotation :: struct {
+	depth:     int,
+	after_at:  bool,
+	want_name: bool,
+}
+
+@(private)
+formula_spans :: proc(source: string, types: []string, out: ^collections.Array(Span)) {
+	scratch: [FORMULA_SMALL_RANGE + 1]lexer.Token = ---
+	start  := 0
+	cursor := 0
+	annotation: Formula_Annotation
+
+	for cursor < len(source) {
+		ch      := source[cursor]
+		next    := source[cursor + 1] if (ch == '/' || ch == '#') && cursor + 1 < len(source) else byte(0)
+		comment := ch == '/' && (next == '/' || next == '*') || ch == '#' && next == '+'
+		quoted  := ch == '"' || ch == '\'' || ch == '`'
+		space   := ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+		invalid := !space && (ch < ' ' || ch > '~' || ch == '\\')
+
+		if quoted {
+			end, closed := formula_quote_end(source, cursor)
+			if !closed || end - start > FORMULA_SMALL_RANGE {
+				formula_range(source, start, cursor, types, &annotation, &scratch, out)
+				if closed && end - cursor <= FORMULA_SMALL_RANGE {
+					formula_range(source, cursor, end, types, &annotation, &scratch, out)
+				} else {
+					_ = formula_annotation_token(&annotation, .String_Literal)
+					span(out, .Str, cursor, end)
+				}
+				start = end
+			}
+			cursor = end
+			continue
+		}
+		if comment || invalid {
+			formula_range(source, start, cursor, types, &annotation, &scratch, out)
+			if ch == '/' && next == '*' {
+				cursor = nested_block_to(out, source, cursor, "/*", "*/")
+			} else if comment {
+				newline := strings.index_byte(source[cursor:], '\n')
+				end     := len(source) if newline < 0 else cursor + newline
+				span(out, .Comment, cursor, end)
+				cursor = end
+			} else {
+				_       = formula_annotation_token(&annotation, .Invalid)
+				cursor += 1
+			}
+			start = cursor
+			continue
+		}
+
+		// These one-byte tokens and whitespace cannot cut a multi-byte token.
+		cursor += 1
+		if space && start == cursor - 1 {
+			start = cursor
+		} else if cursor - start >= FORMULA_RANGE_TARGET {
+			switch ch {
+			case ' ', '\t', '\n', '\r', '(', ')', '[', ']', '{', '}', ',', ';':
+				formula_range(source, start, cursor, types, &annotation, &scratch, out)
+				start = cursor
+			}
+		}
+	}
+
+	formula_range(source, start, cursor, types, &annotation, &scratch, out)
+}
+
+@(private = "file")
+formula_quote_end :: proc(source: string, start: int) -> (end: int, closed: bool) {
+	quote := source[start]
+	if quote == '`' {
+		at := strings.index_byte(source[start + 1:], quote)
+		if at < 0 do return len(source), false
+		return start + at + 2, true
+	}
+
+	end = start + 1
+
+	for end < len(source) {
+		if source[end] == quote do return end + 1, true
+		if source[end] == '\\' && end + 1 < len(source) do end += 1
+		end += 1
+	}
+
+	return end, false
+}
+
+@(private = "file")
+formula_range :: proc(source: string, start, end: int, types: []string, annotation: ^Formula_Annotation,
+	scratch: ^[FORMULA_SMALL_RANGE + 1]lexer.Token, out: ^collections.Array(Span)) {
+	length := end - start
+	if length == 0 || u64(length) > 0xffff_ffff do return
+
+	// The lexer reserves a slot for every byte. Keep large, indivisible ranges off the stack.
+	storage := scratch^[:]
+	extra: []lexer.Token
+	if length > FORMULA_SMALL_RANGE {
+		tokens, err := memory.make_slice_non_zeroed(lexer.Token, length + 1)
+		if err == .Mode_Not_Implemented do tokens, err = memory.make_slice(lexer.Token, length + 1)
+		if err != .None do return
+		extra, storage = tokens, tokens
+	}
+	defer if len(extra) > 0 do memory.free_slice(extra)
+
+	list, ok := lexer.tokenize_into(source[start:end], storage)
+	if !ok do return
+
+	for token in list.tokens[:list.count - 1] {
+		from  := start + int(token.start)
+		to    := from + int(token.length)
+		named := formula_annotation_token(annotation, token.kind)
+		class := Class.Plain
+		switch token.kind {
+		case .Identifier:
+			word := source[from:to]
+			switch {
+			case named: class = .Func
+			case contains_word(types, word): class = .Type
+			case is_call(source, to): class = .Func
+			case looks_like_type(word): class = .Type
+			}
+		case .Directive, .At: class = .Func
+		case .String_Literal, .Character_Literal: class = .Str
+		case .Integer, .Float: class = .Type
+		case:
+			if token.kind >= .Keyword_Proc && token.kind <= .Keyword_Or_Continue do class = .Keyword
+		}
+		span(out, class, from, to)
+	}
+}
+
+@(private = "file")
+formula_annotation_token :: proc(state: ^Formula_Annotation, kind: lexer.Token_Kind) -> bool {
+	named := kind == .Identifier && (state.after_at || state.want_name)
+	if state.depth > 0 {
+		switch kind {
+		case .Left_Paren, .Left_Bracket, .Left_Brace: state.depth += 1
+		case .Right_Paren, .Right_Bracket, .Right_Brace: state.depth -= 1
+		case:
+		}
+		state.want_name = kind == .Comma && state.depth == 1
+	} else if state.after_at && kind == .Left_Paren {
+		state.depth     = 1
+		state.want_name = true
+	}
+	state.after_at = kind == .At
+	return named
+}

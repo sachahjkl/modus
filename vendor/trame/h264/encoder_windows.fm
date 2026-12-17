@@ -16,7 +16,7 @@ System_Encoder :: union {
 @(private)
 system_available :: proc() -> Backends {
 	found := mf_available()
-	if nvenc_probe() { found += {.Nvenc} }
+	if nvenc_probe() { found += { .Nvenc } }
 	return found
 }
 
@@ -29,7 +29,7 @@ system_open :: proc(e: ^Encoder) -> Error {
 		}
 	}
 	m, backend, ok := mf_open(e)
-	if !ok { return .Unavailable }
+	if !ok do return .Unavailable
 	e.system, e.backend = m, backend
 	return .None
 }
@@ -38,20 +38,20 @@ system_open :: proc(e: ^Encoder) -> Error {
 system_encode :: proc(e: ^Encoder, frame: Frame, timestamp: time.Duration, keyframe: bool) -> Error {
 	switch s in e.system {
 	case ^Nvenc_Encoder: return nvenc_encode(e, s, frame, timestamp, keyframe)
-	case ^Mf_Encoder:    return mf_encode(e, s, frame, timestamp, keyframe)
+	case ^Mf_Encoder: return mf_encode(e, s, frame, timestamp, keyframe)
 	}
 	return .Failed
 }
 
 // (no capture gives a picture on the card here yet)
 @(private)
-system_encode_gpu :: proc(e: ^Encoder, view: gpu_frame.View, timestamp: time.Duration, keyframe: bool) -> gpu_frame.Status { return .Failed }
+system_encode_gpu :: proc(_: ^Encoder, _: gpu_frame.View, _: time.Duration, _: bool) -> gpu_frame.Status { return .Failed }
 
 @(private)
 system_flush :: proc(e: ^Encoder) -> Error {
 	switch s in e.system {
 	case ^Nvenc_Encoder: return nvenc_flush(e, s)
-	case ^Mf_Encoder:    return mf_flush(e, s)
+	case ^Mf_Encoder: return mf_flush(e, s)
 	}
 	return .None
 }
@@ -60,7 +60,7 @@ system_flush :: proc(e: ^Encoder) -> Error {
 system_close :: proc(e: ^Encoder) {
 	switch s in e.system {
 	case ^Nvenc_Encoder: nvenc_close(e, s)
-	case ^Mf_Encoder:    mf_close(e, s)
+	case ^Mf_Encoder: mf_close(e, s)
 	}
 	e.system = nil
 }

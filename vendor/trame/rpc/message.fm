@@ -28,12 +28,12 @@ Id :: struct {
 	text:     [ID_TEXT_MAX]u8,
 }
 
-id_of_number :: proc(n: i64) -> Id { return Id{kind = .Number, number = n} }
+id_of_number :: proc(n: i64) -> Id { return Id { kind = .Number, number = n } }
 
 // A string id; ok false when it is longer than ID_TEXT_MAX.
 id_of_text :: proc(s: string) -> (id: Id, ok: bool) {
-	if len(s) > ID_TEXT_MAX { return }
-	id.kind = .Text
+	if len(s) > ID_TEXT_MAX do return
+	id.kind     = .Text
 	id.text_len = u8(len(s))
 	copy(id.text[:], s)
 	return id, true
@@ -46,5 +46,5 @@ id_text :: proc(id: ^Id) -> string { return string(id.text[:id.text_len]) }
 Error_Object :: struct {
 	code:    i64,
 	message: string,
-	data:    json.Value,   // nil when absent
+	data:    json.Value, // nil when absent
 }

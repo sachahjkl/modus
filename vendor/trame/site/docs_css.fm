@@ -7,25 +7,26 @@
 
 fmt :: #import "std:format"
 #import "std:strings"
-#import "std:os"
 
 Docs_Css :: struct {
-	note:  string,   // its first line, a comment that says what made it
-	bar:   int,      // the height of the site's top bar, in px: the menu and the table of contents stay under it
-	theme: string,   // after the sizes: the project's colours (and their light theme, if it has one)
-	extra: string,   // before the narrow-screen rules (so those still win): the project's own rules, DOCS_CODE_CSS...
+	note:  string, // its first line, a comment that says what made it
+	bar:   int, // the height of the site's top bar, in px: the menu and the table of contents stay under it
+	theme: string, // after the sizes: the project's colours (and their light theme, if it has one)
+	extra: string, // before the narrow-screen rules (so those still win): the project's own rules, DOCS_CODE_CSS...
 }
 
 docs_css :: proc(c: Docs_Css) -> string {
 	body, _ := strings.replace_all(DOCS_CSS_BODY, "{bar}", fmt.temp("{}", c.bar), context.temp_allocator)
-	body, _ = strings.replace_all(body, "{toc}", fmt.temp("{}", c.bar + 16), context.temp_allocator)
-	b := strings.builder_make(0, context.allocator)
-	for part in ([6]string{c.note, DOCS_CSS_ROOT, c.theme, body, c.extra, DOCS_CSS_NARROW}) {
-		if part == "" { continue }
+	body, _  = strings.replace_all(body, "{toc}", fmt.temp("{}", c.bar + 16), context.temp_allocator)
+	b       := strings.builder_make(0, context.allocator)
+
+	for part in ([6]string { c.note, DOCS_CSS_ROOT, c.theme, body, c.extra, DOCS_CSS_NARROW }) {
+		if part == "" do continue
 		if strings.builder_len(&b) > 0 { _ = strings.builder_write_byte(&b, '\n') }
 		_, _ = strings.builder_write_string(&b, part)
 		if !strings.has_suffix(part, "\n") { _ = strings.builder_write_byte(&b, '\n') }
 	}
+
 	return strings.to_string(&b)
 }
 

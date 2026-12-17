@@ -14,7 +14,7 @@ cli :: #import "../cli"
 Checks :: struct {
 	checks:   int,
 	failures: int,
-	sink:     ^strings.Builder,   // nil: writes to standard output; non-nil: appends for tests
+	sink:     ^strings.Builder, // nil: writes to standard output; non-nil: appends for tests
 }
 
 @(private = "file")
@@ -29,7 +29,7 @@ checks_emit :: proc(c: ^Checks, line: string) {
 // Records one check, prints an "  ok    ..." or "  FAIL  ..." line, and returns `ok`.
 check :: proc(c: ^Checks, ok: bool, what: string, args: ..any) -> bool {
 	c.checks += 1
-	msg := fmt.temp(what, ..args)
+	msg      := fmt.temp(what, ..args)
 	if ok {
 		checks_emit(c, fmt.temp("  ok    {}\n", msg))
 	} else {

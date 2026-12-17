@@ -8,7 +8,6 @@
 fmt :: #import "std:format"
 i18n :: #import "../i18n"
 #import "../ui"
-#import "std:os"
 
 // The page that shows the panels' lines.
 @(private) PANELS_PAGE :: "window"
@@ -17,7 +16,7 @@ i18n :: #import "../i18n"
 // while the frame has a top zone or the person chose its span.
 @(private)
 panel_lines :: proc(p: ^Page, o: Page_Options, em: f32) {
-	if o.views == nil { return }
+	if o.views == nil do return
 	_, top_chosen := ui.views_space_span(o.views, "", .Top)
 	if .Top in ui.views_space_zones(o.views, "") || top_chosen { panel_line(p, o, .Top, em) }
 	panel_line(p, o, .Bottom, em)
@@ -25,10 +24,10 @@ panel_lines :: proc(p: ^Page, o: Page_Options, em: f32) {
 
 @(private = "file")
 panel_line :: proc(p: ^Page, o: Page_Options, edge: ui.View_Edge, em: f32) {
-	top := edge == .Top
-	title := top ? i18n.tr("Top panel") : i18n.tr("Bottom panel")
-	note := top ? i18n.tr("How far the panel at the top of the window goes across.") : i18n.tr("How far the panel at the bottom of the window goes across.")
-	labels := []string{i18n.tr("Content"), i18n.tr("Left"), i18n.tr("Right"), i18n.tr("Full")}
+	top    := edge == .Top
+	title  := top ?i18n.tr("Top panel"): i18n.tr("Bottom panel")
+	note   := top ?i18n.tr("How far the panel at the top of the window goes across."): i18n.tr("How far the panel at the bottom of the window goes across.")
+	labels := []string {i18n.tr("Content"), i18n.tr("Left"), i18n.tr("Right"), i18n.tr("Full")}
 	tips: [4]string
 	if top {
 		tips = {i18n.tr("Over the content only: the side panels go up to the window's top"), i18n.tr("Over the left panel and the content"),
@@ -38,7 +37,7 @@ panel_line :: proc(p: ^Page, o: Page_Options, edge: ui.View_Edge, em: f32) {
 			i18n.tr("Under the content and the right panel"), i18n.tr("Across the whole window")}
 	}
 	span, chosen := ui.views_space_span(o.views, "", edge)
-	name := top ? "panels.top" : "panels.bottom"
+	name         := top ?"panels.top": "panels.bottom"
 	if p.rule_before { ui.hline(ui.fill()) }
 	p.rule_before = true
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
@@ -54,7 +53,7 @@ panel_line :: proc(p: ^Page, o: Page_Options, edge: ui.View_Edge, em: f32) {
 			}
 			// (the segmented choice takes its words' width, a list when the line is narrower: ui.segmented)
 			selected := int(span)
-			if ui.segmented(fmt.temp("{}_choice", name), labels, &selected, tips[:]) {
+			if ui.segmented(fmt.temp("{}_choice", name), labels, &selected, tips) {
 				ui.views_space_set_span(o.views, "", edge, ui.View_Span(selected))
 			}
 		}

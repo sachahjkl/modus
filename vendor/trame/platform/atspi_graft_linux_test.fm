@@ -1,0 +1,66 @@
+#+build linux
+#module platform
+
+#import "std:collections"
+#import "std:testing"
+
+@(test)
+atspi_document_lifetime :: proc(t: ^testing.T) {
+	p := atspi_mailbox("test")
+	if !testing.expect(t, p != nil) do return
+	defer atspi_destroy(p)
+	b := A11y_Bridge {worker = p}
+	defer { atspi_reset(&b); collections.destroy(&b.requests) }
+	tree := A11y_Tree_Id {1}
+	u    := A11y_Update {root = 1, focus = 2, tree_info = true}
+	defer a11y_update_destroy(&u)
+	a11y_node(&u, 1, .Window)
+	a11y_children(&u, {2})
+	a11y_node(&u, 2, .Embedded_Object)
+	a11y_graft(&u, tree)
+	testing.expect(t, atspi_publish(p, &u, {}, true) == .Applied)
+	doc := A11y_Update {.tree, root = 1, focus = 2, tree_info = true}
+	defer a11y_update_destroy(&doc)
+	a11y_node(&doc, 1, .Root_Web_Area)
+	a11y_children(&doc, {2})
+	a11y_node(&doc, 2, .Text_Input, {}, {.Set_Text_Selection})
+	text := "A🙂"
+	a11y_children(&doc, {3})
+	a11y_str(&doc, .Value, text)
+	a11y_selection(&doc, 3, 0, 3, 2)
+	a11y_node(&doc, 3, .Text_Run)
+	a11y_str(&doc, .Value, text)
+	a11y_bytes(&doc, .Character_Lengths, {1, 4})
+	testing.expect(t, atspi_publish(p, &doc, {}, true) == .Applied)
+	testing.expect(t, atspi_begin_dispatch(&b))
+	host := collections.get(&b.nodes, 2) or { testing.expect(t, false, "missing host"); return }
+	_, _, _, children, _ := atspi_metadata(host)
+	if !testing.expect(t, len(children) == 1) do return
+	root := children[0]
+	testing.expect(t, root != 1 && root != 2 && b.focus != 2)
+	field := collections.get(&b.nodes, b.focus) or { testing.expect(t, false, "missing document field"); return }
+	testing.expect(t, field.parent == root && field.anchor == 0 && field.focus == 2)
+	run := a11y_node_children(&field.data, 0)[0]
+	atspi_queue(field, {target = b.focus, action = .Set_Text_Selection, data = .Text_Selection, sel = {run, 1, run, 2}})
+	atspi_end_dispatch(&b)
+	w: Window
+	w.a11y   = p
+	req, ok := a11y_take_request(&w)
+	testing.expect(t, ok && req.tree == tree && req.target == 2 && req.sel == {3, 1, 3, 2})
+	a11y_update_clear(&u)
+	u.focus = 1
+	a11y_node(&u, 2, .Embedded_Object)
+	a11y_graft(&u, tree)
+	atspi_apply(&b, &u, true)
+	testing.expect(t, b.focus == 0 && collections.has(&b.nodes, root))
+	atspi_queue(field, {target = field.data.nodes.data[0].id, action = .Focus})
+	testing.expect(t, atspi_publish(p, &doc, {}, true) == .Applied)
+	testing.expect(t, atspi_receive(&b))
+	testing.expect(t, b.focus == 0 && !collections.has(&b.nodes, root) && b.requests.count == 0)
+	a11y_update_clear(&u)
+	a11y_node(&u, 1, .Window)
+	atspi_apply(&b, &u, true)
+	testing.expect(t, atspi_publish(p, &doc, {}, true) == .Applied)
+	testing.expect(t, atspi_receive(&b))
+	testing.expect(t, b.nodes.count == 1 && b.documents.count == 0 && b.paths.count == 0 && b.addresses.count == 0)
+}

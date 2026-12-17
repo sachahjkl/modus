@@ -1,0 +1,61 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "../remote"
+
+Request_Body :: struct {
+	loading:       string,
+	started_ms:    f64,
+	delay_ms:      f64,
+	idle_loading:  bool,
+	has_content:   bool,
+	cached_status: string,
+	empty, failed, refused: Empty_State,
+}
+
+// A refresh can keep the previous content. The caller owns retries, request generations and cached data.
+request_body :: proc(id: string, request: ^remote.Remote, o: Request_Body) -> (show: bool, action: int) {
+	if remote.failed(request) {
+		if request.state == .Failed && o.has_content && o.cached_status != "" {
+			action = -1
+			next({width = fill(), height = children_sum()})
+			if row(.Center, id = fmt.temp("###{}", id)) {
+				next({width = fill()})
+				status := label_tip(fmt.temp("{}###cached_status", text_shown(o.cached_status)))
+				a11y_default(status.box, {role = .Status, name = o.cached_status, live = .Polite})
+
+				for a, i in o.failed.actions {
+					if button(fmt.temp("cached_action{}", i), a.text, a.icon, { intent = a.intent, icon_font = lucide_icons() }).clicked { action = i }
+				}
+			}
+			return true, action
+		}
+		e := request.state == .Refused && o.refused.title != "" ?o.refused: o.failed
+		if e.note == "" { e.note = request.message }
+		return false, empty_state(id, e)
+	}
+	if o.has_content do return true, -1
+	if request.state == .Ready do return false, empty_state(id, o.empty)
+	next({width = fill(), height = fill(), axis = .Y, cross = .Center})
+	if column(.Center, {}, fmt.temp("###{}", id)) {
+		if request.state == .Loading || o.idle_loading {
+			s    := gs()
+			left := o.delay_ms - (clock_ms(s) - o.started_ms)
+			if left > 0 {
+				wake_within(s, int(left) + WAKE_MARGIN_MS)
+			} else {
+				em := font_size()
+				spacer(fill())
+				spinner("###request_spinner", em * 1.6)
+				spacer(px(em * 0.5))
+				if tags("weak") {
+					next({width = fill(), text_align = .Center})
+					label(fmt.temp("{}###request_label", o.loading))
+				}
+				spacer(fill())
+				a11y_default(parent_box(), {role = .Status, name = o.loading, busy = true, live = .Polite})
+			}
+		}
+	}
+	return false, -1
+}

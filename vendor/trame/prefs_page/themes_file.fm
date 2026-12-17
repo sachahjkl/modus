@@ -14,7 +14,6 @@
 // runs on the interface's thread. Keep the Themes_File as long as the ui.State its tasks answer to (their answers come
 // in that state's builds; ui.destroy drops those still on their way).
 
-#import "base:runtime"
 #import "std:os"
 #import "std:strings"
 #import "std:text/ascii"
@@ -58,30 +57,33 @@ THEMES_TEMPLATE :: `# Themes of your own. Each [section] is one theme, by its na
 `
 
 Themes_File :: struct {
-	path:    string,                // owned
-	catalog: []ui.Theme_Def,        // the program's themes (not owned): first in `all`, and what `from =` names
+	path:    string, // owned
+	catalog: []ui.Theme_Def, // the program's themes (not owned): first in `all`, and what `from =` names
 	all:     collections.Array(ui.Theme_Def), // the program's, then the user's (their names owned); a user's theme of a program's
-	                                // theme's name takes its place
-	own:     int,                   // where the user's begin in `all`
-	stamp:   i64,                   // the file's time of change when last read (ns; 0: none)
-	serial:  int,                   // counts the reloads: a program that keeps the theme shown shows it again
-	seen:    int,                   // the serial the last poll told of
-	busy:    bool,                  // a task on the file is on its way
-	due_ms:  f64,                   // when the next look is due (the state's clock)
-	error:   string,                // the last open that failed, in words (owned; "": none)
+	// theme's name takes its place
+	own:    int, // where the user's begin in `all`
+	stamp:  i64, // the file's time of change when last read (ns; 0: none)
+	serial: int, // counts the reloads: a program that keeps the theme shown shows it again
+	seen:   int, // the serial the last poll told of
+	poll:   ui.Task_Slot,
+	due_ms: f64, // when the next look is due (the state's clock)
+	error:  string, // the last open that failed, in words (owned; "": none)
 }
 
 // `path`: the file (beside the preferences); `catalog`: the program's themes, which outlive it. `all` holds them at once,
 // the user's come at the first poll.
 themes_file_init :: proc(tf: ^Themes_File, path: string, catalog: []ui.Theme_Def) {
 	path_copy, _ := strings.clone(path, context.allocator)
-	tf^ = {path = path_copy, catalog = catalog}
-	collections.append_slice(&tf.all, catalog)
+	tf^    = {path = path_copy, .catalog}
+	_      = collections.append_slice(&tf.all, catalog)
 	tf.own = tf.all.count
 }
 
 themes_file_destroy :: proc(tf: ^Themes_File) {
+	ui.task_cancel(&tf.poll)
+
 	for t in collections.to_slice(&tf.all)[tf.own:] { memory.free(t.name, context.allocator) }
+
 	collections.destroy(&tf.all)
 	memory.free(tf.path, context.allocator)
 	memory.free(tf.error, context.allocator)
@@ -91,39 +93,41 @@ themes_file_destroy :: proc(tf: ^Themes_File) {
 // Writes the template when there is no file at `path` (a file that is there is never touched). False: it could not be
 // written. It touches the disk: a task's, never the interface's thread.
 themes_file_write_template :: proc(path: string) -> bool {
-	if os.exists(path) { return true }
+	if os.exists(path) do return true
 	if dir := parent_dir(path); dir != "" { _ = os.make_directory_all(dir) }
-	return fsx.write_atomic(path, transmute([]u8)string(THEMES_TEMPLATE))
+	return fsx.write_atomic(path, transmute([]u8) string(THEMES_TEMPLATE))
 }
 
 @(private = "file")
 parent_dir :: proc(path: string) -> string {
 	for i := len(path) - 1; i >= 0; i -= 1 {
-		if path[i] == '/' || path[i] == '\\' { return path[:i] }
+		if path[i] == '/' || path[i] == '\\' do return path[:i]
 	}
+
 	return ""
 }
 
 @(private = "file")
 Open_Job :: struct {
 	tf:   ^Themes_File,
-	path: string,   // heap
+	path: string, // heap
 	ok:   bool,
 }
 
 // Opens the file in the system's editor, made from the template first when it is not there. On a task; a file that could
 // not be written says so in `tf.error`.
 themes_file_open :: proc(tf: ^Themes_File, s: ^ui.State) {
-	if tf.path == "" { return }
-	a := os.heap_allocator()
+	if tf.path == "" do return
+	a    := os.heap_allocator()
 	j, _ := memory.new(Open_Job, a)
 	path_copy, _ := strings.clone(tf.path, a)
-	j^ = {tf = tf, path = path_copy}
+	j^ = {.tf, path = path_copy}
 	work :: proc(d: rawptr) {
-		j := (^Open_Job)(d)
+		j   := (^Open_Job)(d)
 		j.ok = themes_file_write_template(j.path)
 		if j.ok { _ = platform.open_path(j.path) }
 	}
+
 	done :: proc(d: rawptr, _: u64) {
 		j := (^Open_Job)(d)
 		memory.free(j.tf.error, context.allocator)
@@ -132,7 +136,7 @@ themes_file_open :: proc(tf: ^Themes_File, s: ^ui.State) {
 		} else {
 			j.tf.error, _ = strings.clone(i18n.tr("The file could not be written."), context.allocator)
 		}
-		if j.ok { j.tf.due_ms = 0 }   // (looked at again at once: it may be new)
+		if j.ok { j.tf.due_ms = 0 } // (looked at again at once: it may be new)
 		open_job_free(d)
 	}
 	ui.task(s, work, done, j, open_job_free)
@@ -149,58 +153,52 @@ open_job_free :: proc(d: rawptr) {
 @(private = "file")
 Theme_Read_Job :: struct {
 	tf:      ^Themes_File,
-	path:    string,           // heap
+	path:    string, // heap
 	catalog: []ui.Theme_Def,
 	base:    ui.Theme_Def,
-	known:   i64,              // the stamp the file had when last read
+	known:   i64, // the stamp the file had when last read
 	stamp:   i64,
-	read:    bool,             // the file changed and was read: `themes` is the new list (0 themes: the file is gone)
-	themes:  collections.Array(ui.Theme_Def),   // heap, names heap
+	read:    bool, // the file changed and was read: `themes` is the new list (0 themes: the file is gone)
+	themes:  collections.Array(ui.Theme_Def), // heap, names heap
 }
 
 // Looks whether the file changed, at most every THEMES_FILE_POLL_MS (a task: its stamp, and its text when it changed,
 // read and parsed off this thread). True on the build its new themes came in: `all` changed.
-@(private = "file") THEMES_FILE_LOST_MS :: 30_000
-
 themes_file_poll :: proc(tf: ^Themes_File, s: ^ui.State) -> (changed: bool) {
 	changed = tf.serial != tf.seen
 	tf.seen = tf.serial
-	if tf.path == "" { return }
+	if tf.path == "" do return
 	now := ui.now_ms()
-	// (a poll whose task was dropped with its state, a window closed, never answers: past THEMES_FILE_LOST_MS it is
-	// taken as lost and the file is asked again)
-	if tf.busy && now < tf.due_ms + THEMES_FILE_LOST_MS { return }
-	if now < tf.due_ms { return }
-	tf.busy = true
+	if now < tf.due_ms || ui.task_pending(&tf.poll) do return
 	tf.due_ms = now + THEMES_FILE_POLL_MS
-	a := os.heap_allocator()
-	j, _ := memory.new(Theme_Read_Job, a)
+	a        := os.heap_allocator()
+	j, _     := memory.new(Theme_Read_Job, a)
 	path_copy, _ := strings.clone(tf.path, a)
-	j^ = {tf = tf, path = path_copy, catalog = tf.catalog, known = tf.stamp}
+	j^ = {.tf, path = path_copy, catalog = tf.catalog, known = tf.stamp}
 	if len(tf.catalog) > 0 { j.base = tf.catalog[0] }
 	work :: proc(d: rawptr) {
 		j := (^Theme_Read_Job)(d)
 		a := os.heap_allocator()
 		_, j.stamp, _ = fsx.stat(j.path)
-		if j.stamp == j.known { return }
+		if j.stamp == j.known do return
 		j.read = true
-		if j.stamp == 0 { return }
+		if j.stamp == 0 do return
 		data := fsx.read_all(j.path, a) or { return }
 		defer memory.free(data, a)
 		j.themes = ui.themes_read(string(data), j.catalog, j.base, a)
 	}
+
 	done :: proc(d: rawptr, _: u64) {
-		j := (^Theme_Read_Job)(d)
-		tf := j.tf
-		tf.busy = false
-		if j.read {
-			tf.stamp = j.stamp
-			themes_take(tf, collections.to_slice(&j.themes))
-			tf.serial += 1
-		}
+		j       := (^Theme_Read_Job)(d)
+		tf      := j.tf
+		tf.stamp = j.stamp
+		themes_take(tf, collections.to_slice(&j.themes))
+		tf.serial += 1
 		theme_read_job_free(d)
 	}
-	ui.task(s, work, done, j, theme_read_job_free)
+	ui.task_latest(s, &tf.poll, work, done, j, theme_read_job_free, deliver_if = proc(data: rawptr) -> bool {
+			return (^Theme_Read_Job)(data).read
+		})
 	return
 }
 
@@ -208,20 +206,24 @@ themes_file_poll :: proc(tf: ^Themes_File, s: ^ui.State) -> (changed: bool) {
 @(private = "file")
 themes_take :: proc(tf: ^Themes_File, themes: []ui.Theme_Def) {
 	for t in collections.to_slice(&tf.all)[tf.own:] { memory.free(t.name, context.allocator) }
+
 	collections.clear(&tf.all)
-	collections.append_slice(&tf.all, tf.catalog)
+	_      = collections.append_slice(&tf.all, tf.catalog)
 	tf.own = tf.all.count
+
 	for t in themes {
-		u := t
+		u        := t
 		u.name, _ = strings.clone(t.name, context.allocator)
+
 		// (a user's theme of a program's theme's name takes its place; of two of the user's, the last stands)
 		for x, i in collections.to_slice(&tf.all) {
-			if !ascii.equal_fold(x.name, u.name) { continue }
+			if !ascii.equal_fold(x.name, u.name) do continue
 			if i >= tf.own { memory.free(x.name, context.allocator) } else { tf.own -= 1 }
 			collections.ordered_remove(&tf.all, i)
 			break
 		}
-		collections.append(&tf.all, u)
+
+		_ = collections.append(&tf.all, u)
 	}
 }
 
@@ -229,7 +231,9 @@ themes_take :: proc(tf: ^Themes_File, themes: []ui.Theme_Def) {
 theme_read_job_free :: proc(d: rawptr) {
 	a := os.heap_allocator()
 	j := (^Theme_Read_Job)(d)
+
 	for t in collections.to_slice(&j.themes) { memory.free(t.name, a) }
+
 	collections.destroy(&j.themes)
 	memory.free(j.path, a)
 	memory.free(j, a)

@@ -1,0 +1,74 @@
+#+build linux
+#module platform
+
+#import "std:memory"
+#import "std:os"
+
+@(private)
+Launch_Token :: struct {
+	owner:    ^Wl_Window_State,
+	next:     ^Launch_Token,
+	proxy:    Wl_Proxy,
+	listener: Activation_Token_Listener,
+	done:     proc(user: rawptr, token: string),
+	user:     rawptr,
+}
+
+@(private)
+launch_press :: proc(st: ^Wl_Window_State, serial: u32, pressed: bool) {
+	if pressed { st.launch_serial = serial }
+}
+
+request_activation_token :: proc(w: ^Window, done: proc(user: rawptr, token: string), user: rawptr) -> bool {
+	if w == nil || done == nil do return false
+	st := wl_state(w)
+	if st == nil || st.surface == nil || wlc.activation == nil || wlc.seat == nil { return false }
+	serial, present := st.launch_serial.?
+	if !present do return false
+	r := memory.new(Launch_Token, os.heap_allocator()) or_else nil
+	if r == nil do return false
+	t := wl.proxy_marshal_flags(wlc.activation, XDG_ACTIVATION_GET_TOKEN, &xdg_activation_token_iface, wl.proxy_get_version(wlc.activation), 0, nil)
+	if t == nil { memory.free(r, os.heap_allocator()); return false }
+	r^       = {owner = st, next = st.launches, proxy = t, listener = {launch_token_done}, .done, .user}
+	version := wl.proxy_get_version(t)
+	if wl.proxy_add_listener(t, &r.listener, r) != 0 {
+		wl.proxy_marshal_flags(t, XDG_ACTIVATION_TOKEN_DESTROY, nil, version, WL_MARSHAL_FLAG_DESTROY)
+		memory.free(r, os.heap_allocator())
+		return false
+	}
+	st.launches      = r
+	st.launch_serial = nil
+	wl.proxy_marshal_flags(t, XDG_ACTIVATION_TOKEN_SET_SERIAL, nil, version, 0, serial, wlc.seat)
+	wl.proxy_marshal_flags(t, XDG_ACTIVATION_TOKEN_SET_SURFACE, nil, version, 0, st.surface)
+	wl.proxy_marshal_flags(t, XDG_ACTIVATION_TOKEN_COMMIT, nil, version, 0)
+	wl.display_flush(wlc.display)
+	return true
+}
+
+@(private)
+launch_token_done :: proc "c" (data: rawptr, _: Wl_Proxy, token: cstring) {
+	context = wl_ctx_real()
+	launch_finish((^Launch_Token)(data), token != nil ?string(token): "")
+}
+
+@(private)
+launch_finish :: proc(r: ^Launch_Token, token: string) {
+	link := &r.owner.launches
+
+	for link^ != r { link = &link^.next }
+
+	link^ = r.next
+	if t := r.proxy; t != nil {
+		wl.proxy_marshal_flags(t, XDG_ACTIVATION_TOKEN_DESTROY, nil, wl.proxy_get_version(t), WL_MARSHAL_FLAG_DESTROY)
+	}
+	done, user := r.done, r.user
+	memory.free(r, os.heap_allocator())
+	done(user, token)
+}
+
+@(private)
+launch_drop :: proc(st: ^Wl_Window_State) {
+	st.launch_serial = nil
+
+	for st.launches != nil { launch_finish(st.launches, "") }
+}

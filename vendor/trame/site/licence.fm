@@ -19,9 +19,8 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
-LICENCE_BUY_MARK    :: "<!-- licence-buy -->"
+LICENCE_BUY_MARK :: "<!-- licence-buy -->"
 LICENCE_THANKS_MARK :: "<!-- licence-thanks -->"
 
 // The words of the buy button and of the nav's shop entry, as Wren says them.
@@ -29,47 +28,47 @@ BUY_LABEL :: "Buy license"
 
 // What a program's shop is, for its pages. HTML fields say so; the others are text, escaped where they go.
 Shop :: struct {
-	name:           string,         // the program, as it writes its name ("app"): the pages show it as it is
-	icon:           string,         // the program's icon from a template page ("../img/logo.png"); "": none shown
-	product_title:  string,         // what Paddle sells ("App User License": the name capitalised, as Wren's "Wren User License"): the legal pages name it, never a heading
-	price:          string,         // HTML, as shown ("29&nbsp;&euro;"); the page says "once, taxes included" beside it
-	price_note:     string,         // HTML, an extra line under the price ("Launch price until 1.0."); "": none
-	environment:    string,         // Paddle's: "sandbox" or "production"
-	client_token:   string,         // Paddle's client-side token (test_... or live_...); "": coming soon
-	edition:        string,         // the licence's edition id ("standard"), as in the program's licence.Product
-	price_id:       string,         // Paddle's price ("pri_..."): "" until it is made (`<tool> paddle -apply`)
-	buy_label:      string,         // the button's words ("": "Buy license")
-	worker:         string,         // the licence Worker's address, no final "/" ("https://app-licence.<account>.workers.dev")
-	thanks:         string,         // the absolute address of the thank-you page
-	help:           string,         // where a buyer asks for help (an address)
-	register:       string,         // HTML: how to register a licence in the program (the thank-you page says it)
-	extension:      string,         // the licence file's extension (".applicence")
-	repository:     string,         // the program's source, linked in the footer and the imprint ("": not linked)
-	seller:         Seller,         // who sells, through Paddle: the imprint's facts
-	code_licence:   string,         // the licence of the program's source code, its whole name ("MIT License"); a purchase does not change it
-	platform:       string,         // HTML: the systems the program runs on ("Windows 10 or 11, x64, and Linux, x64")
-	network:        string,         // HTML: what the program connects to, for the privacy policy ("": nothing but what the user opens)
-	update_years:   int,            // 0: every version; N: the versions released in the N years after the purchase
-	retention_days: int,            // the days the Worker keeps a buyer's name and address (0: 90, its PII_RETENTION_DAYS)
-	stylesheet:     string,         // the site's stylesheet from a template page ("../style.css")
-	home:           string,         // the site's home from a template page ("../")
-	updated:        string,         // the day the terms last changed ("2026-11-13")
+	name: string, // the program, as it writes its name ("app"): the pages show it as it is
+	icon: string, // the program's icon from a template page ("../img/logo.png"); "": none shown
+	product_title: string, // what Paddle sells ("App User License": the name capitalised, as Wren's "Wren User License"): the legal pages name it, never a heading
+	price:         string, // HTML, as shown ("29&nbsp;&euro;"); the page says "once, taxes included" beside it
+	price_note:    string, // HTML, an extra line under the price ("Launch price until 1.0."); "": none
+	environment:   string, // Paddle's: "sandbox" or "production"
+	client_token:  string, // Paddle's client-side token (test_... or live_...); "": coming soon
+	edition:       string, // the licence's edition id ("standard"), as in the program's licence.Product
+	price_id:      string, // Paddle's price ("pri_..."): "" until it is made (`<tool> paddle -apply`)
+	buy_label:     string, // the button's words ("": "Buy license")
+	worker:        string, // the licence Worker's address, no final "/" ("https://app-licence.<account>.workers.dev")
+	thanks:        string, // the absolute address of the thank-you page
+	help:         string, // where a buyer asks for help (an address)
+	register:     string, // HTML: how to register a licence in the program (the thank-you page says it)
+	extension:    string, // the licence file's extension (".applicence")
+	repository:   string, // the program's source, linked in the footer and the imprint ("": not linked)
+	seller:       Seller, // who sells, through Paddle: the imprint's facts
+	code_licence: string, // the licence of the program's source code, its whole name ("MIT License"); a purchase does not change it
+	platform:     string, // HTML: the systems the program runs on ("Windows 10 or 11, x64, and Linux, x64")
+	network:      string, // HTML: what the program connects to, for the privacy policy ("": nothing but what the user opens)
+	update_years: int, // 0: every version; N: the versions released in the N years after the purchase
+	retention_days: int, // the days the Worker keeps a buyer's name and address (0: 90, its PII_RETENTION_DAYS)
+	stylesheet:     string, // the site's stylesheet from a template page ("../style.css")
+	home:    string, // the site's home from a template page ("../")
+	updated: string, // the day the terms last changed ("2026-11-13")
 }
 
 // The seller, as its imprint names it: the same block in every program of one seller.
 Seller :: struct {
-	name:       string,   // the trade name ("Example Software")
-	owner:      string,   // the person who trades under it ("Jane Doe"; "": the name is a company's)
-	status:     string,   // HTML: the owner's legal form ("sole proprietor (<em>entrepreneur individuel</em>)")
-	address:    string,   // HTML: the address, its lines joined by ", " or "<br>"
-	email:      string,   // the contact address
-	url:        string,   // the seller's site ("https://example.org"): the imprint shows it without "https://"
-	siren:      string,   // the French company numbers ("": not said)
+	name:       string, // the trade name ("Example Software")
+	owner:      string, // the person who trades under it ("Jane Doe"; "": the name is a company's)
+	status:     string, // HTML: the owner's legal form ("sole proprietor (<em>entrepreneur individuel</em>)")
+	address:    string, // HTML: the address, its lines joined by ", " or "<br>"
+	email:      string, // the contact address
+	url:        string, // the seller's site ("https://example.org"): the imprint shows it without "https://"
+	siren:      string, // the French company numbers ("": not said)
 	siret:      string,
-	ape:        string,   // the activity code and its words ("6201Z, computer programming")
-	registry:   string,   // HTML: the register the seller is in ("the French national register of companies (RNE)")
-	registered: string,   // the day of the registration, as the imprint says it ("23 October 2026")
-	vat:        string,   // HTML: what the imprint says after "VAT: ", a number or why there is none
+	ape:        string, // the activity code and its words ("6201Z, computer programming")
+	registry:   string, // HTML: the register the seller is in ("the French national register of companies (RNE)")
+	registered: string, // the day of the registration, as the imprint says it ("23 October 2026")
+	vat:        string, // HTML: what the imprint says after "VAT: ", a number or why there is none
 }
 
 // The buy block: a card with the price, what the licence gives, one button and the fine print, with what the script needs
@@ -82,9 +81,11 @@ licence_buy_block :: proc(s: Shop) -> string {
 	put(&b, `  <p class="shop-price"><span class="shop-amount">`, s.price, `</span><span class="shop-once">once,<br>taxes included</span></p>`, "\n")
 	if s.price_note != "" { put(&b, `  <p class="shop-price-note">`, s.price_note, "</p>\n") }
 	put(&b, `  <ul class="shop-gets">`, "\n")
+
 	for line in licence_gets(s) { put(&b, `    <li>`, SHOP_CHECK_SVG, `<span>`, line, "</span></li>\n") }
+
 	put(&b, "  </ul>\n")
-	label := s.buy_label != "" ? s.buy_label : BUY_LABEL
+	label := s.buy_label != "" ?s.buy_label: BUY_LABEL
 	put(&b, `  <button class="shop-buy" type="button" data-edition="`, esc(s.edition), `" data-price="`, esc(s.price_id),
 		`" data-label="`, esc(label), `" disabled>Coming soon</button>`, "\n")
 	put(&b, `  <p class="shop-status" id="buy-note" role="status" hidden></p>`, "\n")
@@ -98,11 +99,11 @@ licence_buy_block :: proc(s: Shop) -> string {
 @(private = "file")
 licence_gets :: proc(s: Shop) -> []string {
 	out := collections.array_make(string, 0, context.temp_allocator)
-	_ = collections.append(&out, cat("No subscription, no renewal, no expiry", info_link("q-once", "More about the one payment")))
+	_    = collections.append(&out, cat("No subscription, no renewal, no expiry", info_link("q-once", "More about the one payment")))
 	switch {
 	case s.update_years == 1: _ = collections.append(&out, cat("A year of updates: every version released in it", info_link("q-versions", "More about the versions it covers")))
-	case s.update_years > 1:  _ = collections.append(&out, cat(fmt.temp("{} years of updates: every version released in them", s.update_years), info_link("q-versions", "More about the versions it covers")))
-	case:                     _ = collections.append(&out, cat("Every future version, at no extra cost", info_link("q-versions", "More about the versions it covers")))
+	case s.update_years > 1: _ = collections.append(&out, cat(fmt.temp("{} years of updates: every version released in them", s.update_years), info_link("q-versions", "More about the versions it covers")))
+	case: _ = collections.append(&out, cat("Every future version, at no extra cost", info_link("q-versions", "More about the versions it covers")))
 	}
 	_ = collections.append(&out, cat("Checked offline, on your computer", info_link("q-offline", "More about the offline check")))
 	return collections.to_slice(&out)
@@ -128,7 +129,9 @@ licence_thanks_block :: proc(s: Shop) -> string {
 	put(&b, `  <p class="shop-warm" id="warm" hidden>You keep an independent program moving forward. It&nbsp;means&nbsp;a&nbsp;lot.</p>`, "\n")
 	put(&b, `  <div id="licence" hidden>`, "\n")
 	put(&b, `    <div class="shop-card">`, "\n")
-	for _ in 0 ..< 6 { put(&b, `      <i class="shop-spark" aria-hidden="true"></i>`, "\n") }
+
+	for _ in 0..<6 { put(&b, `      <i class="shop-spark" aria-hidden="true"></i>`, "\n") }
+
 	put(&b, `      <h2 class="shop-who" id="who"></h2>`, "\n")
 	put(&b, `      <dl class="shop-meta"><div><dt>Order</dt><dd id="order"></dd></div><div><dt>Date</dt><dd id="date"></dd></div><div id="updates-row" hidden><dt>Updates until</dt><dd id="updates"></dd></div></dl>`, "\n")
 	put(&b, `      <p class="shop-key-label">Your key</p>`, "\n")
@@ -181,16 +184,16 @@ shop_open :: proc(s: Shop) -> bool {
 
 // The values of the template pages' {{placeholders}}: the HTML each puts there.
 licence_values :: proc(s: Shop) -> [][2]string {
-	retention := s.retention_days > 0 ? s.retention_days : 90
+	retention := s.retention_days > 0 ?s.retention_days: 90
 	icon, icon_small, logo := "", "", ""
 	if s.icon != "" {
-		icon = cat(`<img class="shop-icon" src="`, esc(s.icon), `" alt="" width="88" height="88">`)
+		icon       = cat(`<img class="shop-icon" src="`, esc(s.icon), `" alt="" width="88" height="88">`)
 		icon_small = cat(`<img src="`, esc(s.icon), `" alt="" width="26" height="26">`)
 		// the thank-you page's logo: larger, on a stage that holds its glow while the picture bobs
 		logo = cat(`<span class="shop-stage"><img class="shop-logo" src="`, esc(s.icon), `" alt="" width="104" height="104"></span>`)
 	}
 	out := collections.array_make([2]string, 0, context.temp_allocator)
-	_ = collections.append_slice(&out, [][2]string{[2]string{"name", esc(s.name)}, [2]string{"icon", icon}, [2]string{"icon_small", icon_small}, [2]string{"logo", logo}, [2]string{"shop_css", LICENCE_CSS}, [2]string{"product_title", esc(s.product_title)}, [2]string{"price", s.price}, [2]string{"updates", updates_words(s)}, [2]string{"updates_terms", updates_terms(s)}, [2]string{"updates_answer", updates_answer(s)}, [2]string{"extension", esc(s.extension)}, [2]string{"register", s.register}, [2]string{"seller", esc(s.seller.name)}, [2]string{"seller_url", esc(s.seller.url)}, [2]string{"seller_web", esc(web_name(s.seller.url))}, [2]string{"seller_domain", esc(domain_of(s.seller.url))}, [2]string{"seller_address", s.seller.address}, [2]string{"seller_email", esc(s.seller.email)}, [2]string{"publisher", publisher_html(s.seller)}, [2]string{"seller_ids", seller_ids_html(s.seller)}, [2]string{"responsible", esc(s.seller.owner != "" ? s.seller.owner : s.seller.name)}, [2]string{"help", esc(s.help)}, [2]string{"repository", esc(s.repository)}, [2]string{"code_licence", esc(s.code_licence)}, [2]string{"code_source", code_source_html(s)}, [2]string{"platform", s.platform}, [2]string{"network", s.network != "" ? s.network : cat(esc(s.name), " connects to nothing by itself.")}, [2]string{"retention_days", fmt.temp("{}", retention)}, [2]string{"stylesheet", esc(s.stylesheet)}, [2]string{"home", esc(s.home)}, [2]string{"updated", esc(s.updated)}})
+	_    = collections.append_slice(&out, [][2]string {[2]string {"name", esc(s.name)}, [2]string {"icon", icon}, [2]string {"icon_small", icon_small}, [2]string {"logo", logo}, [2]string {"shop_css", LICENCE_CSS}, [2]string {"product_title", esc(s.product_title)}, [2]string {"price", s.price}, [2]string {"updates", updates_words(s)}, [2]string {"updates_terms", updates_terms(s)}, [2]string {"updates_answer", updates_answer(s)}, [2]string {"extension", esc(s.extension)}, [2]string {"register", s.register}, [2]string {"seller", esc(s.seller.name)}, [2]string {"seller_url", esc(s.seller.url)}, [2]string {"seller_web", esc(web_name(s.seller.url))}, [2]string {"seller_domain", esc(domain_of(s.seller.url))}, [2]string {"seller_address", s.seller.address}, [2]string {"seller_email", esc(s.seller.email)}, [2]string {"publisher", publisher_html(s.seller)}, [2]string {"seller_ids", seller_ids_html(s.seller)}, [2]string {"responsible", esc(s.seller.owner != "" ?s.seller.owner: s.seller.name)}, [2]string {"help", esc(s.help)}, [2]string {"repository", esc(s.repository)}, [2]string {"code_licence", esc(s.code_licence)}, [2]string {"code_source", code_source_html(s)}, [2]string {"platform", s.platform}, [2]string {"network", s.network != "" ?s.network: cat(esc(s.name), " connects to nothing by itself.")}, [2]string {"retention_days", fmt.temp("{}", retention)}, [2]string {"stylesheet", esc(s.stylesheet)}, [2]string {"home", esc(s.home)}, [2]string {"updated", esc(s.updated)}})
 	return collections.to_slice(&out)
 }
 
@@ -199,7 +202,7 @@ licence_values :: proc(s: Shop) -> [][2]string {
 updates_words :: proc(s: Shop) -> string {
 	switch {
 	case s.update_years == 1: return "every version released in the year after your purchase"
-	case s.update_years > 1:  return fmt.temp("every version released in the {} years after your purchase", s.update_years)
+	case s.update_years > 1: return fmt.temp("every version released in the {} years after your purchase", s.update_years)
 	}
 	return "every version"
 }
@@ -211,7 +214,7 @@ updates_terms :: proc(s: Shop) -> string {
 	if s.update_years <= 0 {
 		return cat("<p>The license covers <strong>every version</strong> of ", name, ", the future ones included, at no extra cost.</p>")
 	}
-	years := s.update_years == 1 ? "one year" : fmt.temp("{} years", s.update_years)
+	years := s.update_years == 1 ?"one year": fmt.temp("{} years", s.update_years)
 	return cat("<p>The license includes <strong>", years, " of updates</strong>, counted from the date of purchase. Every version ",
 		"released during that time is covered. After it, you can keep using the last version covered, for as long as it works on ",
 		"your computer; newer versions need a license whose updates cover their release.</p>")
@@ -224,7 +227,7 @@ updates_answer :: proc(s: Shop) -> string {
 		return cat("<p><strong>Every version</strong>: the ones released today and the future ones, at no extra cost. The license ",
 			"never expires, and ", esc(s.name), " never contacts a server about it.</p>")
 	}
-	years := s.update_years == 1 ? "one year" : fmt.temp("{} years", s.update_years)
+	years := s.update_years == 1 ?"one year": fmt.temp("{} years", s.update_years)
 	return cat("<p><strong>", years, " of updates</strong>, counted from your purchase. After them nothing stops: the license ",
 		"is perpetual, and you keep using the last version released during your ", years, ", for as long as it works on your ",
 		"computer. Newer versions need a license whose updates cover their release.</p>")
@@ -252,11 +255,11 @@ seller_ids_html :: proc(seller: Seller) -> string {
 		_ = collections.append(&lines, cat(joined_ids, "."))
 	}
 	if seller.registry != "" {
-		on := seller.registered != "" ? cat(" on ", esc(seller.registered)) : ""
-		_ = collections.append(&lines, cat("Registered with ", seller.registry, on, "."))
+		on := seller.registered != "" ?cat(" on ", esc(seller.registered)): ""
+		_   = collections.append(&lines, cat("Registered with ", seller.registry, on, "."))
 	}
 	if seller.vat != "" { _ = collections.append(&lines, cat("VAT: ", seller.vat, ".")) }
-	if lines.count == 0 { return "" }
+	if lines.count == 0 do return ""
 	joined_lines, _ := strings.join(collections.to_slice(&lines), "<br>\n      ", context.temp_allocator)
 	return cat("<p>", joined_lines, "</p>")
 }
@@ -289,31 +292,35 @@ domain_of :: proc(url: string) -> string {
 // `text` with each {{name}} of `values` replaced, in one pass: a value that holds "{{name}}" stays as it is, and an
 // unknown placeholder stays too.
 fill_placeholders :: proc(text: string, values: [][2]string) -> string {
-	b := strings.builder_make(0, context.temp_allocator)
+	b    := strings.builder_make(0, context.temp_allocator)
 	rest := text
+
 	for {
 		open := strings.index_string(rest, "{{")
-		if open < 0 { break }
+		if open < 0 do break
 		close := strings.index_string(rest[open + 2:], "}}")
-		if close < 0 { break }
-		name := rest[open + 2:][:close]
-		_, _ = strings.builder_write_string(&b, rest[:open])
+		if close < 0 do break
+		name  := rest[open + 2:][:close]
+		_, _   = strings.builder_write_string(&b, rest[:open])
 		found := false
+
 		for v in values {
 			if v[0] == name { _, _ = strings.builder_write_string(&b, v[1]); found = true; break }
 		}
+
 		if !found { _, _ = strings.builder_write_string(&b, rest[open:][:close + 4]) }
 		rest = rest[open + close + 4:]
 	}
+
 	_, _ = strings.builder_write_string(&b, rest)
 	return strings.to_string(&b)
 }
 
 // The template pages, in the folders a site has them (pricing/index.html...).
-LICENCE_TEMPLATES :: [6][2]string{
+LICENCE_TEMPLATES :: [6][2]string {
 	{"pricing/index.html", #load("licence_pages/pricing.html", string)},
-	{"thanks/index.html",  #load("licence_pages/thanks.html", string)},
-	{"terms/index.html",   #load("licence_pages/terms.html", string)},
+	{"thanks/index.html", #load("licence_pages/thanks.html", string)},
+	{"terms/index.html", #load("licence_pages/terms.html", string)},
 	{"refunds/index.html", #load("licence_pages/refunds.html", string)},
 	{"privacy/index.html", #load("licence_pages/privacy.html", string)},
 	{"imprint/index.html", #load("licence_pages/imprint.html", string)},
@@ -323,14 +330,16 @@ LICENCE_TEMPLATES :: [6][2]string{
 // calls with_licence on them instead.
 licence_pages :: proc(s: Shop) -> []Page {
 	values := collections.array_make([2]string, 0, context.temp_allocator)
-	_ = collections.append_slice(&values, licence_values(s))
-	_ = collections.append(&values, [2]string{"footer_nav", ""})
+	_       = collections.append_slice(&values, licence_values(s))
+	_       = collections.append(&values, [2]string {"footer_nav", ""})
 	templates := LICENCE_TEMPLATES
-	out, _ := memory.make_slice(Page, len(templates), context.temp_allocator)
+	out, _    := memory.make_slice(Page, len(templates), context.temp_allocator)
+
 	for t, i in templates {
 		values.data[values.count - 1][1] = shop_footer_nav(s, t[0])
 		out[i] = {path = t[0], text = with_licence(fill_placeholders(t[1], collections.to_slice(&values)), s)}
 	}
+
 	return out
 }
 
@@ -339,11 +348,11 @@ licence_pages :: proc(s: Shop) -> []Page {
 // own scripts. The shop's own bar and footer go: the site's footer already links the shop's pages. `index`: the home
 // page, framed. A home without a bar or a footer leaves the page as the template made it.
 shop_dressed :: proc(page: Page, index: string) -> Page {
-	head := between(index, "<head>", "</head>")
-	bar := between(index, `<header class="bar">`, "</header>")
+	head   := between(index, "<head>", "</head>")
+	bar    := between(index, `<header class="bar">`, "</header>")
 	footer := between(index, "<footer>", "</footer>")
-	main := between(page.text, "<main", "</main>")
-	if head == "" || bar == "" || footer == "" || main == "" { return page }
+	main   := between(page.text, "<main", "</main>")
+	if head == "" || bar == "" || footer == "" || main == "" do return page
 	own_head := between(page.text, "<head>", "</head>")
 	if at, end, ok := title_span(own_head); ok {
 		if h_at, h_end, h_ok := title_span(head); h_ok { head = replace_span(head, own_head[at:end], h_at, h_end) }
@@ -351,14 +360,14 @@ shop_dressed :: proc(page: Page, index: string) -> Page {
 	if at, end, ok := tag_span(own_head, `<meta name="description"`); ok {
 		if h_at, h_end, h_ok := tag_span(head, `<meta name="description"`); h_ok { head = replace_span(head, own_head[at:end], h_at, h_end) }
 	}
-	head = replace_text(head, "</head>", cat(between(own_head, "<style>", "</style>"), "\n</head>"))
+	head     = replace_text(head, "</head>", cat(between(own_head, "<style>", "</style>"), "\n</head>"))
 	scripts := ""
 	if at := strings.index_string(page.text, "</main>"); at >= 0 {
 		rest := page.text[at + len("</main>"):]
 		if f := strings.index_string(rest, "</footer>"); f >= 0 { rest = rest[f + len("</footer>"):] }
 		if b := strings.index_string(rest, "</body>"); b >= 0 { scripts = rest[:b] }
 	}
-	foot := replace_text(footer, CLASSIC_LINK, cat(`<a href="/`, CLASSIC, `/">Classic version</a>`))
+	foot        := replace_text(footer, CLASSIC_LINK, cat(`<a href="/`, CLASSIC, `/">Classic version</a>`))
 	home_script := between(index, "<script>", "</script>")
 	// (the home's pieces are made relative to this page; the page's own links are already, its "#q-..." its own)
 	return {page.path, cat(`<!doctype html>
@@ -384,10 +393,12 @@ shop_footer_nav :: proc(s: Shop, page: string) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
 	put(&b, "<nav>\n      <a href=\"", esc(s.home), "\">", esc(s.name), "</a>\n")
 	links := SHOP_LINKS
+
 	for link in links {
-		current := cat(link.href, HOME_PAGE) == page ? ` aria-current="page"` : ""
+		current := cat(link.href, HOME_PAGE) == page ?` aria-current="page"`: ""
 		put(&b, "      <a href=\"../", link.href, "\"", current, ">", link.label, "</a>\n")
 	}
+
 	if s.repository != "" { put(&b, "      <a href=\"", esc(s.repository), "\">", SOURCE_LABEL, "</a>\n") }
 	if s.seller.url != "" { put(&b, "      <a href=\"", esc(s.seller.url), "\">", esc(s.seller.name), "</a>\n") }
 	put(&b, "    </nav>")

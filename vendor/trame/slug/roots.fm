@@ -1,0 +1,11 @@
+#module slug
+
+// The atlas and the CPU rasteriser must classify signed zero as the shader does.
+root_code :: #force_inline proc "contextless" (y1, y2, y3: f32) -> u32 {
+	i1    := transmute(u32) y1 >> 31
+	i2    := transmute(u32) y2 >> 30
+	i3    := transmute(u32) y3 >> 29
+	shift := (i2 & 2) | (i1 & ~u32(2))
+	shift  = (i3 & 4) | (shift & ~u32(4))
+	return (0x2E74 >> shift) & 0x0101
+}

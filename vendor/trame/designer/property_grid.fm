@@ -1,0 +1,185 @@
+#module designer
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:text/strconv"
+#import "../i18n"
+#import "../ui"
+
+Property_Grid :: struct {
+	draft:     Property_Change,
+	selection: ^Property_Selection,
+	revision:  u64,
+	preview:   Property_Value,
+	edit:      ui.Line_Edit,
+	focus:     bool,
+	valid:     bool,
+	invalid:   bool,
+}
+
+Property_Event_Kind :: enum { None, Begin, Preview, Invalid, Commit, Cancel }
+
+Property_Event :: struct {
+	kind:   Property_Event_Kind,
+	field:  string,
+	value:  Property_Value,
+	change: Property_Change,
+}
+
+property_cancel :: proc(g: ^Property_Grid) -> Property_Event {
+	field := g.draft.field
+	property_change_destroy(&g.draft)
+	ui.line_edit_destroy(&g.edit)
+	g^ = {}
+	if field == "" do return {}
+	return {kind = .Cancel, .field}
+}
+
+@(private)
+property_text :: proc(f: ^Field_Spec, v: Property_Value) -> string {
+	switch v.kind {
+	case .Int: return fmt.temp("{}", v.integer)
+	case .Float: return fmt.temp("{}", v.number)
+	case .Bool: return v.on ?i18n.tr("On"): i18n.tr("Off")
+	case .Enum:
+		for k in 0..<f.enum_variant_count {
+			if f.enum_variants[k].value == v.integer { return i18n.tr(f.enum_variants[k].name) }
+		}
+	case .String: return v.text
+	case:
+	}
+	return ""
+}
+
+@(private)
+property_editor :: proc(g: ^Property_Grid, s: ^Session, i: int, mixed: bool) -> (ev: Property_Event) {
+	f := &s.schema.fields[i]
+	v := &g.preview
+	changed, commit, cancel := false, false, false
+	parsed := true
+	if g.focus {
+		id := f.kind == .Enum ?"###choice": (f.kind == .Bool ?"###toggle": "###draft")
+		ui.set_focus(ui.key_from_string(ui.parent_box().key, id))
+		g.focus = false
+	}
+	ui.next({width = ui.fill(), height = ui.pct(1)})
+	switch f.kind {
+	case .Bool:
+		changed = ui.toggle("###toggle", mixed && !g.valid ?i18n.tr("Mixed"): property_text(f, v^), &v.on)
+	case .Enum:
+		names: [MAX_ENUM_VARIANTS]string
+		index := -1
+
+		for k in 0..<f.enum_variant_count {
+			names[k] = i18n.tr(f.enum_variants[k].name)
+			if (!mixed || g.valid) && f.enum_variants[k].value == v.integer { index = k }
+		}
+
+		items := names[:f.enum_variant_count]
+		if len(items) <= 3 {
+			changed = ui.segmented("###choice", items, &index)
+		} else {
+			changed = ui.dropdown("###choice", items, &index)
+		}
+		if changed && index >= 0 { v.integer = f.enum_variants[index].value }
+	case:
+		res := ui.line_edit("###draft", &g.edit, {placeholder = mixed ?i18n.tr("Mixed"): "", suffix = f.range.unit})
+		changed, commit, cancel = res.changed, res.committed, res.cancelled
+		if changed {
+			text := ui.line_edit_string(&g.edit)
+			switch f.kind {
+			case .Int:
+				n, ok := strconv.parse_int(text)
+				v.integer, parsed = i64(n), ok
+			case .Float:
+				v.number, parsed = i18n.parse_decimal(text)
+				if s.field_types[i].size == 4 { v.number = f64(f32(v.number)) }
+			case .String:
+				v.text = text
+			case:
+			}
+		}
+	}
+	if changed {
+		g.valid   = parsed && property_valid(s, i, v^)
+		g.invalid = !g.valid
+		ev.field, ev.value = f.name, v^
+		ev.kind = g.valid ? .Preview: .Invalid
+	}
+	ui.spacer(ui.px(ui.dense_gap()))
+	if ui.button("###apply", i18n.tr("Apply"), "", { disabled = !g.valid }).clicked { commit = true }
+	ui.spacer(ui.px(ui.dense_gap()))
+	if ui.button("###cancel", i18n.tr("Cancel")).clicked { cancel = true }
+
+	for b := ui.box_from_key(ui.focus_key()); b != nil; b = b.parent {
+		if b == ui.parent_box() { cancel = cancel || ui.key_press(.Escape); break }
+	}
+
+	if cancel do return property_cancel(g)
+	if commit && g.valid {
+		if f.kind == .String { v.text = strings.clone(v.text, os.heap_allocator()) or_else "" }
+		g.draft.after = v^
+		ev      = {kind = .Commit, field = f.name, value = v^, change = g.draft}
+		g.draft = {}
+		property_cancel(g)
+	}
+	return
+}
+
+// A caller can reorder sections without changing field IDs or rebinding sessions.
+property_grid :: proc(id: string, g: ^Property_Grid, sel: ^Property_Selection, order: []int = nil) -> (ev: Property_Event) {
+	if g.draft.field != "" && (g.selection != sel || g.revision != sel.revision || len(sel.targets) == 0) { ev = property_cancel(g) }
+	if len(sel.targets) == 0 do return
+	s     := sel.targets[0].session
+	count := len(order) == 0 ?s.schema.field_count: len(order)
+	ui.next({width = ui.fill(), height = ui.children_sum()})
+	if ui.column(id = id) {
+		section := ""
+		pending := g.draft.field != ""
+
+		for k in 0..<count {
+			i := len(order) == 0 ?k: order[k]
+			if i < 0 || i >= s.schema.field_count do continue
+			f := &s.schema.fields[i]
+			if f.hidden do continue
+			value := property_read(s, i) or_continue
+			if f.section != section {
+				section = f.section
+				if section != "" { ui.label(fmt.temp("{}###section_{}", i18n.tr(section), f.name)) }
+			}
+			mixed  := sel.mixed[i]
+			text   := mixed ?i18n.tr("Mixed"): property_text(f, value)
+			active := g.draft.field == f.name
+			ui.next({width = ui.fill(), height = ui.px(ui.font_size() * 2.1), cross = .Center})
+			if ui.row(.Center, {}, fmt.temp("###property_{}", f.name)) {
+				ui.next({width = ui.pct(0.28, 1), height = ui.pct(1)})
+				ui.label(fmt.temp("{}###label", field_display_label(f)))
+				if active {
+					pending = false
+					ev      = property_editor(g, s, i, mixed)
+				} else {
+					ui.next({width = ui.fill(), height = ui.pct(1)})
+					if f.read_only {
+						ui.label(fmt.temp("{}###value", ui.text_shown(text)))
+					} else if ui.button("###value", text, "", { disabled = g.draft.field != "" }).clicked && ev.kind == .None {
+						change, found := property_capture(sel, i)
+						if found {
+							g.draft, g.selection, g.revision, g.focus = change, sel, sel.revision, true
+							g.preview = value
+							if mixed { g.preview = { kind = f.kind } }
+							ui.line_edit_set(&g.edit, mixed ?"": text)
+							ui.line_edit_select_all(&g.edit)
+							ev = {kind = .Begin, field = f.name}
+						}
+					}
+				}
+			}
+			if active && g.invalid { ui.label(i18n.tr("Invalid value")) }
+			ui.spacer(ui.px(ui.dense_gap()))
+		}
+
+		if pending { ev = property_cancel(g) }
+	}
+	return
+}

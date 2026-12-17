@@ -3,7 +3,6 @@
 // The peer: its state under one lock, the program's calls (which queue and never wait), and its four threads (rpc.md,
 // "The threads"): watch, reader, writer, errors.
 
-#import "base:runtime"
 #import "std:encoding/json"
 fmt :: #import "std:format"
 mem :: #import "std:memory"
@@ -27,11 +26,11 @@ process :: #import "../process"
 Peer :: struct {
 	// (every field is the peer's; the lock guards those that more than one thread reads)
 	lock:         sync.Mutex,
-	in_cond:      sync.Cond,   // the reader waits for room; destroy releases it
-	out_cond:     sync.Cond,   // the writer waits for a message, a stop or the end
+	in_cond:      sync.Cond, // the reader waits for room; destroy releases it
+	out_cond:     sync.Cond, // the writer waits for a message, a stop or the end
 	state:        State,
 	options:      Options,
-	arena:        mem.Growing_Arena,   // the options' copies
+	arena:        mem.Growing_Arena, // the options' copies
 	waker:        Waker,
 	waker_ok:     bool,
 	tree:         process.Tree,
@@ -41,8 +40,8 @@ Peer :: struct {
 	inbound:      collections.Array(^Message),
 	in_head:      int,
 	in_bytes:     int,
-	woken:        bool,                // the wake was called since the last drain
-	abandon:      bool,                // destroy: the reader stops waiting for room
+	woken:        bool, // the wake was called since the last drain
+	abandon:      bool, // destroy: the reader stops waiting for room
 	outbound:     collections.Array([]u8),
 	out_head:     int,
 	out_bytes:    int,
@@ -51,17 +50,17 @@ Peer :: struct {
 	stop_asked:   bool,
 	stop_at:      time.Monotonic_Instant,
 	grace:        time.Duration,
-	stop_step:    int,                 // 0: input closed; 1: Terminate sent; 2: killed
+	stop_step:    int, // 0: input closed; 1: Terminate sent; 2: killed
 	tail:         Tail,
 	stats:        Stats,
-	drain_thread: Atomic(int),         // the thread that runs a handler in drain; 0: none
-	destroy_asked: bool,               // destroy was called inside a handler: drain frees the peer when it returns
-	reader_done:  Atomic(bool),
-	errors_done:  Atomic(bool),
-	watch:        ^thread.Thread,
-	reader:       ^thread.Thread,
-	writer:       ^thread.Thread,
-	errors:       ^thread.Thread,
+	drain_thread: Atomic(int), // the thread that runs a handler in drain; 0: none
+	destroy_asked: bool, // destroy was called inside a handler: drain frees the peer when it returns
+	reader_done:   Atomic(bool),
+	errors_done:   Atomic(bool),
+	watch:         ^thread.Thread,
+	reader:        ^thread.Thread,
+	writer:        ^thread.Thread,
+	errors:        ^thread.Thread,
 }
 
 @(private)
@@ -75,25 +74,25 @@ Pending :: struct {
 // Starts the child of `o` and the peer's threads. Never blocks: the spawn runs on the peer's watch thread, and a
 // failed start is an Ended message (How.Not_Started). The peer is freed by destroy.
 start :: proc(o: Options) -> ^Peer {
-	heap := os.heap_allocator()
-	p, _ := mem.new(Peer, heap)
-	p.arena = mem.growing_arena_make(heap)
-	a := mem.growing_arena_allocator(&p.arena)
+	heap     := os.heap_allocator()
+	p, _     := mem.new(Peer, heap)
+	p.arena   = mem.growing_arena_make(heap)
+	a        := mem.growing_arena_allocator(&p.arena)
 	p.options = o
 	p.options.command = clone_list(o.command, a)
-	p.options.env = o.env != nil ? clone_list(o.env, a) : nil
-	p.options.dir, _ = strings.clone(o.dir, a)
+	p.options.env     = o.env != nil ?clone_list(o.env, a): nil
+	p.options.dir, _  = strings.clone(o.dir, a)
 	if p.options.message_max <= 0 { p.options.message_max = MESSAGE_MAX_DEFAULT }
 	if p.options.inbound_max <= 0 { p.options.inbound_max = INBOUND_MAX_DEFAULT }
 	if p.options.outbound_max <= 0 { p.options.outbound_max = OUTBOUND_MAX_DEFAULT }
 	if p.options.stderr_tail <= 0 { p.options.stderr_tail = STDERR_TAIL_DEFAULT }
-	p.inbound = collections.array_make(^Message, 0, heap)
+	p.inbound  = collections.array_make(^Message, 0, heap)
 	p.outbound = collections.array_make([]u8, 0, heap)
-	p.pending = collections.map_make(i64, Pending, 0, heap)
-	p.tail = tail_make(p.options.stderr_tail, heap)
-	p.next_id = 1
+	p.pending  = collections.map_make(i64, Pending, 0, heap)
+	p.tail     = tail_make(p.options.stderr_tail, heap)
+	p.next_id  = 1
 	p.waker_ok = waker_make(&p.waker)
-	p.watch = thread.create_and_start_with_poly_data(p, watch_main, peer_context())
+	p.watch    = thread.create_and_start_with_poly_data(p, watch_main, peer_context())
 	if p.watch == nil { end_not_started(p, "no thread for the peer") }
 	return p
 }
@@ -105,14 +104,14 @@ call :: proc(p: ^Peer, method: string, params: string = "", tag: u64 = 0, user: 
 		sync.mutex_unlock(&p.lock)
 		return 0, .Ended
 	}
-	id = p.next_id
+	id    = p.next_id
 	data := encode_request(p.options.framing, id, method, params, os.heap_allocator())
 	if err = enqueue_locked(p, data); err != .None {
 		sync.mutex_unlock(&p.lock)
 		return 0, err
 	}
 	p.next_id += 1
-	pend := Pending{tag = tag, user = user, timed = timeout > 0}
+	pend      := Pending {.tag, .user, timed = timeout > 0}
 	if pend.timed { pend.deadline = time.monotonic_advance(time.monotonic_now(), timeout) }
 	_ = collections.set(&p.pending, id, pend)
 	sync.mutex_unlock(&p.lock)
@@ -141,7 +140,7 @@ reply_error :: proc(p: ^Peer, id: Id, code: i64, message: string, data: string =
 // REQUEST_CANCELLED), and its time limit still holds.
 cancel :: proc(p: ^Peer, id: i64) -> Send_Error {
 	data := cancel_bytes(p, id)
-	if data == nil { return .None }
+	if data == nil do return .None
 	return send(p, data)
 }
 
@@ -154,8 +153,8 @@ stop :: proc(p: ^Peer, grace := STOP_GRACE) {
 		return
 	}
 	p.stop_asked = true
-	p.stop_at = time.monotonic_now()
-	p.grace = max(grace, 0)
+	p.stop_at    = time.monotonic_now()
+	p.grace      = max(grace, 0)
 	if p.state == .Running { p.state = .Stopping }
 	sync.cond_broadcast(&p.out_cond)
 	sync.mutex_unlock(&p.lock)
@@ -171,12 +170,13 @@ drain :: proc(p: ^Peer, handle: Handler, user: rawptr = nil, budget := -1) -> in
 	p.woken = false
 	sync.mutex_unlock(&p.lock)
 	n := 0
+
 	for budget < 0 || n < budget {
 		sync.mutex_lock(&p.lock)
 		m: ^Message
 		if p.in_head < p.inbound.count {
 			m = p.inbound.data[p.in_head]
-			p.in_head += 1
+			p.in_head  += 1
 			p.in_bytes -= m.bytes
 			if p.in_head == p.inbound.count {
 				collections.clear(&p.inbound)
@@ -185,7 +185,7 @@ drain :: proc(p: ^Peer, handle: Handler, user: rawptr = nil, budget := -1) -> in
 			sync.cond_signal(&p.in_cond)
 		}
 		sync.mutex_unlock(&p.lock)
-		if m == nil { return n }
+		if m == nil do return n
 		ended := m.kind == .Ended
 		p.drain_thread.store(me, .Release)
 		handle(p, m, user)
@@ -197,8 +197,9 @@ drain :: proc(p: ^Peer, handle: Handler, user: rawptr = nil, budget := -1) -> in
 			destroy_finish(p)
 			return n
 		}
-		if ended { return n }
+		if ended do return n
 	}
+
 	sync.mutex_lock(&p.lock)
 	more := p.in_head < p.inbound.count && !p.woken
 	if more { p.woken = true }
@@ -238,7 +239,7 @@ stderr_tail :: proc(p: ^Peer, allocator: Allocator = context.allocator) -> strin
 // the interface's thread then. Inside a handler (drain's thread) it stops the child and returns: drain frees the peer
 // when the handler returns, so the handler may still use the peer until then.
 destroy :: proc(p: ^Peer) {
-	if p.destroy_asked { return }
+	if p.destroy_asked do return
 	destroy_start(p)
 	if p.drain_thread.load(.Acquire) == sync.current_thread_id() {
 		p.destroy_asked = true
@@ -252,7 +253,7 @@ destroy :: proc(p: ^Peer) {
 destroy_start :: proc(p: ^Peer) {
 	sync.mutex_lock(&p.lock)
 	p.options.wake = nil
-	p.abandon = true
+	p.abandon      = true
 	sync.cond_broadcast(&p.in_cond)
 	// (a stop asked before with a long grace: its steps are due now)
 	if p.stop_asked { p.grace = 0 }
@@ -268,9 +269,13 @@ destroy_finish :: proc(p: ^Peer) {
 		thread.join(p.watch)
 		thread.destroy(p.watch)
 	}
+
 	for m in collections.to_slice(&p.inbound)[p.in_head:] { message_free(m) }
+
 	collections.destroy(&p.inbound)
+
 	for d in collections.to_slice(&p.outbound)[p.out_head:] { mem.free(d, os.heap_allocator()) }
+
 	collections.destroy(&p.outbound)
 	collections.destroy(&p.pending)
 	tail_destroy(&p.tail, os.heap_allocator())
@@ -282,13 +287,15 @@ destroy_finish :: proc(p: ^Peer) {
 @(private = "file")
 clone_list :: proc(list: []string, allocator: Allocator) -> []string {
 	out, _ := mem.make_slice(string, len(list), allocator)
+
 	for s, i in list { out[i], _ = strings.clone(s, allocator) }
+
 	return out
 }
 
 @(private = "file")
 peer_context :: proc() -> Context {
-	c := Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	c := Context {allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
 	c.allocator = os.heap_allocator()
 	return c
 }
@@ -321,8 +328,8 @@ enqueue_locked :: proc(p: ^Peer, data: []u8) -> Send_Error {
 cancel_bytes :: proc(p: ^Peer, id: i64) -> []u8 {
 	method, key: string
 	switch p.options.cancel {
-	case .ACP:  method, key = "$/cancel_request", "requestId"
-	case .LSP:  method, key = "$/cancelRequest", "id"
+	case .ACP: method, key = "$/cancel_request", "requestId"
+	case .LSP: method, key = "$/cancelRequest", "id"
 	case .None: return nil
 	}
 	params := fmt.temp(`{{"{}":{}}}`, key, id)
@@ -340,10 +347,10 @@ call_wake :: proc(p: ^Peer) {
 // A message with an arena for `text_bytes` of text and its values.
 @(private = "file")
 message_new :: proc(kind: Kind, text_bytes: int) -> ^Message {
-	heap := os.heap_allocator()
-	m, _ := mem.new(Message, heap)
-	m.kind = kind
-	block := clamp(2 * text_bytes, ARENA_BLOCK_MIN, ARENA_BLOCK_MAX)
+	heap   := os.heap_allocator()
+	m, _   := mem.new(Message, heap)
+	m.kind  = kind
+	block  := clamp(2 * text_bytes, ARENA_BLOCK_MIN, ARENA_BLOCK_MAX)
 	m.arena = mem.growing_arena_make(heap, block)
 	m.bytes = text_bytes + size_of(Message)
 	return m
@@ -360,7 +367,7 @@ push_locked :: proc(p: ^Peer, m: ^Message) -> (wake: bool) {
 	_ = collections.append(&p.inbound, m)
 	p.in_bytes += m.bytes
 	if m.kind == .Bad { p.stats.bad += 1 }
-	if p.woken { return false }
+	if p.woken do return false
 	p.woken = true
 	return true
 }
@@ -369,9 +376,11 @@ push_locked :: proc(p: ^Peer, m: ^Message) -> (wake: bool) {
 @(private = "file")
 push :: proc(p: ^Peer, m: ^Message) {
 	sync.mutex_lock(&p.lock)
+
 	for p.in_bytes > 0 && p.in_bytes + m.bytes > p.options.inbound_max && !p.abandon {
 		sync.cond_wait(&p.in_cond, &p.lock)
 	}
+
 	wake := push_locked(p, m)
 	sync.mutex_unlock(&p.lock)
 	if wake { call_wake(p) }
@@ -380,7 +389,7 @@ push :: proc(p: ^Peer, m: ^Message) {
 @(private = "file")
 end_not_started :: proc(p: ^Peer, why: string) {
 	sync.mutex_lock(&p.lock)
-	wake := end_locked(p, {how = .Not_Started, why = why})
+	wake := end_locked(p, {how = .Not_Started, .why})
 	sync.mutex_unlock(&p.lock)
 	if wake { call_wake(p) }
 }
@@ -389,19 +398,20 @@ end_not_started :: proc(p: ^Peer, why: string) {
 @(private = "file")
 end_locked :: proc(p: ^Peer, end: End) -> (wake: bool) {
 	for _me0 in p.pending.entries { if _me0.state != .Occupied do continue; id := _me0.key; pend := _me0.value;
-		m := message_new(.Reply, 0)
-		m.id = id_of_number(id)
+		m      := message_new(.Reply, 0)
+		m.id    = id_of_number(id)
 		m.local = .Ended
 		m.tag, m.user = pend.tag, pend.user
-		wake |= push_locked(p, m)
+		wake         |= push_locked(p, m)
 	}
+
 	collections.clear(&p.pending)
-	m := message_new(.Ended, len(end.why) + len(end.stderr))
-	a := mem.growing_arena_allocator(&m.arena)
+	m    := message_new(.Ended, len(end.why) + len(end.stderr))
+	a    := mem.growing_arena_allocator(&m.arena)
 	m.end = end
-	m.end.why, _ = strings.clone(end.why, a)
+	m.end.why, _    = strings.clone(end.why, a)
 	m.end.stderr, _ = strings.clone(end.stderr, a)
-	wake |= push_locked(p, m)
+	wake   |= push_locked(p, m)
 	p.state = .Ended
 	return
 }
@@ -433,7 +443,7 @@ watch_main :: proc(p: ^Peer) {
 	_ = os.close(in_r); _ = os.close(out_w); _ = os.close(err_w)
 	if serr != .None {
 		_ = os.close(in_w); _ = os.close(out_r); _ = os.close(err_r)
-		name := len(o.command) > 0 ? o.command[0] : ""
+		name := len(o.command) > 0 ?o.command[0]: ""
 		end_not_started(p, fmt.temp("{} cannot start: {}", name, int(serr)))
 		return
 	}
@@ -441,9 +451,9 @@ watch_main :: proc(p: ^Peer) {
 	writer_prepare(in_w)
 	p.stdin, p.stdout, p.stderr = in_w, out_r, err_r
 	sync.mutex_lock(&p.lock)
-	p.state = p.stop_asked ? .Stopping : .Running
+	p.state = p.stop_asked ? .Stopping: .Running
 	sync.mutex_unlock(&p.lock)
-	ctx := peer_context()
+	ctx     := peer_context()
 	p.reader = thread.create_and_start_with_poly_data(p, reader_main, ctx)
 	p.errors = thread.create_and_start_with_poly_data(p, errors_main, ctx)
 	p.writer = thread.create_and_start_with_poly_data(p, writer_main, ctx)
@@ -454,8 +464,9 @@ watch_main :: proc(p: ^Peer) {
 	for {
 		mem.free_all(context.temp_allocator)
 		next := watch_step(p)
-		if waker_wait(&p.waker, uintptr(p.tree.process.handle), next) == .Ended { break }
+		if waker_wait(&p.waker, uintptr(p.tree.process.handle), next) == .Ended do break
 	}
+
 	end, ended := process.tree_wait(&p.tree, ENDING_BOUND)
 	// (what the child left running: its group, its job)
 	process.tree_kill(&p.tree)
@@ -467,6 +478,7 @@ watch_main :: proc(p: ^Peer) {
 	sync.mutex_unlock(&p.lock)
 	// (the tree is gone, so the pipes close; past the bound, what holds them is not the tree's: the readers go)
 	bound := time.monotonic_advance(time.monotonic_now(), ENDING_BOUND)
+
 	for !p.reader_done.load(.Acquire) || !p.errors_done.load(.Acquire) {
 		left := time.monotonic_diff(time.monotonic_now(), bound)
 		if left <= 0 {
@@ -475,19 +487,22 @@ watch_main :: proc(p: ^Peer) {
 		}
 		_ = waker_wait(&p.waker, 0, left)
 	}
+
 	// (the tree is gone: a write still waiting has no reader of the tree left, only one that left it, which may never
 	// read. The writer goes too)
 	pipes_stop(&p.waker)
-	for th in ([]^thread.Thread{p.reader, p.errors, p.writer}) {
-		if th == nil { continue }
+
+	for th in ([]^thread.Thread { p.reader, p.errors, p.writer }) {
+		if th == nil do continue
 		thread.join(th)
 		thread.destroy(th)
 	}
+
 	p.reader, p.errors, p.writer = nil, nil, nil
 	if os.file_is_valid(p.stdin) {
 		// (the writer closes it; with no writer, here)
 		sync.mutex_lock(&p.lock)
-		stdin := p.stdin
+		stdin  := p.stdin
 		p.stdin = {}
 		sync.mutex_unlock(&p.lock)
 		if os.file_is_valid(stdin) { _ = os.close(stdin) }
@@ -496,9 +511,9 @@ watch_main :: proc(p: ^Peer) {
 	_ = os.close(p.stderr)
 
 	sync.mutex_lock(&p.lock)
-	tail := tail_text(&p.tail, context.temp_allocator)
-	how: How = !ended ? .Unknown : end.signaled ? .Signaled : .Exited
-	wake := end_locked(p, {how = how, code = ended ? end.code : 0, stopped = p.stop_asked, stderr = tail})
+	tail    := tail_text(&p.tail, context.temp_allocator)
+	how: How = !ended ? .Unknown: end.signaled ? .Signaled: .Exited
+	wake    := end_locked(p, {.how, code = ended ?end.code: 0, stopped = p.stop_asked, stderr = tail})
 	sync.mutex_unlock(&p.lock)
 	process.tree_close(&p.tree)
 	if wake { call_wake(p) }
@@ -507,30 +522,33 @@ watch_main :: proc(p: ^Peer) {
 // The time limits that passed and the stop's step that is due; the time until the next one (negative: none).
 @(private = "file")
 watch_step :: proc(p: ^Peer) -> time.Duration {
-	now := time.monotonic_now()
+	now  := time.monotonic_now()
 	next := time.Duration(-1)
 	soonest :: proc(next: ^time.Duration, d: time.Duration) { if next^ < 0 || d < next^ { next^ = d } }
 	wake := false
 	sync.mutex_lock(&p.lock)
 	expired := collections.array_make(i64, 0, context.temp_allocator)
+
 	for _me0 in p.pending.entries { if _me0.state != .Occupied do continue; id := _me0.key; pend := _me0.value;
-		if !pend.timed { continue }
+		if !pend.timed do continue
 		left := time.monotonic_diff(now, pend.deadline)
 		if left <= 0 { _ = collections.append(&expired, id) } else { soonest(&next, left) }
 	}
+
 	for id in collections.to_slice(&expired) {
 		pend, _ := collections.get(&p.pending, id)
-		_ = collections.remove(&p.pending, id)
-		m := message_new(.Reply, 0)
-		m.id = id_of_number(id)
-		m.local = .Timed_Out
+		_        = collections.remove(&p.pending, id)
+		m       := message_new(.Reply, 0)
+		m.id     = id_of_number(id)
+		m.local  = .Timed_Out
 		m.tag, m.user = pend.tag, pend.user
-		wake |= push_locked(p, m)
+		wake         |= push_locked(p, m)
 		// (the child may stop the work; its late answer is dropped)
 		if !p.stop_asked && p.state < .Ending {
 			if data := cancel_bytes(p, id); data != nil { _ = enqueue_locked(p, data) }
 		}
 	}
+
 	if p.stop_asked && p.state < .Ending {
 		since := time.monotonic_since(p.stop_at)
 		if p.stop_step == 0 && since >= p.grace {
@@ -557,15 +575,17 @@ watch_step :: proc(p: ^Peer) -> time.Duration {
 writer_main :: proc(p: ^Peer) {
 	for {
 		sync.mutex_lock(&p.lock)
+
 		for p.out_head == p.outbound.count && p.state < .Ending && !p.stop_asked {
 			sync.cond_wait(&p.out_cond, &p.lock)
 		}
+
 		if p.out_head == p.outbound.count || p.state >= .Ending {
 			sync.mutex_unlock(&p.lock)
 			break
 		}
-		data := p.outbound.data[p.out_head]
-		p.out_head += 1
+		data        := p.outbound.data[p.out_head]
+		p.out_head  += 1
 		p.out_bytes -= len(data)
 		if p.out_head == p.outbound.count {
 			collections.clear(&p.outbound)
@@ -574,14 +594,15 @@ writer_main :: proc(p: ^Peer) {
 		sync.mutex_unlock(&p.lock)
 		ok := write_pipe(&p.waker, p.stdin, data)
 		mem.free(data, os.heap_allocator())
-		if !ok { break }
+		if !ok do break
 		sync.mutex_lock(&p.lock)
 		p.stats.sent += 1
 		sync.mutex_unlock(&p.lock)
 	}
+
 	// (the end of the child's input: an ACP agent ends there)
 	sync.mutex_lock(&p.lock)
-	stdin := p.stdin
+	stdin  := p.stdin
 	p.stdin = {}
 	sync.mutex_unlock(&p.lock)
 	if os.file_is_valid(stdin) { _ = os.close(stdin) }
@@ -593,13 +614,15 @@ writer_main :: proc(p: ^Peer) {
 errors_main :: proc(p: ^Peer) {
 	buf, _ := mem.make_slice(u8, int(READ_BYTES), context.allocator)
 	defer mem.free(buf, context.allocator)
+
 	for {
 		n := read_pipe(&p.waker, p.stderr, buf)
-		if n <= 0 { break }
+		if n <= 0 do break
 		sync.mutex_lock(&p.lock)
 		tail_write(&p.tail, buf[:n])
 		sync.mutex_unlock(&p.lock)
 	}
+
 	p.errors_done.store(true, .Release)
 	waker_wake(&p.waker)
 }
@@ -610,12 +633,14 @@ reader_main :: proc(p: ^Peer) {
 	defer framer_destroy(&f)
 	buf, _ := mem.make_slice(u8, int(READ_BYTES), context.allocator)
 	defer mem.free(buf, context.allocator)
+
 	for {
 		n := read_pipe(&p.waker, p.stdout, buf)
-		if n <= 0 { break }
+		if n <= 0 do break
 		framer_feed(&f, buf[:n], on_frame, p)
 		mem.free_all(context.temp_allocator)
 	}
+
 	framer_finish(&f, on_frame, p)
 	p.reader_done.store(true, .Release)
 	waker_wake(&p.waker)
@@ -625,18 +650,18 @@ reader_main :: proc(p: ^Peer) {
 on_frame :: proc(user: rawptr, text: []u8, fault: Frame_Fault, size: int) {
 	p := (^Peer)(user)
 	switch fault {
-	case .Too_Long:  push_bad(p, .Too_Long, nil, size)
+	case .Too_Long: push_bad(p, .Too_Long, nil, size)
 	case .No_Length: push_bad(p, .No_Length, nil, size)
-	case .None:      handle_text(p, text, true)
+	case .None: handle_text(p, text, true)
 	}
 }
 
 @(private = "file")
 push_bad :: proc(p: ^Peer, kind: Bad_Kind, text: []u8, size: int) {
-	keep := text[:min(len(text), BAD_TEXT_MAX)]
-	m := message_new(.Bad, len(keep))
-	m.bad = kind
-	m.size = size
+	keep     := text[:min(len(text), BAD_TEXT_MAX)]
+	m        := message_new(.Bad, len(keep))
+	m.bad     = kind
+	m.size    = size
 	m.text, _ = strings.clone(string(keep), mem.growing_arena_allocator(&m.arena))
 	push(p, m)
 }
@@ -646,7 +671,7 @@ push_bad :: proc(p: ^Peer, kind: Bad_Kind, text: []u8, size: int) {
 answer_error :: proc(p: ^Peer, id: Id, code: i64, message: string) {
 	sync.mutex_lock(&p.lock)
 	defer sync.mutex_unlock(&p.lock)
-	if p.stop_asked || p.state >= .Ending { return }
+	if p.stop_asked || p.state >= .Ending do return
 	_ = enqueue_locked(p, encode_error(p.options.framing, id, code, message, "", os.heap_allocator()))
 }
 
@@ -657,11 +682,11 @@ handle_text :: proc(p: ^Peer, text: []u8, top: bool) {
 		push_bad(p, .Too_Deep, text, len(text))
 		return
 	}
-	m := message_new(.Bad, len(text))
-	a := mem.growing_arena_allocator(&m.arena)
+	m        := message_new(.Bad, len(text))
+	a        := mem.growing_arena_allocator(&m.arena)
 	m.text, _ = strings.clone(string(text), a)
-	m.size = len(text)
-	v, err := json.parse(m.text, allocator = a)
+	m.size    = len(text)
+	v, err   := json.parse(m.text, allocator = a)
 	if err.kind != .None {
 		message_free(m)
 		push_bad(p, .Not_Json, text, len(text))
@@ -674,10 +699,14 @@ handle_text :: proc(p: ^Peer, text: []u8, top: bool) {
 			answer_error(p, {}, INVALID_REQUEST, "Invalid Request")
 		}
 		elements := collections.array_make(string, 0, context.temp_allocator)
-		for e in json.array_slice(&batch) { _ = collections.append(&elements, (json.marshal_string(e, {sort_keys = true}, context.temp_allocator) or_else "")) }
+
+		for e in json.array_slice(&batch) { _ = collections.append(&elements, (json.marshal_string(e, { sort_keys = true }, context.temp_allocator) or_else "")) }
+
 		message_free(m)
 		if json.array_len(&batch) == 0 { push_bad(p, .Not_Rpc, text, len(text)) }
-		for e in collections.to_slice(&elements) { handle_text(p, transmute([]u8)e, false) }
+
+		for e in collections.to_slice(&elements) { handle_text(p, transmute([]u8) e, false) }
+
 		return
 	}
 	sync.mutex_lock(&p.lock)
@@ -693,7 +722,7 @@ handle_text :: proc(p: ^Peer, text: []u8, top: bool) {
 		answer_error(p, r.id, INVALID_REQUEST, "Invalid Request")
 		push_bad(p, .Not_Rpc, text, len(text))
 	case .Request, .Notification:
-		m.kind = r.shape == .Request ? .Request : .Notification
+		m.kind = r.shape == .Request ? .Request: .Notification
 		m.method, m.params, m.id = r.method, r.params, r.id
 		push(p, m)
 	case .Answer:
@@ -713,10 +742,10 @@ handle_text :: proc(p: ^Peer, text: []u8, top: bool) {
 			return
 		}
 		m.kind = .Reply
-		m.id = r.id
-		m.ok = r.has_result
+		m.id   = r.id
+		m.ok   = r.has_result
 		m.result, m.error = r.result, r.error
-		m.tag, m.user = pend.tag, pend.user
+		m.tag, m.user     = pend.tag, pend.user
 		push(p, m)
 	}
 }

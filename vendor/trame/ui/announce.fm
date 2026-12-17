@@ -10,8 +10,8 @@
 //   ui.announce(&app.announcer, .Good, "Saved", path)
 //   ui.announce(&app.announcer, .Info, "Version 2 is ready", "Click to install it", install, app)
 //
-// The notification goes out without waiting for the system (platform.notify_async): nothing waits on the interface's
-// thread. The next one replaces the last rather than piling up. A toast goes to Announcer.state (nil: the ui state in
+// The notification goes out from the window's event pump (platform.notify_later): nothing waits in the build.
+// The next one replaces the last rather than piling up. A toast goes to Announcer.state (nil: the ui state in
 // use, ui.use): a command run between two builds, or a task's result, then still says it in the right window.
 
 fmt :: #import "std:format"
@@ -21,21 +21,22 @@ fmt :: #import "std:format"
 // Where a program's messages go: the system's notifications (else the window's toasts), the window's toasts, nowhere.
 Announce_Mode :: enum u8 { System, Window, Off }
 
-ANNOUNCE_MODE_NAMES :: [Announce_Mode]string{.System = "system", .Window = "window", .Off = "off"}
+ANNOUNCE_MODE_NAMES :: [Announce_Mode]string {.System = "system", .Window = "window", .Off = "off"}
 
 // The mode named `name` (ANNOUNCE_MODE_NAMES); System for any other.
 announce_mode_of :: proc(name: string) -> Announce_Mode {
-	for n, m in ANNOUNCE_MODE_NAMES { if n == name { return m } }
+	for n, m in ANNOUNCE_MODE_NAMES { if n == name do return m }
+
 	return .System
 }
 
 // Kept by the program: where its messages go, and what the system said of the last one.
 Announcer :: struct {
 	mode:    Announce_Mode,
-	window:  ^platform.Window,            // whose notifications they are: a window that lives as long as the program
-	state:   ^State,                      // whose toasts they are (nil: the state in use when it is said)
-	last:    platform.Notification_Id,    // the last notification shown: the next one replaces it
-	missing: bool,                        // the system has no notifications: toasts from now on
+	window:  ^platform.Window, // whose notifications they are: a window that lives as long as the program
+	state:   ^State, // whose toasts they are (nil: the state in use when it is said)
+	last:    platform.Notification_Id, // the last notification shown: the next one replaces it
+	missing: bool, // the system has no notifications: toasts from now on
 }
 
 // Says `title` (and `body`, a second line: a path, an address). kind .Bad: always said, whatever the mode. `action`:
@@ -53,8 +54,8 @@ announce :: proc(a: ^Announcer, kind: Toast_Kind, title: string, body: string = 
 		return
 	case .System:
 		if !a.missing && a.window != nil {
-			n := platform.Notification{title = title, body = body, silent = true, replace = a.last, urgency = kind == .Bad ? .Critical : .Normal}
-			if platform.notify_async(a.window, n, announce_done, a) { return }
+			n := platform.Notification {.title, .body, silent = true, replace = a.last, urgency = kind == .Bad ? .Critical: .Normal}
+			if platform.notify_later(a.window, n, announce_done, announce_refused, a, u64(kind)) do return
 		}
 		fallthrough
 	case .Window:
@@ -66,6 +67,47 @@ announce :: proc(a: ^Announcer, kind: Toast_Kind, title: string, body: string = 
 	}
 }
 
+@(private = "file")
+announce_refused :: proc(user: rawptr, n: platform.Notification, word: u64) {
+	a        := (^Announcer)(user)
+	fallback := Announcer {mode = .Window, state = a.state}
+	if fallback.state == nil && current == nil do return
+	announce(&fallback, Toast_Kind(word), n.title, n.body)
+}
+
+// One instance per operation, shared by every view that receives its updates.
+Task_Announcement :: struct {
+	step:     int,
+	serial:   u64,
+	finished: bool,
+}
+
+@(private)
+announcement_replace :: proc(a: ^Announcer, task: ^Task_Announcement) -> ^State {
+	s := a.state != nil ?a.state: gs()
+	if task.serial != 0 {
+		for &toast in s.toasts { if toast.serial == task.serial { toast.alive = false; break } }
+	}
+	return s
+}
+
+announce_progress :: proc(a: ^Announcer, task: ^Task_Announcement, percent: int, title: string) {
+	step := clamp(percent, 0, 99) / 10
+	if task.finished || step <= task.step do return
+	task.step = step
+	if a.mode == .Off do return
+	s := announcement_replace(a, task)
+	announce(a, .Info, title, fmt.temp("{}%", step * 10), in_window = true)
+	task.serial = s.toast_serial
+}
+
+announce_result :: proc(a: ^Announcer, task: ^Task_Announcement, kind: Toast_Kind, title: string, body: string = "") {
+	if task.finished do return
+	task.finished = true
+	if task.serial != 0 { announcement_replace(a, task) }
+	if kind == .Bad || a.mode != .Off { announce(a, kind, title, body, in_window = true) }
+}
+
 // The system's answer: the notification's id, which the next one replaces; or none, and toasts from now on (that one
 // message is lost from the window: written on the console).
 @(private = "file")
@@ -73,5 +115,5 @@ announce_done :: proc(user: rawptr, id: platform.Notification_Id, ok: bool) {
 	a := (^Announcer)(user)
 	if ok { a.last = id; return }
 	a.missing = true
-	_ = os.write_standard_error("ui: the system shows no notifications: messages go to the window\n")
+	_         = os.write_standard_error("ui: the system shows no notifications: messages go to the window\n")
 }

@@ -4,7 +4,6 @@
 // the graph changed (not at each frame: the widget reads them every frame); the add palette of a catalog; the links of
 // the widget's events as the model's. Details: docs/flowgraph.md, "In a window".
 
-#import "base:runtime"
 #import "std:strings"
 #import "../draw"
 flowgraph :: #import "../flowgraph"
@@ -15,26 +14,26 @@ i18n :: #import "../i18n"
 
 // What a node shows beyond its kind (Flow_Options.look): a summary of its parameters, its accent, what the last run did.
 Flow_Node_Look :: struct {
-	subtitle:       string,   // copied
-	color:          draw.Color,
-	state:          Graph_Node_State,
-	message:        string,   // copied
-	thumbnail:      render.Texture,
+	subtitle:  string, // copied
+	color:     draw.Color,
+	state:     Graph_Node_State,
+	message:   string, // copied
+	thumbnail: render.Texture,
 	thumbnail_size: [2]int,
 }
 
 Flow_Options :: struct {
 	user: rawptr,
-	look: proc(user: rawptr, n: ^flowgraph.Node, def: ^flowgraph.Node_Def) -> Flow_Node_Look,   // nil: the title alone
+	look: proc(user: rawptr, n: ^flowgraph.Node, def: ^flowgraph.Node_Def) -> Flow_Node_Look, // nil: the title alone
 }
 
 // The widget's nodes, ports and links of a graph, owned: the program keeps one, makes it again after each change
 // (flow_nodes_make) and gives `nodes[:]` and `links[:]` to node_graph.
 Flow_Nodes :: struct {
 	nodes: collections.Array(Graph_Node),
-	ports: collections.Array(Graph_Port),   // the nodes' `inputs` and `outputs` are slices of it
+	ports: collections.Array(Graph_Port), // the nodes' `inputs` and `outputs` are slices of it
 	links: collections.Array(Graph_Link),
-	texts: collections.Array(string),       // the subtitles and messages (owned: the nodes outlive a frame)
+	texts: collections.Array(string), // the subtitles and messages (owned: the nodes outlive a frame)
 }
 
 // `out` made again from `g`: a port's id is its place in its kind's list, its kind the flowgraph's (kind_colors[kind]). The
@@ -43,36 +42,47 @@ flow_nodes_make :: proc(out: ^Flow_Nodes, g: ^flowgraph.Graph, cat: ^flowgraph.C
 	collections.clear(&out.nodes)
 	collections.clear(&out.ports)
 	collections.clear(&out.links)
+
 	for s in collections.to_slice(&out.texts) { memory.free(s, context.allocator) }
+
 	collections.clear(&out.texts)
 	// (the ports first, all of them: the nodes' slices point into this array, which must not grow after)
 	count := 0
+
 	for &n in collections.to_slice(&g.nodes) {
 		if def := flowgraph.node_def(cat, &n); def != nil { count += len(def.inputs) + len(def.outputs) }
 	}
-	collections.reserve(&out.ports, count)
+
+	_ = collections.reserve(&out.ports, count)
+
 	for &n in collections.to_slice(&g.nodes) {
 		def := flowgraph.node_def(cat, &n)
-		if def == nil { continue }
+		if def == nil do continue
 		first := out.ports.count
-		for p, i in def.inputs { collections.append(&out.ports, Graph_Port{id = u32(i), name = i18n.tr(p.name), kind = p.kind, side = .In, multiple = p.multiple}) }
+
+		for p, i in def.inputs { _ = collections.append(&out.ports, Graph_Port { id = u32(i), name = i18n.tr(p.name), kind = p.kind, side = .In, multiple = p.multiple }) }
+
 		middle := out.ports.count
-		for p, i in def.outputs { collections.append(&out.ports, Graph_Port{id = u32(i), name = i18n.tr(p.name), kind = p.kind, side = .Out}) }
+
+		for p, i in def.outputs { _ = collections.append(&out.ports, Graph_Port { id = u32(i), name = i18n.tr(p.name), kind = p.kind, side = .Out }) }
+
 		look: Flow_Node_Look
 		if o.look != nil { look = o.look(o.user, &n, def) }
 		subtitle := flow_text(out, look.subtitle)
-		message := flow_text(out, look.message)
-		collections.append(&out.nodes, Graph_Node{
-			id = n.id, title = i18n.tr(def.title), subtitle = subtitle, icon = def.icon, color = look.color, pos = n.pos,
-			inputs = collections.to_slice(&out.ports)[first:middle], outputs = collections.to_slice(&out.ports)[middle:out.ports.count],
-			state = look.state, message = message, thumbnail = look.thumbnail, thumbnail_size = look.thumbnail_size,
-		})
+		message  := flow_text(out, look.message)
+		_ = collections.append(&out.nodes, Graph_Node {
+				id = n.id, title = i18n.tr(def.title), .subtitle, icon = def.icon, color = look.color, pos = n.pos,
+				inputs = collections.to_slice(&out.ports)[first:middle], outputs = collections.to_slice(&out.ports)[middle:out.ports.count],
+				state = look.state, .message, thumbnail = look.thumbnail, thumbnail_size = look.thumbnail_size,
+			})
 	}
-	for l in collections.to_slice(&g.links) { collections.append(&out.links, Graph_Link{l.from_node, l.from_port, l.to_node, l.to_port}) }
+
+	for l in collections.to_slice(&g.links) { _ = collections.append(&out.links, Graph_Link { l.from_node, l.from_port, l.to_node, l.to_port }) }
 }
 
 flow_nodes_destroy :: proc(out: ^Flow_Nodes) {
 	for s in collections.to_slice(&out.texts) { memory.free(s, context.allocator) }
+
 	collections.destroy(&out.texts)
 	collections.destroy(&out.nodes)
 	collections.destroy(&out.ports)
@@ -82,9 +92,9 @@ flow_nodes_destroy :: proc(out: ^Flow_Nodes) {
 
 @(private = "file")
 flow_text :: proc(out: ^Flow_Nodes, s: string) -> string {
-	if s == "" { return "" }
+	if s == "" do return ""
 	c := (strings.clone(s, context.allocator) or_else "")
-	collections.append(&out.texts, c)
+	_  = collections.append(&out.texts, c)
 	return c
 }
 
@@ -96,10 +106,10 @@ flow_link :: proc(l: Graph_Link) -> flowgraph.Link {
 // What a node of a run shows: Waiting is Idle, Cancelled is Skipped (its branch stopped, nothing failed).
 flow_state :: proc(s: flowgraph.Node_State) -> Graph_Node_State {
 	switch s {
-	case .Waiting:            return .Idle
-	case .Running:            return .Running
-	case .Done:               return .Done
-	case .Failed:             return .Failed
+	case .Waiting: return .Idle
+	case .Running: return .Running
+	case .Done: return .Done
+	case .Failed: return .Failed
 	case .Skipped, .Cancelled: return .Skipped
 	}
 	return .Idle
@@ -111,10 +121,10 @@ flow_state :: proc(s: flowgraph.Node_State) -> Graph_Node_State {
 // (flowgraph.fit_port). The program keeps it beside its palette.
 Flow_Palette :: struct {
 	source:  Palette_Source,
-	graph:   ^flowgraph.Graph,             // nil: no graph shown, no item
+	graph:   ^flowgraph.Graph, // nil: no graph shown, no item
 	catalog: ^flowgraph.Catalog,
 	from:    Maybe(flowgraph.Port_Ref),
-	version: u64,                          // the program's count of the graph's changes
+	version: u64, // the program's count of the graph's changes
 	made:    bool,
 }
 
@@ -137,19 +147,21 @@ flow_palette :: proc(p: ^Command_Palette, fp: ^Flow_Palette, g: ^flowgraph.Graph
 // answers, and what a test reads.
 flow_palette_items :: proc(g: ^flowgraph.Graph, cat: ^flowgraph.Catalog, from: Maybe(flowgraph.Port_Ref), allocator: Allocator) -> []Palette_Item {
 	items := (memory.make_slice(Palette_Item, len(cat.nodes), allocator) or_else nil)
+
 	for def, k in cat.nodes {
 		fits := flowgraph.can_add(g, cat, k)
 		if f, has := from.?; has { fits &&= flowgraph.fit_port(g, cat, f, k) >= 0 }
 		// (the catalog's words are English: shown in the language in use)
 		items[k] = palette_item_clone({id = def.name, title = i18n.tr(def.title), group = i18n.tr(def.group), tags = def.tags, icon = def.icon, disabled = !fits}, allocator)
 	}
+
 	return items
 }
 
 @(private = "file")
-flow_palette_read :: proc(p: ^Command_Palette, src: ^Palette_Source, q: Palette_Question) {
+flow_palette_read :: proc(_: ^Command_Palette, src: ^Palette_Source, q: Palette_Question) {
 	fp := (^Flow_Palette)(src.user)
 	a: Palette_Answer
 	if fp.graph != nil && fp.catalog != nil { a.items = flow_palette_items(fp.graph, fp.catalog, fp.from, palette_answer_allocator(&a)) }
-	palette_answer(q, &a)
+	_ = palette_answer_here(q, &a)
 }

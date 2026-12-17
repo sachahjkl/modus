@@ -3,4 +3,4 @@
 #module desktop
 
 @(private)
-open_terminal_native :: proc(dir: string) -> bool { return false }
+open_terminal_native :: proc(dir: string) -> bool { _ = dir; return false }

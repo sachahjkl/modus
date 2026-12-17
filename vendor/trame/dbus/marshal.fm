@@ -24,40 +24,46 @@ Writer :: struct {
 }
 
 writer_make :: proc(allocator: Allocator = context.allocator) -> Writer {
-	return Writer{buf = collections.array_make(u8, 0, allocator)}
+	return Writer {buf = collections.array_make(u8, 0, allocator)}
 }
 
 writer_destroy :: proc(w: ^Writer) { collections.destroy(&w.buf) }
 
 @(private)
 w_align :: proc(w: ^Writer, a: int) {
-	for (w.buf.count - w.base) % a != 0 { collections.append(&w.buf, 0) }
+	for (w.buf.count - w.base) % a != 0 { _ = collections.append(&w.buf, 0) }
 }
 
-w_u8  :: proc(w: ^Writer, v: u8)  { collections.append(&w.buf, v) }
-w_u16 :: proc(w: ^Writer, v: u16) { w_align(w, 2); b := transmute([2]u8)v; collections.append_slice(&w.buf, b[:]) }
-w_u32 :: proc(w: ^Writer, v: u32) { w_align(w, 4); b := transmute([4]u8)v; collections.append_slice(&w.buf, b[:]) }
-w_i32 :: proc(w: ^Writer, v: i32) { w_u32(w, cast(u32)v) }
-w_u64 :: proc(w: ^Writer, v: u64) { w_align(w, 8); b := transmute([8]u8)v; collections.append_slice(&w.buf, b[:]) }
-w_f64 :: proc(w: ^Writer, v: f64) { w_u64(w, transmute(u64)v) }
-w_bool :: proc(w: ^Writer, v: bool) { w_u32(w, v ? 1 : 0) }
+w_u8 :: proc(w: ^Writer, v: u8) { _ = collections.append(&w.buf, v) }
+
+w_u16 :: proc(w: ^Writer, v: u16) { w_align(w, 2); b := transmute([2]u8) v; _ = collections.append_slice(&w.buf, b) }
+
+w_u32 :: proc(w: ^Writer, v: u32) { w_align(w, 4); b := transmute([4]u8) v; _ = collections.append_slice(&w.buf, b) }
+
+w_i32 :: proc(w: ^Writer, v: i32) { w_u32(w, cast(u32) v) }
+
+w_u64 :: proc(w: ^Writer, v: u64) { w_align(w, 8); b := transmute([8]u8) v; _ = collections.append_slice(&w.buf, b) }
+
+w_f64 :: proc(w: ^Writer, v: f64) { w_u64(w, transmute(u64) v) }
+
+w_bool :: proc(w: ^Writer, v: bool) { w_u32(w, v ?1: 0) }
 
 // A string / object path: a u32 length then the bytes then a NUL (the NUL is not counted in the length).
 w_string :: proc(w: ^Writer, s: string) {
 	w_u32(w, u32(len(s)))
-	collections.append_slice(&w.buf, transmute([]u8)(s))
-	collections.append(&w.buf, 0)
+	_ = collections.append_slice(&w.buf, transmute([]u8)(s))
+	_ = collections.append(&w.buf, 0)
 }
 
 // Raw bytes, no length prefix or alignment: the element bytes of a `y` array (the caller framed the array with
 // w_array_begin / w_array_end at alignment 1).
-w_bytes :: proc(w: ^Writer, b: []u8) { collections.append_slice(&w.buf, b) }
+w_bytes :: proc(w: ^Writer, b: []u8) { _ = collections.append_slice(&w.buf, b) }
 
 // A signature: a single-byte length then the bytes then a NUL.
 w_signature :: proc(w: ^Writer, s: string) {
 	w_u8(w, u8(len(s)))
-	collections.append_slice(&w.buf, transmute([]u8)(s))
-	collections.append(&w.buf, 0)
+	_ = collections.append_slice(&w.buf, transmute([]u8)(s))
+	_ = collections.append(&w.buf, 0)
 }
 
 // Starts an array: reserves the u32 byte-count (filled by w_array_end), aligns to the element's alignment, and returns
@@ -65,7 +71,7 @@ w_signature :: proc(w: ^Writer, s: string) {
 w_array_begin :: proc(w: ^Writer, elem_align: int) -> (len_at: int, content_at: int) {
 	w_align(w, 4)
 	len_at = w.buf.count
-	collections.append_slice(&w.buf, []u8{0, 0, 0, 0})   // placeholder for the length
+	_      = collections.append_slice(&w.buf, []u8 {0, 0, 0, 0}) // placeholder for the length
 	w_align(w, elem_align)
 	content_at = w.buf.count
 	return
@@ -73,7 +79,7 @@ w_array_begin :: proc(w: ^Writer, elem_align: int) -> (len_at: int, content_at: 
 
 w_array_end :: proc(w: ^Writer, len_at, content_at: int) {
 	n := u32(w.buf.count - content_at)
-	b := transmute([4]u8)n
+	b := transmute([4]u8) n
 	copy(collections.to_slice(&w.buf)[len_at:len_at + 4], b[:])
 }
 
@@ -82,10 +88,10 @@ w_struct :: proc(w: ^Writer) { w_align(w, STRUCT_ALIGN) }
 
 // The alignment of the first element of a signature (for arrays). Pure.
 sig_alignment :: proc(sig: string) -> int {
-	if len(sig) == 0 { return 1 }
+	if len(sig) == 0 do return 1
 	switch sig[0] {
 	case 'y', 'g', 'v': return 1
-	case 'n', 'q':      return 2
+	case 'n', 'q': return 2
 	case 'b', 'i', 'u', 's', 'o', 'a', 'h': return 4
 	case 'x', 't', 'd', '(', '{': return 8
 	}
@@ -97,15 +103,15 @@ sig_alignment :: proc(sig: string) -> int {
 
 // A little/big-endian reader over a message body, honouring D-Bus alignment from `base`.
 Reader :: struct {
-	buf:    []u8,
-	pos:    int,
-	base:   int,
-	big:    bool,   // byte order
-	err:    bool,   // set once anything ran past the end or was malformed; every read then returns a zero
+	buf:  []u8,
+	pos:  int,
+	base: int,
+	big:  bool, // byte order
+	err:  bool, // set once anything ran past the end or was malformed; every read then returns a zero
 }
 
 reader_make :: proc(buf: []u8, big: bool = false, base: int = 0) -> Reader {
-	return Reader{buf = buf, base = base, big = big}
+	return Reader {.buf, .base, .big}
 }
 
 @(private)
@@ -123,53 +129,65 @@ r_need :: proc(r: ^Reader, n: int) -> bool {
 }
 
 r_u8 :: proc(r: ^Reader) -> u8 {
-	if !r_need(r, 1) { return 0 }
+	if !r_need(r, 1) do return 0
 	v := r.buf[r.pos]; r.pos += 1
 	return v
 }
+
 r_u16 :: proc(r: ^Reader) -> u16 {
-	r_align(r, 2); if !r_need(r, 2) { return 0 }
-	b := [2]u8{r.buf[r.pos], r.buf[r.pos + 1]}; r.pos += 2
-	return r.big ? (u16(b[0]) << 8 | u16(b[1])) : transmute(u16)b
+	r_align(r, 2); if !r_need(r, 2) do return 0
+	b := [2]u8 {r.buf[r.pos], r.buf[r.pos + 1]}; r.pos += 2
+	return r.big ? (u16(b[0]) << 8 | u16(b[1])): transmute(u16) b
 }
-r_i16 :: proc(r: ^Reader) -> i16 { return cast(i16)r_u16(r) }
+
+r_i16 :: proc(r: ^Reader) -> i16 { return cast(i16) r_u16(r) }
+
 r_u32 :: proc(r: ^Reader) -> u32 {
-	r_align(r, 4); if !r_need(r, 4) { return 0 }
-	b := [4]u8{r.buf[r.pos], r.buf[r.pos + 1], r.buf[r.pos + 2], r.buf[r.pos + 3]}; r.pos += 4
+	r_align(r, 4); if !r_need(r, 4) do return 0
+	b := [4]u8 {r.buf[r.pos], r.buf[r.pos + 1], r.buf[r.pos + 2], r.buf[r.pos + 3]}; r.pos += 4
 	if r.big { return u32(b[0]) << 24 | u32(b[1]) << 16 | u32(b[2]) << 8 | u32(b[3]) }
-	return transmute(u32)b
+	return transmute(u32) b
 }
-r_i32 :: proc(r: ^Reader) -> i32 { return cast(i32)r_u32(r) }
+
+r_i32 :: proc(r: ^Reader) -> i32 { return cast(i32) r_u32(r) }
+
 r_u64 :: proc(r: ^Reader) -> u64 {
-	r_align(r, 8); if !r_need(r, 8) { return 0 }
+	r_align(r, 8); if !r_need(r, 8) do return 0
 	b: [8]u8
-	for i in 0 ..< 8 { b[i] = r.buf[r.pos + i] }
+
+	for i in 0..<8 { b[i] = r.buf[r.pos + i] }
+
 	r.pos += 8
 	if r.big {
 		v: u64
-		for i in 0 ..< 8 { v = v << 8 | u64(b[i]) }
+
+		for i in 0..<8 { v = v << 8 | u64(b[i]) }
+
 		return v
 	}
-	return transmute(u64)b
+	return transmute(u64) b
 }
-r_i64 :: proc(r: ^Reader) -> i64 { return cast(i64)r_u64(r) }
-r_f64 :: proc(r: ^Reader) -> f64 { return transmute(f64)r_u64(r) }
+
+r_i64 :: proc(r: ^Reader) -> i64 { return cast(i64) r_u64(r) }
+
+r_f64 :: proc(r: ^Reader) -> f64 { return transmute(f64) r_u64(r) }
+
 r_bool :: proc(r: ^Reader) -> bool { return r_u32(r) != 0 }
 
 // A string / object path: the length, then the bytes, then a NUL. Returns a view into the buffer.
 r_string :: proc(r: ^Reader) -> string {
 	n := int(r_u32(r))
-	if !r_need(r, n + 1) { return "" }
-	s := string(r.buf[r.pos:r.pos + n])
-	r.pos += n + 1   // skip the trailing NUL
+	if !r_need(r, n + 1) do return ""
+	s     := string(r.buf[r.pos:r.pos + n])
+	r.pos += n + 1 // skip the trailing NUL
 	return s
 }
 
 // A signature: a single-byte length, the bytes, a NUL.
 r_signature :: proc(r: ^Reader) -> string {
 	n := int(r_u8(r))
-	if !r_need(r, n + 1) { return "" }
-	s := string(r.buf[r.pos:r.pos + n])
+	if !r_need(r, n + 1) do return ""
+	s     := string(r.buf[r.pos:r.pos + n])
 	r.pos += n + 1
 	return s
 }
@@ -178,8 +196,8 @@ r_signature :: proc(r: ^Reader) -> string {
 // `sig` is consumed from the front; returns how many signature characters one value took: all of them once the reader
 // failed (nothing can be read of what is left), so that a walk along a signature ends.
 r_skip :: proc(r: ^Reader, sig: string) -> int {
-	if r.err { return len(sig) }
-	if len(sig) == 0 { return 0 }
+	if r.err do return len(sig)
+	if len(sig) == 0 do return 0
 	switch sig[0] {
 	case 'y': r_u8(r); return 1
 	case 'b': r_bool(r); return 1
@@ -198,31 +216,37 @@ r_skip :: proc(r: ^Reader, sig: string) -> int {
 		return 1
 	case 'a':
 		inner := sig[1:]
-		if len(inner) == 0 { r.err = true; return 1 }   // an array of nothing
+		if len(inner) == 0 { r.err = true; return 1 } // an array of nothing
 		used := signature_one(inner)
-		n := int(r_u32(r))
+		n    := int(r_u32(r))
 		r_align(r, sig_alignment(inner))
 		end := r.pos + n
+
 		for r.pos < end && !r.err {
 			at := r.pos
 			r_skip(r, inner)
-			if r.pos == at { r.err = true }   // a type code that takes no bytes: the array would never end
+			if r.pos == at { r.err = true } // a type code that takes no bytes: the array would never end
 		}
+
 		r.pos = min(end, len(r.buf))
 		return 1 + used
 	case '(':
 		r_align(r, STRUCT_ALIGN)
 		used := 1
+
 		for used < len(sig) && sig[used] != ')' {
 			used += r_skip(r, sig[used:])
 		}
-		return used + 1   // past the ')'
+
+		return used + 1 // past the ')'
 	case '{':
 		r_align(r, STRUCT_ALIGN)
 		used := 1
+
 		for used < len(sig) && sig[used] != '}' {
 			used += r_skip(r, sig[used:])
 		}
+
 		return used + 1
 	}
 	return 1
@@ -230,22 +254,26 @@ r_skip :: proc(r: ^Reader, sig: string) -> int {
 
 // The number of signature characters one complete type takes at the front of `sig` (e.g. "a{sv}s" -> 5 for "a{sv}").
 signature_one :: proc(sig: string) -> int {
-	if len(sig) == 0 { return 0 }
+	if len(sig) == 0 do return 0
 	switch sig[0] {
 	case 'a': return 1 + signature_one(sig[1:])
 	case '(':
 		depth, i := 1, 1
+
 		for i < len(sig) && depth > 0 {
 			if sig[i] == '(' { depth += 1 } else if sig[i] == ')' { depth -= 1 }
 			i += 1
 		}
+
 		return i
 	case '{':
 		depth, i := 1, 1
+
 		for i < len(sig) && depth > 0 {
 			if sig[i] == '{' { depth += 1 } else if sig[i] == '}' { depth -= 1 }
 			i += 1
 		}
+
 		return i
 	}
 	return 1

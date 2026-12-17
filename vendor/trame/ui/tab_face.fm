@@ -3,7 +3,6 @@
 #import "std:math"
 #import "../draw"
 #import "std:collections"
-#import "std:os"
 
 // The face of a tab in every row of tabs (src/md/features/tabs.md, tab-styles.md): `ui.tabs`, a dock's stack, a stack of
 // views, a program's own strip. Its style and the surface it frames are the strip's (tabs over); tab style draws
@@ -34,9 +33,8 @@ tab_foot :: proc() -> f32 { return math.round(font_size() * shape_of(.Control) *
 // drawn after its children, and the chosen tab must cover the line under it.
 tab_line_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	if user != nil { tab_strip_paint(b, (^Tab_Strip_Look)(user), dc, false); return }
-	p := px1()
-	bottom := math.round(b.rect.max.y)   // (on whole pixels, as tab_draw puts its own stroke of the line)
-	draw.rect(dc, {{b.rect.min.x, bottom - p}, {b.rect.max.x, bottom}}, b.border)
+	look := Tab_Strip_Look {edge = b.border, line = true}
+	tab_strip_paint(b, &look, dc, false)
 }
 
 // A strip's ground (and a Folder's line), as the custom draw of the box its tabs stand in (with .Draw_Background and
@@ -57,10 +55,10 @@ tab_strip_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 tab_box :: proc(id: string, on: bool, flags: Box_Flags = {}) -> ^Box {
 	s := gs()
 	if !s.has_next { s.next_mod = {} }
-	s.next_mod.width = children_sum(0)
+	s.next_mod.width  = children_sum(0)
 	s.next_mod.height = pct(1)
-	s.has_next = true
-	b := build_box(Box_Flags{.Clickable, .Focusable} + flags, id)
+	s.has_next        = true
+	b := build_box(Box_Flags {.Clickable, .Focusable} + flags, id)
 	tab_face(b, on)
 	return b
 }
@@ -71,24 +69,28 @@ tab_box :: proc(id: string, on: bool, flags: Box_Flags = {}) -> ^Box {
 // `mark`: the chosen tab of the panel that has the keyboard (a zero colour: none): a Folder's band along its top, an
 // Underline's bar or a Header's accent in that colour. Call it right after building the box, in the same build. The
 // strip: tab_strip_draw on it with tab_strip_look, tab_strip_start before its first tab (docs/widgets.md).
-tab_face :: proc(b: ^Box, on: bool, mark: Color = Color{}) {
-	if b == nil { return }
+tab_face :: proc(b: ^Box, on: bool, mark: Color = Color {}, preview: bool = false) {
+	if b == nil do return
 	s := gs()
-	push_tags(on ? "tab_on" : "tab")
+	push_tags(on ?"tab_on": "tab")
 	b.tags_key = current_tags_key(s)
 	b.target_bg, b.target_border, b.target_text = color("background"), color("border"), color("text")
 	pop_tags()
-	sc := tab_scope_now()
-	sf := sc.surface
-	folder := sc.style == .Folder && !sc.compact   // (a compact Folder has no silhouette: tab-styles.md)
-	b.layout_axis, b.cross = .X, folder ? .End : .Center   // (a Folder's content at its bottom: the visible part of its shape)
-	b.radius = 0
-	td := frame_new(Tab_Draw)
-	td^ = {on = on, radius = tab_radius(), foot = tab_foot(), em = font_size(), mark = mark, style = sc.style, ground = sf.ground, edge = sf.edge, accent = sc.accent, under = sc.under, compact = sc.compact}
+	sc     := tab_scope_now()
+	sf     := sc.surface
+	folder := sc.style == .Folder && !sc.compact // (a compact Folder has no silhouette: tab-styles.md)
+	b.layout_axis, b.cross = .X, folder ? .End: .Center // (a Folder's content at its bottom: the visible part of its shape)
+	b.radius   = 0
+	td        := frame_new(Tab_Draw)
+	td^        = {.on, radius = tab_radius(), foot = tab_foot(), em = font_size(), .mark, style = sc.style, ground = sf.ground, edge = sf.edge, accent = sc.accent, under = sc.under, compact = sc.compact}
+	td.flush   = sf.flush
+	td.preview = preview
+	if sf.flush { td.foot = 0 }
 	b.custom, b.custom_user = tab_draw, td
-	b.ring_at = tab_ring   // (the focus goes round the shape a person sees, not the strip's height)
+	b.ring_at = tab_ring // (the focus goes round the shape a person sees, not the strip's height)
+
 	for p := b.parent; p != nil; p = p.parent {
-		if .Clip not_in p.flags { continue }
+		if .Clip not_in p.flags do continue
 		// (a strip's view as wide as its tabs would cut a chosen Folder's feet, a track's ends: its clip lets them out)
 		if on && folder { p.clip_overhang = max(p.clip_overhang, td.foot) }
 		if sc.style == .Segmented { p.clip_overhang = max(p.clip_overhang, math.round(TAB_TRACK_PAD_PX * s.scale)) }
@@ -99,6 +101,7 @@ tab_face :: proc(b: ^Box, on: bool, mark: Color = Color{}) {
 // `if parent(tab) { if tab_body() { ... } }`: the row a tab's content goes in, its content centred across it: a Folder's
 // as tall as the visible part of its shape (the strip's ground shows above it), the others' the strip's height. Its
 // width is its content's (it gives way with the tab: children_sum(0)).
+@(scoped)
 tab_body :: proc() -> bool #expand {
 	__deferred_r0 := __tab_body_impl()
 	defer pop_parent()
@@ -108,7 +111,7 @@ tab_body :: proc() -> bool #expand {
 @(private = "file")
 __tab_body_impl :: proc() -> bool {
 	sc := tab_scope_now()
-	next({width = children_sum(0), height = pct(sc.style == .Folder && !sc.compact ? 1 - TAB_TOP_SHARE : 1)})
+	next({width = children_sum(0), height = pct(sc.style == .Folder && !sc.compact ?1 - TAB_TOP_SHARE: 1)})
 	set_next_axis(.X, .Center)
 	push_parent(build_box({}, "###tab_body"))
 	return true
@@ -122,21 +125,23 @@ TAB_TITLE_LEAST_EM :: 3
 // TAB_TITLE_LEAST_EM of text. `text_pad`: the one the caller gives the box in `next` (negative: the style's).
 tab_title_width :: proc(text: string, pad: f32 = 0, text_pad: f32 = -1) -> Size {
 	whole := font_text_width(text)
-	sides := 2 * (pad + (text_pad >= 0 ? text_pad : top_style().text_pad))
+	sides := 2 * (pad + (text_pad >= 0 ?text_pad: top_style().text_pad))
 	return {kind = .Text, value = pad, strictness = 0, least = math.ceiling(min(whole, font_size() * TAB_TITLE_LEAST_EM) + sides)}
 }
 
 // What a tab's draw needs, read in the build (a draw has no tags: the colours are taken here).
 @(private)
 Tab_Draw :: struct {
-	on:               bool,
+	preview: bool,
+	on:      bool,
+	flush:   bool,
 	radius, foot, em: f32,
-	mark:             Color,
-	style:            Tab_Style,
-	compact:          bool,    // the compact size: a Folder marked as an Underline (tab-styles.md)
-	ground, edge:     Color,   // the surface it frames (tab_surface_now)
-	under:            Color,   // the strip's ground under it (zero: the bar's, box_under)
-	accent:           Color,   // the chosen tab's bar (Underline, Header)
+	mark:         Color,
+	style:        Tab_Style,
+	compact:      bool, // the compact size: a Folder marked as an Underline (tab-styles.md)
+	ground, edge: Color, // the surface it frames (tab_surface_now)
+	under:        Color, // the strip's ground under it (zero: the bar's, box_under)
+	accent:       Color, // the chosen tab's bar (Underline, Header)
 }
 
 // A tab's visible shape for its focus ring: a Folder's from its top (under the strip's ground) down to the line, its top
@@ -145,16 +150,26 @@ Tab_Draw :: struct {
 // top) and read as a box.
 @(private = "file")
 tab_ring :: proc(b: ^Box) -> (ring: Rect, radii: [4]f32) {
-	td := (^Tab_Draw)(b.custom_user)
-	r := b.rect
-	style := td.compact && td.style == .Folder ? Tab_Style.Underline : td.style
+	td    := (^Tab_Draw)(b.custom_user)
+	r     := b.rect
+	style := td.compact && td.style == .Folder ?Tab_Style.Underline: td.style
 	switch style {
 	case .Folder:
-		rad := min(td.radius, (r.max.y - r.min.y) / 3)
-		return {{r.min.x, tab_top(r)}, r.max}, {rad, 0, rad, 0}   // (Corner's order: top left, bottom left, top right, bottom right)
+		rad         := min(td.radius, (r.max.y - r.min.y) / 3)
+		left, right := rad, rad
+		if td.flush {
+			// A strip can start at a sidebar divider, well inside the window.
+			root := b
+
+			for root.parent != nil { root = root.parent }
+
+			if math.round(r.min.x) == math.round(root.rect.min.x) { left = 0 }
+			if math.round(r.max.x) == math.round(root.rect.max.x) { right = 0 }
+		}
+		return {{r.min.x, tab_top(r)}, r.max}, {left, 0, right, 0}
 	case .Segmented:
 		inset := math.round((r.max.y - r.min.y) * TAB_KEY_INSET_SHARE)
-		kr := min(td.radius, (r.max.y - r.min.y - 2 * inset) / 2)
+		kr    := min(td.radius, (r.max.y - r.min.y - 2 * inset) / 2)
 		return {{r.min.x, r.min.y + inset}, {r.max.x, r.max.y - inset}}, {kr, kr, kr, kr}
 	case .Underline, .Header:
 		soft, rad := tab_soft_rect(r, td.radius)
@@ -177,30 +192,40 @@ tab_top :: proc(r: Rect) -> f32 { return math.round(r.min.y + (r.max.y - r.min.y
 @(private)
 tab_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	td := (^Tab_Draw)(user)
+	if td.preview {
+		r, radii := tab_ring(b)
+		c        := td.ground
+		c.a       = 1
+		draw.rect_corners(dc, r, {c, c, c, c}, radii)
+		return
+	}
 	if td.under.a <= 0 { td.under = box_under(b) }
 	if td.style != .Folder || !td.on || td.compact {
 		tab_draw_style(b, td, dc)
 		return
 	}
-	s := gs()
-	p := px1()
-	r := b.rect
-	rad := min(td.radius, (r.max.y - r.min.y) / 3)
-	strip := tab_line_rect(b, td.foot + 2 * p)
-	bottom := math.round(strip.max.y)   // the line's bottom edge
-	line := bottom - p * 0.5            // the line's middle: its stroke's centre
-	top := tab_snap(tab_top(r) + p * 0.5, p)
-	edge := face_over(td.edge, box_under(b), s.space)
-	foot := min(td.foot, rad)
+	s      := gs()
+	p      := px1()
+	r      := b.rect
+	rad    := min(td.radius, (r.max.y - r.min.y) / 3)
+	strip  := tab_line_rect(b, td.foot + 2 * p)
+	bottom := math.round(strip.max.y) // the line's bottom edge
+	line   := bottom - p * 0.5 // the line's middle: its stroke's centre
+	top    := tab_snap(tab_top(r) + p * 0.5, p)
+	edge   := face_over(td.edge, box_under(b), s.space)
+	foot   := min(td.foot, rad)
 	xl, xr := tab_snap(r.min.x + p * 0.5, p), tab_snap(r.max.x - p * 0.5, p)
-	shape := tab_shape(xl, xr, top, line, rad, foot)
+	_, corners := tab_ring(b)
+	shape      := tab_shape(xl, xr, top, line, corners[0], corners[2], foot)
 	draw.push_clip(dc, {{strip.min.x, r.min.y}, {strip.max.x, bottom}})
 	defer draw.pop_clip(dc)
-	face := td.ground
+	face  := td.ground
 	face.a = 1
-	fill := draw.path_make(allocator = context.temp_allocator)
+	fill  := draw.path_make(allocator = context.temp_allocator)
 	draw.path_move_to(&fill, shape.points.data[0])
+
 	for q in collections.to_slice(&shape.points)[1:] { draw.path_line_to(&fill, q) }
+
 	draw.path_line_to(&fill, {xr + foot, bottom})
 	draw.path_line_to(&fill, {xl - foot, bottom})
 	draw.path_close(&fill)
@@ -216,7 +241,9 @@ tab_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	// layer of its own)
 	outline := draw.path_make(allocator = context.temp_allocator)
 	draw.path_move_to(&outline, {strip.min.x - p, line})
+
 	for q in collections.to_slice(&shape.points) { draw.path_line_to(&outline, q) }
+
 	draw.path_line_to(&outline, {strip.max.x + p, line})
 	draw.path_stroke(dc, &outline, p, edge)
 }
@@ -230,17 +257,23 @@ tab_snap :: proc(v, p: f32) -> f32 { return math.round(v - p * 0.5) + p * 0.5 }
 // `reach` wider on each side (a tab_panel: its frame draws the line, the tab strokes its own part of it).
 @(private = "file")
 tab_line_rect :: proc(b: ^Box, reach: f32) -> Rect {
-	r := Rect{{b.rect.min.x - reach, b.rect.min.y}, {b.rect.max.x + reach, b.rect.max.y}}
+	r := Rect {{b.rect.min.x - reach, b.rect.min.y}, {b.rect.max.x + reach, b.rect.max.y}}
+
 	for a := b.parent; a != nil; a = a.parent {
 		draws := a.custom == tab_line_draw || a.custom == tab_strip_draw
 		if draws && abs(a.rect.max.y - b.rect.max.y) <= 1 { r = a.rect }
 	}
+
 	return r
 }
 
 // The room before a row's first tab, in the style of the tabs_over around it (tab_style_inset).
 @(private)
-tab_strip_inset :: proc() -> f32 { return tab_style_inset(tab_style_now()) }
+tab_strip_inset :: proc() -> f32 {
+	sc := tab_scope_now()
+	if sc.style == .Folder && sc.surface.flush do return 0
+	return tab_style_inset(sc.style)
+}
 
 // Built first in a row of tabs' strip (a program's own too): the room before its first tab (a Folder's foot and a short
 // run of the line, a Segmented track's pad, nothing for the others).
@@ -250,12 +283,16 @@ tab_strip_start :: proc() { spacer(px(tab_strip_inset())) }
 // tangent to the line and to the side, round over its top at `top` with corners of `rad`, down through the other fillet
 // to the line at `x1 + foot`. `line` and the sides are stroke centres (tab_snap); `rad` and `foot` whole pixels.
 @(private = "file")
-tab_shape :: proc(x0, x1, top, line, rad, foot: f32) -> draw.Path {
+tab_shape :: proc(x0, x1, top, line, left, right, foot: f32) -> draw.Path {
 	o := draw.path_make(allocator = context.temp_allocator)
 	// (angles in turns from +x, y down: 0.25 points down, 0.5 left, 0.75 up)
-	draw.path_arc(&o, {x0 - foot, line - foot}, {foot, foot}, 0.25, 0)
-	draw.path_arc(&o, {x0 + rad, top + rad}, {rad, rad}, 0.5, 0.75)
-	draw.path_arc(&o, {x1 - rad, top + rad}, {rad, rad}, 0.75, 1)
-	draw.path_arc(&o, {x1 + foot, line - foot}, {foot, foot}, 0.5, 0.25)
+	if foot > 0 { draw.path_arc(&o, { x0 - foot, line - foot }, { foot, foot }, 0.25, 0) }
+	else { draw.path_move_to(&o, { x0, line }) }
+	if left > 0 { draw.path_arc(&o, { x0 + left, top + left }, { left, left }, 0.5, 0.75) }
+	else { draw.path_line_to(&o, { x0, top }) }
+	if right > 0 { draw.path_arc(&o, { x1 - right, top + right }, { right, right }, 0.75, 1) }
+	else { draw.path_line_to(&o, { x1, top }) }
+	if foot > 0 { draw.path_arc(&o, { x1 + foot, line - foot }, { foot, foot }, 0.5, 0.25) }
+	else { draw.path_line_to(&o, { x1, line }) }
 	return o
 }

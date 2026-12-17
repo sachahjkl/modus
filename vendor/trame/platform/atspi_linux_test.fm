@@ -1,0 +1,235 @@
+#+build linux
+#module platform
+
+#import "std:testing"
+#import "std:collections"
+#import "../dbus"
+
+@(test)
+atspi_snapshot_ranges :: proc(t: ^testing.T) {
+	b: A11y_Bridge
+	b.app.bridge = &b
+	defer { atspi_reset(&b); collections.destroy(&b.requests) }
+	publish :: proc(b: ^A11y_Bridge, text: string, lengths: []u8) {
+		u: A11y_Update
+		defer a11y_update_destroy(&u)
+		u.root, u.focus = 1, 1
+		if b.root == 0 {
+			u.tree_info = true
+			a11y_node(&u, 1, .Window)
+			a11y_children(&u, {2, 4})
+			a11y_node(&u, 4, .Button, {}, {.Click, .Focus})
+			a11y_str(&u, .Label, "Export")
+		}
+		a11y_node(&u, 2, .Text_Input, {}, {.Set_Text_Selection})
+		a11y_children(&u, {3})
+		a11y_str(&u, .Value, text)
+		a11y_selection(&u, 3, 3, 3, 1)
+		a11y_node(&u, 3, .Text_Run)
+		a11y_str(&u, .Value, text)
+		a11y_bytes(&u, .Character_Lengths, lengths)
+		atspi_apply(b, &u)
+	}
+
+	call :: proc(t: ^testing.T, n: ^Atspi_Node, member, signature, expected: string, args: []i32, iface: string = ATSPI_TEXT) -> dbus.Reader {
+		body := dbus.body_writer()
+
+		for value in args { dbus.w_i32(&body, value) }
+
+		msg   := dbus.Message {.iface, .member, .signature, body_bytes = collections.to_slice(&body.buf)}
+		reply := dbus.body_writer()
+		testing.expect_value(t, atspi_reply(n, ":1.2", &msg, &reply), expected)
+		return dbus.reader_make(collections.to_slice(&reply.buf))
+	}
+	publish(&b, "Aé🙂B", {1, 2, 4, 1})
+	field  := collections.get(&b.nodes, 2) or_else nil
+	button := collections.get(&b.nodes, 4) or_else nil
+	r      := call(t, &b.app, "GetChildAtIndex", "i", "(so)", {0}, ATSPI_ACCESSIBLE)
+	testing.expect_value(t, dbus.r_string(&r), ":1.2")
+	testing.expect_value(t, dbus.r_string(&r), "/org/a11y/atspi/accessible/1")
+	r = call(t, field, "GetText", "ii", "s", {1, 3})
+	testing.expect_value(t, dbus.r_string(&r), "é🙂")
+	r = call(t, field, "GetSelection", "i", "ii", {0})
+	testing.expect_value(t, dbus.r_i32(&r), i32(1))
+	testing.expect_value(t, dbus.r_i32(&r), i32(3))
+	a, f := atspi_selection(field)
+	testing.expect_value(t, a, 3)
+	testing.expect_value(t, f, 1)
+	r = call(t, field, "SetSelection", "iii", "b", {0, 3, 1})
+	testing.expect(t, dbus.r_bool(&r))
+	testing.expect_value(t, b.requests.data[0].sel, [4]u64 {3, 3, 3, 1})
+	r = call(t, button, "DoAction", "i", "b", {0}, ATSPI_ACTION)
+	testing.expect(t, dbus.r_bool(&r))
+	testing.expect_value(t, b.requests.data[1].target, u64(4))
+	publish(&b, "Ae\u0301🙂B", {1, 3, 4, 1})
+	testing.expect_value(t, b.requests.count, 1)
+	r = call(t, field, "GetText", "ii", "s", {1, -1})
+	testing.expect_value(t, dbus.r_string(&r), "e\u0301🙂B")
+	r = call(t, field, "SetCaretOffset", "i", "b", {2})
+	testing.expect(t, !dbus.r_bool(&r))
+	r = call(t, field, "SetCaretOffset", "i", "b", {3})
+	testing.expect(t, dbus.r_bool(&r))
+	testing.expect_value(t, b.requests.data[b.requests.count - 1].sel, [4]u64 {3, 2, 3, 2})
+	_ = call(t, field, "GetText", "ii", "", {-2, 3})
+	_ = call(t, field, "GetText", "ii", "", {1, 100})
+	u: A11y_Update
+	defer a11y_update_destroy(&u)
+	u.root, u.focus = 1, 4
+	a11y_node(&u, 1, .Window)
+	a11y_children(&u, {4})
+	atspi_apply(&b, &u)
+	testing.expect(t, !collections.has(&b.nodes, 2) && !collections.has(&b.nodes, 3))
+	testing.expect_value(t, b.requests.count, 1)
+	testing.expect_value(t, b.requests.data[0].target, u64(4))
+	a11y_update_clear(&u)
+	u.root, u.focus = 1, 4
+	a11y_node(&u, 4, .Password_Input)
+	a11y_str(&u, .Value, "private")
+	atspi_apply(&b, &u)
+	_ = call(t, button, "GetText", "ii", "", {0, -1})
+	atspi_reset(&b)
+	testing.expect_value(t, b.requests.count, 0)
+	testing.expect_value(t, b.nodes.count, 0)
+}
+
+@(test)
+atspi_window_activation :: proc(t: ^testing.T) {
+	p := atspi_mailbox("test")
+	testing.expect(t, p != nil)
+	if p == nil do return
+	defer atspi_destroy(p)
+	b := A11y_Bridge {worker = p}
+	defer { atspi_reset(&b); collections.destroy(&b.requests) }
+	u := A11y_Update {root = 1, focus = 2, tree_info = true}
+	defer a11y_update_destroy(&u)
+	a11y_node(&u, 1, .Window)
+	a11y_children(&u, {2, 3})
+	a11y_node(&u, 2, .Text_Input)
+	a11y_node(&u, 3, .Button)
+	check :: proc(t: ^testing.T, b: ^A11y_Bridge, active: bool, focused: u64) {
+		testing.expect(t, atspi_receive(b))
+
+		for id in ([3]u64 { 1, 2, 3 }) {
+			n      := collections.get(&b.nodes, id) or { testing.fail_now(t, "missing accessible"); return }
+			states := atspi_states(n, n.data.nodes.data[0])
+			testing.expect(t, (states & (1 << 1) != 0) == (active && id == 1))
+			testing.expect(t, (states & (1 << 12) != 0) == (id == focused))
+		}
+	}
+	testing.expect(t, atspi_publish(p, &u, {}, true) == .Applied)
+	check(t, &b, true, 2)
+	a11y_update_clear(&u)
+	u.root, u.focus = 1, 3
+	testing.expect(t, atspi_publish(p, &u, {}, true) == .Applied)
+	check(t, &b, true, 3)
+	testing.expect(t, atspi_publish(p, nil, {}, false) == .Applied)
+	check(t, &b, false, 0)
+	u.focus = 2
+	testing.expect(t, atspi_publish(p, &u, {}, false) == .Applied)
+	check(t, &b, false, 0)
+	testing.expect(t, atspi_publish(p, nil, {}, true) == .Applied)
+	check(t, &b, true, 2)
+	u.focus = u.root
+	testing.expect(t, atspi_publish(p, &u, {}, true) == .Applied)
+	check(t, &b, true, 0)
+}
+
+@(test)
+atspi_backpressure :: proc(t: ^testing.T) {
+	// Drive the consumer explicitly so no thread can empty the queue before the refusal.
+	p := atspi_mailbox("test")
+	testing.expect(t, p != nil)
+	if p == nil do return
+	defer atspi_destroy(p)
+	b := A11y_Bridge {worker = p}
+	defer { atspi_reset(&b); collections.destroy(&b.requests) }
+	u := A11y_Update {root = 1, tree_info = true}
+	defer a11y_update_destroy(&u)
+	a11y_node(&u, 1, .Window)
+	a11y_children(&u, {2})
+	a11y_node(&u, 2, .Button)
+	testing.expect(t, atspi_publish(p, &u, {}) == .Applied)
+	a11y_update_clear(&u)
+	u.root = 1
+	a11y_node(&u, 2, .Button)
+	a11y_str(&u, .Label, "queued")
+
+	for _ in 1..<ATSPI_MAX_UPDATES { testing.expect(t, atspi_publish(p, &u, {}) == .Applied) }
+
+	testing.expect(t, atspi_publish(p, &u, {}) == .Invalid)
+	testing.expect(t, atspi_state(p) == .Off)
+	testing.expect_value(t, p.updates.count, ATSPI_MAX_UPDATES)
+	testing.expect(t, poll_fd_wait(p.output, 0) == 0)
+	testing.expect(t, atspi_begin_dispatch(&b))
+	atspi_end_dispatch(&b)
+	testing.expect(t, collections.has(&b.nodes, 2))
+	testing.expect(t, atspi_state(p) == .Full)
+	wakes: u64
+	testing.expect(t, sys_read(p.output, &wakes, size_of(wakes)) == size_of(wakes) && wakes == 1)
+	testing.expect(t, atspi_publish(p, &u, {}) == .Invalid)
+	a11y_update_clear(&u)
+	u.root, u.tree_info = 1, true
+	a11y_node(&u, 1, .Window)
+	testing.expect(t, atspi_publish(p, &u, {}) == .Applied)
+	testing.expect(t, atspi_begin_dispatch(&b))
+	atspi_end_dispatch(&b)
+	testing.expect(t, atspi_state(p) == .Incremental && !collections.has(&b.nodes, 2))
+	testing.expect(t, poll_fd_wait(p.output, 0) == 0)
+
+	for _ in 0..<ATSPI_MAX_UPDATES { testing.expect(t, atspi_publish(p, &u, {}) == .Applied) }
+
+	testing.expect(t, atspi_publish(p, &u, {}) == .Invalid)
+	_ = sys_read(p.input, &wakes, size_of(wakes))
+	atspi_stop(p)
+	testing.expect(t, poll_fd_wait(p.input, 0) == 1)
+	testing.expect(t, !atspi_begin_dispatch(&b))
+	testing.expect(t, atspi_publish(p, &u, {}) == .Failed)
+	testing.expect(t, poll_fd_wait(p.output, 0) == 0)
+}
+
+@(test)
+atspi_request_wake :: proc(t: ^testing.T) {
+	p := atspi_mailbox("test")
+	testing.expect(t, p != nil)
+	if p == nil do return
+	defer atspi_destroy(p)
+	b := A11y_Bridge {worker = p}
+	defer collections.destroy(&b.requests)
+	w: Window
+	w.a11y       = p
+	b.app.bridge = &b
+	atspi_queue(&b.app, {target = 7, action = .Click})
+	atspi_end_dispatch(&b)
+	wakes: u64
+	testing.expect(t, sys_read(p.output, &wakes, size_of(wakes)) == size_of(wakes) && wakes == 1)
+
+	for _ in 0..<3 {
+		testing.expect(t, atspi_begin_dispatch(&b))
+		atspi_end_dispatch(&b)
+	}
+
+	testing.expect(t, poll_fd_wait(p.output, 0) == 0)
+	// A consumer that missed the batch while the worker held it needs exactly one new wake.
+	testing.expect(t, atspi_begin_dispatch(&b))
+	_, early := a11y_take_request(&w)
+	testing.expect(t, !early)
+	atspi_end_dispatch(&b)
+	testing.expect(t, sys_read(p.output, &wakes, size_of(wakes)) == size_of(wakes) && wakes == 1)
+	req, ok := a11y_take_request(&w)
+	testing.expect(t, ok && req.target == 7 && req.action == .Click)
+	testing.expect(t, atspi_begin_dispatch(&b))
+	atspi_end_dispatch(&b)
+	testing.expect(t, poll_fd_wait(p.output, 0) == 0)
+}
+
+@(test)
+atspi_changed_scalars :: proc(t: ^testing.T) {
+	at, removed, inserted := atspi_edit("🙂éZ", "🙂êZ")
+	testing.expect_value(t, at, 1)
+	testing.expect_value(t, removed, "é")
+	testing.expect_value(t, inserted, "ê")
+	at, removed, inserted = atspi_edit("a🙂z", "a🙂éz")
+	testing.expect_value(t, at, 2)
+	testing.expect_value(t, removed, "")
+	testing.expect_value(t, inserted, "é")
+}

@@ -1,0 +1,83 @@
+#+build linux
+#module platform
+
+#import "../dbus"
+#import "std:collections"
+#import "std:text/utf8"
+
+@(private)
+atspi_event :: proc(b: ^A11y_Bridge, id: u64, event, detail: string, a, z: int, value: string, iface: string = "org.a11y.atspi.Event.Object") {
+	w := dbus.body_writer()
+	dbus.w_string(&w, detail)
+	dbus.w_i32(&w, i32(a))
+	dbus.w_i32(&w, i32(z))
+	dbus.arg_variant_string(&w, value)
+	start, end := dbus.arg_dict_begin(&w)
+	dbus.arg_dict_end(&w, start, end)
+	dbus.emit_signal(b.conn, atspi_path(id), iface, event, "siiva{sv}", collections.to_slice(&w.buf))
+}
+
+@(private) ATSPI_WINDOW_EVENT :: "org.a11y.atspi.Event.Window"
+
+@(private)
+atspi_enter :: proc(b: ^A11y_Bridge, old_window, old_focus: u64) {
+	if !b.embedded || !b.active do return
+	if b.root != old_window {
+		atspi_event(b, b.root, "StateChanged", "active", 1, 0, "")
+		atspi_event(b, b.root, "Activate", "", 0, 0, "", ATSPI_WINDOW_EVENT)
+	}
+	if b.focus != 0 && (b.focus != old_focus || b.root != old_window) {
+		atspi_event(b, b.focus, "StateChanged", "focused", 1, 0, "")
+	}
+}
+
+@(private)
+atspi_leave :: proc(b: ^A11y_Bridge, old_window, old_focus, window, focus: u64) {
+	if !b.embedded || old_window == 0 do return
+	if old_focus != 0 && (old_focus != focus || old_window != window) {
+		atspi_event(b, old_focus, "StateChanged", "focused", 0, 0, "")
+	}
+	if old_window != window {
+		atspi_event(b, old_window, "StateChanged", "active", 0, 0, "")
+		atspi_event(b, old_window, "Deactivate", "", 0, 0, "", ATSPI_WINDOW_EVENT)
+	}
+}
+
+// Shared bytes can end inside a scalar (é and ê share the leading byte).
+@(private)
+atspi_edit :: proc(before, after: string) -> (offset: int, removed, inserted: string) {
+	i, j, k := 0, len(before), len(after)
+
+	for i < min(j, k) && before[i] == after[i] { i += 1 }
+
+	for i > 0 && i < j && before[i] & 0xc0 == 0x80 { i -= 1 }
+
+	for j > i && k > i && before[j - 1] == after[k - 1] { j -= 1; k -= 1 }
+
+	for j < len(before) && before[j] & 0xc0 == 0x80 { j += 1; k += 1 }
+
+	return utf8.rune_count_in_string(before[:i]), before[i:j], after[i:k]
+}
+
+@(private)
+atspi_changes :: proc(n: ^Atspi_Node, old: ^A11y_Update) {
+	node := n.data.nodes.data[0]
+	role := A11y_Role(node.role)
+	if role == .Password_Input || role == .Text_Run do return
+
+	for p in a11y_node_props(&n.data, 0) {
+		if p.kind != .Live || p.a == 0 do continue
+		name := a11y_node_string(&n.data, 0, .Label)
+		if name != "" && (old.nodes.count == 0 || name != a11y_node_string(old, 0, .Label)) {
+			atspi_event(n.bridge, node.id, "Announcement", "", int(p.a), 0, name)
+		}
+	}
+
+	if old.nodes.count == 0 || !atspi_has_text(role) || !atspi_has_text(A11y_Role(old.nodes.data[0].role)) { return }
+	before, after := a11y_node_string(old, 0, .Value), a11y_node_string(&n.data, 0, .Value)
+	if before != after {
+		at, removed, inserted := atspi_edit(before, after)
+		if removed != "" { atspi_event(n.bridge, node.id, "TextChanged", "delete", at, utf8.rune_count_in_string(removed), removed) }
+		if inserted != "" { atspi_event(n.bridge, node.id, "TextChanged", "insert", at, utf8.rune_count_in_string(inserted), inserted) }
+	}
+}

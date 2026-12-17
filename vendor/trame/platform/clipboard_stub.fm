@@ -9,16 +9,29 @@
 // nothing is there, nothing can be written. Linux has its own.
 
 clipboard_sequence :: proc() -> u32 { return 0 }
+
 clipboard_formats :: proc() -> Clipboard_Formats { return {} }
-clipboard_format_names :: proc(w: ^Window, allocator: Allocator = context.allocator) -> []string { return nil }
-clipboard_get_image :: proc(w: ^Window, allocator: Allocator = context.allocator) -> (img: Clipboard_Image, ok: bool) { return }
-clipboard_get_html :: proc(w: ^Window, allocator: Allocator = context.allocator) -> (html, source_url: string, ok: bool) { return }
-clipboard_get_files :: proc(w: ^Window, allocator: Allocator = context.allocator) -> (paths: []string, ok: bool) { return }
-clipboard_files_cut :: proc(w: ^Window) -> bool { return false }
-clipboard_request :: proc(w: ^Window, format: Clipboard_Format) -> u64 { return 0 }   // (no read: no answer comes)
-clipboard_set :: proc(w: ^Window, c: Clipboard_Content) -> bool { return false }
-clipboard_set_html :: proc(w: ^Window, html: string, text: string = "", source_url: string = "") -> bool { return false }
-clipboard_set_image :: proc(w: ^Window, img: Clipboard_Image) -> bool { return false }
-clipboard_set_files :: proc(w: ^Window, paths: []string) -> bool { return false }
-clipboard_watch :: proc(w: ^Window, on: bool) -> bool { return !on }
-clipboard_changed :: proc(w: ^Window) -> bool { return false }
+
+clipboard_format_names :: proc(w: ^Window, allocator: Allocator = context.allocator) -> []string { _ = w; _ = allocator; return nil }
+
+clipboard_get_image :: proc(w: ^Window, allocator: Allocator = context.allocator) -> (img: Clipboard_Image, ok: bool) { _ = w; _ = allocator; return }
+
+clipboard_get_html :: proc(w: ^Window, allocator: Allocator = context.allocator) -> (html, source_url: string, ok: bool) { _ = w; _ = allocator; return }
+
+clipboard_get_files :: proc(w: ^Window, allocator: Allocator = context.allocator) -> (paths: []string, ok: bool) { _ = w; _ = allocator; return }
+
+clipboard_files_cut :: proc(w: ^Window) -> bool { _ = w; return false }
+
+clipboard_request :: proc(w: ^Window, format: Clipboard_Format) -> u64 { _ = w; _ = format; return 0 } // (no read: no answer comes)
+
+clipboard_set :: proc(w: ^Window, c: Clipboard_Content) -> bool { _ = w; _ = c; return false }
+
+clipboard_set_html :: proc(w: ^Window, html: string, text: string = "", source_url: string = "") -> bool { _ = w; _ = html; _ = text; _ = source_url; return false }
+
+clipboard_set_image :: proc(w: ^Window, img: Clipboard_Image) -> bool { _ = w; _ = img; return false }
+
+clipboard_set_files :: proc(w: ^Window, paths: []string) -> bool { _ = w; _ = paths; return false }
+
+clipboard_watch :: proc(w: ^Window, on: bool) -> bool { _ = w; return !on }
+
+clipboard_changed :: proc(w: ^Window) -> bool { _ = w; return false }

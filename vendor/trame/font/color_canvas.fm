@@ -1,7 +1,6 @@
 #+build windows
 #module font
 
-#import "base:runtime"
 #import "std:memory"
 #import "std:os"
 
@@ -26,7 +25,7 @@ Color_Glyph :: struct {
 // image instead. false for a plain outline glyph, a face with no color, or an id that no live face has.
 glyph_is_color :: proc(s: ^State, face: Font_Id, gid: u16, size: f32) -> bool {
 	f := face_ptr(s, face)
-	if f == nil || !f.color || size <= 0 { return false }
+	if f == nil || !f.color || size <= 0 do return false
 	return is_color_glyph(s, f, gid, size)
 }
 
@@ -37,42 +36,44 @@ glyph_is_color :: proc(s: ^State, face: Font_Id, gid: u16, size: f32) -> bool {
 // it keeps them past a temp reset.
 color_glyph_rgba :: proc(s: ^State, face: Font_Id, gid: u16, size: f32, fg: [3]u8 = {}, allocator: Allocator = context.temp_allocator) -> (cg: Color_Glyph, ok: bool) {
 	f := face_ptr(s, face)
-	if f == nil || !f.color || size <= 0 { return }
+	if f == nil || !f.color || size <= 0 do return
 
 	// the COLR interpreter when it owns the glyph (Builtin engine, or a glyph Direct2D must not be given)
 	if colr_draws(s, f, gid) {
 		bm := colr_draw(s, face, f, gid, size, 0, fg) or { return }
 		defer memory.free(bm.px, os.heap_allocator())
-		if bm.w <= 0 || bm.h <= 0 { return }
+		if bm.w <= 0 || bm.h <= 0 do return
 		px := (memory.make_slice(u8, bm.w * bm.h * 4, allocator) or_else nil)
-		if px == nil { return }
-		copy(px, bm.px)   // already straight-alpha RGBA
-		return Color_Glyph{px = px, w = bm.w, h = bm.h, ox = f32(-bm.origin.x), oy = f32(-bm.origin.y)}, true
+		if px == nil do return
+		copy(px, bm.px) // already straight-alpha RGBA
+		return Color_Glyph {.px, w = bm.w, h = bm.h, ox = f32(-bm.origin.x), oy = f32(-bm.origin.y)}, true
 	}
 
 	// Direct2D (COLR v1, sbix / CBDT / SVG): premultiplied BGRA cut from a private device
 	d2d, paint := color_caps(s)
-	if !d2d { return }
-	ids := [1]u16{gid}
-	advs := [1]f32{0}
-	offs := [1]DWRITE_GLYPH_OFFSET{}
-	run := DWRITE_GLYPH_RUN{fontFace = f.dw, fontEmSize = size, glyphCount = 1, glyphIndices = &ids[0], glyphAdvances = &advs[0], glyphOffsets = &offs[0]}
+	if !d2d do return
+	ids  := [gid]
+	advs := [1]f32 {0}
+	offs := [1]DWRITE_GLYPH_OFFSET {}
+	run  := DWRITE_GLYPH_RUN {fontFace = f.dw, fontEmSize = size, glyphCount = 1, glyphIndices = &ids[0], glyphAdvances = &advs[0], glyphOffsets = &offs[0]}
 	fmts, text_color := glyph_formats(s, &run, paint)
-	if fmts == 0 { return }
+	if fmts == 0 do return
 	bpx, w, h, origin, _, drawn := color_render(s, f, &run, 0, fg, true, fmts, text_color)
-	if !drawn || w <= 0 || h <= 0 { return }
+	if !drawn || w <= 0 || h <= 0 do return
 	px := (memory.make_slice(u8, w * h * 4, allocator) or_else nil)
-	if px == nil { return }
+	if px == nil do return
+
 	// premultiplied BGRA -> straight RGBA
 	for i := 0; i < w * h; i += 1 {
 		b, g, r, a := bpx[i * 4], bpx[i * 4 + 1], bpx[i * 4 + 2], bpx[i * 4 + 3]
 		d := px[i * 4:][:4]
 		switch a {
-		case 0:   d[0], d[1], d[2], d[3] = 0, 0, 0, 0
+		case 0: d[0], d[1], d[2], d[3] = 0, 0, 0, 0
 		case 255: d[0], d[1], d[2], d[3] = r, g, b, 255
 		case:
 			d[0], d[1], d[2], d[3] = unpremultiply(r, a), unpremultiply(g, a), unpremultiply(b, a), a
 		}
 	}
-	return Color_Glyph{px = px, w = w, h = h, ox = f32(-origin.x), oy = f32(-origin.y)}, true
+
+	return Color_Glyph {.px, .w, .h, ox = f32(-origin.x), oy = f32(-origin.y)}, true
 }

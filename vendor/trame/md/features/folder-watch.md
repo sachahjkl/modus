@@ -32,7 +32,7 @@ files (themes.txt, the preferences) need the same thing. One watcher in `trame:f
   interface thread never calls the system for it. The wake is written only once the watch is open, under the lock
   (`watch_close` cannot free it between the test and the write).
 - **The heap's memory.** The set is shared by two threads; a frame's or a test's allocator is not.
-- **The waiting thread runs at the normal priority** (`ui.folder_watch_thread_start`, the local source's and the file
+- **The waiting thread runs at the normal priority** (`ui.folder_watch_start`, the local source's and the file
   tree's). It runs a moment per change, so a low priority saves nothing; at Windows' lowest it waits for a free
   processor, and a busy machine has none. Found on the WARP CI: test programs side by side, each making frames without a
   pause, kept the thread from running for more than 20 s, and a file made in the folder shown never showed. Linux's
@@ -46,11 +46,15 @@ files (themes.txt, the preferences) need the same thing. One watcher in `trame:f
   rename's field must not lose its row. Not while a reading is on its way (it is read again after it) nor while a name is
   edited. The reading is `F5`'s (`.Again`): the same folder keeps its entries until the answer, and the rows'
   identities (by name) keep the selection, the scroll and the active row.
-- **One watch and one thread per State for the local source** (`File_Local_Watch`), started at the first follow. The
-  thread gathers the folders told and posts one wake while none is queued: a busy folder never fills the State's queue.
-- **ui.destroy does not join the thread.** A post on its way waits on a full queue that the interface's thread no
-  longer drains. The memory is counted (the State's reference, the thread's); `watch_stop` ends the wait, the last
-  reference frees it. A post after ui.destroy is refused by the State's `Task_Box`.
+- **One watch and one thread per State for the local source** (`File_Local_Watch`). The chores start the thread.
+  The interface publishes the latest folder list and the stop flag atomically. The thread checks these requests
+  when its native wait returns, with a bound on idle waits. This checks only memory; file changes still come from
+  native notifications. The thread owns all native watch operations, including close.
+- **At most one report is queued.** The thread collects further changes in its own set until the queued report has
+  been consumed. The State takes ownership of that report without sharing a lock with the thread.
+- **ui.destroy does not join the thread.** The State drops its reference, and the watch thread can finish later.
+  The starter, the watch thread and a report in transit keep their data alive until delivery or disposal.
+  The State's `Task_Box` refuses posts after close.
 
 ## Kept apart
 
@@ -59,6 +63,9 @@ files (themes.txt, the preferences) need the same thing. One watcher in `trame:f
   state again", not "these folders changed". Its walk up the ancestors and the registry keys have no use for a folder
   shown; the folder watcher's set and grouping have none for it. Two small pieces, each with one job, cost less than one
   with modes.
+- Setup starts and stops its integration watch on the worker pool. A close during startup gives cleanup to the
+  startup worker. The native callback keeps its own flag and counted wake link. It never uses the dialog or waits for
+  space in the UI post queue, so dialog destruction can wait for cleanup without blocking the callback.
 
 ## Refused
 

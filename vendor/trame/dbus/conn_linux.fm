@@ -21,15 +21,15 @@ time :: #import "std:temporal"
 libc :: #foreign "system:c"
 @(default_calling_convention = "c", private)
 #foreign libc {
-	socket  :: proc(domain, type, protocol: i32) -> i32 ---
+	socket :: proc(domain, type, protocol: i32) -> i32 ---
 	connect :: proc(fd: i32, addr: rawptr, len: u32) -> i32 ---
-	send    :: proc(fd: i32, buf: rawptr, len: uint, flags: i32) -> int ---
-	recv    :: proc(fd: i32, buf: rawptr, len: uint, flags: i32) -> int ---
-	fcntl   :: proc(fd: i32, cmd: i32, #c_vararg args: ..any) -> i32 ---
+	send :: proc(fd: i32, buf: rawptr, len: uint, flags: i32) -> int ---
+	recv :: proc(fd: i32, buf: rawptr, len: uint, flags: i32) -> int ---
+	fcntl :: proc(fd: i32, cmd: i32, #c_vararg args: ..any) -> i32 ---
 	setsockopt :: proc(fd: i32, level, name: i32, value: rawptr, len: u32) -> i32 ---
-	getuid  :: proc() -> u32 ---
-	close   :: proc(fd: i32) -> i32 ---
-	@(link_name="poll") poll_c :: proc(fds: rawptr, nfds: uint, timeout: i32) -> i32 ---
+	getuid :: proc() -> u32 ---
+	close :: proc(fd: i32) -> i32 ---
+	@(link_name = "poll") poll_c :: proc(fds: rawptr, nfds: uint, timeout: i32) -> i32 ---
 }
 
 @(private) AF_UNIX :: 1
@@ -70,7 +70,7 @@ Timeval_C :: struct { sec, usec: i64 }
 // Off by default: the agreement costs one more round trip of the handshake, which only a caller that passes files needs.
 connect_bus :: proc(bus: Bus_Kind, allocator: Allocator = context.allocator, unix_fds: bool = false) -> ^Conn {
 	addr := bus_address(bus)
-	if addr == "" { return nil }
+	if addr == "" do return nil
 	return connect_bus_address(addr, allocator, unix_fds)
 }
 
@@ -78,17 +78,17 @@ connect_bus :: proc(bus: Bus_Kind, allocator: Allocator = context.allocator, uni
 // org.a11y.Bus.GetAddress). Same handshake as connect_bus.
 connect_bus_address :: proc(addr: string, allocator: Allocator = context.allocator, unix_fds: bool = false) -> ^Conn {
 	path := unix_path_of(addr)
-	if path == "" { return nil }
+	if path == "" do return nil
 	fd := socket(AF_UNIX, SOCK_STREAM, 0)
-	if fd < 0 { return nil }
+	if fd < 0 do return nil
 	sa: Sockaddr_Un
 	sa.family = AF_UNIX
 	addrlen: u32
 	// an abstract socket name starts with a NUL byte in the address (Linux); "@" in the address stands for it
 	if path[0] == '@' {
 		sa.path[0] = 0
-		n := copy(sa.path[1:], path[1:])
-		addrlen = u32(size_of(u16) + 1 + n)
+		n         := copy(sa.path[1:], path[1:])
+		addrlen    = u32(size_of(u16) + 1 + n)
 	} else {
 		n := min(len(path), len(sa.path) - 1)
 		copy(sa.path[:], path[:n])
@@ -98,14 +98,14 @@ connect_bus_address :: proc(addr: string, allocator: Allocator = context.allocat
 	set_nonblocking(fd)
 	c := (memory.new(Conn, allocator) or_else nil)
 	c.allocator = allocator
-	c.fd = fd
-	c.serial = 1
-	c.in_buf = collections.array_make(u8, 0, allocator)
-	c.waiters = collections.array_make(Waiter, 0, allocator)
+	c.fd        = fd
+	c.serial    = 1
+	c.in_buf    = collections.array_make(u8, 0, allocator)
+	c.waiters   = collections.array_make(Waiter, 0, allocator)
 	c.reply_arenas = collections.array_make(^memory.Growing_Arena, 0, allocator)
-	c.subs = collections.array_make(Subscription, 0, allocator)
-	c.pending = collections.array_make(Pending, 0, allocator)
-	c.msg_arena = memory.growing_arena_make(os.page_allocator())
+	c.subs         = collections.array_make(Subscription, 0, allocator)
+	c.pending      = collections.array_make(Pending, 0, allocator)
+	c.msg_arena    = memory.growing_arena_make(os.page_allocator())
 	if !auth_external(c, unix_fds) || !hello(c) { conn_close(c); return nil }
 	c.state = .Ready
 	return c
@@ -114,19 +114,27 @@ connect_bus_address :: proc(addr: string, allocator: Allocator = context.allocat
 // connect(2), limited: a listener whose backlog is full holds a blocking connect back for as long as SO_SNDTIMEO says.
 @(private)
 connect_bounded :: proc(fd: i32, sa: ^Sockaddr_Un, addrlen: u32) -> bool {
-	limit := Timeval_C{sec = HANDSHAKE_MS / MS_PER_SECOND}
+	limit := Timeval_C {sec = HANDSHAKE_MS / MS_PER_SECOND}
 	if setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, size_of(limit)) < 0 { return false }
+
 	for {
-		if connect(fd, sa, addrlen) == 0 { return true }
-		if posix.errno() != .EINTR { return false }
+		if connect(fd, sa, addrlen) == 0 do return true
+		if posix.errno() != .EINTR do return false
 	}
 }
 
 // The socket's fd for a program's own poll(2). -1 once the connection is lost: nothing is left to wait on. Readable means
 // "call dispatch".
-conn_fd :: proc(c: ^Conn) -> i32 { return c == nil ? -1 : c.fd }
+conn_fd :: proc(c: ^Conn) -> i32 { return c == nil ? - 1: c.fd }
 
-conn_name :: proc(c: ^Conn) -> string { return c == nil ? "" : c.unique_name }
+conn_name :: proc(c: ^Conn) -> string { return c == nil ?"": c.unique_name }
+
+// /org/freedesktop/portal/desktop/request/SENDER/TOKEN: the sender is the connection's name without its colon, its dots
+// as underscores (temporary allocator).
+portal_request_path :: proc(conn: ^Conn, token: string) -> string {
+	sender, _ := strings.replace_all(strings.trim_prefix(conn_name(conn), ":"), ".", "_", context.temp_allocator)
+	return (strings.concatenate([]string {"/org/freedesktop/portal/desktop/request/", sender, "/", token}, context.temp_allocator) or_else "")
+}
 
 // Whether file descriptors can go on this connection: asked at connect_bus (`unix_fds`), and the bus agreed.
 conn_unix_fds :: proc(c: ^Conn) -> bool { return c != nil && c.unix_fds }
@@ -138,7 +146,7 @@ conn_alive :: proc(c: ^Conn) -> bool { return c != nil && c.state == .Ready }
 // read and the calls still waiting are dispatch's to finish.
 @(private)
 conn_lost :: proc(c: ^Conn) {
-	if c.state == .Lost { return }
+	if c.state == .Lost do return
 	c.state = .Lost
 	close(c.fd)
 	c.fd = -1
@@ -146,11 +154,13 @@ conn_lost :: proc(c: ^Conn) {
 
 // Frees the connection, whatever its state. Not from one of its handlers: they run on what it frees.
 conn_close :: proc(c: ^Conn) {
-	if c == nil { return }
+	if c == nil do return
 	assert(c.running == 0, "conn_close from one of the connection's handlers")
 	conn_lost(c)
 	a := c.allocator
+
 	for s in collections.to_slice(&c.subs) { memory.free(s.rule, a); memory.free(s.iface, a); memory.free(s.member, a); memory.free(s.path, a) }
+
 	collections.destroy(&c.subs)
 	if c.exports != nil { for e in collections.to_slice(c.exports) { memory.free(e.path, a) }; collections.destroy(c.exports); memory.free(c.exports, a) }
 	collections.destroy(&c.pending)
@@ -158,7 +168,9 @@ conn_close :: proc(c: ^Conn) {
 	memory.free(c.unique_name, a)
 	memory.destroy(&c.msg_arena)
 	collections.destroy(&c.waiters)
+
 	for arena in collections.to_slice(&c.reply_arenas) { memory.destroy(arena); memory.free(arena, a) }
+
 	collections.destroy(&c.reply_arenas)
 	memory.free(c, a)
 }
@@ -173,7 +185,7 @@ bus_address :: proc(bus: Bus_Kind) -> string {
 		if a := posix.getenv("DBUS_SESSION_BUS_ADDRESS"); a != nil && string(a) != "" { return string(a) }
 		// the well-known per-user path
 		if rt := posix.getenv("XDG_RUNTIME_DIR"); rt != nil && string(rt) != "" {
-			return (strings.concatenate([]string{"unix:path=", string(rt), "/bus"}, context.temp_allocator) or_else "")
+			return (strings.concatenate([]string {"unix:path=", string(rt), "/bus"}, context.temp_allocator) or_else "")
 		}
 	case .System:
 		if a := posix.getenv("DBUS_SYSTEM_BUS_ADDRESS"); a != nil && string(a) != "" { return string(a) }
@@ -187,17 +199,20 @@ bus_address :: proc(bus: Bus_Kind) -> string {
 @(private)
 unix_path_of :: proc(addr: string) -> string {
 	rest := addr
+
 	for entry in strings.split_iterator(&rest, ";") {
-		if !strings.has_prefix(entry, "unix:") { continue }
+		if !strings.has_prefix(entry, "unix:") do continue
 		fields := entry[len("unix:"):]
-		kv := fields
+		kv     := fields
+
 		for pair in strings.split_iterator(&kv, ",") {
-			if strings.has_prefix(pair, "path=") { return pair[len("path="):] }
+			if strings.has_prefix(pair, "path=") do return pair[len("path="):]
 			if strings.has_prefix(pair, "abstract=") {
-				return (strings.concatenate([]string{"@", pair[len("abstract="):]}, context.temp_allocator) or_else "")
+				return (strings.concatenate([]string {"@", pair[len("abstract="):]}, context.temp_allocator) or_else "")
 			}
 		}
 	}
+
 	return ""
 }
 
@@ -210,22 +225,22 @@ unix_path_of :: proc(addr: string) -> string {
 @(private)
 auth_external :: proc(c: ^Conn, unix_fds: bool) -> bool {
 	// the mandatory leading NUL (the "credentials" byte)
-	zero := [1]u8{0}
-	if !send_all(c.fd, zero[:]) { return false }
-	uid := getuid()
-	hex := uid_hex(uid, context.temp_allocator)
-	line := (strings.concatenate([]string{"AUTH EXTERNAL ", hex, "\r\n"}, context.temp_allocator) or_else "")
-	if !send_all(c.fd, transmute([]u8)line) { return false }
+	zero := [1]u8 {0}
+	if !send_all(c.fd, zero) do return false
+	uid  := getuid()
+	hex  := uid_hex(uid, context.temp_allocator)
+	line := (strings.concatenate([]string {"AUTH EXTERNAL ", hex, "\r\n"}, context.temp_allocator) or_else "")
+	if !send_all(c.fd, transmute([]u8) line) do return false
 	line_buf: [AUTH_LINE_BYTES]u8
-	resp := read_line(c.fd, line_buf[:], HANDSHAKE_MS)
-	if !strings.has_prefix(resp, "OK ") { return false }
+	resp := read_line(c.fd, line_buf, HANDSHAKE_MS)
+	if !strings.has_prefix(resp, "OK ") do return false
 	if unix_fds {
 		ask := "NEGOTIATE_UNIX_FD\r\n"
-		if !send_all(c.fd, transmute([]u8)ask) { return false }
-		c.unix_fds = read_line(c.fd, line_buf[:], HANDSHAKE_MS) == "AGREE_UNIX_FD"
+		if !send_all(c.fd, transmute([]u8) ask) do return false
+		c.unix_fds = read_line(c.fd, line_buf, HANDSHAKE_MS) == "AGREE_UNIX_FD"
 	}
 	begin := "BEGIN\r\n"
-	if !send_all(c.fd, transmute([]u8)begin) { return false }
+	if !send_all(c.fd, transmute([]u8) begin) do return false
 	return true
 }
 
@@ -233,16 +248,18 @@ auth_external :: proc(c: ^Conn, unix_fds: bool) -> bool {
 @(private)
 uid_hex :: proc(uid: u32, allocator: Allocator = context.allocator) -> string {
 	dec := u32_to_string(uid, context.temp_allocator)
-	b := strings.builder_make(0, allocator)
-	for ch in transmute([]u8)dec {
-		strings.builder_write_byte(&b, hex_digit(ch >> 4))
-		strings.builder_write_byte(&b, hex_digit(ch & 0xf))
+	b   := strings.builder_make(0, allocator)
+
+	for ch in transmute([]u8) dec {
+		_ = strings.builder_write_byte(&b, hex_digit(ch >> 4))
+		_ = strings.builder_write_byte(&b, hex_digit(ch & 0xf))
 	}
+
 	return strings.to_string(&b)
 }
 
 @(private)
-hex_digit :: proc(v: u8) -> u8 { return v < 10 ? '0' + v : 'a' + (v - 10) }
+hex_digit :: proc(v: u8) -> u8 { return v < 10 ?'0' + v: 'a' + (v - 10) }
 
 @(private)
 u32_to_string :: proc(v: u32, allocator: Allocator = context.allocator) -> string {
@@ -250,7 +267,9 @@ u32_to_string :: proc(v: u32, allocator: Allocator = context.allocator) -> strin
 	buf: [U32_DECIMAL_DIGITS]u8
 	i := len(buf)
 	x := v
+
 	for x > 0 { i -= 1; buf[i] = '0' + u8(x % 10); x /= 10 }
+
 	return (strings.clone(string(buf[i:]), allocator) or_else "")
 }
 
@@ -259,7 +278,8 @@ u32_to_string :: proc(v: u32, allocator: Allocator = context.allocator) -> strin
 @(private)
 read_line :: proc(fd: i32, buf: []u8, limit_ms: int) -> string {
 	start := time.monotonic_now()
-	n := 0
+	n     := 0
+
 	for n < len(buf) {
 		one: [1]u8
 		r := recv(fd, &one[0], 1, 0)
@@ -268,38 +288,41 @@ read_line :: proc(fd: i32, buf: []u8, limit_ms: int) -> string {
 			if n >= 2 && buf[n - 2] == '\r' && buf[n - 1] == '\n' { return string(buf[:n - 2]) }
 			continue
 		}
-		if r == 0 { return "" }
+		if r == 0 do return ""
 		#partial switch posix.errno() {
 		case .EINTR:
 			continue
 		case .EAGAIN:
 			left := remaining_ms(start, limit_ms)
-			if left <= 0 { return "" }
-			pfd := Pollfd_C{fd = fd, events = POLLIN_C}
+			if left <= 0 do return ""
+			pfd := Pollfd_C {.fd, events = POLLIN_C}
 			poll_c(&pfd, 1, i32(left))
 			continue
 		}
 		return ""
 	}
+
 	return ""
 }
 
 @(private)
 send_all :: proc(fd: i32, data: []u8) -> bool {
 	off := 0
+
 	for off < len(data) {
 		n := send(fd, &data[off], uint(len(data)) - uint(off), MSG_NOSIGNAL)
-		if n > 0 { off += int(n); continue }
-		if n == 0 { return false }
+		if n > 0 { off += n; continue }
+		if n == 0 do return false
 		#partial switch posix.errno() {
 		case .EINTR:
 			continue
-		case .EAGAIN:   // (a full socket is no lost one)
-			pfd := Pollfd_C{fd = fd, events = POLLOUT_C}
-			if poll_c(&pfd, 1, SEND_STALL_MS) != 0 { continue }
+		case .EAGAIN: // (a full socket is no lost one)
+			pfd := Pollfd_C {.fd, events = POLLOUT_C}
+			if poll_c(&pfd, 1, SEND_STALL_MS) != 0 do continue
 		}
 		return false
 	}
+
 	return true
 }
 
@@ -310,27 +333,28 @@ send_all :: proc(fd: i32, data: []u8) -> bool {
 // what sendmsg leaves goes as send_all sends. The descriptors stay the caller's.
 @(private)
 send_with_fds :: proc(fd: i32, data: []u8, fds: []i32) -> bool {
-	if len(fds) == 0 { return send_all(fd, data) }
-	if len(fds) > MAX_UNIX_FDS || len(data) == 0 { return false }
+	if len(fds) == 0 do return send_all(fd, data)
+	if len(fds) > MAX_UNIX_FDS || len(data) == 0 do return false
 	// (a cmsghdr then the ints, aligned as CMSG_SPACE wants: 8 bytes on Linux, hence words of 8 bytes)
 	control: [(size_of(posix.cmsghdr) + MAX_UNIX_FDS * size_of(i32)) / 8 + 1]u64
 	payload := len(fds) * size_of(i32)
-	cmsg := (^posix.cmsghdr)(&control[0])
+	cmsg    := (^posix.cmsghdr)(&control[0])
 	cmsg.cmsg_level = posix.SOL_SOCKET
-	cmsg.cmsg_type = posix.SCM_RIGHTS
-	cmsg.cmsg_len = cast(uint)(size_of(posix.cmsghdr) + payload)
+	cmsg.cmsg_type  = posix.SCM_RIGHTS
+	cmsg.cmsg_len   = cast(uint)(size_of(posix.cmsghdr) + payload)
 	copy(posix.CMSG_DATA(cmsg)[:payload], ([^]u8)(raw_data(fds))[:payload])
-	iov := posix.iovec{iov_base = raw_data(data), iov_len = uint(len(data))}
-	msg := posix.msghdr{msg_iov = &iov, msg_iovlen = 1, msg_control = &control[0], msg_controllen = cast(uint)((size_of(posix.cmsghdr) + payload + 7) &~ 7)}
+	iov := posix.iovec {iov_base = raw_data(data), iov_len = uint(len(data))}
+	msg := posix.msghdr {msg_iov = &iov, msg_iovlen = 1, msg_control = &control[0], msg_controllen = cast(uint)((size_of(posix.cmsghdr) + payload + 7) &~ 7)}
+
 	for {
 		n := posix.sendmsg(posix.FD(fd), &msg, {.NOSIGNAL})
-		if n > 0 { return send_all(fd, data[n:]) }
+		if n > 0 do return send_all(fd, data[n:])
 		#partial switch posix.errno() {
 		case .EINTR:
 			continue
 		case .EAGAIN:
-			pfd := Pollfd_C{fd = fd, events = POLLOUT_C}
-			if poll_c(&pfd, 1, SEND_STALL_MS) != 0 { continue }
+			pfd := Pollfd_C {.fd, events = POLLOUT_C}
+			if poll_c(&pfd, 1, SEND_STALL_MS) != 0 do continue
 		}
 		return false
 	}
@@ -348,8 +372,8 @@ set_nonblocking :: proc(fd: i32) {
 @(private)
 hello :: proc(c: ^Conn) -> bool {
 	msg, ok := call(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "", nil, BUS_CALL_TIMEOUT_MS)
-	if !ok || msg.type != .Method_Return { return false }
-	r := msg_reader(&msg)
+	if !ok || msg.type != .Method_Return do return false
+	r    := msg_reader(&msg)
 	name := r_string(&r)
 	c.unique_name = (strings.clone(name, c.allocator) or_else "")
 	return c.unique_name != ""

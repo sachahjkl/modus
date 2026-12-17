@@ -41,7 +41,7 @@ altgr_reset :: proc(s: ^AltGr_State) {
 altgr_step :: proc(s: ^AltGr_State, key: AltGr_Key, down: bool, extended: bool, paired_rmenu: bool) -> (suppress: bool) {
 	switch key {
 	case .Control:
-		if extended { return false }   // Right Ctrl is never synthetic AltGr
+		if extended do return false // Right Ctrl is never synthetic AltGr
 		if down {
 			if paired_rmenu {
 				s.synthetic_ctrl = true
@@ -50,24 +50,22 @@ altgr_step :: proc(s: ^AltGr_State, key: AltGr_Key, down: bool, extended: bool, 
 			s.lctrl_physical = true
 			return false
 		}
-		if paired_rmenu || (s.altgr_down && !s.lctrl_physical) {
-			return true
-		}
+		if paired_rmenu || (s.altgr_down && !s.lctrl_physical) do return true
 		s.lctrl_physical = false
 		return false
 
 	case .Menu:
-		if !extended { return false }  // Left Alt is never AltGr
+		if !extended do return false // Left Alt is never AltGr
 		if down {
 			if s.synthetic_ctrl || s.altgr_down {
 				s.synthetic_ctrl = false
-				s.altgr_down = true
+				s.altgr_down     = true
 				return true
 			}
 			return false
 		}
 		if s.altgr_down || s.synthetic_ctrl {
-			s.altgr_down = false
+			s.altgr_down     = false
 			s.synthetic_ctrl = false
 			return true
 		}
@@ -88,8 +86,8 @@ altgr_filter_mods :: proc(s: AltGr_State, k: Key_Mod_State) -> (m: Modifiers) {
 	// AltGr is active when Windows paired synthetic LCtrl with RAlt and RAlt is still held,
 	// or when LCtrl+RAlt are both down without a physical LCtrl press (e.g. held before focus).
 	altgr := k.ralt && (s.altgr_down || (k.lctrl && !s.lctrl_physical))
-	if k.rctrl || (k.lctrl && (!altgr || s.lctrl_physical)) { m += {.Ctrl} }
-	if k.lshift || k.rshift { m += {.Shift} }
-	if k.lalt || (k.ralt && !altgr) { m += {.Alt} }
+	if k.rctrl || (k.lctrl && (!altgr || s.lctrl_physical)) { m += { .Ctrl } }
+	if k.lshift || k.rshift { m += { .Shift } }
+	if k.lalt || (k.ralt && !altgr) { m += { .Alt } }
 	return
 }

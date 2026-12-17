@@ -8,15 +8,14 @@ i18n :: #import "../i18n"
 #import "../qr"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // What a qr_code box keeps between builds: its text's code, encoded again only when the text changes.
 @(private)
 Qr_Cached :: struct {
-	text: string,   // owned (the map's allocator)
-	code: qr.Code,  // empty when the text is too long (err)
+	text: string, // owned (the map's allocator)
+	code: qr.Code, // empty when the text is too long (err)
 	err:  qr.Error,
-	seen: u64,      // the last build that built the box: the others are dropped at its end (qr_trim)
+	seen: u64, // the last build that built the box: the others are dropped at its end (qr_trim)
 }
 
 @(private = "file")
@@ -37,19 +36,19 @@ qr_code :: proc(id: string, text: string, size: f32) -> Signal {
 	s := gs()
 	// (a rounded border of the theme, a gap inside it, then the white square: a frame around the code, which on a dark
 	// dialog reads as drawn, not cut out)
-	edge := color("text")
+	edge   := color("text")
 	edge.a *= QR_FRAME_ALPHA
 	next_merge({width = px(size), height = px(size), radius = font_size() * QR_RADIUS_EM, border = edge})
 	b := build_box({.Draw_Border}, id)
 	c := collections.get_ptr(&s.qr_codes, b.key)
 	if c == nil || c.text != text {
 		allocator := s.qr_codes.allocator
-		if c != nil { qr_cached_free(c, allocator) } else { collections.set(&s.qr_codes, b.key, {}); c = collections.get_ptr(&s.qr_codes, b.key) }
-		c.text = (strings.clone(text, allocator) or_else "")
+		if c != nil { qr_cached_free(c, allocator) } else { _ = collections.set(&s.qr_codes, b.key, {}); c = collections.get_ptr(&s.qr_codes, b.key) }
+		c.text        = (strings.clone(text, allocator) or_else "")
 		c.code, c.err = qr.encode(text, .Medium, allocator)
 	}
 	c.seen = s.build_index
-	d := frame_new(Qr_Draw)
+	d     := frame_new(Qr_Draw)
 	d.code = c.code
 	b.custom, b.custom_user = qr_draw, d
 	a11y_default(b, {role = .Image, name = fmt.to_string(i18n.tr("QR code: {}"), text, allocator = frame_allocator())})
@@ -67,24 +66,30 @@ qr_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	code := (^Qr_Draw)(user).code
 	draw.push_clip(dc, b.rect)
 	defer draw.pop_clip(dc)
-	gap := math.round(font_size() * QR_FRAME_GAP_EM)
+	gap   := math.round(font_size() * QR_FRAME_GAP_EM)
 	white := draw.rect_pad(b.rect, -gap)
 	radii := box_drawn_radii(gs(), b)
+
 	for &r in radii { r = max(0, r - gap) }
+
 	draw.rect_corners(dc, white, colors4({1, 1, 1, 1}), radii)
-	if code.size == 0 { return }
-	box := draw.rect_size(white)
+	if code.size == 0 do return
+	box  := draw.rect_size(white)
 	unit := qr_module_pixels(min(box.x, box.y), code.size)
 	side := unit * f32(code.size + 2 * qr.QUIET_ZONE)
 	// whole pixels from the box's corner, centred: every module edge on a pixel edge
-	origin := [2]f32{math.round(white.min.x + (box.x - side) / 2), math.round(white.min.y + (box.y - side) / 2)} + unit * qr.QUIET_ZONE
+	origin := [2]f32 {math.round(white.min.x + (box.x - side) / 2), math.round(white.min.y + (box.y - side) / 2)} + unit * qr.QUIET_ZONE
+
 	// one rect per horizontal run of dark modules
-	for y in 0 ..< code.size {
+	for y in 0..<code.size {
 		x := 0
+
 		for x < code.size {
 			if !qr.module(code, x, y) { x += 1; continue }
 			start := x
+
 			for x < code.size && qr.module(code, x, y) { x += 1 }
+
 			top := origin.y + f32(y) * unit
 			draw.rect(dc, {{origin.x + f32(start) * unit, top}, {origin.x + f32(x) * unit, top + unit}}, {0, 0, 0, 1})
 		}
@@ -101,7 +106,9 @@ qr_cached_free :: proc(c: ^Qr_Cached, allocator: Allocator = context.allocator) 
 @(private)
 qr_trim :: proc(s: ^State) {
 	dead := collections.array_make(Key, 0, context.temp_allocator)
-	for _me0 in s.qr_codes.entries { if _me0.state != .Occupied do continue; k := _me0.key; c := _me0.value; if c.seen != s.build_index { collections.append(&dead, k) } }
+
+	for _me0 in s.qr_codes.entries { if _me0.state != .Occupied do continue; k := _me0.key; c := _me0.value; if c.seen != s.build_index { _ = collections.append(&dead, k) } }
+
 	for k in collections.to_slice(&dead) {
 		qr_cached_free(collections.get_ptr(&s.qr_codes, k), s.qr_codes.allocator)
 		collections.remove(&s.qr_codes, k)
@@ -111,5 +118,6 @@ qr_trim :: proc(s: ^State) {
 @(private)
 qr_destroy :: proc(s: ^State) {
 	for _me0 in s.qr_codes.entries { if _me0.state != .Occupied do continue; c := _me0.value; qr_cached_free(&c, s.qr_codes.allocator) }
+
 	collections.destroy(&s.qr_codes)
 }

@@ -85,6 +85,15 @@ program declares each tool once. The toolkit shows it in the bar, or elsewhere w
 
 ## A tool that opens a menu
 
+Keep the focused tool's group and item key across a fold. The overflow button takes focus while
+the tool is hidden. Enter opens overflow at that tool, even after reordering. If the tool returns
+to the bar first, give it focus only while the overflow button still owns the keyboard.
+If the button disappears, prefer its next enabled neighbour, then its previous one, then the
+first stop in the bar. Keep keys, not indices: removing a tool shifts all later positions.
+Overflow belongs to the tool only while its group still contains it. Another folded group
+cannot claim a removed tool's focus. Use the saved item only for the initial keyboard selection.
+After that, the menu owns navigation, including frames without input.
+
 - Insert, Picture, a zoom: a tool whose act is to show a menu. `Toolbar_Tool.menu` is the id of a menu that the program
   builds as any menu (`if ui.menu(id) { ... }`, outside the bar). In the bar the tool opens it under its own box (its
   anchor: a second click closes it) and is lit while it is open. Folded, the tool is a submenu row of the "…" menu, and

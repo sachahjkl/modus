@@ -19,10 +19,9 @@ platform.taskbar_attention(w, true)
   a change. The fraction is kept in thousandths (`TASKBAR_STEPS`), so a progress told at each received byte calls the
   system a thousand times at most. A handle per progress, a builder, or one call with every part were refused: the
   parts change at different times, and each one alone is the program's sentence.
-- **What the system is asked is derived from the state, never kept apart.** The backends read `Window.taskbar` and
-  apply it whole when the system needs it again (a taskbar button created, Explorer restarted). So there is no queue of
-  calls to replay and no second copy to keep in step. This is the one state machine of the feature: the wanted state,
-  then per system whether it can be shown now (Windows: the button exists; Wayland: the surface was presented).
+- **The window pump publishes changes.** A build updates `Window.taskbar` immediately and queues a snapshot in the
+  window command queue. The pump applies snapshots in request order. Closing a window discards its pending snapshots.
+  Windows still reads the current state when Explorer creates the button again.
 - **Each system its own best, no lowest common denominator.** Windows has the richest button and gets all of it: the
   progress's five states, a picture over the icon with its spoken words, a flash. Linux docks read the Unity launcher
   entry: count, progress and urgent, with no state for paused or failed. The table below says the difference; Windows
@@ -40,7 +39,8 @@ platform.taskbar_attention(w, true)
   given without words gets the toolkit's "%d waiting" in the person's language.
 - **Linux: one entry per program.** The Unity entry names the program's desktop file
   (`application://<app id>.desktop`, `set_app_id`), not a window. The window that changed last decides what the dock
-  shows; its end clears the entry, the end of another window does not. The entry goes as a signal on the thread's
+  shows; polling another window later does not replay an older entry. Closing the window that published the entry
+  clears it. The entry goes as a signal on the thread's
   session bus (`dbus.emit_signal`: no reply is waited for). Its object path is libunity's
   (`/com/canonical/unity/launcherentry/<hash of the URI>`); docks match the interface, not the path.
 - **Wayland's attention is an activation the compositor refuses, asked only where it marks.** Wayland has no urgency

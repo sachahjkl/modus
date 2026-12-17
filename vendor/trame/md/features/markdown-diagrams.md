@@ -1,5 +1,10 @@
 # Mermaid diagrams in Markdown
 
+Math shares the diagram queue and its ownership rules. The source stays in the rich run for selection,
+copy and incomplete answers. Only the frame binds the drawing to the run. The same paths follow the
+text colour and screen scale. Inline and display use different layouts, even for the same source.
+A display occupies its own line. An inline equation shares the baseline of the surrounding prose.
+
 A ````mermaid``` block in any Markdown a program shows is drawn as its diagram. papier and opencode native each laid
 out the blocks with `trame:mermaid`, for each theme lightness, and kept the drawings in a cache. The shared layer is in
 `trame:markdown`:
@@ -10,6 +15,10 @@ out the blocks with `trame:mermaid`, for each theme lightness, and kept the draw
 - `markdown.diagram_view`: a diagram in a `ui.preview` (zoom and pan), for a viewer.
 
 ## Decisions
+
+- **A node's fill determines label contrast.** A custom fill can invert the theme's lightness.
+  Resolve the label against the node's own solid fill during layout, before SVG groups disappear.
+  Preserve readable colours and leave unrelated edge labels and ordinary SVG drawings alone.
 
 - **The layout is a procedure the program gives (`Diagrams.layout`), usually `mermaid.layout`.** `trame:mermaid` links
   the native library (trame_native). If `markdown` imported `mermaid`, every program that shows Markdown would link it,
@@ -27,7 +36,8 @@ out the blocks with `trame:mermaid`, for each theme lightness, and kept the draw
   every program has it with no code. A viewer gives `diagram_of` a theme of its own (`diagram_theme_dropdown`).
 - **A chosen theme brings its background.** Mermaid's themes are made for their background: white, or #333 for the dark
   one. Drawn on the program's, a light diagram in a dark program loses its contrast. So a chosen theme is drawn on its
-  own background, a margin of `DIAGRAM_PAD_EM` around it, rounded as a table. `.Program` draws on the program's.
+  own background with a margin of `DIAGRAM_PAD_EM` around it. The background shares the square corners of other
+  technical blocks. The diagram keeps the shapes defined by its layout. `.Program` draws on the program's background.
 - **A bound on the entries (`DIAGRAMS_KEPT` by default).** At the bound, the entry used least recently (by the build
   index) goes. A pending entry never goes: its task writes it. An entry the current build asked for never goes either:
   its box draws it after the build. With more diagrams on the screen than the bound, the cache keeps more for a while.
@@ -48,6 +58,10 @@ out the blocks with `trame:mermaid`, for each theme lightness, and kept the draw
 - **The engine is merman** (native/mermaid), Mermaid's parser, layouts and SVG ported to Rust. Its labels are SVG text
   (`htmlLabels: false`), in the classic look; its colours are in a style sheet, which the svg package reads (css.fm).
   On a flowchart of nested subgraphs it took 4 ms.
+
+- **A thin stroke keeps continuous coverage.** A direct line under one screen pixel can miss every pixel center.
+  Keep its width and use the affine rectangle path, which adds room for antialiasing. Apply this in the draw layer
+  for all direct strokes. The test locates the flat top of a stadium and a rectangle from their SVG geometry.
 
 ## Refused
 

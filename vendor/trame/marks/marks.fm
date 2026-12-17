@@ -34,18 +34,18 @@ Box :: struct { min, max: Vec }
 Tool :: enum u8 { Select, Rectangle, Ellipse, Arrow, Line, Pen, Highlighter, Text, Pixelate, Blur, Crop }
 Tools :: bit_set[Tool; u16]
 
-TOOLS_ALL :: Tools{.Select, .Rectangle, .Ellipse, .Arrow, .Line, .Pen, .Highlighter, .Text, .Pixelate, .Blur, .Crop}
+TOOLS_ALL :: Tools {.Select, .Rectangle, .Ellipse, .Arrow, .Line, .Pen, .Highlighter, .Text, .Pixelate, .Blur, .Crop}
 
 Kind :: enum u8 {
 	Rectangle,
 	Ellipse,
 	Arrow,
 	Line,
-	Pen,           // ink: its samples, through trame:ink
-	Highlighter,   // a translucent box of its colour
+	Pen, // ink: its samples, through trame:ink
+	Highlighter, // a translucent box of its colour
 	Text,
-	Pixelate,      // hides what is under its box behind a mosaic of the picture
-	Blur,          // hides what is under its box behind a blurred copy of the picture
+	Pixelate, // hides what is under its box behind a mosaic of the picture
+	Blur, // hides what is under its box behind a blurred copy of the picture
 }
 
 // What a bar offers to change for a kind.
@@ -54,15 +54,15 @@ Props :: bit_set[Prop; u16]
 
 kind_props :: proc(k: Kind) -> Props {
 	switch k {
-	case .Rectangle:   return {.Color, .Fill, .Width, .Dash, .Radius}
-	case .Ellipse:     return {.Color, .Fill, .Width, .Dash}
-	case .Arrow:       return {.Color, .Width, .Dash, .Heads, .Path}
-	case .Line:        return {.Color, .Width, .Dash}
-	case .Pen:         return {.Color, .Width}
+	case .Rectangle: return {.Color, .Fill, .Width, .Dash, .Radius}
+	case .Ellipse: return {.Color, .Fill, .Width, .Dash}
+	case .Arrow: return {.Color, .Width, .Dash, .Heads, .Path}
+	case .Line: return {.Color, .Width, .Dash}
+	case .Pen: return {.Color, .Width}
 	case .Highlighter: return {.Color}
-	case .Text:        return {.Color, .Fill, .Text_Size, .Bold, .Text_Look}
-	case .Pixelate:    return {.Pixel_Size}
-	case .Blur:        return {.Blur_Radius}
+	case .Text: return {.Color, .Fill, .Text_Size, .Bold, .Text_Look}
+	case .Pixelate: return {.Pixel_Size}
+	case .Blur: return {.Blur_Radius}
 	}
 	return {}
 }
@@ -81,7 +81,7 @@ Arrow_Path :: enum u8 { Straight, Freehand }
 
 // The look of a shape. Lengths are logical pixels: on a picture taken at 200 %, a 4 px stroke is 8 of its pixels.
 Style :: struct {
-	color:       u32,   // 0xRRGGBB, sRGB
+	color: u32, // 0xRRGGBB, sRGB
 	// 0xAARRGGBB, sRGB: a box's or an ellipse's inside, a text's outline or box. Alpha 0: none (a text's outline or box
 	// then takes black or white, whichever stands out from its letters)
 	fill_color:  u32,
@@ -90,66 +90,66 @@ Style :: struct {
 	text_look:   Text_Look,
 	bold:        bool,
 	dash:        Dash,
-	radius:      f32,   // Rectangle: its corners
+	radius:      f32, // Rectangle: its corners
 	heads:       Heads,
-	pixel_size:  f32,   // Pixelate: a cell's side
-	blur_radius: f32,   // Blur
-	path:        Arrow_Path,   // Arrow: how the tool draws the next one
+	pixel_size:  f32, // Pixelate: a cell's side
+	blur_radius: f32, // Blur
+	path:        Arrow_Path, // Arrow: how the tool draws the next one
 }
 
 // The swatches offered when the program gives none: red first, which reads on any screenshot.
-COLORS :: [8]u32{0xE53935, 0xFB8C00, 0xFDD835, 0x43A047, 0x1E88E5, 0x8E24AA, 0x000000, 0xFFFFFF}
-OPAQUE :: u32(0xFF000000)   // the alpha of a fill colour that is there
-WIDTH_MIN :: 1              // a stroke's width, logical pixels: a slider's ends
+COLORS :: [8]u32 {0xE53935, 0xFB8C00, 0xFDD835, 0x43A047, 0x1E88E5, 0x8E24AA, 0x000000, 0xFFFFFF}
+OPAQUE :: u32(0xFF000000) // the alpha of a fill colour that is there
+WIDTH_MIN :: 1 // a stroke's width, logical pixels: a slider's ends
 WIDTH_MAX :: 40
-RADIUS_MAX :: 60            // a rectangle's corners, logical pixels
-TEXT_SIZES :: [4]f32{16, 24, 32, 48}
-TEXT_SIZE_MIN :: 6          // what the scale handle can make of a text, logical pixels
+RADIUS_MAX :: 60 // a rectangle's corners, logical pixels
+TEXT_SIZES :: [4]f32 {16, 24, 32, 48}
+TEXT_SIZE_MIN :: 6 // what the scale handle can make of a text, logical pixels
 TEXT_SIZE_MAX :: 400
 // The choices of Blur's radius and Pixelate's cell: a few, each a blurred copy or a mosaic made once per picture
-BLUR_RADII :: [4]f32{4, 8, 16, 32}
-PIXEL_SIZES :: [4]f32{6, 12, 24, 48}
+BLUR_RADII :: [4]f32 {4, 8, 16, 32}
+PIXEL_SIZES :: [4]f32 {6, 12, 24, 48}
 
-STYLE_DEFAULT :: Style{color = 0xE53935, width = 4, text_size = 24, blur_radius = 8, pixel_size = 12, heads = .End}
-HIGHLIGHT_COLOR :: 0xFDD835   // (the yellow swatch)
+STYLE_DEFAULT :: Style {color = 0xE53935, width = 4, text_size = 24, blur_radius = 8, pixel_size = 12, heads = .End}
+HIGHLIGHT_COLOR :: 0xFDD835 // (the yellow swatch)
 HIGHLIGHT_ALPHA :: 0.4
 
 // The pen's ink when the program gives none: a felt marker, a little thinner where the hand is fast, round ends. Its
 // width is the style's.
-PEN_DEFAULT :: ink.Pen{nib = .Round, width = 4, thinning = 0.3, smoothing = 0.5, min_width = 0.5}
+PEN_DEFAULT :: ink.Pen {nib = .Round, width = 4, thinning = 0.3, smoothing = 0.5, min_width = 0.5}
 
-HIT_PX       :: 6      // how far from a stroke a press still takes it, window pixels
-HANDLE_PX    :: 7      // how far from a handle's centre a press takes it, window pixels
-SMALL_PX     :: 4      // a shape drawn smaller than this on the screen was a click: it is dropped
-ZOOM_MIN     :: 0.05
-ZOOM_MAX     :: 16
-ZOOM_STEP    :: 1.25   // one notch of the wheel, one Ctrl+= or Ctrl+-
-WHEEL_PAN_PX :: 60     // window pixels a notch of the wheel pans
-FIT_MARGIN   :: 0.96   // the share of the canvas a fitted picture takes: its edge stays visible
-NUDGE_FAST   :: 10     // picture pixels a step with Shift
-DUPLICATE_PX :: 16     // logical pixels a copy lands from its original
-TEXT_OUTLINE :: 0.16   // a text's outline, in its text size (half of it shows: the letters cover the rest)
-TEXT_BOX_PAD :: 0.25   // the room around a text on a box, in its text size
-TEXT_BOX_ROUND :: 0.2  // a text's box's corners, in its text size
-SCALE_MIN    :: 0.02   // the least a drawing is scaled to, of its size
-SIMPLIFY_PX  :: 2      // how far a freehand arrow's curve may leave the pointer's path, window pixels
+HIT_PX :: 6 // how far from a stroke a press still takes it, window pixels
+HANDLE_PX :: 7 // how far from a handle's centre a press takes it, window pixels
+SMALL_PX :: 4 // a shape drawn smaller than this on the screen was a click: it is dropped
+ZOOM_MIN :: 0.05
+ZOOM_MAX :: 16
+ZOOM_STEP :: 1.25 // one notch of the wheel, one Ctrl+= or Ctrl+-
+WHEEL_PAN_PX :: 60 // window pixels a notch of the wheel pans
+FIT_MARGIN :: 0.96 // the share of the canvas a fitted picture takes: its edge stays visible
+NUDGE_FAST :: 10 // picture pixels a step with Shift
+DUPLICATE_PX :: 16 // logical pixels a copy lands from its original
+TEXT_OUTLINE :: 0.16 // a text's outline, in its text size (half of it shows: the letters cover the rest)
+TEXT_BOX_PAD :: 0.25 // the room around a text on a box, in its text size
+TEXT_BOX_ROUND :: 0.2 // a text's box's corners, in its text size
+SCALE_MIN :: 0.02 // the least a drawing is scaled to, of its size
+SIMPLIFY_PX :: 2 // how far a freehand arrow's curve may leave the pointer's path, window pixels
 
 Shape :: struct {
-	kind:      Kind,
+	kind: Kind,
 	// a box's two corners, or a line's two ends (a: where it starts). Text: its top left, then its bottom right as
 	// measured. Pen: its box, made from its samples. Freehand arrow: its first and last points
-	a, b:      Vec,
+	a, b: Vec,
 	// Arrow: where its middle handle is, from the middle of a-b, in the chord's frame (along, across) and in chord
 	// lengths; zero: straight
-	bend:      Vec,
-	points:    collections.Array(Vec),          // Arrow drawn freehand (owned): its points, simplified at the release; nil: from a to b
+	bend:   Vec,
+	points: collections.Array(Vec), // Arrow drawn freehand (owned): its points, simplified at the release; nil: from a to b
 	// Arrow: its path flattened (owned), made again when its ends, bend or points change (arrow_trace): the figures and
 	// the hit test read it with no work
-	curve:     collections.Array(Vec),
-	samples:   collections.Array(ink.Sample),   // Pen (owned): picture pixels
-	text:      string,                // Text (owned): its lines separated by "\n"
-	style:     Style,
-	picked:    bool,                  // in the selection (not compared, not undone: an undo selects nothing)
+	curve:   collections.Array(Vec),
+	samples: collections.Array(ink.Sample), // Pen (owned): picture pixels
+	text:    string, // Text (owned): its lines separated by "\n"
+	style:   Style,
+	picked:  bool, // in the selection (not compared, not undone: an undo selects nothing)
 	// Pen: its ink (owned), made from the samples and the width when either changes (pen_trace), so a frame draws it
 	// with no work
 	polygon:   [][2]f32,
@@ -167,31 +167,31 @@ Snapshot :: struct {
 Measure :: proc(user: rawptr, text: string, size: f32, bold: bool) -> Vec
 
 Doc :: struct {
-	size:         Vec,   // the picture, pixels
-	scale:        f32,   // the picture's pixels per logical pixel
-	shapes:       collections.Array(Shape),   // drawn in order: the last one on top
-	selected:     int,   // the shape picked whose style the bar shows; -1: none picked
-	picked_count: int,   // how many shapes are picked, and of which kinds (made again when the picks change)
+	size:         Vec, // the picture, pixels
+	scale:        f32, // the picture's pixels per logical pixel
+	shapes:       collections.Array(Shape), // drawn in order: the last one on top
+	selected:     int, // the shape picked whose style the bar shows; -1: none picked
+	picked_count: int, // how many shapes are picked, and of which kinds (made again when the picks change)
 	picked_kinds: bit_set[Kind; u16],
-	crop:         Box,   // what the picture keeps when it is done (has_crop), in its pixels
+	crop:         Box, // what the picture keeps when it is done (has_crop), in its pixels
 	has_crop:     bool,
 	history:      tk_undo.Stack(Snapshot),
-	pending:      Snapshot,   // the document when the gesture began (has_pending)
+	pending:      Snapshot, // the document when the gesture began (has_pending)
 	has_pending:  bool,
-	pen:          ink.Pen,    // the pen's ink; its width is each shape's style's
+	pen: ink.Pen, // the pen's ink; its width is each shape's style's
 	// counts the kept changes (an undo step pushed, a slider's run that merged into one, an undo, a redo): a program
 	// that keeps the picture's state saves it again when this moves
-	edits:        u64,
-	measure:      Measure,
-	user:         rawptr,     // the measure's
+	edits:   u64,
+	measure: Measure,
+	user:    rawptr, // the measure's
 }
 
 // Where the picture is shown. Window pixels: the canvas box, the offset from its top left, the zoom.
 View :: struct {
 	canvas: Box,
-	zoom:   f32,   // window pixels per picture pixel
-	offset: Vec,   // the picture's top left, from the canvas's top left
-	fit:    bool,  // the picture is fitted to the canvas at each place (until a zoom or a pan)
+	zoom:   f32, // window pixels per picture pixel
+	offset: Vec, // the picture's top left, from the canvas's top left
+	fit:    bool, // the picture is fitted to the canvas at each place (until a zoom or a pan)
 }
 
 // Scale: one handle at the bottom right of a text or a drawing, that makes all of it larger or smaller.
@@ -199,21 +199,21 @@ View :: struct {
 Handle :: enum u8 { None, Top_Left, Top, Top_Right, Right, Bottom_Right, Bottom, Bottom_Left, Left, Start, End, Scale, Bend }
 Handles :: bit_set[Handle; u16]
 
-BOX_HANDLES :: Handles{.Top_Left, .Top, .Top_Right, .Right, .Bottom_Right, .Bottom, .Bottom_Left, .Left}
-LINE_HANDLES :: Handles{.Start, .End}
-ARROW_HANDLES :: Handles{.Start, .End, .Bend}
+BOX_HANDLES :: Handles {.Top_Left, .Top, .Top_Right, .Right, .Bottom_Right, .Bottom, .Bottom_Left, .Left}
+LINE_HANDLES :: Handles {.Start, .End}
+ARROW_HANDLES :: Handles {.Start, .End, .Bend}
 
 // The interaction's states.
-Idle      :: struct {}
-Drawing   :: struct { index: int }                     // a new shape follows the pointer
-Moving    :: struct { last: Vec }                      // the shapes picked; picture pixels
+Idle :: struct {}
+Drawing :: struct { index: int } // a new shape follows the pointer
+Moving :: struct { last: Vec } // the shapes picked; picture pixels
 // the press and the shape as it was (for Scale, the whole shape as it was: the document kept when the gesture began;
 // for Bend, a: where the handle was). index -1: the crop's box
-Resizing  :: struct { index: int, handle: Handle, start, a, b: Vec }
-Panning   :: struct { last: Vec }                      // window pixels
-Cropping  :: struct { start: Vec }
-Selecting :: struct { start, at: Vec, add: bool }      // a box that picks the shapes it touches; add: Shift
-Typing    :: struct { index: int, before: string, fresh: bool }   // before: the text as it was (owned); fresh: a new text
+Resizing :: struct { index: int, handle: Handle, start, a, b: Vec }
+Panning :: struct { last: Vec } // window pixels
+Cropping :: struct { start: Vec }
+Selecting :: struct { start, at: Vec, add: bool } // a box that picks the shapes it touches; add: Shift
+Typing :: struct { index: int, before: string, fresh: bool } // before: the text as it was (owned); fresh: a new text
 
 Mode :: union #no_nil { Idle, Drawing, Moving, Resizing, Panning, Cropping, Selecting, Typing }
 
@@ -221,12 +221,12 @@ Button :: enum u8 { Left, Middle, Right }
 
 // The events, in window pixels. pan: Space is held (a left drag pans then). time: milliseconds, any origin (the pen's
 // speed); pressure and tilt: the pointer's, as trame:ink's Sample takes them.
-Press    :: struct { at: Vec, button: Button, shift, pan, double: bool, time: f64, pressure: f32, tilt: [2]f32 }
-Move     :: struct { at: Vec, shift: bool, time: f64, pressure: f32, tilt: [2]f32 }
-Release  :: struct { at: Vec, button: Button, shift: bool }
-Wheel    :: struct { at: Vec, delta: Vec, zoom, sideways: bool }   // delta: notches, +y away from the top
-Typed    :: struct { text: string }   // the text field's text now (not kept)
-Type_End :: struct { keep: bool }     // Enter or a press elsewhere keep the text; Escape gives back the one before
+Press :: struct { at: Vec, button: Button, shift, pan, double: bool, time: f64, pressure: f32, tilt: [2]f32 }
+Move :: struct { at: Vec, shift: bool, time: f64, pressure: f32, tilt: [2]f32 }
+Release :: struct { at: Vec, button: Button, shift: bool }
+Wheel :: struct { at: Vec, delta: Vec, zoom, sideways: bool } // delta: notches, +y away from the top
+Typed :: struct { text: string } // the text field's text now (not kept)
+Type_End :: struct { keep: bool } // Enter or a press elsewhere keep the text; Escape gives back the one before
 
 Event :: union { Press, Move, Release, Wheel, Typed, Type_End }
 
@@ -234,12 +234,12 @@ Event :: union { Press, Move, Release, Wheel, Typed, Type_End }
 Run_Field :: enum u8 { None, Color, Fill_Color, Width, Radius }
 
 Model :: struct {
-	doc:     Doc,
-	view:    View,
-	mode:    Mode,
-	tool:    Tool,
-	styles:  [Tool]Style,   // each tool's own, for its next shape
-	typing:  u32,           // counts the starts of Typing: the widget puts the shape's text in its field at a new one
+	doc:    Doc,
+	view:   View,
+	mode:   Mode,
+	tool:   Tool,
+	styles: [Tool]Style, // each tool's own, for its next shape
+	typing: u32, // counts the starts of Typing: the widget puts the shape's text in its field at a new one
 	// counts every change the screen shows (a gesture's move too): the widget makes its figures again only when it moved
 	changes: u64,
 	// the last undo step was a run of run_field on this shape (its index + 1; 0: none), and the stack was this long
@@ -250,12 +250,12 @@ Model :: struct {
 
 // What a program sets. A zero field takes the toolkit's choice.
 Options :: struct {
-	scale:   f32,                // the picture's pixels per logical pixel (0: 1)
-	tool:    Maybe(Tool),        // the tool chosen first (nil: Arrow)
-	styles:  [Tool]Style,        // each tool's first style (a zero style: the toolkit's)
-	pen:     Maybe(ink.Pen),     // the pen's ink (nil: PEN_DEFAULT); its width is the style's
-	measure: Measure,            // nil: a text is as wide as its letters count, as tall as its size
-	user:    rawptr,             // the measure's
+	scale:   f32, // the picture's pixels per logical pixel (0: 1)
+	tool:    Maybe(Tool), // the tool chosen first (nil: Arrow)
+	styles:  [Tool]Style, // each tool's first style (a zero style: the toolkit's)
+	pen:     Maybe(ink.Pen), // the pen's ink (nil: PEN_DEFAULT); its width is the style's
+	measure: Measure, // nil: a text is as wide as its letters count, as tall as its size
+	user:    rawptr, // the measure's
 }
 
 // Each tool's style when the program gives none.
@@ -268,19 +268,20 @@ style_default :: proc(t: Tool) -> Style {
 }
 
 // A model of a picture of size pixels, with nothing drawn on it yet.
-init :: proc(m: ^Model, size: [2]int, o: Options = Options{}) {
-	m^ = {}
-	m.doc = {size = {f32(size.x), f32(size.y)}, scale = o.scale > 0 ? o.scale : 1, selected = -1, measure = o.measure, user = o.user}
+init :: proc(m: ^Model, size: [2]int, o: Options = Options {}) {
+	m^        = {}
+	m.doc     = {size = {f32(size.x), f32(size.y)}, scale = o.scale > 0 ?o.scale: 1, selected = -1, measure = o.measure, user = o.user}
 	m.doc.pen = o.pen.? or_else PEN_DEFAULT
-	m.view = {zoom = 1, fit = true}
-	m.mode = Idle{}
-	m.tool = o.tool.? or_else .Arrow
-	for t in Tool { m.styles[t] = o.styles[t] != {} ? o.styles[t] : style_default(t) }
+	m.view    = {zoom = 1, fit = true}
+	m.mode    = Idle {}
+	m.tool    = o.tool.? or_else .Arrow
+
+	for t in Tool { m.styles[t] = o.styles[t] != {}?o.styles[t]: style_default(t) }
 }
 
 destroy :: proc(m: ^Model) {
 	if t, typing := m.mode.(Typing); typing { memory.free(t.before, context.allocator) }
-	m.mode = Idle{}
+	m.mode = Idle {}
 	shapes_free(collections.to_slice(&m.doc.shapes))
 	collections.destroy(&m.doc.shapes)
 	tk_undo.destroy(&m.doc.history, snapshot_free)

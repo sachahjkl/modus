@@ -1,0 +1,26 @@
+#module ui
+
+#import "../i18n"
+
+Toggle :: i18n.Toggle
+Toggle_Spec :: i18n.Toggle_Spec
+toggle_spec :: i18n.toggle_spec
+
+toggle_label :: proc(spec: Toggle_Spec) -> string {
+	return i18n.tr_context(spec.note.translator_context, spec.note.label, {file = spec.file})
+}
+
+toggle_value :: proc(target: ^$T, spec: Toggle_Spec) -> ^bool {
+	#for f in type_info(T).fields {
+		#if f.has_note(Toggle) {
+			if f.name == spec.field { return &target.(f) }
+		}
+	}
+
+	assert(false, "toggle descriptor does not match the preferences")
+	return nil
+}
+
+preference_toggle :: proc(target: ^$T, spec: Toggle_Spec) -> bool {
+	return toggle(spec.widget_id, toggle_label(spec), toggle_value(target, spec))
+}

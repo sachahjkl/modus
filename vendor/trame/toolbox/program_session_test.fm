@@ -17,18 +17,20 @@ a_free_port_can_be_listened_on :: proc(t: ^testing.T) {
 	port: int
 	l: socket.Socket_Handle
 	err: socket.Socket_Error
-	for _ in 0 ..< 5 {
+
+	for _ in 0..<5 {
 		ok: bool
 		port, ok = free_port()
 		testing.expect(t, ok, "the system gives a port")
-		if !ok { return }
+		if !ok do return
 		testing.expect(t, port > 0 && port < 65536, "a port")
-		l, err = (proc(_ep: struct { address: net.Ip_Address, port: int }, _bl: i32 = 128) -> (socket.Socket_Handle, socket.Socket_Error) { _l, _err := socket.tcp_listen(net.Socket_Address{address = _ep.address, port = u16(_ep.port)}, _bl); return _l.handle, _err })({address = net.IP4_LOOPBACK, port = port})
-		if err == .None { break }
+		l, err = (proc(_ep: struct { address: net.Ip_Address, port: int }, _bl: i32 = 128) -> (socket.Socket_Handle, socket.Socket_Error) { _l, _err := socket.tcp_listen(net.Socket_Address { address = _ep.address, port = u16(_ep.port) }, _bl); return _l.handle, _err })({ address = net.IP4_LOOPBACK, .port })
+		if err == .None do break
 	}
+
 	testing.expect(t, err == .None, "a listener takes it")
-	if err != .None { return }
-	defer (proc(_h: socket.Socket_Handle) { _s := socket.Tcp_Stream{handle = _h}; socket.tcp_close(&_s) })(l)
+	if err != .None do return
+	defer (proc(_h: socket.Socket_Handle) { _s := socket.Tcp_Stream { handle = _h }; socket.tcp_close(&_s) })(l)
 	// (a second session while the first one's program listens: never the same port)
 	other, got := free_port()
 	testing.expect(t, got && other != port, "a second run gets another port")
@@ -51,20 +53,21 @@ a_session_without_a_command_does_not_start :: proc(t: ^testing.T) {
 @(test)
 a_program_draws_on_lavapipe_unless_it_asks_for_the_gpu :: proc(t: ^testing.T) {
 	// (a real file on disk: isolated_env keeps nonexistent VK_DRIVER_FILES paths on purpose, as no_graphics's tests do)
-	dir := testkit.temp_folder(t, "program_env")
+	dir    := testkit.temp_folder(t, "program_env")
 	nvidia := fmt.temp("{}/nvidia_icd.json", dir)
-	testing.expect(t, os.write_entire_file(nvidia, transmute([]u8)string("{}")) == .None, "a driver manifest")
-	desktop := []string{"HOME=/h", fmt.temp("VK_DRIVER_FILES={}", nvidia), "VK_ICD_FILENAMES=/n.json", "VK_ADD_DRIVER_FILES=/m.json"}
+	testing.expect(t, os.write_entire_file(nvidia, transmute([]u8) string("{}")) == .None, "a driver manifest")
+	desktop := []string {"HOME=/h", fmt.temp("VK_DRIVER_FILES={}", nvidia), "VK_ICD_FILENAMES=/n.json", "VK_ADD_DRIVER_FILES=/m.json"}
 	value :: proc(env: []string, name: string) -> (v: string, n: int) {
 		for e in env {
 			if strings.has_prefix(e, name) && len(e) > len(name) && e[len(name)] == '=' { v, n = e[len(name) + 1:], n + 1 }
 		}
+
 		return
 	}
-	env := program_env(desktop, 4242, {env = {"A=1"}})
-	v, n := value(env, "VK_DRIVER_FILES")
+	env        := program_env(desktop, 4242, {env = {"A=1"}})
+	v, n       := value(env, "VK_DRIVER_FILES")
 	lvp, found := base.software_vulkan_driver()
-	testing.expect_value(t, v, found ? lvp : base.ISOLATION_NO_VULKAN)
+	testing.expect_value(t, v, found ?lvp: base.ISOLATION_NO_VULKAN)
 	testing.expect_value(t, n, 1)
 	v, _ = value(env, "VK_LOADER_LAYERS_DISABLE")
 	testing.expect_value(t, v, "~implicit~")
@@ -85,4 +88,3 @@ a_program_draws_on_lavapipe_unless_it_asks_for_the_gpu :: proc(t: ^testing.T) {
 	_, n = value(gpu, "VK_ICD_FILENAMES")
 	testing.expect_value(t, n, 1)
 }
-

@@ -3,7 +3,6 @@
 #import "std:strings"
 #import "std:testing"
 #import "std:collections"
-#import "std:os"
 
 // The classes of a few runs of Odin, and the languages found by a file's name.
 @(test)
@@ -14,7 +13,8 @@ the_runs_have_their_classes :: proc(t: ^testing.T) {
 	out := collections.array_make(Span, 0, context.temp_allocator)
 	spans(src, l, &out)
 	class_of :: proc(src: string, out: []Span, word: string) -> Class {
-		for sp in out { if src[sp.start:sp.end] == word { return sp.class } }
+		for sp in out { if src[sp.start:sp.end] == word do return sp.class }
+
 		return .Plain
 	}
 	testing.expect_value(t, class_of(src, collections.to_slice(&out), "proc"), Class.Keyword)
@@ -22,7 +22,9 @@ the_runs_have_their_classes :: proc(t: ^testing.T) {
 	testing.expect_value(t, class_of(src, collections.to_slice(&out), "42"), Class.Type)
 	testing.expect_value(t, class_of(src, collections.to_slice(&out), "// done"), Class.Comment)
 	testing.expect_value(t, class_of(src, collections.to_slice(&out), `"a \"q\""`), Class.Str)
-	for i in 1 ..< out.count { testing.expect(t, out.data[i].start >= out.data[i - 1].end, "in order, none overlapping") }
+
+	for i in 1..<out.count { testing.expect(t, out.data[i].start >= out.data[i - 1].end, "in order, none overlapping") }
+
 	py, pok := language_of_file("Script.PY")
 	testing.expect(t, pok && py.label == "Python", "by its extension, any case")
 	_, nok := language_of_file("notes.txt")
@@ -34,7 +36,8 @@ the_runs_have_their_classes :: proc(t: ^testing.T) {
 // The class of the first run that is exactly `piece`; Plain when no run is.
 @(private = "file")
 class_at :: proc(src: string, out: []Span, piece: string) -> Class {
-	for sp in out { if src[sp.start:sp.end] == piece { return sp.class } }
+	for sp in out { if src[sp.start:sp.end] == piece do return sp.class }
+
 	return .Plain
 }
 
@@ -42,7 +45,7 @@ class_at :: proc(src: string, out: []Span, piece: string) -> Class {
 @(test)
 the_new_languages_are_found_by_file :: proc(t: ^testing.T) {
 	Case :: struct { file, label: string }
-	cases := []Case{
+	cases := []Case {
 		{"Main.java", "Java"}, {"Program.cs", "C#"}, {"App.kt", "Kotlin"}, {"build.gradle.kts", "Kotlin"},
 		{"View.swift", "Swift"}, {"index.php", "PHP"}, {"app.rb", "Ruby"}, {"Gemfile", "Ruby"}, {"init.lua", "Lua"},
 		{"main.zig", "Zig"}, {"flake.nix", "Nix"}, {"main.dart", "Dart"}, {"ci.yml", "YAML"}, {"compose.yaml", "YAML"},
@@ -52,10 +55,12 @@ the_new_languages_are_found_by_file :: proc(t: ^testing.T) {
 		{"makefile", "Makefile"}, {"GNUmakefile", "Makefile"}, {"rules.mk", "Makefile"}, {"index.html", "HTML"},
 		{"icon.svg", "XML"}, {"App.csproj", "XML"}, {"pom.xml", "XML"}, {"style.css", "CSS"},
 	}
+
 	for c in cases {
 		l, ok := language_of_file(c.file)
 		testing.expectf(t, ok && l.label == c.label, "{}: {}, want {}", c.file, l.label, c.label)
 	}
+
 	_, dok := language_of_file("changes.diff")
 	testing.expect(t, !dok, "a diff has no colours")
 }
@@ -64,7 +69,7 @@ the_new_languages_are_found_by_file :: proc(t: ^testing.T) {
 @(test)
 the_new_languages_are_guessed :: proc(t: ^testing.T) {
 	Case :: struct { text, label: string }
-	cases := []Case{
+	cases := []Case {
 		{"public class Hello {\n    public static void main(String[] args) {\n        System.out.println(\"Hi\");\n    }\n}", "Java"},
 		{"using System;\n\nnamespace App\n{\n    class Program\n    {\n        static void Main(string[] args)\n        {\n            Console.WriteLine(\"Hi\");\n        }\n    }\n}", "C#"},
 		{"fun main() {\n    val name = \"Kotlin\"\n    println(\"Hello, $name!\")\n}", "Kotlin"},
@@ -93,24 +98,27 @@ the_new_languages_are_guessed :: proc(t: ^testing.T) {
 		{"diff --git a/app.py b/app.py\nindex 83db48f..bf269f4 100644\n--- a/app.py\n+++ b/app.py\n@@ -1,3 +1,4 @@\n import os\n+import sys\n def main():\n     print(os.getcwd())", "Diff"},
 		{"@@ -10,6 +10,7 @@ main :: proc() {\n \tx := 1\n-\ty := 2\n+\ty := 3\n }", "Diff"},
 	}
+
 	for c in cases {
 		l, ok := guess(c.text)
 		testing.expectf(t, ok && l.label == c.label, "{:q}: {}, want {}", c.text[:min(len(c.text), 30)], l.label, c.label)
 	}
+
 	md, _ := guess("# Title\n\n- a\n- b")
 	testing.expect(t, md.highlight && md.markup == .Markdown, "Markdown uses its dedicated markup lexer")
 	diff_l, _ := language("diff")
-	out := collections.array_make(Span, 0, context.temp_allocator)
+	out       := collections.array_make(Span, 0, context.temp_allocator)
 	spans("@@ -1 +1 @@\n-a\n+b", diff_l, &out)
 	testing.expect(t, out.count == 0, "no runs for a language with no colours")
-	not_markdown := []string{
+	not_markdown := []string {
 		"- buy milk",
 		"A plain paragraph, with a comma: and a colon, and nothing else that would mark it as anything but prose at all.",
 		"# install the dependencies first\napt-get install -y curl\ncurl -fsSL `cat url.txt` | sh",
 		"From: Ada\nTo: Bob\nSubject: the report",
-		"| a | b |\n| c | d |",   // (rows with no rule under the first)
-		"| a | b |\n|---|---|---|",   // (a rule of another number of cells)
+		"| a | b |\n| c | d |", // (rows with no rule under the first)
+		"| a | b |\n|---|---|---|", // (a rule of another number of cells)
 	}
+
 	for p in not_markdown {
 		l, _ := guess(p)
 		testing.expectf(t, l.label != "Markdown" && l.label != "YAML", "{:q}: {}", p[:min(len(p), 30)], l.label)
@@ -120,19 +128,23 @@ the_new_languages_are_guessed :: proc(t: ^testing.T) {
 // lex and formula, the author's two languages: their files, a guess from a snippet, and the class of each kind of run.
 @(test)
 lex_and_formula_have_their_colours :: proc(t: ^testing.T) {
-	for f in ([][2]string{{"pins.lex", "Lex"}, {"lexicon.lex", "Lex"}, {"hello.fm", "Formula"}, {"src/models/schema.fm", "Formula"}}) {
+	for f in ([][2]string { { "pins.lex", "Lex" }, { "lexicon.lex", "Lex" }, { "hello.fm", "Formula" }, { "src/models/schema.fm", "Formula" } }) {
 		l, ok := language_of_file(f[0])
 		testing.expectf(t, ok && l.label == f[1] && l.highlight, "{}: {}, want {}", f[0], l.label, f[1])
 	}
+
 	Want :: struct { piece: string, class: Class }
 	check :: proc(t: ^testing.T, name, text: string, wants: []Want) {
 		l, _ := language(name)
-		out := collections.array_make(Span, 0, context.temp_allocator)
+		out  := collections.array_make(Span, 0, context.temp_allocator)
 		spans(text, l, &out)
+
 		for w in wants {
-			at := strings.index_string(text, w.piece)
+			at    := strings.index_string(text, w.piece)
 			found := false
+
 			for sp in collections.to_slice(&out) { if sp.start == at && sp.end == at + len(w.piece) && sp.class == w.class { found = true } }
+
 			testing.expectf(t, found, "{}: {:q} is {}", name, w.piece, w.class)
 		}
 	}
@@ -150,7 +162,7 @@ lex_and_formula_have_their_colours :: proc(t: ^testing.T) {
 @(test)
 the_new_languages_have_their_runs :: proc(t: ^testing.T) {
 	Case :: struct { name, text: string }
-	cases := []Case{
+	cases := []Case {
 		{"java", "public class A { // c\n String s = \"x\"; }"},
 		{"cs", "using System; // c\nvar s = \"x\";"},
 		{"kotlin", "fun main() { val s = \"x\" } // c"},
@@ -167,21 +179,26 @@ the_new_languages_have_their_runs :: proc(t: ^testing.T) {
 		{"dockerfile", "FROM alpine\n# c\nRUN echo \"hi\""},
 		{"makefile", "ifdef DEBUG\n# c\nendif\nall: app\n\t$(CC) -o $@ $^"},
 	}
+
 	for c in cases {
 		l, ok := language(c.name)
 		testing.expectf(t, ok && l.highlight, "{} is known and coloured", c.name)
 		out := collections.array_make(Span, 0, context.temp_allocator)
 		spans(c.text, l, &out)
 		keyword, text := false, false
+
 		for sp in collections.to_slice(&out) {
 			if sp.class == .Keyword { keyword = true }
 			if sp.class == .Comment || sp.class == .Str { text = true }
 		}
+
 		testing.expectf(t, keyword && text, "{}: a keyword and a comment or string in {:q}", c.name, c.text)
-		for i in 1 ..< out.count { testing.expectf(t, out.data[i].start >= out.data[i - 1].end, "{}: in order, none overlapping", c.name) }
+
+		for i in 1..<out.count { testing.expectf(t, out.data[i].start >= out.data[i - 1].end, "{}: in order, none overlapping", c.name) }
 	}
+
 	Want :: struct { name, text, piece: string, class: Class }
-	wants := []Want{
+	wants := []Want {
 		{"lua", "local x = 1 -- c\n--[[ block ]]", "--[[ block ]]", .Comment},
 		{"yaml", "enabled: true # c\nname: plain text\n- id: 3", "enabled", .Func},
 		{"yaml", "enabled: true # c\nname: plain text\n- id: 3", "true", .Keyword},
@@ -199,9 +216,10 @@ the_new_languages_have_their_runs :: proc(t: ^testing.T) {
 		{"dockerfile", "from alpine AS build", "AS", .Keyword},
 		{"swift", "@State var on = false", "@State", .Func},
 	}
+
 	for w in wants {
 		l, _ := language(w.name)
-		out := collections.array_make(Span, 0, context.temp_allocator)
+		out  := collections.array_make(Span, 0, context.temp_allocator)
 		spans(w.text, l, &out)
 		testing.expectf(t, class_at(w.text, collections.to_slice(&out), w.piece) == w.class, "{}: {:q} is {}", w.name, w.piece, w.class)
 	}
@@ -217,54 +235,56 @@ markup_and_style_sheets_have_their_runs :: proc(t: ^testing.T) {
 		testing.expectf(t, ok && l.highlight, "{} is coloured", name)
 		out := collections.array_make(Span, 0, context.temp_allocator)
 		spans(src, l, &out)
+
 		for w in wants { testing.expectf(t, class_at(src, collections.to_slice(&out), w.piece) == w.class, "{}: {:q} is {}", name, w.piece, w.class) }
-		for i in 1 ..< out.count { testing.expectf(t, out.data[i].start >= out.data[i - 1].end, "{}: in order, none overlapping", name) }
+
+		for i in 1..<out.count { testing.expectf(t, out.data[i].start >= out.data[i - 1].end, "{}: in order, none overlapping", name) }
 	}
 	check(t, "html", "<!DOCTYPE html>\n<p class=\"lead\" hidden>Hi &amp; Bye</p><!-- note --><script>let x = 1</script><style>a { color: red }</style>", {
-		{"<!DOCTYPE html>", .Func}, {"p", .Keyword}, {"class", .Func}, {"\"lead\"", .Str}, {"hidden", .Func},
-		{"&amp;", .Type}, {"<!-- note -->", .Comment}, {"Hi", .Plain}, {"Bye", .Plain}, {"script", .Keyword},
-		{"let", .Keyword}, {"color", .Func},
-	})
+			{"<!DOCTYPE html>", .Func}, {"p", .Keyword}, {"class", .Func}, {"\"lead\"", .Str}, {"hidden", .Func},
+			{"&amp;", .Type}, {"<!-- note -->", .Comment}, {"Hi", .Plain}, {"Bye", .Plain}, {"script", .Keyword},
+			{"let", .Keyword}, {"color", .Func},
+		})
 	check(t, "xml", "<?xml version=\"1.0\"?><root a='1' b=two/><![CDATA[x < y]]>", {
-		{"<?xml version=\"1.0\"?>", .Func}, {"root", .Keyword}, {"a", .Func}, {"'1'", .Str}, {"two", .Str},
-		{"<![CDATA[x < y]]>", .Str},
-	})
+			{"<?xml version=\"1.0\"?>", .Func}, {"root", .Keyword}, {"a", .Func}, {"'1'", .Str}, {"two", .Str},
+			{"<![CDATA[x < y]]>", .Str},
+		})
 	check(t, "css", "a:hover { color: #fff; margin: 0 4px } /* c */\n@media (max-width: 600px) { .b { display: none !important; background: url(x.png) } }", {
-		{"a", .Keyword}, {":hover", .Func}, {"color", .Func}, {"#fff", .Type}, {"4px", .Type}, {"/* c */", .Comment},
-		{"@media", .Keyword}, {"600px", .Type}, {".b", .Type}, {"display", .Func}, {"none", .Plain},
-		{"!important", .Keyword}, {"url", .Func},
-	})
+			{"a", .Keyword}, {":hover", .Func}, {"color", .Func}, {"#fff", .Type}, {"4px", .Type}, {"/* c */", .Comment},
+			{"@media", .Keyword}, {"600px", .Type}, {".b", .Type}, {"display", .Func}, {"none", .Plain},
+			{"!important", .Keyword}, {"url", .Func},
+		})
 	check(t, "css", "  color: red;", {{"color", .Func}, {"red", .Plain}})
 
 	// Markdown: headings, fences (with embedded language highlighting & untagged), inline code, links,
 	// images, autolinks, strong/italic/strikethrough, lists, task checkboxes, blockquotes, rules, escapes.
 	md_src := "# Heading\n\n> quoted `code` and [link](https://example.org)\n\n- [x] **bold** *italic* ~~old~~ foo_bar_baz \\*plain\\*\n1. ``a ` b`` ![alt](pic.png) <https://froment.software>\n\n---\n\n```formula\nproc f() -> int { return 1 }\n```\n\n~~~\nplain fence\n~~~\n"
 	check(t, "markdown", md_src, {
-		{"# Heading", .Keyword},
-		{">", .Comment},
-		{"`code`", .Str},
-		{"[link]", .Func},
-		{"(https://example.org)", .Type},
-		{"-", .Keyword},
-		{"[x]", .Type},
-		{"**bold**", .Keyword},
-		{"*italic*", .Comment},
-		{"~~old~~", .Comment},
-		{"foo_bar_baz", .Plain},
-		{"1.", .Keyword},
-		{"``a ` b``", .Str},
-		{"![alt]", .Func},
-		{"(pic.png)", .Type},
-		{"<https://froment.software>", .Func},
-		{"---", .Comment},
-		{"```", .Comment},
-		{"formula", .Type},
-		{"proc", .Keyword},
-		{"int", .Type},
-		{"return", .Keyword},
-		{"~~~", .Comment},
-		{"plain fence", .Str},
-	})
+			{"# Heading", .Keyword},
+			{">", .Comment},
+			{"`code`", .Str},
+			{"[link]", .Func},
+			{"(https://example.org)", .Type},
+			{"-", .Keyword},
+			{"[x]", .Type},
+			{"**bold**", .Keyword},
+			{"*italic*", .Comment},
+			{"~~old~~", .Comment},
+			{"foo_bar_baz", .Plain},
+			{"1.", .Keyword},
+			{"``a ` b``", .Str},
+			{"![alt]", .Func},
+			{"(pic.png)", .Type},
+			{"<https://froment.software>", .Func},
+			{"---", .Comment},
+			{"```", .Comment},
+			{"formula", .Type},
+			{"proc", .Keyword},
+			{"int", .Type},
+			{"return", .Keyword},
+			{"~~~", .Comment},
+			{"plain fence", .Str},
+		})
 	// Unclosed fence must terminate cleanly without overflowing or overlapping spans.
 	check(t, "md", "```rust\nfn main() {}", {{"```", .Comment}, {"rust", .Type}, {"fn", .Keyword}})
 }
@@ -273,7 +293,7 @@ markup_and_style_sheets_have_their_runs :: proc(t: ^testing.T) {
 @(test)
 a_language_is_guessed_from_the_text :: proc(t: ^testing.T) {
 	Case :: struct { text, label: string }
-	cases := []Case{
+	cases := []Case {
 		{"#!/usr/bin/env bash\nset -euo pipefail\necho hi", "Shell"},
 		{"#!/usr/bin/python3\nprint(1)", "Python"},
 		{"proc fibonacci(n: u64) -> u64 {\n\tif n < 2 { return n }\n\treturn fibonacci(n - 1) + fibonacci(n - 2)\n}\nx := 3", "Odin"},
@@ -288,22 +308,26 @@ a_language_is_guessed_from_the_text :: proc(t: ^testing.T) {
 		{"{\"name\": \"papier\", \"version\": \"0.11.0\"}", "JSON"},
 		{"Get-ChildItem | Where-Object { $_.Length -gt 1000 } | ForEach-Object { Write-Host $_.Name }", "PowerShell"},
 	}
+
 	for c in cases {
 		l, ok := guess(c.text)
 		testing.expectf(t, ok && l.label == c.label, "{:q}: {}, want {}", c.text[:min(len(c.text), 30)], l.label, c.label)
 	}
-	prose := []string{
+
+	prose := []string {
 		"Meeting moved to Thursday 10:00, room B. Bring the slides if you can, and the notes from the last one for the team.",
 		"if you want to do it for me, then do it in the morning, else I will take care of it when I am back home",
 		"https://github.com/sachahjkl/papier",
 		"/home/ada/Documents/report-2026.pdf",
 	}
+
 	for p in prose {
 		l, ok := guess(p)
 		testing.expectf(t, !ok, "{:q} is no code ({})", p[:min(len(p), 30)], l.label)
 	}
+
 	sql, _ := language("sql")
-	out := collections.array_make(Span, 0, context.temp_allocator)
+	out    := collections.array_make(Span, 0, context.temp_allocator)
 	spans("select * FROM t", sql, &out)
 	testing.expect(t, out.count >= 2 && out.data[0].class == .Keyword && out.data[1].class == .Keyword, "SQL's keywords in any case")
 }

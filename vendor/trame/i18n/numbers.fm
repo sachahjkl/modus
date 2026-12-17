@@ -7,7 +7,6 @@
 fmt :: #import "std:format"
 #import "std:text/strconv"
 #import "std:strings"
-#import "std:os"
 
 // The decimal mark and whether a percent's sign has a space before it, for a language's primary subtag.
 @(private)
@@ -19,23 +18,24 @@ number_style :: proc(primary: string) -> (mark: u8, percent_gap: bool) {
 	case "it", "pt", "nl", "pl", "tr", "el", "ro", "hr", "sl", "lt", "lv", "id", "vi":
 		return ',', false
 	}
-	return '.', false   // English, Japanese, Chinese, Korean, Thai, Hebrew...
+	return '.', false // English, Japanese, Chinese, Korean, Thai, Hebrew...
 }
 
 // The decimal mark of the language in use: ',' in French, '.' in English (no language in use).
 decimal_mark :: proc "contextless" () -> u8 {
 	l := current()
-	return l != nil && l.decimal_mark != 0 ? l.decimal_mark : '.'
+	return l != nil && l.decimal_mark != 0 ?l.decimal_mark: '.'
 }
 
 // `value` with `decimals` digits after the language's decimal mark: decimal(7.84, 1) is "7.8" in English, "7,8" in French.
 decimal :: proc(value: f64, decimals: int, allocator: Allocator = context.temp_allocator) -> string {
-	d := clamp(decimals, 0, 9)
+	d    := clamp(decimals, 0, 9)
 	spec := fmt.temp("{{:.{}f}}", d)
-	s := fmt.to_string(spec, value, allocator = allocator)
+	s    := fmt.to_string(spec, value, allocator = allocator)
 	mark := decimal_mark()
 	if mark != '.' {
-		b := transmute([]u8)s
+		b := transmute([]u8) s
+
 		for c, i in b { if c == '.' { b[i] = mark } }
 	}
 	return s
@@ -44,10 +44,10 @@ decimal :: proc(value: f64, decimals: int, allocator: Allocator = context.temp_a
 // The share `share` (1 is all of it) as a percent with `decimals` digits: percent(0.34) is "34%" in English, "34 %" in
 // French (a no-break space: the sign never starts a line).
 percent :: proc(share: f64, decimals: int = 0, allocator: Allocator = context.temp_allocator) -> string {
-	n := decimal(share * 100, decimals, context.temp_allocator)
-	l := current()
-	gap := l != nil && l.percent_gap ? NO_BREAK_SPACE : ""
-	out, _ := strings.concatenate([]string{n, gap, "%"}, allocator)
+	n      := decimal(share * 100, decimals, context.temp_allocator)
+	l      := current()
+	gap    := l != nil && l.percent_gap ?NO_BREAK_SPACE: ""
+	out, _ := strings.concatenate([]string {n, gap, "%"}, allocator)
 	return out
 }
 
@@ -56,12 +56,14 @@ percent :: proc(share: f64, decimals: int = 0, allocator: Allocator = context.te
 // text itself in a language that writes '.'.
 decimal_marks :: proc(text: string, allocator: Allocator = context.temp_allocator) -> string {
 	mark := decimal_mark()
-	if mark == '.' || strings.index_byte(text, '.') < 0 { return text }
+	if mark == '.' || strings.index_byte(text, '.') < 0 do return text
 	cloned, _ := strings.clone(text, allocator)
-	b := transmute([]u8)cloned
-	for i in 1 ..< max(len(b) - 1, 1) {
+	b         := transmute([]u8) cloned
+
+	for i in 1..<max(len(b) - 1, 1) {
 		if b[i] == '.' && is_digit(b[i - 1]) && is_digit(b[i + 1]) { b[i] = mark }
 	}
+
 	return string(b)
 }
 

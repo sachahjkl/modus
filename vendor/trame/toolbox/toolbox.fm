@@ -49,25 +49,25 @@ tk_process :: #import "../process"
 
 // How a command runs. The zero value: in this process's folder and environment, its output on this process's, no time limit.
 Run_Options :: struct {
-	dir:   string,          // its working directory; "": this process's
-	env:   []string,        // its whole environment ("NAME=value", env_with makes one); nil: this process's
-	log:   string,          // "": its output on this process's; else its standard output and error appended to this file
-	limit: time.Duration,   // 0: none; past it the process is killed and the run fails
-	echo:  bool,            // "> command" printed first (on the log when there is one)
+	dir:   string, // its working directory; "": this process's
+	env:   []string, // its whole environment ("NAME=value", env_with makes one); nil: this process's
+	log:   string, // "": its output on this process's; else its standard output and error appended to this file
+	limit: time.Duration, // 0: none; past it the process is killed and the run fails
+	echo:  bool, // "> command" printed first (on the log when there is one)
 }
 
 // Runs a command and waits for it. True when it started and exited with 0.
-run :: proc(command: []string, o: Run_Options = Run_Options{}) -> bool {
-	if len(command) == 0 { return false }
+run :: proc(command: []string, o: Run_Options = Run_Options {}) -> bool {
+	if len(command) == 0 do return false
 	if o.echo {
 		joined, _ := strings.join(command, " ", context.temp_allocator)
 		say(o.log, fmt.temp("> {}\n", joined))
 	}
-	desc := os.Process_Desc{command = command, working_dir = o.dir, env = o.env}
+	desc := os.Process_Desc {.command, working_dir = o.dir, env = o.env}
 	log: os.File
 	if o.log != "" {
 		err: os.Error
-		log, err = os.open(o.log, {.Write, .Create, .Append, .Inheritable})   // (Windows: a handle the child does not inherit is no output for it)
+		log, err = os.open(o.log, {.Write, .Create, .Append, .Inheritable}) // (Windows: a handle the child does not inherit is no output for it)
 		if err != .None {
 			_ = os.write_standard_error(fmt.temp("{}: {}\n", o.log, int(err)))
 			return false
@@ -81,9 +81,9 @@ run :: proc(command: []string, o: Run_Options = Run_Options{}) -> bool {
 		say_error(o.log, fmt.temp("{} cannot start: {}\n", command[0], int(err)))
 		return false
 	}
-	state, wait_err := process_wait_normalized(&p, o.limit > 0 ? o.limit : os.TIMEOUT_INFINITE)
+	state, wait_err := process_wait_normalized(&p, o.limit > 0 ?o.limit: os.TIMEOUT_INFINITE)
 	if wait_err == .Timeout {
-		_ = os.process_kill(&p)
+		_    = os.process_kill(&p)
 		_, _ = process_wait_normalized(&p, os.TIMEOUT_INFINITE)
 		say_error(o.log, fmt.temp("{}: stopped after {}\n", command[0], i64(o.limit)))
 		return false
@@ -98,8 +98,8 @@ run :: proc(command: []string, o: Run_Options = Run_Options{}) -> bool {
 // Runs a command and returns its standard output and its exit code (-1: it did not start or did not exit). When it fails, its
 // standard error is shown on this process's. `o.dir` and `o.env` apply; its output is the result, so `o.log` and `o.echo`
 // do not.
-capture :: proc(command: []string, o: Run_Options = Run_Options{}, allocator: Allocator = context.temp_allocator) -> (out: string, code: int) {
-	if len(command) == 0 { return "", -1 }
+capture :: proc(command: []string, o: Run_Options = Run_Options {}, allocator: Allocator = context.temp_allocator) -> (out: string, code: int) {
+	if len(command) == 0 do return "", -1
 	r := tk_process.run(command, {dir = o.dir, env = o.env}, allocator)
 	defer memory.free(r.stderr, allocator)
 	if !r.ok && len(r.stderr) > 0 { _ = os.write_standard_error(r.stderr) }
@@ -122,15 +122,21 @@ env_with :: proc(without: []string, extra: ..string) -> []string {
 @(private)
 env_merge :: proc(all, without, extra: []string) -> []string {
 	out := collections.array_make(string, len(all) + len(extra), context.temp_allocator)
+
 	next: for e in all {
-		if e == "" { continue }   // (Formula's Linux os.environ appends a trailing "" from the final nil of posix.environ)
+		if e == "" do continue // (Formula's Linux os.environ appends a trailing "" from the final nil of posix.environ)
 		name := env_name(e)
-		if name == "" { collections.append(&out, e); continue }   // (Windows' per-drive entries, "=C:=C:\...", have no name to match)
-		for w in without { if env_name_equal(name, w) { continue next } }
-		for x in extra { if x != "" && env_name_equal(name, env_name(x)) { continue next } }
-		collections.append(&out, e)
+		if name == "" { _ = collections.append(&out, e); continue } // (Windows' per-drive entries, "=C:=C:\...", have no name to match)
+
+		for w in without { if env_name_equal(name, w) do continue next }
+
+		for x in extra { if x != "" && env_name_equal(name, env_name(x)) do continue next }
+
+		_ = collections.append(&out, e)
 	}
-	for x in extra { if x != "" { collections.append(&out, x) } }
+
+	for x in extra { if x != "" { _ = collections.append(&out, x) } }
+
 	return collections.to_slice(&out)
 }
 
@@ -138,18 +144,18 @@ env_merge :: proc(all, without, extra: []string) -> []string {
 @(private)
 env_name :: proc(entry: string) -> string {
 	i := strings.index_byte(entry, '=')
-	return i > 0 ? entry[:i] : i < 0 ? entry : ""
+	return i > 0 ?entry[:i]: i < 0 ?entry: ""
 }
 
 @(private)
 env_name_equal :: proc(a, b: string) -> bool {
-	return target.OS == .Windows ? ascii.equal_fold(a, b) : a == b
+	return target.OS == .Windows ?ascii.equal_fold(a, b): a == b
 }
 
 // The SHA-256 of `data`: 64 lower-case hex digits.
 sha256_hex :: proc(data: []byte, allocator: Allocator = context.temp_allocator) -> string {
 	digest := sha2.hash_bytes(data)
-	out := hex.hex_encode(digest[:], false, allocator) or { return "" }
+	out    := hex.hex_encode(digest, false, allocator) or { return "" }
 	return out
 }
 
@@ -185,7 +191,7 @@ say_error :: proc(log, text: string) {
 
 @(private)
 append_text :: proc(path, text: string) {
-	f := os.open(path, {.Write, .Create, .Append}) or { return }
-	defer os.close(f)
+	f := os.open(path, { .Write, .Create, .Append }) or { return }
+	defer _ = os.close(f)
 	_, _ = os.write_string(f, text)
 }

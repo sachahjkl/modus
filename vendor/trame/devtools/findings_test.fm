@@ -1,0 +1,40 @@
+#module devtools
+
+#import "std:collections"
+#import "std:encoding/json"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "../platform"
+#import "../ui"
+
+@(test)
+finding_selection_uses_the_layout_build :: proc(t: ^testing.T) {
+	srv    := memory.new(Server, context.temp_allocator) or_else nil
+	srv.win = memory.new(platform.Window, context.temp_allocator) or_else nil
+	s      := memory.new(ui.State, context.temp_allocator) or_else nil
+	s.build_index = 42
+	first        := ui.Key_Origin {"first.fm", 2}
+	second       := ui.Key_Origin {"second.fm", 7}
+	box   := ui.Box {key = 15, last_build = 42, key_origin = &first, duplicate_origin = &second, name = "row\"1"}
+	s.root = &box
+	_      = collections.set(&s.boxes, box.key, &box)
+	defer collections.destroy(&s.boxes)
+	items := ui.findings(s, box.key)
+	testing.expect(t, !select_finding(s, items, 41, "id.duplicate"))
+	testing.expect(t, !select_finding(s, items, 42, "layout.gap"))
+	testing.expect(t, select_finding(s, items, 42, "id.duplicate"))
+	testing.expect_value(t, s.inspected, box.key)
+	sb := strings.builder_make(0, context.temp_allocator)
+	explain_layout(&sb, srv, s, &box, items)
+	text   := strings.to_string(&sb)
+	_, err := json.parse(transmute([]u8)(text), {}, context.temp_allocator)
+	testing.expectf(t, err.kind == .None, "invalid response: {}", text)
+
+	for part in ([5]string { `"build":42`, `"rule":"id.duplicate"`, `"file":"second.fm"`, `"file":"first.fm"`, `"path":[{"key":"f"` }) {
+		testing.expectf(t, strings.contains(text, part), "missing {} in {}", part, text)
+	}
+
+	s.build_index += 1
+	testing.expect(t, !select_finding(s, items, 43, "id.duplicate"))
+}

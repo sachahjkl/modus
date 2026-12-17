@@ -6,7 +6,6 @@
 // Content_Length: a header block ended by an empty line, then the body of the length it says. A message beyond the
 // maximum is never held: its bytes are counted and thrown away up to its end.
 
-#import "std:bytes"
 #import "std:text/strconv"
 #import "std:strings"
 #import "std:text/ascii"
@@ -20,8 +19,8 @@ HEADER_MAX :: 8 * 1024
 // What went wrong with a frame.
 Frame_Fault :: enum u8 {
 	None,
-	Too_Long,    // beyond the maximum: `size` says its length, the message is empty
-	No_Length,   // a header block without a valid Content-Length (or beyond HEADER_MAX): the block is dropped
+	Too_Long, // beyond the maximum: `size` says its length, the message is empty
+	No_Length, // a header block without a valid Content-Length (or beyond HEADER_MAX): the block is dropped
 }
 
 // Called for each message found, in the order of the stream. `message` is valid during the call only.
@@ -29,17 +28,17 @@ Frame_Proc :: proc(user: rawptr, message: []u8, fault: Frame_Fault, size: int)
 
 Framer :: struct {
 	framing:   Framing,
-	max:       int,          // a message's bytes at most
-	buf:       collections.Array(u8),  // the line, the headers or the body in progress
-	skipping:  bool,         // a message beyond max is being thrown away
-	skipped:   int,          // its bytes so far
-	in_body:   bool,         // Content_Length: past the headers
-	body_left: int,          // Content_Length: the body's bytes still to come
+	max:       int, // a message's bytes at most
+	buf:       collections.Array(u8), // the line, the headers or the body in progress
+	skipping:  bool, // a message beyond max is being thrown away
+	skipped:   int, // its bytes so far
+	in_body:   bool, // Content_Length: past the headers
+	body_left: int, // Content_Length: the body's bytes still to come
 	body_len:  int,
 }
 
 framer_make :: proc(framing: Framing, max: int, allocator: Allocator = context.allocator) -> Framer {
-	return Framer{framing = framing, max = max, buf = collections.array_make(u8, 0, allocator)}
+	return Framer {.framing, .max, buf = collections.array_make(u8, 0, allocator)}
 }
 
 framer_destroy :: proc(f: ^Framer) {
@@ -50,7 +49,7 @@ framer_destroy :: proc(f: ^Framer) {
 // Feeds what a read gave; `emit` gets each message completed in it.
 framer_feed :: proc(f: ^Framer, data: []u8, emit: Frame_Proc, user: rawptr) {
 	switch f.framing {
-	case .Lines:          feed_lines(f, data, emit, user)
+	case .Lines: feed_lines(f, data, emit, user)
 	case .Content_Length: feed_headed(f, data, emit, user)
 	}
 }
@@ -73,14 +72,17 @@ framer_finish :: proc(f: ^Framer, emit: Frame_Proc, user: rawptr) {
 trim_line :: proc(line: []u8) -> []u8 {
 	l := line
 	if len(l) > 0 && l[len(l) - 1] == '\r' { l = l[:len(l) - 1] }
+
 	// (a line of whitespace alone holds no message)
-	for b in l { if b != ' ' && b != '\t' && b != '\r' { return l } }
+	for b in l { if b != ' ' && b != '\t' && b != '\r' do return l }
+
 	return nil
 }
 
 @(private = "file")
 feed_lines :: proc(f: ^Framer, data: []u8, emit: Frame_Proc, user: rawptr) {
 	rest := data
+
 	for len(rest) > 0 {
 		end := strings.index_byte(transmute(string)(rest), '\n')
 		if f.skipping {
@@ -129,13 +131,14 @@ buffer_release :: proc(f: ^Framer) {
 @(private = "file")
 feed_headed :: proc(f: ^Framer, data: []u8, emit: Frame_Proc, user: rawptr) {
 	rest := data
+
 	for len(rest) > 0 {
 		if f.in_body {
 			take := min(f.body_left, len(rest))
 			if !f.skipping { _ = collections.append_slice(&f.buf, rest[:take]) }
 			f.body_left -= take
-			rest = rest[take:]
-			if f.body_left > 0 { return }
+			rest         = rest[take:]
+			if f.body_left > 0 do return
 			if f.skipping {
 				emit(user, nil, .Too_Long, f.body_len)
 			} else {
@@ -147,7 +150,7 @@ feed_headed :: proc(f: ^Framer, data: []u8, emit: Frame_Proc, user: rawptr) {
 		}
 		// the headers, up to the empty line (CRLF CRLF; LF LF from a lenient writer)
 		before := f.buf.count
-		_ = collections.append_slice(&f.buf, rest)
+		_       = collections.append_slice(&f.buf, rest)
 		end, mark := headers_end(collections.to_slice(&f.buf), max(0, before - 3))
 		if end < 0 {
 			if f.buf.count > HEADER_MAX {
@@ -156,9 +159,9 @@ feed_headed :: proc(f: ^Framer, data: []u8, emit: Frame_Proc, user: rawptr) {
 			}
 			return
 		}
-		used := end + mark - before   // (the bytes of this read that the headers took)
+		used       := end + mark - before // (the bytes of this read that the headers took)
 		length, ok := content_length(string(collections.to_slice(&f.buf)[:end]))
-		rest = rest[used:]
+		rest        = rest[used:]
 		collections.clear(&f.buf)
 		if !ok {
 			emit(user, nil, .No_Length, end)
@@ -176,11 +179,12 @@ feed_headed :: proc(f: ^Framer, data: []u8, emit: Frame_Proc, user: rawptr) {
 // Where the header block ends (the index of its blank line) and the length of that blank line's mark; -1 if not yet.
 @(private = "file")
 headers_end :: proc(b: []u8, from: int) -> (end: int, mark: int) {
-	for i in from ..< len(b) {
-		if b[i] != '\n' { continue }
+	for i in from..<len(b) {
+		if b[i] != '\n' do continue
 		if i >= 3 && b[i - 1] == '\r' && b[i - 2] == '\n' && b[i - 3] == '\r' { return i - 3, 4 }
-		if i >= 1 && b[i - 1] == '\n' { return i - 1, 2 }
+		if i >= 1 && b[i - 1] == '\n' do return i - 1, 2
 	}
+
 	return -1, 0
 }
 
@@ -188,13 +192,15 @@ headers_end :: proc(b: []u8, from: int) -> (end: int, mark: int) {
 @(private = "file")
 content_length :: proc(block: string) -> (n: int, ok: bool) {
 	rest := block
+
 	for line in strings.lines_iterator(&rest) {
 		colon := strings.index_byte(line, ':')
-		if colon < 0 { continue }
+		if colon < 0 do continue
 		if !ascii.equal_fold(strings.trim_space(line[:colon]), "Content-Length") { continue }
 		v, parsed := strconv.parse_int(strings.trim_space(line[colon + 1:]), 10)
-		if !parsed || v < 0 { return }
+		if !parsed || v < 0 do return
 		return v, true
 	}
+
 	return
 }

@@ -10,30 +10,31 @@
 // service degrades gracefully (the tray reports no icon, the portal falls back to zenity, the theme reads the GTK
 // files).
 
-#import "base:runtime"
 #import "../dbus"
 #import "std:collections"
 #import "std:os"
 
-@(private) DBUS_QUICK_CALL_MS :: 3000   // a query the interface waits for: a missing service must not hold it long
-@(private) DBUS_ALIGN_STRUCT :: 8       // the elements of an array of structs or dict entries
-@(private) DBUS_ALIGN_STRING :: 4       // the elements of an array of strings
+@(private) DBUS_QUICK_CALL_MS :: 3000 // a query the interface waits for: a missing service must not hold it long
+@(private) DBUS_ALIGN_STRUCT :: 8 // the elements of an array of structs or dict entries
+@(private) DBUS_ALIGN_STRING :: 4 // the elements of an array of strings
 
 // This thread's session bus and what the services keep on it.
 @(private)
 Session_Bus :: struct {
-	conn:          ^dbus.Conn,
-	tried:         bool,              // connect_bus ran (conn nil: there is no bus)
-	a11y_address:  string,            // the a11y bus's (a11y_bus_address), "" when there is none
-	a11y:          A11y_Bus_State,
-	a11y_sub:      u32,               // its PropertiesChanged: an assistive technology that comes or goes
-	theme_changed: proc(dark: bool),  // watch_color_scheme's callback
-	theme_sub:     u32,               // its subscription to SettingChanged
-	idle_records:  collections.Array(Idle_Record),   // the live inhibitions (idle_inhibit_linux)
-	idle_next:     u64,
-	notify_caps:   Notify_Caps,       // the notification server's
+	conn:         ^dbus.Conn,
+	tried:        bool, // connect_bus ran (conn nil: there is no bus)
+	a11y_address: string, // the a11y bus's (a11y_bus_address), "" when there is none
+	a11y:         A11y_Bus_State,
+	a11y_sub:     u32, // its PropertiesChanged: an assistive technology that comes or goes
+	theme_changed:     proc(dark: bool), // watch_color_scheme's callback
+	theme_sub:         u32, // its subscription to SettingChanged
+	idle_records:      collections.Array(Idle_Record), // the live inhibitions (idle_inhibit_linux)
+	idle_next:         u64,
+	notify_caps:       Notify_Caps, // the notification server's
 	notify_caps_known: bool,
-	launcher_owner: ^Window,          // the window whose state the launcher entry shows
+	launcher_owner:    ^Window, // the window whose state the launcher entry shows
+	launcher_next:     u64, // order of queued taskbar changes on this thread
+	launcher_sent:     u64, // the order of the latest publication, even after its window closes
 }
 
 @(private, thread_local) session: Session_Bus
@@ -45,9 +46,9 @@ Session_Bus :: struct {
 session_bus :: proc() -> ^dbus.Conn {
 	if !session.tried {
 		session.tried = true
-		session.conn = dbus.connect_bus(.Session, os.heap_allocator())
+		session.conn  = dbus.connect_bus(.Session, os.heap_allocator())
 	}
-	return dbus.conn_alive(session.conn) ? session.conn : nil
+	return dbus.conn_alive(session.conn) ?session.conn: nil
 }
 
 // Drains the bus if it is open (called from the window loop after poll said its fd is readable, and once per pump so
@@ -60,6 +61,5 @@ dbus_pump :: proc() {
 // The bus's socket fd for the window loop's poll set (-1 when there is no bus).
 @(private)
 dbus_fd :: proc() -> i32 {
-	return session.conn != nil ? dbus.conn_fd(session.conn) : -1
+	return session.conn != nil ?dbus.conn_fd(session.conn): -1
 }
-

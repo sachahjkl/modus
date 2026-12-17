@@ -11,6 +11,6 @@
 // systemd and most distributions). The PATH part of Linux is a link to the program here (`Integration_Options.bin_dir` overrides it).
 xdg_bin_dir :: proc(allocator: Allocator = context.temp_allocator) -> string {
 	home, err := os.user_home_dir(allocator)
-	if err != .None || home == "" { return "" }
-	return (strings.concatenate([]string{home, "/.local/bin"}, allocator) or_else "")
+	if err != .None || home == "" do return ""
+	return (strings.concatenate([]string {home, "/.local/bin"}, allocator) or_else "")
 }

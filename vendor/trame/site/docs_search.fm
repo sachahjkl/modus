@@ -6,7 +6,7 @@
 #import "std:strings"
 
 Search_Doc :: struct {
-	url:     string,   // root-absolute: "/docs/cdp/"
+	url:     string, // root-absolute: "/docs/cdp/"
 	title:   string,
 	section: string,
 	text:    string,
@@ -18,7 +18,8 @@ SEARCH_TEXT_MAX :: 1400
 
 search_index_json :: proc(docs: []Search_Doc) -> string {
 	b := strings.builder_make(0, context.allocator)
-	_ = strings.builder_write_byte(&b, '[')
+	_  = strings.builder_write_byte(&b, '[')
+
 	for d, i in docs {
 		if i > 0 { _ = strings.builder_write_byte(&b, ',') }
 		_, _ = strings.builder_write_string(&b, "{\"u\":")
@@ -31,6 +32,7 @@ search_index_json :: proc(docs: []Search_Doc) -> string {
 		write_json_text(&b, truncate_text(d.text, SEARCH_TEXT_MAX))
 		_ = strings.builder_write_byte(&b, '}')
 	}
+
 	_, _ = strings.builder_write_string(&b, "]\n")
 	return strings.to_string(&b)
 }
@@ -39,10 +41,11 @@ search_index_json :: proc(docs: []Search_Doc) -> string {
 @(private)
 write_json_text :: proc(b: ^strings.Builder, s: string) {
 	_ = strings.builder_write_byte(b, '"')
-	for i in 0 ..< len(s) {
+
+	for i in 0..<len(s) {
 		c := s[i]
 		switch c {
-		case '"':  _, _ = strings.builder_write_string(b, "\\\"")
+		case '"': _, _ = strings.builder_write_string(b, "\\\"")
 		case '\\': _, _ = strings.builder_write_string(b, "\\\\")
 		case '\n': _, _ = strings.builder_write_string(b, "\\n")
 		case '\t': _ = strings.builder_write_byte(b, ' ')
@@ -50,15 +53,18 @@ write_json_text :: proc(b: ^strings.Builder, s: string) {
 			if c >= 0x20 { _ = strings.builder_write_byte(b, c) }
 		}
 	}
+
 	_ = strings.builder_write_byte(b, '"')
 }
 
 // At most n bytes of `s`, not in the middle of a UTF-8 sequence, at the last space when one is near the end.
 @(private)
 truncate_text :: proc(s: string, n: int) -> string {
-	if len(s) <= n { return s }
+	if len(s) <= n do return s
 	cut := n
+
 	for cut > 0 && (s[cut] & 0xC0) == 0x80 { cut -= 1 }
+
 	if sp := strings.last_index_byte(s[:cut], ' '); sp > n - 40 { cut = sp }
 	return s[:cut]
 }
@@ -67,7 +73,7 @@ truncate_text :: proc(s: string, n: int) -> string {
 // another's index); the hits are pages of the site the script is in. "/" focuses the box (unless the reader types in a field),
 // Enter opens the first hit, Escape clears.
 search_js :: proc(index: string) -> string {
-	res, _ := strings.concatenate([]string{SEARCH_JS_HEAD, index, SEARCH_JS_TAIL}, context.allocator)
+	res, _ := strings.concatenate([]string {SEARCH_JS_HEAD, index, SEARCH_JS_TAIL}, context.allocator)
 	return res
 }
 

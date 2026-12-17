@@ -1,13 +1,12 @@
 #module cdp
 
 #import "std:strings"
-#import "std:os"
 
 // The page of a timeline: one file, the pictures in it. `data`: timeline_json with the pictures inline.
 @(private)
 timeline_page :: proc(data: string) -> string {
 	json_, _ := strings.replace_all(data, "<", "\\u003c", context.temp_allocator)
-	return (strings.concatenate([]string{PAGE_HEAD, json_, PAGE_TAIL}, context.temp_allocator) or_else "")
+	return (strings.concatenate([]string {PAGE_HEAD, json_, PAGE_TAIL}, context.temp_allocator) or_else "")
 }
 
 @(private)

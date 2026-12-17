@@ -1,0 +1,109 @@
+#module toolbox
+
+#import "std:strings"
+fmt :: #import "std:format"
+#import "std:testing"
+
+@(test)
+view_migration_preserves_both_axes_and_the_shared_minimum :: proc(t: ^testing.T) {
+	src := `kit :: #import "trame:ui"
+kit.view_register(vs, id, proc(v: ^kit.View, d: ^Data) { draw(v, d) }, kit.View_Options{
+	title = tr("Name, title"), first = .External, external_grip = session_grip_drag, home_place = {space = "a", edge = .Right},
+	width_em = size.x, height_em = size.y, min_width_em = least.x, panel_header = .Hover,
+	// Keep this comment.
+	float_edge = .Right, quick = true,
+})`
+	text, problem := migrate_views(src)
+	testing.expect_value(t, problem, "")
+
+	for part in ([]string { `title = tr("Name, title"), first = .External`, `place = {space = "a", edge = .Right}`,
+			"size_em = {size.x, size.y}", "header = .Hover", "fold_below_em = least.x", "min_width_em = least.x",
+			"external_grip = session_grip_drag", "floating = {", "edge = .Right", "// Keep this comment.", "draw(v, d)"}) {
+		testing.expectf(t, strings.contains(text, part), "missing {} in {}", part, text)
+	}
+
+	again, err := migrate_views(text)
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, again, text)
+}
+
+@(test)
+view_migration_preserves_tower_panel_grip :: proc(t: ^testing.T) {
+	tower :: `#import "trame:ui"
+#import "trame:i18n"
+ui.view_register(vs, BTW_VIEW, btw_view, ui.View_Options {title = i18n.later("Aside"), icon = lucide.MESSAGE_CIRCLE, home = .Panel,
+	panel_grip = btw_caption_drag,
+	panel      = {place = {space = SESSION_SPACE, edge = .Right}, extent_em = PREVIEW_EM, fold_below_em = PANEL_MIN_EM, tabs_always = true},
+	dialog = {width_em = PREVIEW_EM, height_em = 40, min_width_em = PANEL_MIN_EM}})`
+	text, problem := migrate_views(tower)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, text, tower)
+
+	legacy :: `#import "trame:ui"
+ui.view_register(vs, BTW_VIEW, btw_view, {panel_grip = btw_caption_drag, tabs_always = true})`
+	grouped :: `#import "trame:ui"
+ui.view_register(vs, BTW_VIEW, btw_view, {panel_grip = btw_caption_drag,
+	panel = {tabs_always = true}})`
+	migrated, migration_error := migrate_views(legacy)
+	testing.expect_value(t, migration_error, "")
+	testing.expect_value(t, migrated, grouped)
+	again, repeat_error := migrate_views(migrated)
+	testing.expect_value(t, repeat_error, "")
+	testing.expect_value(t, again, grouped)
+
+	unknown := strings.replace_all(tower, "panel_grip", "panel_grips", context.temp_allocator) or_else ""
+	unchanged, unknown_error := migrate_views(unknown)
+	testing.expect_value(t, unknown_error, "line 3: unknown view field panel_grips")
+	testing.expect_value(t, unchanged, unknown)
+}
+
+@(test)
+view_migration_limits_its_scope :: proc(t: ^testing.T) {
+	src := `#import "trame:ui"
+// ui.view_register(vs, id, build, {width_em = 3})
+other.view_register(vs, id, build, {width_em = 3})
+ui.view_register(vs, id, build, {extent_frac = 0.3, width_em = 30, tabs_always = true})`
+	text, problem := migrate_views(src)
+	testing.expect_value(t, problem, "")
+	testing.expect(t, !strings.contains(text, "size_em"), "a share already sets the extent")
+	testing.expect(t, strings.contains(text, "panel = {extent_frac = 0.3, tabs_always = true}"))
+	testing.expect(t, strings.has_prefix(text, src[:strings.index_string(src, "\nui.")]))
+	local, err := migrate_views("#module ui\nview_register(vs, id, build, {height_em = 7})", true)
+	testing.expect_value(t, err, "")
+	testing.expect(t, strings.contains(local, "size_em = {0, 7}"))
+}
+
+@(test)
+view_migration_rejects_the_whole_file_on_ambiguity :: proc(t: ^testing.T) {
+	for literal in ([]string { "opts", "{extent_em = 12, extent_frac = 0.25}", "{width_em = 10, dialog = {}}",
+			"{extent_em = 0, width_em = 10}", "{extent_em = size.x, height_em = 40}",
+			"{min_width_em = measure()}", "{width_em = 1, width_em = 2}", "{unknown = true}",
+			"{quick = advance(), icon = current}", "{quick = current, title = advance()}",
+			"{quick = current, title = proc() -> string { return advance() }()}",
+			"{top = advance(), width_em = size.x}", "{quick = true, home_place = {edge = next()}}",
+			"{quick = true, new_tab_label = i18n.later(\"Not imported\")}"}) {
+		src := fmt.temp("#import \"trame:ui\"\nui.view_register(vs, a, build, {{quick = true}})\nui.view_register(vs, b, build, {})", literal)
+		text, problem := migrate_views(src)
+		testing.expectf(t, problem != "" && text == src, "must review {}", literal)
+	}
+}
+
+@(test)
+view_migration_refuses_a_hidden_import :: proc(t: ^testing.T) {
+	for binding in ([]string { "kit := other", "kit: Other", "a, kit := pair()", "for kit in list {}", "f :: proc(kit: Other) {}" }) {
+		src := fmt.temp("kit :: #import \"trame:ui\"\n{}\nkit.view_register(vs, id, build, {{quick = true}})", binding)
+		text, problem := migrate_views(src)
+		testing.expectf(t, problem != "" && text == src, "shadow: {}", binding)
+	}
+}
+
+@(test)
+view_migration_keeps_a_callback_and_a_stationary_call :: proc(t: ^testing.T) {
+	src := `#import "trame:ui"
+words :: #import "trame:i18n"
+ui.view_register(vs, id, build, {title = next(), quick = true,
+	new_tab = proc(data: rawptr) { advance(data) }, new_tab_label = words.later("New")})`
+	text, problem := migrate_views(src)
+	testing.expect_value(t, problem, "")
+	testing.expect(t, strings.contains(text, "title = next(),") && strings.contains(text, "advance(data)"))
+}

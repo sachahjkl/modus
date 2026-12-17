@@ -15,13 +15,12 @@
 #import "../ui"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // A view's window: its Host (first: a hook's ^Host is the View_Window), and the window whose views it shows.
 View_Window :: struct {
 	host:  Host,
 	owner: ^Host,
-	shown: bool,   // ui's step showed it: from now on its frames draw pictures
+	shown: bool, // ui's step showed it: from now on its frames draw pictures
 }
 
 // The View_Window of a view's window's Host.
@@ -33,36 +32,45 @@ view_window_of :: proc(h: ^Host) -> ^View_Window { return (^View_Window)(h) }
 // Host's. An offscreen owner (a program's test: session.attach) gets offscreen windows, which build and draw no
 // picture; session.view_window gives each to the test (src/md/features/views.md, section 4.1, decision 18).
 view_windows :: proc(sh: ^Shared) -> ui.View_Windows {
-	return {open = view_window_open, show = view_window_show, hide = view_window_hide, close = view_window_close, user = sh}
+	return {open = view_window_open, show = view_window_show, hide = view_window_hide, close = view_window_close,
+		renderer = &sh.r, drag_frame = view_drag_frame, user = sh}
+}
+
+// The compositor owns the pointer. A nested window step can retire the source before drag_start returns.
+@(private = "file")
+view_drag_frame :: proc(user: rawptr, state: ^ui.State) {
+	if h := host_of_state((^Shared)(user), state); h != nil && !host_done(h) { host_frame(h, inner = true) }
 }
 
 // The Host whose State is `st`: one of `sh`'s windows (nil: none).
 @(private = "file")
 host_of_state :: proc(sh: ^Shared, st: ^ui.State) -> ^Host {
-	if st == nil { return nil }
-	for h := sh.hosts; h != nil; h = h.next { if &h.state == st { return h } }
+	if st == nil do return nil
+
+	for h := sh.hosts; h != nil; h = h.next { if &h.state == st do return h }
+
 	return nil
 }
 
 // (its owner hid: off the screen, no picture until it shows again)
 @(private = "file")
-view_window_hide :: proc(user: rawptr, handle: rawptr) {
-	vw := (^View_Window)(handle)
+view_window_hide :: proc(_: rawptr, handle: rawptr) {
+	vw      := (^View_Window)(handle)
 	vw.shown = false
 	host_hide(&vw.host)
 }
 
 @(private = "file")
 view_window_open :: proc(user: rawptr, ask: ui.View_Window_Ask) -> (state: ^ui.State, win: ^platform.Window, handle: rawptr) {
-	sh := (^Shared)(user)
+	sh    := (^Shared)(user)
 	owner := host_of_state(sh, ask.owner_state)
-	if owner == nil || owner.win == nil { return }
+	if owner == nil || owner.win == nil do return
 	offscreen := platform.is_offscreen(owner.win)
-	vw := (memory.new(View_Window, context.allocator) or_else nil)
-	vw.owner = owner
-	h := &vw.host
+	vw        := (memory.new(View_Window, context.allocator) or_else nil)
+	vw.owner   = owner
+	h         := &vw.host
 	// (the program's decorations or the system's, as its owner's window: no frame of the system's flashes first)
-	o := Open_Options{title = ask.title, size = ask.size, under_children = ask.under_children, integrated_title = ask.integrated_title, headless = offscreen}
+	o := Open_Options {title = ask.title, size = ask.size, under_children = ask.under_children, integrated_title = ask.integrated_title, headless = offscreen}
 	// (its user is the owner's: the program's hooks given to it read the program's data, as in its own windows)
 	if !host_open(h, sh, o, proc(h: ^Host, size: Vec2) { ui.views_window_build() }, owner.user) {
 		memory.free(vw, context.allocator)
@@ -72,23 +80,23 @@ view_window_open :: proc(user: rawptr, ask: ui.View_Window_Ask) -> (state: ^ui.S
 	if offscreen {
 		// (the owner's scale, as a window of the system on its monitor: the size asked stays logical)
 		platform.set_offscreen_dpi(h.win, int(owner.win.dpi_scale * 96 + 0.5))
-		platform.set_offscreen_active(h.win, false)   // (hidden: the user is not in it before its show)
+		platform.set_offscreen_active(h.win, false) // (hidden: the user is not in it before its show)
 	}
 	view_window_follow(vw)
 	// (its State follows its owner's by itself: ui.State.style_owner, its base style, its zoom, its theme, its fonts)
 	h.params = proc(h: ^Host, p: ^ui.Build_Params) { p.inactive = !h.win.active }
 	// (hidden, its unseen layouts are built and never drawn: a picture would put a buffer on a surface with no role
 	// yet, and on Wayland the role given to it at the show is a protocol error, the end of the connection)
-	h.hold = proc(h: ^Host, size: Vec2) -> int { return view_window_of(h).shown ? 0 : 1 }
+	h.hold        = proc(h: ^Host, size: Vec2) -> int { return view_window_of(h).shown ?0: 1 }
 	h.close_asked = proc(h: ^Host) { ui.view_window_close_asked(&h.state) }
 	if at, ok := ask.at.?; ok { platform.move_window(h.win, at.x, at.y) }
-	collections.append(&sh.views, vw)
+	_ = collections.append(&sh.views, vw)
 	return &h.state, h.win, vw
 }
 
 @(private = "file")
-view_window_show :: proc(user: rawptr, handle: rawptr) {
-	vw := (^View_Window)(handle)
+view_window_show :: proc(_: rawptr, handle: rawptr) {
+	vw      := (^View_Window)(handle)
 	vw.shown = true
 	host_show(&vw.host)
 	platform.raise_window(vw.host.win)
@@ -100,14 +108,16 @@ view_window_show :: proc(user: rawptr, handle: rawptr) {
 }
 
 @(private = "file")
-view_window_close :: proc(user: rawptr, handle: rawptr) {
+view_window_close :: proc(_: rawptr, handle: rawptr) {
 	vw := (^View_Window)(handle)
 	sh := vw.host.shared
 	// (offscreen: the owner gets the user back, as ui's raise_window of the owner does for a window of the system)
 	if vw.host.win.offscreen && vw.host.win.active && vw.owner.win != nil { platform.set_offscreen_active(vw.owner.win, true) }
+
 	for x, i in collections.to_slice(&sh.views) {
 		if x == vw { collections.ordered_remove(&sh.views, i); break }
 	}
+
 	host_close(&vw.host)
 	memory.free(vw, context.allocator)
 }
@@ -117,8 +127,8 @@ view_window_close :: proc(user: rawptr, handle: rawptr) {
 // window too). Its title bar's dark or light follows the owner's window (ui.views_windows_step).
 @(private = "file")
 view_window_follow :: proc(vw: ^View_Window) {
-	h, o := &vw.host, vw.owner
-	h.background = o.background
+	h, o         := &vw.host, vw.owner
+	h.background  = o.background
 	h.after_input = o.after_input
 	h.partial_redraw = o.partial_redraw
 	h.input = o.input
@@ -130,14 +140,15 @@ view_window_follow :: proc(vw: ^View_Window) {
 // then only when it is due on its own (its input, an animation, posted calls, a wake, frames owed).
 @(private)
 host_views_frames :: proc(h: ^Host) {
-	if ui.building() { return }
+	if ui.building() do return
 	ui.views_windows_step(&h.state)
-	sh := h.shared
+	sh    := h.shared
 	quiet := ui.pointer_only_build(&h.state)
+
 	// (a frame may open or close another: the list is read again each time)
 	for i := 0; i < sh.views.count; i += 1 {
 		vw := sh.views.data[i]
-		if vw.owner != h || host_done(&vw.host) { continue }
+		if vw.owner != h || host_done(&vw.host) do continue
 		view_window_follow(vw)
 		v := &vw.host
 		if quiet && v.settle == 0 && !host_close_waits(v) && !platform.events_waiting(v.win) && !ui.view_window_due(&v.state) { continue }
@@ -150,11 +161,13 @@ host_views_frames :: proc(h: ^Host) {
 host_with_views :: proc(hosts: []^Host) -> []^Host {
 	if len(hosts) == 0 || hosts[0].shared == nil || hosts[0].shared.views.count == 0 { return hosts }
 	all := collections.array_make(^Host, len(hosts) + hosts[0].shared.views.count, context.temp_allocator)
-	collections.append_slice(&all, hosts)
+	_    = collections.append_slice(&all, hosts)
+
 	for i := 0; i < all.count; i += 1 {
 		for vw in collections.to_slice(&all.data[i].shared.views) {
-			if vw.owner == all.data[i] { collections.append(&all, &vw.host) }
+			if vw.owner == all.data[i] { _ = collections.append(&all, &vw.host) }
 		}
 	}
+
 	return collections.to_slice(&all)
 }

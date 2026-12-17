@@ -28,8 +28,9 @@ make_test_ico :: proc() -> [55]u8 {
 @(private = "file")
 arg_pair_present :: proc(args: []string, flag, value: string) -> bool {
 	for i := 0; i + 1 < len(args); i += 1 {
-		if args[i] == flag && args[i + 1] == value { return true }
+		if args[i] == flag && args[i + 1] == value do return true
 	}
+
 	return false
 }
 
@@ -37,8 +38,9 @@ arg_pair_present :: proc(args: []string, flag, value: string) -> bool {
 @(test)
 a_version_is_three_numbers :: proc(t: ^testing.T) {
 	v, ok := version_numbers("0.9.12")
-	testing.expect(t, ok && v == [3]int{0, 9, 12}, "0.9.12")
-	for bad in ([]string{"0.9", "0.9.x", "1..2", "1.2.3.4", "1.2.70000", ""}) {
+	testing.expect(t, ok && v == [3]int {0, 9, 12}, "0.9.12")
+
+	for bad in ([]string { "0.9", "0.9.x", "1..2", "1.2.3.4", "1.2.70000", "" }) {
 		_, ok = version_numbers(bad)
 		testing.expectf(t, !ok, "{:q} is not a version", bad)
 	}
@@ -47,13 +49,13 @@ a_version_is_three_numbers :: proc(t: ^testing.T) {
 // Icon path, title fallback, launcher path and launcher mark follow Project conventions.
 @(test)
 project_icon_title_and_launcher :: proc(t: ^testing.T) {
-	p := Project{name = "opencode-native", program = "build/opencode-native.exe"}
+	p := Project {name = "opencode-native", program = "build/opencode-native.exe"}
 	testing.expect_value(t, launcher_path(p), "build/opencode-native.com")
 	testing.expect_value(t, launcher_mark(p), "(opencode-native console launcher)")
 	testing.expect_value(t, project_icon(p), "assets/opencode-native.ico")
 	testing.expect_value(t, project_title(p), "opencode-native")
 
-	custom := Project{name = "papier", title = "Papier", icon = "data/papier.ico"}
+	custom := Project {name = "papier", title = "Papier", icon = "data/papier.ico"}
 	testing.expect_value(t, project_icon(custom), "data/papier.ico")
 	testing.expect_value(t, project_title(custom), "Papier")
 }
@@ -63,15 +65,15 @@ project_icon_title_and_launcher :: proc(t: ^testing.T) {
 @(test)
 program_identity_and_resources_layout :: proc(t: ^testing.T) {
 	base, _ := os.temp_directory(context.temp_allocator)
-	dir := fmt.temp("{}/tk_toolbox_identity_{}", base, os.pid())
-	_ = os.make_directory_all(dir)
-	defer os.remove_all(dir)
+	dir     := fmt.temp("{}/tk_toolbox_identity_{}", base, os.pid())
+	_        = os.make_directory_all(dir)
+	defer _ = os.remove_all(dir)
 
 	source := fmt.temp("{}/main.fm", dir)
-	icon := fmt.temp("{}/papier.ico", dir)
-	_ = os.write_entire_file(source, transmute([]u8)string("APP_VERSION :: \"1.2.3\"\n"))
+	icon   := fmt.temp("{}/papier.ico", dir)
+	_       = os.write_entire_file(source, transmute([]u8) string("APP_VERSION :: \"1.2.3\"\n"))
 
-	p := Project{
+	p := Project {
 		name         = "papier",
 		title        = "Papier",
 		description  = "A fast clipboard manager.",
@@ -79,7 +81,7 @@ program_identity_and_resources_layout :: proc(t: ^testing.T) {
 		copyright    = "Copyright (c) 2026 Froment Software",
 		version_file = source,
 		version_line = "APP_VERSION :: ",
-		icon         = icon,
+		.icon,
 	}
 
 	// Missing icon fails with a clear diagnostic.
@@ -89,23 +91,23 @@ program_identity_and_resources_layout :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(why, "papier.ico is not there"), "windows_identity reports missing icon")
 
 	// Corrupt icon bytes fail via pe.resources_layout.
-	_ = os.write_entire_file(icon, []u8{'n', 'o', 't', ' ', 'a', 'n', ' ', 'i', 'c', 'o'})
+	_      = os.write_entire_file(icon, []u8 {'n', 'o', 't', ' ', 'a', 'n', ' ', 'i', 'c', 'o'})
 	_, why = project_program_identity(p)
 	testing.expect(t, strings.contains(why, "invalid Windows identity"), "corrupt icon rejected")
 
 	// Truncated .ico fails via pe.resources_layout.
-	_ = os.write_entire_file(icon, []u8{0, 0, 1, 0})
+	_      = os.write_entire_file(icon, []u8 {0, 0, 1, 0})
 	_, why = project_program_identity(p)
 	testing.expect(t, strings.contains(why, "invalid Windows identity"), "truncated .ico rejected")
 
 	// Empty .ico (0 images) fails via pe.resources_layout.
-	_ = os.write_entire_file(icon, []u8{0, 0, 1, 0, 0, 0})
+	_      = os.write_entire_file(icon, []u8 {0, 0, 1, 0, 0, 0})
 	_, why = windows_identity(p)
 	testing.expect(t, strings.contains(why, "invalid Windows identity"), "empty .ico rejected")
 
 	// Valid .ico succeeds and produces a valid PE resource layout.
 	ico := make_test_ico()
-	_ = os.write_entire_file(icon, ico[:])
+	_    = os.write_entire_file(icon, ico)
 
 	id, id_why := project_program_identity(p)
 	testing.expect_value(t, id_why, "")
@@ -114,7 +116,7 @@ program_identity_and_resources_layout :: proc(t: ^testing.T) {
 	testing.expect_value(t, id.description, "A fast clipboard manager.")
 	testing.expect_value(t, id.publisher, "Froment Software")
 	testing.expect_value(t, id.copyright, "Copyright (c) 2026 Froment Software")
-	testing.expect(t, id.version == [4]u16{1, 2, 3, 0}, "version is [1, 2, 3, 0]")
+	testing.expect(t, id.version == [4]u16 {1, 2, 3, 0}, "version is [1, 2, 3, 0]")
 	testing.expect_value(t, len(id.icon), 1)
 	layout, layout_err := pe.resources_layout(id)
 	testing.expect_value(t, layout_err.problem, pe.Identity_Problem.None)
@@ -132,14 +134,14 @@ program_identity_and_resources_layout :: proc(t: ^testing.T) {
 	testing.expect_value(t, wid.icon, icon)
 
 	// Empty title falls back to name.
-	no_title := p
+	no_title      := p
 	no_title.title = ""
 	wid_no_title, no_title_why := windows_identity(no_title)
 	testing.expect_value(t, no_title_why, "")
 	testing.expect_value(t, wid_no_title.title, "papier")
 
 	// Invalid version fails before reading icon.
-	_ = os.write_entire_file(source, transmute([]u8)string("APP_VERSION :: \"1.2\"\n"))
+	_      = os.write_entire_file(source, transmute([]u8) string("APP_VERSION :: \"1.2\"\n"))
 	_, why = windows_identity(p)
 	testing.expect(t, strings.contains(why, "is not a version of three numbers"), "bad version rejected")
 }
@@ -154,12 +156,13 @@ formula_build_plan_windows_identity :: proc(t: ^testing.T) {
 	testing.expect(t, arg_pair_present(plain.compile_cmd, "-o", "build/papier.obj"), "compile outputs build/papier.obj")
 	testing.expect(t, slice.contains(plain.link_cmd, "build/papier.obj"), "linker consumes build/papier.obj")
 	testing.expect(t, slice.contains(plain.link_cmd, "/OUT:build/papier.exe"), "linker outputs build/papier.exe")
-	for flag in ([]string{"--icon", "--version", "--product", "--description", "--publisher", "--copyright"}) {
+
+	for flag in ([]string { "--icon", "--version", "--product", "--description", "--publisher", "--copyright" }) {
 		testing.expectf(t, !slice.contains(plain.compile_cmd, flag), "empty identity omits {}", flag)
 	}
 
 	// Full identity on a regular build.
-	full_id := Windows_Identity{
+	full_id := Windows_Identity {
 		name        = "papier",
 		title       = "Papier",
 		description = "Clipboard manager",
@@ -176,7 +179,8 @@ formula_build_plan_windows_identity :: proc(t: ^testing.T) {
 	testing.expect(t, arg_pair_present(full.compile_cmd, "--description", "Clipboard manager"), "--description passed")
 	testing.expect(t, arg_pair_present(full.compile_cmd, "--publisher", "Froment Software"), "--publisher passed")
 	testing.expect(t, arg_pair_present(full.compile_cmd, "--copyright", "Copyright (c) 2026 Froment Software"), "--copyright passed")
-	for flag in ([]string{"--icon", "--version", "--product", "--description", "--publisher", "--copyright"}) {
+
+	for flag in ([]string { "--icon", "--version", "--product", "--description", "--publisher", "--copyright" }) {
 		testing.expectf(t, !slice.contains(full.link_cmd, flag), "linker omits {}", flag)
 	}
 
@@ -190,15 +194,16 @@ formula_build_plan_windows_identity :: proc(t: ^testing.T) {
 
 	// Partial identity omits unset fields.
 	partial := formula_build_plan({
-		pkg = "src",
-		out = "build/tool.exe",
-		target = "windows",
-		windows_identity = {title = "Tool", icon = "assets/tool.ico"},
-	})
+			pkg    = "src",
+			out    = "build/tool.exe",
+			target = "windows",
+			windows_identity = {title = "Tool", icon = "assets/tool.ico"},
+		})
 	testing.expect_value(t, partial.obj_path, "build/tool.obj")
 	testing.expect(t, arg_pair_present(partial.compile_cmd, "--icon", "assets/tool.ico"), "partial --icon passed")
 	testing.expect(t, arg_pair_present(partial.compile_cmd, "--product", "Tool"), "partial --product passed")
-	for flag in ([]string{"--version", "--description", "--publisher", "--copyright"}) {
+
+	for flag in ([]string { "--version", "--description", "--publisher", "--copyright" }) {
 		testing.expectf(t, !slice.contains(partial.compile_cmd, flag), "partial identity omits {}", flag)
 	}
 }

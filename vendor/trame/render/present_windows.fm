@@ -3,17 +3,19 @@
 
 time :: #import "std:temporal"
 win :: #import "std:sys/windows"
+#import "vendor:directx/dxgi"
 #import "../platform"
+#import "std:math"
 
 // The system has Direct3D 12: the default renderer is Direct3D 12.
 SYSTEM_DIRECT3D :: true
 
 // The QueryPerformanceCounter value `qpc` on std:temporal's monotonic clock scale (what time.monotonic_now returns on Windows).
 qpc_to_tick :: proc(qpc: i64) -> time.Monotonic_Instant {
-	freq: win.LARGE_INTEGER   // (fixed at boot: the system reads it from memory it shares with the process)
+	freq: win.LARGE_INTEGER // (fixed at boot: the system reads it from memory it shares with the process)
 	win.QueryPerformanceFrequency(&freq)
 	f := i64(freq)
-	if f == 0 { return {} }
+	if f == 0 do return {}
 	return time.Monotonic_Instant((qpc / f) * 1e9 + (qpc % f) * 1e9 / f)
 }
 
@@ -23,21 +25,193 @@ latency_drain :: proc(p: ^Present_State, handle: win.HANDLE) {
 	for p.latency_debt > 0 && handle != nil && win.WaitForSingleObject(handle, 0) == win.WAIT_OBJECT_0 { p.latency_debt -= 1 }
 }
 
+// Limit the debt that a press can add. A timeout can still lead to a present without a slot.
+@(private)
+latency_prepare_wait :: proc(p: ^Present_State, handle: win.HANDLE, paced: bool) -> (press_interrupts: bool) {
+	latency_drain(p, handle)
+	return paced && p.latency_debt < 2
+}
+
 // Takes one count of the latency object for the next present, the surplus first: false when none came within
 // `timeout_ms` (0: only what the object holds now). With a window `w`, the wait takes its input meanwhile
 // (platform.wait_handle). A count already taken and not presented is the next present's: nothing more is taken. No object
 // (nil): nothing to wait for.
 @(private)
-latency_take :: proc(p: ^Present_State, handle: win.HANDLE, timeout_ms: int, w: ^platform.Window = nil, until_press: bool = false) -> bool {
+latency_take :: proc(p: ^Present_State, handle: win.HANDLE, timeout_ms: int, w: ^platform.Window = nil, until_press: bool = false, paced: bool = false) -> bool {
 	if p.slot_taken || handle == nil {
 		p.slot_taken = true
 		return true
 	}
-	latency_drain(p, handle)
+	press_interrupts := latency_prepare_wait(p, handle, paced)
 	if w != nil && timeout_ms > 0 {
-		p.slot_taken = platform.wait_handle(w, rawptr(handle), timeout_ms, until_press)
+		p.slot_taken = platform.wait_handle(w, rawptr(handle), timeout_ms, until_press || press_interrupts, prefer_handle = paced)
 	} else {
 		p.slot_taken = win.WaitForSingleObjectEx(handle, u32(max(timeout_ms, 0)), true) == win.WAIT_OBJECT_0
 	}
 	return p.slot_taken
+}
+
+@(private)
+wait_paced_frame_slot :: proc(r: ^Renderer, w: ^platform.Window) -> bool {
+	if cpu_stage_active(r) do return true
+	return latency_take(&r.present, r.latency_handle, FRAME_WAIT_TIMEOUT_MS, w, paced = true)
+}
+
+// Whether tearing presents are possible on this system (IDXGIFactory5::CheckFeatureSupport).
+@(private)
+check_tearing :: proc(factory: ^dxgi.IFactory2) -> bool {
+	f5: ^dxgi.IFactory5
+	if win.FAILED(factory.QueryInterface(factory, dxgi.IFactory5_UUID, (^rawptr)(&f5))) || f5 == nil { return false }
+	defer f5.Release(f5)
+	allow: win.BOOL
+	if win.FAILED(f5.CheckFeatureSupport(f5, .PRESENT_ALLOW_TEARING, &allow, size_of(allow))) { return false }
+	return bool(allow)
+}
+
+// A new swap chain: its present numbers start over.
+@(private)
+present_reset :: proc(r: ^Renderer) {
+	p     := &r.present
+	p.ring = {}
+	p.have_seen = false
+	p.sync_count, p.sync_tick     = 0, {}
+	p.stats_ok, p.stats_fails     = false, 0
+	p.max_latency, p.latency_debt = 1, 0 // (create_swapchain sets 1)
+	p.slot_taken     = false
+	p.presented_full = false
+	p.last_damage    = {}
+}
+
+// The latency object is a semaphore the system raises by the difference when MaximumFrameLatency is raised and does NOT take
+// back when it is lowered: after 1 -> 2 -> 1 it holds one count more than a frame slot, every wait returns at once and the
+// swap chain queues two frames again (a Present that blocks for a refresh, a frame more between input and screen), for good.
+// The surplus is remembered when the latency is lowered and consumed, without waiting, as soon as the object has it to give.
+@(private)
+latency_lowered :: proc(p: ^Present_State, to: int) {
+	cur := max(p.max_latency, 1)
+	if to < cur { p.latency_debt += cur - to }
+	p.max_latency = to
+}
+
+// A frame was presented. Without a count taken before it, the frame releases a count at its retirement that no wait took:
+// it stays in the object for good, and each one lets the swap chain queue one frame deeper (a resize spam of frames shown at
+// once left the window half a second behind for the rest of the session: src/md/infrastructure/frame-latency-object.md).
+@(private)
+latency_presented :: proc(p: ^Present_State) {
+	if !p.slot_taken { p.latency_debt += 1 }
+	p.slot_taken = false
+}
+
+// Presents the frame (frame_end) through Present1, passing the frame's dirty rectangles when the flip-model rules allow.
+// Returns the HRESULT of Present1.
+@(private)
+present_frame :: proc(r: ^Renderer, vsync: bool) -> win.HRESULT {
+	p := &r.present
+	if p.interval == 0 { p.interval = 1 }
+	pc   := present_call(p.mode, p.tearing_ok && .ALLOW_TEARING in r.swap_flags, p.interval, vsync)
+	sync := pc.sync
+	flags: dxgi.PRESENT
+	if pc.allow_tearing { flags += { .ALLOW_TEARING } }
+	plan := present_damage_for(r, pc.allow_tearing)
+	rects: [MAX_DAMAGE_RECTS]dxgi.RECT
+	params: dxgi.PRESENT_PARAMETERS
+	if plan.partial {
+		for i in 0..<plan.count {
+			rc      := plan.rects[i]
+			rects[i] = {left = rc.x0, top = rc.y0, right = rc.x1, bottom = rc.y1}
+		}
+
+		params.DirtyRectsCount = u32(plan.count)
+		params.pDirtyRects     = &rects[0]
+	}
+	p.last_damage = plan
+	call         := time.monotonic_now()
+	hr := r.swapchain.Present1(r.swapchain, sync, flags, &params)
+	if plan.partial && hr == dxgi.ERROR_INVALID_CALL {
+		// Defensive fallback if a driver or Wine rejects dirty rects: copy full target and retry full-frame Present1.
+		p.presented_full = false
+		full_params: dxgi.PRESENT_PARAMETERS
+		p.last_damage = {}
+		hr = r.swapchain.Present1(r.swapchain, sync, flags, &full_params)
+	}
+	p.dxgi_result    = hr
+	p.presented_full = hr == 0
+	// No queued frame will release a latency count. Keep the count already taken for the retry.
+	if !p.presented_full do return hr
+	now := time.monotonic_now()
+	if r.latency_handle != nil { latency_presented(p) } else { p.slot_taken = false }
+	p.presents += 1
+	id: u32
+	if win.SUCCEEDED(r.swapchain.GetLastPresentCount(r.swapchain, &id)) {
+		p.last_id = id
+		p.ring[id % PRESENT_RING] = Present_Slot {present = id, input = p.input, read = p.read, drawn = p.drawn, .call, presented = now, continuous = p.continuous, interval = max(sync, 1), expected = p.expected > 0 ?p.expected: f64(max(sync, 1)), mode = pc.mode}
+	}
+	p.input, p.read = {}, {}
+	present_collect(r)
+	#if RENDER_PROBE { present_probe(r, now) }
+	return hr
+}
+
+// Reads the frame statistics: a frame newly on screen becomes a Displayed_Frame.
+@(private)
+present_collect :: proc(r: ^Renderer) {
+	p := &r.present
+	if p.stats_fails > STATS_FAILS_MAX { p.stats_ok = false; return } // not supported here (some remote sessions): stop asking
+	st: dxgi.FRAME_STATISTICS
+	hr := r.swapchain.GetFrameStatistics(r.swapchain, &st)
+	if hr == dxgi.ERROR_FRAME_STATISTICS_DISJOINT { p.have_seen = false; p.sync_count = 0; return }
+	if win.FAILED(hr) { p.stats_fails += 1; return }
+	p.stats_ok    = true
+	p.stats_fails = 0
+	if p.probe.on && p.last_id >= st.PresentCount { latency_probe_depth(&p.probe, u64(p.last_id - st.PresentCount)) }
+	sync := qpc_to_tick(i64(st.SyncQPCTime))
+	// the vblank period from two (vblank number, time) samples
+	if p.sync_count != 0 && st.SyncRefreshCount > p.sync_count && st.SyncRefreshCount - p.sync_count < VBLANK_SAMPLE_MAX_REFRESHES {
+		per := f64(i64(sync) - i64(p.sync_tick)) / f64(st.SyncRefreshCount - p.sync_count)
+		if per > VBLANK_PERIOD_MIN_NS && per < VBLANK_PERIOD_MAX_NS {
+			p.period_ns = p.period_ns == 0 ?per: p.period_ns + (per - p.period_ns) * VBLANK_PERIOD_SMOOTHING
+		}
+	}
+	if st.SyncRefreshCount != p.sync_count { p.sync_count, p.sync_tick = st.SyncRefreshCount, sync }
+	if p.have_seen && st.PresentCount == p.seen_present do return
+	if p.have_seen && st.PresentCount < p.seen_present { p.have_seen = false } // counters started over
+	slot := p.ring[st.PresentCount % PRESENT_RING]
+	if slot.present != st.PresentCount { slot = {} }
+	// when it showed: SyncQPCTime is the latest vblank; the frame came PresentRefreshCount - SyncRefreshCount before
+	shown := sync
+	if p.period_ns > 0 && st.SyncRefreshCount >= st.PresentRefreshCount {
+		shown = time.Monotonic_Instant(i64(shown) - i64(f64(st.SyncRefreshCount - st.PresentRefreshCount) * p.period_ns))
+	}
+	d := Displayed_Frame {present = st.PresentCount, input = slot.input, read = slot.read, drawn = slot.drawn, call = slot.call, presented = slot.presented, .shown}
+	// (the deadline before a vblank, from the frame's present and the vblank DXGI says it reached)
+	if i64(slot.call) != 0 { platform.vblank_lead_learn(&p.lead_ns, i64(slot.call), i64(shown), p.period_ns) }
+	// counters that go back or jump far (the swap chain was out of view, the display mode changed): no run to compare to
+	run := p.have_seen && st.PresentCount > p.seen_present && st.PresentCount - p.seen_present < PRESENT_RING &&
+	st.PresentRefreshCount > p.seen_refresh && st.PresentRefreshCount - p.seen_refresh <= (st.PresentCount - p.seen_present) * slot.interval + RUN_MAX_REFRESH_JUMP
+
+	// every frame since the last one seen followed its previous one without a pause
+	for id := p.seen_present + 1; run && id <= st.PresentCount; id += 1 {
+		s := p.ring[id % PRESENT_RING]
+		if s.present != id || !s.continuous { run = false }
+	}
+
+	if run {
+		frames     := st.PresentCount - p.seen_present
+		d.refreshes = st.PresentRefreshCount - p.seen_refresh
+		// app-timed frames land on whole refreshes: n frames span at most ceil(n * expected) of them
+		allowed := u32(math.ceiling(f64(frames) * max(slot.expected, 1) - ALLOWED_REFRESHES_EPSILON))
+		if slot.mode == .Vsync && d.refreshes > allowed { d.missed = d.refreshes - allowed }
+	}
+	p.seen_present, p.seen_refresh, p.have_seen = st.PresentCount, st.PresentRefreshCount, true
+	p.displayed += 1
+	p.missed    += u64(d.missed)
+	present_publish(p, d)
+}
+
+// At each present: how many earlier frames the screen had not taken yet (the swap chain's queue, 0 = none waiting).
+@(private)
+latency_probe_depth :: proc(p: ^Latency_Probe, depth: u64) {
+	p.presents  += 1
+	p.depth_sum += depth
+	p.depth_max  = max(p.depth_max, depth)
 }

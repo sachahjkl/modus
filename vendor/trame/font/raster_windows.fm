@@ -2,7 +2,6 @@
 #module font
 
 #import "std:memory"
-#import "std:os"
 
 // Glyph bitmaps on Windows: DirectWrite's glyph run analysis gives the coverage of outlines (hinted as the settings
 // say), Direct2D or the COLR interpreter draws color glyphs.
@@ -39,11 +38,11 @@ dw_grid :: proc(g: Grid_Fit) -> DWRITE_GRID_FIT_MODE {
 @(private)
 coverage :: proc(s: ^State, run: ^DWRITE_GLYPH_RUN, x, y: f32, want_lcd: bool = false) -> (bounds: RECT, pixels: []u8, ok: bool, lcd: bool) {
 	analysis: ^IDWriteGlyphRunAnalysis
-	mode := dw_rendering(s.settings.rendering)
-	lcd = want_lcd && mode != .ALIASED
+	mode  := dw_rendering(s.settings.rendering)
+	lcd    = want_lcd && mode != .ALIASED
 	three := lcd
 	if s.factory2 != nil {
-		aa: DWRITE_TEXT_ANTIALIAS_MODE = lcd ? .CLEARTYPE : .GRAYSCALE
+		aa: DWRITE_TEXT_ANTIALIAS_MODE = lcd ? .CLEARTYPE: .GRAYSCALE
 		if s.factory2.CreateGlyphRunAnalysis2(s.factory2, run, nil, mode, .NATURAL, dw_grid(s.settings.grid_fit), aa, x, y, &analysis) < 0 { return }
 	} else {
 		// before Windows 8.1 antialiased analyses only give ClearType (3 bytes per pixel): averaged below
@@ -51,18 +50,19 @@ coverage :: proc(s: ^State, run: ^DWRITE_GLYPH_RUN, x, y: f32, want_lcd: bool = 
 		three = mode != .ALIASED
 	}
 	defer com_release(analysis)
-	tt := three ? DWRITE_TEXTURE_TYPE.CLEARTYPE_3x1 : .ALIASED_1x1
-	if analysis.GetAlphaTextureBounds(analysis, tt, &bounds) < 0 { return }
+	tt := three ?DWRITE_TEXTURE_TYPE.CLEARTYPE_3x1: .ALIASED_1x1
+	if analysis.GetAlphaTextureBounds(analysis, tt, &bounds) < 0 do return
 	w, h := int(bounds.right - bounds.left), int(bounds.bottom - bounds.top)
-	if w <= 0 || h <= 0 { return bounds, nil, true, lcd }
-	if w * (lcd ? 3 : 1) >= s.settings.page_size || h >= s.settings.page_size { return bounds, nil, true, lcd }   // would not fit a page: nothing to keep
-	bpp := three ? 3 : 1
+	if w <= 0 || h <= 0 do return bounds, nil, true, lcd
+	if w * (lcd ?3: 1) >= s.settings.page_size || h >= s.settings.page_size { return bounds, nil, true, lcd } // would not fit a page: nothing to keep
+	bpp := three ?3: 1
 	buf := (memory.make_slice(u8, int(w * h * bpp), context.temp_allocator) or_else nil)
 	if analysis.CreateAlphaTexture(analysis, tt, &bounds, raw_data(buf), u32(len(buf))) < 0 { return }
 	if lcd {
-		if s.settings.subpixel_text == .Bgr { for i in 0 ..< w * h { buf[i * 3], buf[i * 3 + 2] = buf[i * 3 + 2], buf[i * 3] } }
+		if s.settings.subpixel_text == .Bgr { for i in 0..<w * h { buf[i * 3], buf[i * 3 + 2] = buf[i * 3 + 2], buf[i * 3] } }
 	} else if three {
-		for i in 0 ..< w * h { buf[i] = u8((u32(buf[i * 3]) + u32(buf[i * 3 + 1]) + u32(buf[i * 3 + 2]) + 1) / 3) }
+		for i in 0..<w * h { buf[i] = u8((u32(buf[i * 3]) + u32(buf[i * 3 + 1]) + u32(buf[i * 3 + 2]) + 1) / 3) }
+
 		buf = buf[:w * h]
 	}
 	return bounds, buf, true, lcd
@@ -71,13 +71,13 @@ coverage :: proc(s: ^State, run: ^DWRITE_GLYPH_RUN, x, y: f32, want_lcd: bool = 
 // Caller holds the atlas lock.
 @(private)
 rasterize :: proc(s: ^State, face: Font_Id, gid: u16, size: f32, x: f32, fg: [3]u8, probe_fg: bool, key: u64) -> (Glyph_Image, bool) {
-	blank := Glyph_Image{page = -1}
-	f := face_ptr(s, face)
-	if f == nil || s.factory == nil || size <= 0 { return blank, false }
-	ids := [1]u16{gid}
-	advs := [1]f32{0}
-	offs := [1]DWRITE_GLYPH_OFFSET{}
-	run := DWRITE_GLYPH_RUN{fontFace = f.dw, fontEmSize = size, glyphCount = 1, glyphIndices = &ids[0], glyphAdvances = &advs[0], glyphOffsets = &offs[0]}
+	blank := Glyph_Image {page = -1}
+	f     := face_ptr(s, face)
+	if f == nil || s.factory == nil || size <= 0 do return blank, false
+	ids  := [gid]
+	advs := [1]f32 {0}
+	offs := [1]DWRITE_GLYPH_OFFSET {}
+	run  := DWRITE_GLYPH_RUN {fontFace = f.dw, fontEmSize = size, glyphCount = 1, glyphIndices = &ids[0], glyphAdvances = &advs[0], glyphOffsets = &offs[0]}
 	if f.color && s.settings.color_glyphs {
 		if colr_draws(s, f, gid) {
 			// a graph the interpreter refuses (a cycle, offsets out of the table) is not drawn in color at all
@@ -91,20 +91,22 @@ rasterize :: proc(s: ^State, face: Font_Id, gid: u16, size: f32, x: f32, fg: [3]
 
 // The coverage of the glyph of `run` into a Gray page. Caller holds the atlas lock.
 @(private)
-rasterize_outline :: proc(s: ^State, f: ^Font, run: ^DWRITE_GLYPH_RUN, x: f32, want_lcd: bool = false) -> (Glyph_Image, bool) {
-	blank := Glyph_Image{page = -1}
+rasterize_outline :: proc(s: ^State, _: ^Font, run: ^DWRITE_GLYPH_RUN, x: f32, want_lcd: bool = false) -> (Glyph_Image, bool) {
+	blank := Glyph_Image {page = -1}
 	bounds, px, ok, lcd := coverage(s, run, x, 0, want_lcd)
-	if !ok || px == nil { return blank, false }
+	if !ok || px == nil do return blank, false
 	w, h := int(bounds.right - bounds.left), int(bounds.bottom - bounds.top)
-	tw := lcd ? w * 3 : w   // its width in texels: a pixel's coverages side by side
+	tw   := lcd ?w * 3: w // its width in texels: a pixel's coverages side by side
 	pi, ax, ay, aok := atlas_alloc(s, .Gray, tw, h)
-	if !aok { return blank, false }
+	if !aok do return blank, false
 	p := s.atlas.pages.data[pi]
-	for row in 0 ..< h { copy(p.pixels[(ay + row) * p.size + ax:][:tw], px[row * tw:][:tw]) }
+
+	for row in 0..<h { copy(p.pixels[(ay + row) * p.size + ax:][:tw], px[row * tw:][:tw]) }
+
 	page_log(p, ax, ay, tw, h)
 	p.glyphs += 1
-	return Glyph_Image{
+	return Glyph_Image {
 		page = i32(pi), uv = {f32(ax), f32(ay), f32(ax + tw), f32(ay + h)},
-		offset = {f32(bounds.left), f32(bounds.top)}, size = {f32(w), f32(h)}, epoch = p.epoch, lcd = lcd,
+		offset = {f32(bounds.left), f32(bounds.top)}, size = {f32(w), f32(h)}, epoch = p.epoch, .lcd,
 	}, false
 }

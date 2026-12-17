@@ -1,0 +1,67 @@
+#module ui
+
+fmt :: #import "std:format"
+
+Wizard :: struct {
+	page:   int,
+	serial: u64,
+	pending, finished: bool,
+}
+
+Wizard_Kind :: enum u8 { None, Validate, Back, Rejected, Advanced, Finish }
+
+Wizard_Event :: struct {
+	kind:   Wizard_Kind,
+	page:   int,
+	serial: u64,
+}
+
+wizard_changed :: proc(w: ^Wizard) {
+	w.pending = false
+}
+
+wizard_back :: proc(w: ^Wizard) -> Wizard_Event {
+	if w.finished || w.page == 0 do return {}
+	w.pending = false
+	w.page   -= 1
+	return {kind = .Back, page = w.page}
+}
+
+wizard_next :: proc(w: ^Wizard) -> Wizard_Event {
+	if w.finished || w.pending do return {}
+	w.serial += 1
+	w.pending = true
+	return {kind = .Validate, page = w.page, serial = w.serial}
+}
+
+wizard_reply :: proc(w: ^Wizard, request: Wizard_Event, valid: bool, pages: int) -> Wizard_Event {
+	if !w.pending || request.kind != .Validate || request.page != w.page || request.serial != w.serial { return {} }
+	w.pending = false
+	if !valid || pages <= w.page { return { kind = .Rejected, page = w.page } }
+	if w.page + 1 == pages {
+		w.finished = true
+		return {kind = .Finish, page = w.page}
+	}
+	w.page += 1
+	return {kind = .Advanced, page = w.page}
+}
+
+Wizard_Labels :: struct {
+	back, next, checking: string,
+}
+
+wizard :: proc(id: string, w: ^Wizard, labels: Wizard_Labels) -> Wizard_Event {
+	if w.finished do return {}
+	action := Wizard_Event {}
+	if row(id = id) {
+		if w.page > 0 {
+			if button(fmt.temp("###{}-back", id), labels.back).clicked { action = wizard_back(w) }
+			spacer(px(8))
+		}
+		if button(fmt.temp("###{}-next", id), w.pending ?labels.checking: labels.next,
+			o = {intent = .Primary, disabled = w.pending}).clicked && action.kind == .None {
+			action = wizard_next(w)
+		}
+	}
+	return action
+}

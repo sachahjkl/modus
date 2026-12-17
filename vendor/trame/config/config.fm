@@ -20,7 +20,6 @@
 // as `config` if you have no such alias.
 #module config
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:math"
 #import "std:os"
@@ -41,33 +40,33 @@ Value :: struct {
 	b: bool,
 	i: i64,
 	f: f64,
-	s: string,   // owned by the registry
+	s: string, // owned by the registry
 }
 
 Def :: struct {
 	// dotted, lower case: "appearance.text.gamma". The segments but the last are its groups (path_of): the group
 	// "appearance", in it "appearance.text"; a settings page shows them as headings (group_title)
 	name:        string,
-	title:       string,      // what a settings page calls it ("": made from the name, title_of); English, shown translated
-	description: string,      // English, shown translated (description_of)
+	title:       string, // what a settings page calls it ("": made from the name, title_of); English, shown translated
+	description: string, // English, shown translated (description_of)
 	// the program's name when `description` says it: the description is then a format, its {} (or {0}) this name
 	// (description_of). A literal, or as long-lived as the registry
-	program:     string,
-	kind:        Kind,
-	default:     Value,       // `s` must be a literal or otherwise outlive the registry
-	min, max:    f64,         // Int / Float bounds, only when `bounded`
-	bounded:     bool,
-	choices:     []string,    // String: the allowed values (empty = free text)
-	choice_labels: []string,  // how each of choices reads, in their order (nil: the value, its first letter upper case)
+	program:  string,
+	kind:     Kind,
+	default:  Value, // `s` must be a literal or otherwise outlive the registry
+	min, max: f64, // Int / Float bounds, only when `bounded`
+	bounded:  bool,
+	choices:  []string, // String: the allowed values (empty = free text)
+	choice_labels: []string, // how each of choices reads, in their order (nil: the value, its first letter upper case)
 	// what the value is (a family, a colour, a size...), apart from how it is stored: it chooses its control and what
 	// is typed in it, and checks what it can via Value_Kind
-	value_kind:  Value_Kind,
-	unit:        Unit,        // a measure's unit, one of its kind's (UNITS; .None: the kind's first)
-	restart:     bool,        // takes effect at the next start
-	advanced:    bool,        // a technical setting: shown, folded under an "Advanced" part of its group, found by a search
-	hidden:      bool,        // the program's state, no setting (a layout, a last choice): no settings page shows it, nor an export
+	value_kind: Value_Kind,
+	unit:       Unit, // a measure's unit, one of its kind's (UNITS; .None: the kind's first)
+	restart:    bool, // takes effect at the next start
+	advanced:   bool, // a technical setting: shown, folded under an "Advanced" part of its group, found by a search
+	hidden:     bool, // the program's state, no setting (a layout, a last choice): no settings page shows it, nor an export
 	// other words a search finds it by, that its name, title and description do not say ("colours", "dark" for a theme)
-	tags:        []string,
+	tags: []string,
 }
 
 Source :: enum u8 { Default, User, Command_Line, Policy }
@@ -86,31 +85,31 @@ Ref :: distinct int
 NO_REF :: Ref(-1)
 
 Observer :: struct {
-	prefix: string,   // owned
+	prefix: string, // owned
 	fn:     proc(user: rawptr, name: string, p: ^Prefs),
 	user:   rawptr,
-	drop:   proc(user: rawptr, allocator: Allocator),   // optional: frees `user` on unwatch or prefs_destroy
+	drop:   proc(user: rawptr, allocator: Allocator), // optional: frees `user` on unwatch or prefs_destroy
 	id:     int,
 }
 
 Prefs :: struct {
-	entries:   collections.Array(Entry),
-	index:     collections.Map(string, int),
-	pending:   collections.Map(string, Pending),   // values read before their definition was registered
-	observers: collections.Array(Observer),
+	entries:       collections.Array(Entry),
+	index:         collections.Map(string, int),
+	pending:       collections.Map(string, Pending), // values read before their definition was registered
+	observers:     collections.Array(Observer),
 	next_observer: int,
-	version:   u64,                  // bumped on every change
+	version:       u64, // bumped on every change
 	// bumped on every change of the user's layer that its file does not have: a change under a higher layer counts,
 	// reading a file does not. A program keeps the value it last wrote (export) and saves when it differs, so a
 	// write done on another thread needs no flag that the loop and the writer would share.
 	user_version: u64,
-	groups:    collections.Map(string, Group),     // titles of the groups, by path (title_register); keys owned
-	allocator: Allocator,
+	groups:       collections.Map(string, Group), // titles of the groups, by path (title_register); keys owned
+	allocator:    Allocator,
 }
 
 @(private)
 Pending :: struct {
-	value: [Source]string,   // owned; one slot per layer so none is lost when several arrive before registration
+	value: [Source]string, // owned; one slot per layer so none is lost when several arrive before registration
 	has:   [Source]bool,
 }
 
@@ -118,7 +117,7 @@ Set_Error :: enum u8 {
 	None,
 	Unknown,
 	Locked,
-	Bad_Type,      // the text does not parse as the preference's type
+	Bad_Type, // the text does not parse as the preference's type
 	Out_Of_Range,
 	Not_A_Choice,
 }
@@ -136,26 +135,34 @@ set_error_text :: proc(e: Set_Error) -> string {
 }
 
 prefs_make :: proc(allocator: Allocator = context.allocator) -> Prefs {
-	return Prefs{
+	return Prefs {
 		entries = collections.array_make(Entry, 0, allocator), index = collections.map_make(string, int, 0, allocator),
 		pending = collections.map_make(string, Pending, 0, allocator), observers = collections.array_make(Observer, 0, allocator),
-		groups = collections.map_make(string, Group, 0, allocator), allocator = allocator,
+		groups = collections.map_make(string, Group, 0, allocator), .allocator,
 	}
 }
 
 prefs_destroy :: proc(p: ^Prefs) {
 	a := p.allocator
+
 	for &e in collections.to_slice(&p.entries) { memory.free(e.value.s, a); memory.free(e.user_text, a) }
+
 	collections.destroy(&p.entries)
 	collections.destroy(&p.index)
+
 	for _me0 in p.pending.entries { if _me0.state != .Occupied do continue; k := _me0.key; v := _me0.value; memory.free(k, a); for s in v.value { memory.free(s, a) } }
+
 	collections.destroy(&p.pending)
+
 	for o in collections.to_slice(&p.observers) {
 		memory.free(o.prefix, a)
 		if o.drop != nil { o.drop(o.user, a) }
 	}
+
 	collections.destroy(&p.observers)
+
 	for _me1 in p.groups.entries { if _me1.state != .Occupied do continue; k := _me1.key; g := _me1.value; memory.free(k, a); memory.free(g.title, a) }
+
 	collections.destroy(&p.groups)
 	p^ = {}
 }
@@ -173,18 +180,19 @@ register :: proc(p: ^Prefs, defs: []Def) -> (refused: int) {
 			continue
 		}
 		value_kind_check(d)
-		e := Entry{def = d, value = d.default}
+		e        := Entry {def = d, value = d.default}
 		e.value.s = (strings.clone(d.default.s, p.allocator) or_else "")
-		idx := p.entries.count
-		collections.append(&p.entries, e)
-		collections.set(&p.index, e.def.name, idx)
+		idx      := p.entries.count
+		_         = collections.append(&p.entries, e)
+		_         = collections.set(&p.index, e.def.name, idx)
 		// a value waiting for this definition (profile file or command line read before registration)
 		if pv, found := collections.get(&p.pending, d.name); found {
 			key, _, _ := collections.remove_kv(&p.pending, d.name)
 			memory.free(key, p.allocator)
 			// (the file has these values, or not, as it had when they came)
 			user_version := p.user_version
-			layers := [3]Source{.User, .Command_Line, .Policy}
+			layers       := [3]Source {.User, .Command_Line, .Policy}
+
 			for src in layers {
 				if pv.has[src] {
 					err := set_from_string(p, d.name, pv.value[src], src)
@@ -195,9 +203,11 @@ register :: proc(p: ^Prefs, defs: []Def) -> (refused: int) {
 				}
 				memory.free(pv.value[src], p.allocator)
 			}
+
 			p.user_version = user_version
 		}
 	}
+
 	return
 }
 
@@ -211,7 +221,9 @@ entry :: proc(p: ^Prefs, r: Ref) -> ^Entry { return &p.entries.data[int(r)] }
 // Registered names, sorted (for about:config).
 sorted_names :: proc(p: ^Prefs, allocator: Allocator = context.temp_allocator) -> []string {
 	names := collections.array_make(string, 0, allocator)
-	for e in collections.to_slice(&p.entries) { collections.append(&names, e.def.name) }
+
+	for e in collections.to_slice(&p.entries) { _ = collections.append(&names, e.def.name) }
+
 	slice.sort(collections.to_slice(&names))
 	return collections.to_slice(&names)
 }
@@ -222,8 +234,11 @@ sorted_names :: proc(p: ^Prefs, allocator: Allocator = context.temp_allocator) -
 // Settings struct and refreshes it from an observer (watch).
 
 bool_of :: proc(p: ^Prefs, name: string) -> bool { return value_of(p, name, .Bool).b }
+
 int_of :: proc(p: ^Prefs, name: string) -> i64 { return value_of(p, name, .Int).i }
+
 float_of :: proc(p: ^Prefs, name: string) -> f64 { return value_of(p, name, .Float).f }
+
 string_of :: proc(p: ^Prefs, name: string) -> string { return value_of(p, name, .String).s }
 
 @(private)
@@ -244,35 +259,37 @@ parse_value :: proc(d: Def, text: string) -> (v: Value, err: Set_Error) {
 	switch d.kind {
 	case .Bool:
 		switch (ascii.lower(t, context.temp_allocator) or_else "") {
-		case "true", "1", "yes", "on":  v.b = true
+		case "true", "1", "yes", "on": v.b = true
 		case "false", "0", "no", "off": v.b = false
 		case: return {}, .Bad_Type
 		}
 	case .Int:
 		if is_measure(d.value_kind) {
 			f := measure_parse(d, t) or { return {}, .Bad_Type }
-			f = math.round(f)
-			if f >= INT_LIMIT || f <= -INT_LIMIT { return {}, .Out_Of_Range }
+			f  = math.round(f)
+			if f >= INT_LIMIT || f <= -INT_LIMIT do return {}, .Out_Of_Range
 			v.i = i64(f)
 		} else {
 			s, _ := strings.replace_all(t, "_", "", context.temp_allocator)
-			n := strconv.parse_i64(s, 10) or { return {}, .Bad_Type }
-			v.i = n
+			n    := strconv.parse_i64(s, 10) or { return {}, .Bad_Type }
+			v.i   = n
 		}
 		if !in_kind_range(d, f64(v.i)) || (d.bounded && (f64(v.i) < d.min || f64(v.i) > d.max)) { return {}, .Out_Of_Range }
 	case .Float:
 		f: f64
 		ok: bool
 		if is_measure(d.value_kind) { f, ok = measure_parse(d, t) } else { f, ok = strconv.parse_f64(t) }
-		if !ok || math.is_nan(f) || math.is_inf(f) { return {}, .Bad_Type }
+		if !ok || math.is_nan(f) || math.is_inf(f) do return {}, .Bad_Type
 		v.f = f
 		if !in_kind_range(d, f) || (d.bounded && (f < d.min || f > d.max)) { return {}, .Out_Of_Range }
 	case .String:
-		v.s = text   // not trimmed: a string may legitimately have spaces
+		v.s = text // not trimmed: a string may legitimately have spaces
 		if len(d.choices) > 0 {
 			found := false
+
 			for c in d.choices { if c == text { found = true; break } }
-			if !found { return {}, .Not_A_Choice }
+
+			if !found do return {}, .Not_A_Choice
 		}
 		text_check(d, text) or e { return {}, e }
 	}
@@ -287,7 +304,7 @@ parse_value :: proc(d: Def, text: string) -> (v: Value, err: Set_Error) {
 in_kind_range :: proc(d: Def, n: f64) -> bool {
 	#partial switch d.value_kind {
 	case .Size, .Duration: return n >= 0
-	case .Fraction:        return n >= 0 && n <= 1
+	case .Fraction: return n >= 0 && n <= 1
 	}
 	return true
 }
@@ -300,12 +317,11 @@ set_from_string :: proc(p: ^Prefs, name: string, text: string, source: Source) -
 		// not registered (yet): remember it per layer, it applies when the definition arrives
 		if source != .Default {
 			pv, had := collections.get(&p.pending, name)
-			if !had { collections.set(&p.pending, (strings.clone(name, p.allocator) or_else ""), Pending{}) }
-			pv = (collections.get(&p.pending, name) or_else {})
+			if !had { _ = collections.set(&p.pending, (strings.clone(name, p.allocator) or_else ""), Pending {}) }
 			memory.free(pv.value[source], p.allocator)
 			pv.value[source] = (strings.clone(text, p.allocator) or_else "")
-			pv.has[source] = true
-			collections.set(&p.pending, name, pv)
+			pv.has[source]   = true
+			_ = collections.set(&p.pending, name, pv)
 			if source == .User { p.user_version += 1 }
 		}
 		return .Unknown
@@ -325,6 +341,7 @@ set_from_string :: proc(p: ^Prefs, name: string, text: string, source: Source) -
 	assign(p, i, v, source)
 	return .None
 }
+
 @(private)
 keep_user_text :: proc(p: ^Prefs, e: ^Entry, text: string) {
 	s := (strings.clone(text, p.allocator) or_else "")
@@ -334,14 +351,14 @@ keep_user_text :: proc(p: ^Prefs, e: ^Entry, text: string) {
 
 @(private)
 assign :: proc(p: ^Prefs, i: int, v: Value, source: Source) {
-	e := &p.entries.data[i]
+	e       := &p.entries.data[i]
 	changed := e.value.b != v.b || e.value.i != v.i || e.value.f != v.f || e.value.s != v.s
-	new_s := (strings.clone(v.s, p.allocator) or_else "")
+	new_s   := (strings.clone(v.s, p.allocator) or_else "")
 	memory.free(e.value.s, p.allocator)
-	e.value = v
+	e.value   = v
 	e.value.s = new_s
 	if source != e.source || changed {
-		e.source = source
+		e.source   = source
 		p.version += 1
 		if source == .User { p.user_version += 1 }
 		notify(p, e.def.name)
@@ -350,14 +367,17 @@ assign :: proc(p: ^Prefs, i: int, v: Value, source: Source) {
 
 // Typed sets by name, with the validation of set_from_string (which is for text a user typed).
 set_bool :: proc(p: ^Prefs, name: string, v: bool, source: Source = Source.User) -> Set_Error {
-	return set_from_string(p, name, v ? "true" : "false", source)
+	return set_from_string(p, name, v ?"true": "false", source)
 }
+
 set_int :: proc(p: ^Prefs, name: string, v: i64, source: Source = Source.User) -> Set_Error {
 	return set_from_string(p, name, fmt.temp("{}", v), source)
 }
+
 set_float :: proc(p: ^Prefs, name: string, v: f64, source: Source = Source.User) -> Set_Error {
 	return set_from_string(p, name, float_text(v), source)
 }
+
 set_string :: proc(p: ^Prefs, name: string, v: string, source: Source = Source.User) -> Set_Error {
 	return set_from_string(p, name, v, source)
 }
@@ -367,14 +387,14 @@ set_string :: proc(p: ^Prefs, name: string, v: string, source: Source = Source.U
 reset :: proc(p: ^Prefs, name: string) -> Set_Error {
 	i := collections.get(&p.index, name) or { return .Unknown }
 	e := &p.entries.data[i]
-	if e.source == .Policy { return .Locked }
+	if e.source == .Policy do return .Locked
 	if e.has_user {
 		memory.free(e.user_text, p.allocator)
 		e.user_text, e.has_user = "", false
-		p.user_version += 1
+		p.user_version         += 1
 	}
-	if e.source == .Command_Line { return .None }   // this run keeps the command line's value
-	if e.source == .Default { return .None }
+	if e.source == .Command_Line do return .None // this run keeps the command line's value
+	if e.source == .Default do return .None
 	assign(p, i, e.def.default, .Default)
 	p.user_version += 1
 	return .None
@@ -392,7 +412,7 @@ is_locked :: proc(p: ^Prefs, r: Ref) -> bool { return p.entries.data[int(r)].sou
 // Returns an id for `unwatch`.
 watch :: proc(p: ^Prefs, prefix: string, fn: proc(user: rawptr, name: string, p: ^Prefs), user: rawptr) -> int {
 	p.next_observer += 1
-	collections.append(&p.observers, Observer{prefix = (strings.clone(prefix, p.allocator) or_else ""), fn = fn, user = user, id = p.next_observer})
+	_ = collections.append(&p.observers, Observer {prefix = (strings.clone(prefix, p.allocator) or_else ""), .fn, .user, id = p.next_observer})
 	return p.next_observer
 }
 
@@ -408,7 +428,7 @@ unwatch :: proc(p: ^Prefs, id: int) {
 }
 
 @(private = "file")
-Binding :: struct($T: typeid) {
+Binding :: struct ($T: typeid) {
 	target:    ^T,
 	read:      proc(p: ^Prefs) -> T,
 	destroy:   proc(v: ^T),
@@ -422,35 +442,36 @@ Binding :: struct($T: typeid) {
 // observer id for `unwatch`; callers that bind for the registry's lifetime need not keep it, because `prefs_destroy`
 // frees every binding (the caller still owns `target^` itself).
 bind :: proc(
-	p:         ^Prefs,
-	prefix:    string,
-	target:    ^$T,
-	read:      proc(p: ^Prefs) -> T,
-	defs:      []Def = nil,
+	p: ^Prefs,
+	prefix: string,
+	target: ^$T,
+	read: proc(p: ^Prefs) -> T,
+	defs: []Def = nil,
 	on_change: proc(user: rawptr, name: string, p: ^Prefs) = nil,
-	user:      rawptr = nil,
-	destroy:   proc(v: ^T) = nil,
+	user: rawptr = nil,
+	destroy: proc(v: ^T) = nil,
 ) -> int {
 	assert(target != nil && read != nil)
 	if len(defs) > 0 { register(p, defs) }
 	target^ = read(p)
-	b := (memory.new(Binding(T), p.allocator) or_else nil)
-	b^ = {target = target, read = read, destroy = destroy, on_change = on_change, user = user}
+	b      := (memory.new(Binding(T), p.allocator) or_else nil)
+	b^      = {target = target, read = read, destroy = destroy, on_change = on_change, user = user}
 	on_pref :: proc(raw: rawptr, name: string, p: ^Prefs) {
 		b := (^Binding(T))(raw)
 		if b.destroy != nil { b.destroy(b.target) }
 		b.target^ = b.read(p)
 		if fn := b.on_change; fn != nil { fn(b.user, name, p) }
 	}
+
 	drop :: proc(raw: rawptr, allocator: Allocator) { memory.free((^u8)(raw), allocator) }
 	p.next_observer += 1
-	collections.append(&p.observers, Observer{
-		prefix = (strings.clone(prefix, p.allocator) or_else ""),
-		fn = on_pref,
-		user = b,
-		drop = drop,
-		id = p.next_observer,
-	})
+	_ = collections.append(&p.observers, Observer {
+			prefix = (strings.clone(prefix, p.allocator) or_else ""),
+			fn     = on_pref,
+			user   = b,
+			drop   = drop,
+			id     = p.next_observer,
+		})
 	return p.next_observer
 }
 
@@ -458,7 +479,9 @@ bind :: proc(
 notify :: proc(p: ^Prefs, name: string) {
 	// an observer may add or remove observers: iterate a copy of the ids
 	ids := collections.array_make(int, 0, context.temp_allocator)
-	for o in collections.to_slice(&p.observers) { if strings.has_prefix(name, o.prefix) { collections.append(&ids, o.id) } }
+
+	for o in collections.to_slice(&p.observers) { if strings.has_prefix(name, o.prefix) { _ = collections.append(&ids, o.id) } }
+
 	for id in collections.to_slice(&ids) {
 		for o in collections.to_slice(&p.observers) {
 			if o.id == id { o.fn(o.user, name, p); break }
@@ -472,27 +495,29 @@ notify :: proc(p: ^Prefs, name: string) {
 // `--pref name=value` pairs (anything else is ignored: the caller handles its own flags). Returns the arguments that were
 // not preferences, so the shell can treat the rest as its own.
 apply_args :: proc(p: ^Prefs, args: []string, allocator: Allocator = context.allocator) -> (rest: collections.Array(string), errors: collections.Array(string)) {
-	rest = collections.array_make(string, 0, allocator)
+	rest   = collections.array_make(string, 0, allocator)
 	errors = collections.array_make(string, 0, allocator)
-	i := 0
+	i     := 0
+
 	for i < len(args) {
-		a := args[i]
+		a    := args[i]
 		spec := ""
 		switch {
 		case a == "--pref" && i + 1 < len(args): spec = args[i + 1]; i += 2
-		case strings.has_prefix(a, "--pref="):   spec = a[len("--pref="):]; i += 1
+		case strings.has_prefix(a, "--pref="): spec = a[len("--pref="):]; i += 1
 		case:
-			collections.append(&rest, a)
+			_  = collections.append(&rest, a)
 			i += 1
 			continue
 		}
 		eq := strings.index_byte(spec, '=')
-		if eq <= 0 { collections.append(&errors, fmt.to_string("--pref {:q}: expected name=value", spec, allocator = allocator)); continue }
+		if eq <= 0 { _ = collections.append(&errors, fmt.to_string("--pref {:q}: expected name=value", spec, allocator = allocator)); continue }
 		name, value := spec[:eq], spec[eq + 1:]
 		if err := set_from_string(p, name, value, .Command_Line); err != .None && err != .Unknown {
-			collections.append(&errors, fmt.to_string("--pref {}: {}", name, set_error_text(err), allocator = allocator))
+			_ = collections.append(&errors, fmt.to_string("--pref {}: {}", name, set_error_text(err), allocator = allocator))
 		}
 	}
+
 	return
 }
 
@@ -502,13 +527,13 @@ apply_args :: proc(p: ^Prefs, args: []string, allocator: Allocator = context.all
 USER_MAGIC :: "wbprefs 1"
 POLICY_MAGIC :: "wbpolicy 1"
 
-// Writes `text` (from export) to `path`, on the disk when it returns. Atomic: a crash or a failure leaves the
-// previous file intact, and a failure no temporary file. Its folder is made when it is not there (the first save of a
-// program). It reads no registry state, so a worker thread may call it while the loop changes preferences.
+// Writes `text` (from export) to `path` and creates its parent directory if needed. A failure before replacement
+// leaves the old file. On Unix, a directory sync failure returns false with the new file already visible.
+// Neither failure leaves a temporary file. A worker can call this procedure because it reads no registry state.
 write_user_file :: proc(path: string, text: string, loc := #caller_location) -> bool {
 	base.blocking("config.write_user_file", loc)
 	if dir := filepath.parent(path); dir != "" && dir != "." { fsx.make_dirs(dir) }
-	return fsx.write_atomic(path, transmute([]byte)text, {flush = true})
+	return fsx.write_atomic(path, transmute([]byte) text, {flush = true})
 }
 
 // Both at once, on the calling thread: for a program whose preferences change rarely enough that a write on its loop
@@ -532,42 +557,44 @@ load_file :: proc(p: ^Prefs, path: string, source: Source, loc := #caller_locati
 // it in the problems. `change`: what is read is a change of the user's layer (an import, from another machine), so
 // user_version moves and the program saves it; false: the profile file itself, which already holds it.
 load_text :: proc(p: ^Prefs, text: string, source: Source, origin: string = "", change: bool = false) -> (applied: int, problems: collections.Array(string)) {
-	problems = collections.array_make(string, 0, context.temp_allocator)
+	problems      = collections.array_make(string, 0, context.temp_allocator)
 	user_version := p.user_version
 	defer if !change { p.user_version = user_version }
-	text := text
+	text  := text
 	first := true
+
 	for line in strings.lines_iterator(&text) {
 		if first {
 			first = false
 			// a byte-order mark (a file saved by Notepad) is not part of the magic
 			magic := strings.trim_prefix(line, "\xEF\xBB\xBF")
-			if magic == (source == .Policy ? POLICY_MAGIC : USER_MAGIC) { continue }
-			collections.append(&problems, fmt.temp("{}: not a preference file", origin != "" ? origin : "the text"))
+			if magic == (source == .Policy ?POLICY_MAGIC: USER_MAGIC) do continue
+			_ = collections.append(&problems, fmt.temp("{}: not a preference file", origin != "" ?origin: "the text"))
 			return
 		}
-		if line == "" || line[0] == '#' { continue }
+		if line == "" || line[0] == '#' do continue
 		tab := strings.index_byte(line, '\t')
-		if tab <= 0 { collections.append(&problems, fmt.temp("malformed line {:q}", line)); continue }
+		if tab <= 0 { _ = collections.append(&problems, fmt.temp("malformed line {:q}", line)); continue }
 		name, value := line[:tab], unescape(line[tab + 1:])
 		e := set_from_string(p, name, value, source)
 		switch e {
 		case .None: applied += 1
-		case .Unknown: applied += 1   // not registered yet: kept, applied when the definition arrives
+		case .Unknown: applied += 1 // not registered yet: kept, applied when the definition arrives
 		case .Locked, .Bad_Type, .Out_Of_Range, .Not_A_Choice:
 			if source == .User && e != .Locked { keep_user_text(p, &p.entries.data[(collections.get(&p.index, name) or_else {})], value) }
-			collections.append(&problems, fmt.temp("{}: {}", fmt.to_string("[len={}]", len(name)), set_error_text(e)))
+			_ = collections.append(&problems, fmt.temp("{}: {}", fmt.to_string("[len={}]", len(name)), set_error_text(e)))
 		}
 	}
+
 	return
 }
 
 @(private)
 value_text :: proc(d: Def, v: Value) -> string {
 	switch d.kind {
-	case .Bool:   return v.b ? "true" : "false"
-	case .Int:    return fmt.temp("{}", v.i)
-	case .Float:  return float_text(v.f)
+	case .Bool: return v.b ?"true": "false"
+	case .Int: return fmt.temp("{}", v.i)
+	case .Float: return float_text(v.f)
 	case .String: return v.s
 	}
 	return ""
@@ -591,7 +618,7 @@ user_text :: proc(p: ^Prefs, name: string, allocator: Allocator = context.temp_a
 		e := &p.entries.data[i]
 		switch {
 		case e.source == .User: return (strings.clone(value_text(e.def, e.value), allocator) or_else ""), true
-		case e.has_user:        return (strings.clone(e.user_text, allocator) or_else ""), true
+		case e.has_user: return (strings.clone(e.user_text, allocator) or_else ""), true
 		}
 		return "", false
 	}
@@ -602,33 +629,37 @@ user_text :: proc(p: ^Prefs, name: string, allocator: Allocator = context.temp_a
 @(private)
 escape :: proc(s: string) -> string {
 	sb := strings.builder_make(0, context.temp_allocator)
-	for c in transmute([]u8)s {
+
+	for c in transmute([]u8) s {
 		switch c {
-		case '\\': strings.builder_write_string(&sb, "\\\\")
-		case '\n': strings.builder_write_string(&sb, "\\n")
-		case '\r': strings.builder_write_string(&sb, "\\r")
-		case '\t': strings.builder_write_string(&sb, "\\t")
-		case: strings.builder_write_byte(&sb, c)
+		case '\\': _, _ = strings.builder_write_string(&sb, "\\\\")
+		case '\n': _, _ = strings.builder_write_string(&sb, "\\n")
+		case '\r': _, _ = strings.builder_write_string(&sb, "\\r")
+		case '\t': _, _ = strings.builder_write_string(&sb, "\\t")
+		case: _ = strings.builder_write_byte(&sb, c)
 		}
 	}
+
 	return strings.to_string(&sb)
 }
 
 @(private)
 unescape :: proc(s: string) -> string {
 	sb := strings.builder_make(0, context.temp_allocator)
+
 	for i := 0; i < len(s); i += 1 {
 		if s[i] == '\\' && i + 1 < len(s) {
 			i += 1
 			switch s[i] {
-			case 'n': strings.builder_write_byte(&sb, '\n')
-			case 'r': strings.builder_write_byte(&sb, '\r')
-			case 't': strings.builder_write_byte(&sb, '\t')
-			case: strings.builder_write_byte(&sb, s[i])
+			case 'n': _ = strings.builder_write_byte(&sb, '\n')
+			case 'r': _ = strings.builder_write_byte(&sb, '\r')
+			case 't': _ = strings.builder_write_byte(&sb, '\t')
+			case: _ = strings.builder_write_byte(&sb, s[i])
 			}
 			continue
 		}
-		strings.builder_write_byte(&sb, s[i])
+		_ = strings.builder_write_byte(&sb, s[i])
 	}
+
 	return strings.to_string(&sb)
 }

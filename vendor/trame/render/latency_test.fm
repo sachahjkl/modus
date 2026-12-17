@@ -12,7 +12,7 @@ at :: proc(ms: f64) -> time.Monotonic_Instant { return time.Monotonic_Instant(i6
 
 @(test)
 latency_sample_splits_a_frame_into_its_stages :: proc(t: ^testing.T) {
-	d := Displayed_Frame{input = at(100), read = at(101), drawn = at(101.5), call = at(102), presented = at(103), shown = at(120)}
+	d     := Displayed_Frame {input = at(100), read = at(101), drawn = at(101.5), call = at(102), presented = at(103), shown = at(120)}
 	s, ok := latency_sample_of(d)
 	testing.expect(t, ok)
 	near :: proc(a, b: f32) -> bool { return abs(a - b) < 1e-3 }
@@ -22,23 +22,25 @@ latency_sample_splits_a_frame_into_its_stages :: proc(t: ^testing.T) {
 
 @(test)
 latency_sample_ignores_frames_without_input :: proc(t: ^testing.T) {
-	d := Displayed_Frame{read = at(1), call = at(2), presented = at(3), shown = at(10)}
+	d     := Displayed_Frame {read = at(1), call = at(2), presented = at(3), shown = at(10)}
 	_, ok := latency_sample_of(d)
 	testing.expect(t, !ok, "no input: not a sample")
 	d.input = at(0.5)
-	d.read = {}
-	_, ok = latency_sample_of(d)
+	d.read  = {}
+	_, ok   = latency_sample_of(d)
 	testing.expect(t, !ok, "an instant missing: not a sample")
-	d.read = at(1)
+	d.read  = at(1)
 	d.shown = at(0.2)
-	_, ok = latency_sample_of(d)
+	_, ok   = latency_sample_of(d)
 	testing.expect(t, !ok, "shown before the input: not a sample")
 }
 
 @(test)
 latency_summary_percentiles :: proc(t: ^testing.T) {
 	samples, _ := memory.make_slice(Latency_Sample, 100, context.temp_allocator)
-	for &s, i in samples { s = Latency_Sample{total = f32(i + 1), wait = 1} }   // 1 .. 100
+
+	for &s, i in samples { s = Latency_Sample { total = f32(i + 1), wait = 1 } } // 1 .. 100
+
 	sum := latency_summarize(samples)
 	testing.expect_value(t, sum.samples, 100)
 	testing.expect_value(t, sum.total.p50, 50)
@@ -54,11 +56,13 @@ latency_summary_percentiles :: proc(t: ^testing.T) {
 latency_probe_records_only_when_on :: proc(t: ^testing.T) {
 	p: Latency_Probe
 	defer collections.destroy(&p.samples)
-	d := Displayed_Frame{input = at(0.5), read = at(1), call = at(2), presented = at(3), shown = at(10)}
+	d := Displayed_Frame {input = at(0.5), read = at(1), call = at(2), presented = at(3), shown = at(10)}
 	latency_probe_add(&p, d)
 	testing.expect_value(t, p.samples.count, 0)
 	p.on = true
-	for _ in 0 ..< LATENCY_RING + 10 { latency_probe_add(&p, d) }
+
+	for _ in 0..<LATENCY_RING + 10 { latency_probe_add(&p, d) }
+
 	testing.expect_value(t, p.samples.count, LATENCY_RING)
 	testing.expect_value(t, p.frames, u64(LATENCY_RING + 10))
 	d.input = {}
@@ -71,7 +75,7 @@ latency_probe_records_only_when_on :: proc(t: ^testing.T) {
 present_shown_projects_with_compositor_lead :: proc(t: ^testing.T) {
 	P60 :: 16_666_667.0
 	sync: i64 = 1_000_000_000
-	now := sync + 2_000_000   // 2 ms after last vblank
+	now      := sync + 2_000_000 // 2 ms after last vblank
 	// Small GPU margin (Windows DWM): lands on next vblank (+1 period).
 	s1, a1 := present_shown_ns(sync, now, P60, PRESENT_GPU_MARGIN_NS, 1)
 	testing.expect_value(t, a1, u64(1))
@@ -90,13 +94,13 @@ present_shown_projects_with_compositor_lead :: proc(t: ^testing.T) {
 @(test)
 skipped_frame_clears_input_timestamps :: proc(t: ^testing.T) {
 	r: Renderer
-	if !init_offscreen(&r, {64, 64}, software = true) {
+	if !init_offscreen(&r, { 64, 64 }, software = true) {
 		testing.expect(t, false, "offscreen renderer starts")
 		return
 	}
 	defer destroy(&r)
 	set_partial_redraw(&r, true)
-	frame := Frame_Data{}
+	frame := Frame_Data {}
 	// First frame establishes the kept target.
 	frame_begin(&r, {0, 0, 0, 1})
 	damage_begin(&r)

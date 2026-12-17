@@ -12,13 +12,13 @@ fmt :: #import "std:format"
 
 @(private = "file") put_file :: proc(t: ^testing.T, root, path, text: string, loc := #caller_location) {
 	full := fmt.temp("{}/{}", root, path)
-	_ = os.make_directory_all(full[:strings.last_index_byte(full, '/')])
-	testing.expect(t, os.write_entire_file(full, transmute([]byte)text) == .None, full, loc = loc)
+	_     = os.make_directory_all(full[:strings.last_index_byte(full, '/')])
+	testing.expect(t, os.write_entire_file(full, transmute([]byte) text) == .None, full, loc = loc)
 }
 
 @(private = "file") get_file :: proc(root, path: string) -> string {
 	data, err := os.read_entire_file(fmt.temp("{}/{}", root, path), context.temp_allocator)
-	return err == .None ? string(data) : ""
+	return err == .None ?string(data): ""
 }
 
 @(private = "file")
@@ -40,10 +40,10 @@ test_docs :: proc(root: string, assets: []string) -> Docs {
 		head       = "<link rel=\"stylesheet\" href=\"/docs/docs.css\">\n",
 		header     = "<header><a href=\"/\">Home</a></header>\n",
 		footer     = proc(d: ^Docs, p: ^Doc_Page) -> string { return fmt.temp("<footer>{}</footer>\n", p.rel) },
-		assets     = assets,
-		css        = {note = "/* made by docs_test */", bar = 50},
-		moved      = true,
-		writer     = {tool = "docs_test"},
+		.assets,
+		css    = {note = "/* made by docs_test */", bar = 50},
+		moved  = true,
+		writer = {tool = "docs_test"},
 	}
 }
 
@@ -67,8 +67,8 @@ a_docs_site_is_made_whole :: proc(t: ^testing.T) {
 	put_file(t, root, "site/docs/old/index.html", "<!-- made by docs_test -->\n<p>stale</p>")
 	put_file(t, root, "site/docs/mine.html", "<p>not made here</p>")
 
-	assets := []string{"shots"}
-	d := test_docs(root, assets)
+	assets := []string {"shots"}
+	d      := test_docs(root, assets)
 	testing.expect(t, build_docs(&d), "the site is made")
 	testing.expect_value(t, d.writer.problems, 0)
 
@@ -135,7 +135,9 @@ a_docs_site_is_made_whole :: proc(t: ^testing.T) {
 	// the links of the whole site resolve
 	dead, pages := check_links(fmt.temp("{}/site", root), {folders = true})
 	testing.expect_value(t, len(dead), 0)
+
 	for line in dead { _ = os.write_standard_error(fmt.to_string("{}\n", line, allocator = context.allocator)) }
+
 	testing.expect(t, pages > 8, "every page is read")
 
 	// made again: the same bytes, nothing to write; a document changed: the check says so
@@ -163,14 +165,14 @@ the_link_check_finds_dead_links :: proc(t: ^testing.T) {
 	dead, pages := check_links(root, {not_files = {"wren-"}, folders = true})
 	testing.expect_value(t, pages, 2)
 	got, _ := strings.join(dead, "\n", context.allocator)
-	want, _ := strings.join([]string{
-		"a/index.html: ../../up climbs out of the site",
-		"a/index.html: ../index.html names a .html: link the page's folder",
-		"a/index.html: /abs starts with / and leaves the site (it lives under a path of its own): make it relative",
-		"a/index.html: link to missing anchor #nope",
-		"a/index.html: link to missing file gone.png",
-		"a/index.html: link to missing page ../b/",
-	}, "\n", context.allocator)
+	want, _ := strings.join([]string {
+			"a/index.html: ../../up climbs out of the site",
+			"a/index.html: ../index.html names a .html: link the page's folder",
+			"a/index.html: /abs starts with / and leaves the site (it lives under a path of its own): make it relative",
+			"a/index.html: link to missing anchor #nope",
+			"a/index.html: link to missing file gone.png",
+			"a/index.html: link to missing page ../b/",
+		}, "\n", context.allocator)
 	testing.expect_value(t, got, want)
 	html_ok, _ := check_links(root, {not_files = {"wren-"}})
 	testing.expect_value(t, len(html_ok), 5)

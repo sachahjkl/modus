@@ -1,5 +1,9 @@
 # The scroll bar: intent
 
+A framed plate owns an inner rim as well as its border. Its frame is painted last. Reserve a
+line for that rim outside the bar so it cannot paint over the thumb. Keep the full track width
+and move the content boundary with the bar. Overlay bars move too but reserve no content space.
+
 How a program uses it is in [docs/scroll-bar.md](../../../docs/scroll-bar.md). This file keeps the reasons. The code is
 `src/ui/scrollbar.fm`; a text area places its own bars (`src/ui/text_edit.fm`) and draws them with the same code.
 

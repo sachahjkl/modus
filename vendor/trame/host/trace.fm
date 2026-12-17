@@ -1,0 +1,53 @@
+#module host
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "../base"
+#import "../fsx"
+#import "../ui"
+
+@(private = "file")
+Trace_Export :: struct {
+	recording: base.Tracer,
+	path:      string,
+	done:      proc(rawptr, bool),
+	user:      rawptr,
+	ok:        bool,
+}
+
+host_export_trace :: proc(h: ^Host, path: string, done: proc(rawptr, bool), user: rawptr = nil) -> bool {
+	if h == nil || h.tracer == nil || path == "" || done == nil do return false
+	t    := h.tracer
+	heap := os.heap_allocator()
+	if t.open != 0 || t.invalid || t.truncated || t.complete == 0 || t.allocator != heap { return false }
+	job := memory.new(Trace_Export, heap) or_else nil
+	if job == nil do return false
+	job.path = strings.clone(path, heap) or_else ""
+	if job.path == "" { memory.free(job, heap); return false }
+	job.recording, job.done, job.user = t^, done, user
+	host_set_tracer(h, nil)
+	t^ = {}
+	work :: proc(data: rawptr) {
+		j         := (^Trace_Export)(data)
+		text, err := base.trace_to_json(&j.recording, os.heap_allocator())
+		if err != .None do return
+		defer memory.free(text, os.heap_allocator())
+		j.ok = fsx.write_atomic(j.path, transmute([]byte) text)
+	}
+
+	free :: proc(data: rawptr) {
+		j := (^Trace_Export)(data)
+		base.tracer_destroy(&j.recording)
+		memory.free(j.path, os.heap_allocator())
+		memory.free(j, os.heap_allocator())
+	}
+
+	finish :: proc(data: rawptr, _: u64) {
+		j := (^Trace_Export)(data)
+		defer free(data)
+		j.done(j.user, j.ok)
+	}
+	ui.task(&h.state, work, finish, job, free)
+	return true
+}

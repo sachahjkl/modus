@@ -4,7 +4,6 @@
 // view. What a control asks (go to a folder, choose, cancel) is done once its body is built: the rows
 // built in this build stay those of the folder they were made of, and a picker that answers is not built further.
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:math"
 #import "std:strings"
@@ -13,6 +12,7 @@ i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
 remote :: #import "../remote"
+timefmt :: #import "../timefmt"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
@@ -24,21 +24,21 @@ FILE_PLACES_EM :: 12
 
 // What a control of the picker asked in this build, done after it (file_picker_do).
 @(private)
-File_Action_Kind :: enum u8 { None, Go, Up, Home, Back, Forward, Again, Activate, Act, Cancel, Path, New_Folder, Make, Rename, Trash }
+File_Action_Kind :: enum u8 { None, Go, Up, Home, Back, Forward, Again, Retry_Find, Clear_Filter, Show_Hidden, Activate, Act, Cancel, Path, New_Folder, Make, Rename, Trash, Switch_Source }
 
 @(private)
 File_Action :: struct {
 	kind:   File_Action_Kind,
-	path:   string,   // Go, Path (the frame's memory)
-	double: bool,     // Activate: by a double click
+	path:   string, // Go, Path (the frame's memory)
+	double: bool, // Activate: by a double click
 }
 
 // What a build of a picker says (file_picker). Its strings are in the frame's memory.
 File_Picker_Events :: struct {
-	answered:          bool,                    // the person chose or cancelled: `result` says which
-	result:            platform.Dialog_Result,  // Chosen: the paths; the type line chosen; the choices' values
-	folder_changed:    bool,                    // another folder is shown (file_picker_folder)
-	selection_changed: bool,                    // other entries are selected (file_picker_selected)
+	answered:       bool, // the person chose or cancelled: `result` says which
+	result:         platform.Dialog_Result, // Chosen: the paths; the type line chosen; the choices' values
+	folder_changed: bool, // another folder is shown (file_picker_folder)
+	selection_changed: bool, // other entries are selected (file_picker_selected)
 }
 
 // Builds the picker `fp` (file_picker_init) at the size `next` gives (else the whole room of its parent). Call it at
@@ -52,8 +52,8 @@ file_picker :: proc(id: string, fp: ^File_Picker) -> (ev: File_Picker_Events) {
 		switch confirm_answer(FILE_REPLACE_VIEW, fp.instance) {
 		case .Confirmed:
 			fp.asking = false
-			paths := [1]string{(strings.clone(fp.ask_path, context.temp_allocator) or_else "")}
-			file_picker_answer(fp, .Chosen, paths[:])
+			paths    := [1]string {(strings.clone(fp.ask_path, context.temp_allocator) or_else "")}
+			file_picker_answer(fp, .Chosen, paths)
 			next_drop(gs())
 			return file_picker_events(fp)
 		case .Cancelled: fp.asking, fp.asked = false, false
@@ -73,7 +73,7 @@ file_picker :: proc(id: string, fp: ^File_Picker) -> (ev: File_Picker_Events) {
 file_picker_events :: proc(fp: ^File_Picker) -> (ev: File_Picker_Events) {
 	if fp.answered {
 		ev.answered = true
-		ev.result = platform.dialog_result_clone(fp.answer, context.temp_allocator)
+		ev.result   = platform.dialog_result_clone(fp.answer, context.temp_allocator)
 		platform.dialog_result_destroy(&fp.answer, os.heap_allocator())
 		fp.answered = false
 	}
@@ -82,9 +82,9 @@ file_picker_events :: proc(fp: ^File_Picker) -> (ev: File_Picker_Events) {
 	vl := &fp.table.vl
 	active: u64
 	if vl.sel >= 0 && vl.sel < fp.table.ids.count { active = fp.table.ids.data[vl.sel] }
-	seen := [2]u64{active, vl.version}
+	seen := [2]u64 {active, vl.version}
 	if seen != fp.seen_selection {
-		fp.seen_selection = seen
+		fp.seen_selection    = seen
 		ev.selection_changed = true
 	}
 	return
@@ -92,23 +92,33 @@ file_picker_events :: proc(fp: ^File_Picker) -> (ev: File_Picker_Events) {
 
 @(private = "file")
 file_picker_do :: proc(fp: ^File_Picker, a: File_Action) {
-	if !fp.open { return }
+	if !fp.open do return
 	switch a.kind {
 	case .None:
-	case .Go:         file_picker_go(fp, a.path)
-	case .Up:         file_picker_up(fp)
-	case .Home:       file_picker_home(fp)
-	case .Back:       file_picker_back(fp)
-	case .Forward:    file_picker_forward(fp)
-	case .Again:      file_picker_go(fp, fp.folder, .Again)
-	case .Activate:   file_picker_activate(fp, a.double)
-	case .Act:        file_picker_act(fp)
-	case .Cancel:     file_picker_answer(fp, .Cancelled)
-	case .Path:       file_picker_path_typed(fp, a.path)
+	case .Go: file_picker_go(fp, a.path)
+	case .Up: file_picker_up(fp)
+	case .Home: file_picker_home(fp)
+	case .Back: file_picker_back(fp)
+	case .Forward: file_picker_forward(fp)
+	case .Again: file_picker_go(fp, fp.folder, .Again)
+	case .Retry_Find:
+		file_picker_find_drop(fp)
+		file_picker_find_follow(fp)
+	case .Show_Hidden:
+		fp.hidden     = true
+		fp.focus_list = true
+	case .Clear_Filter:
+		line_edit_clear(&fp.filter)
+		fp.focus_list = true
+	case .Activate: file_picker_activate(fp, a.double)
+	case .Act: file_picker_act(fp)
+	case .Cancel: file_picker_answer(fp, .Cancelled)
+	case .Path: file_picker_path_typed(fp, a.path)
 	case .New_Folder: file_picker_new_folder(fp)
-	case .Make:       file_picker_make(fp)
-	case .Rename:     file_picker_rename_start(fp)
-	case .Trash:      file_picker_trash(fp)
+	case .Make: file_picker_make(fp)
+	case .Rename: file_picker_rename_start(fp)
+	case .Trash: file_picker_trash(fp)
+	case .Switch_Source: file_dialog_switch_source(fp)
 	}
 }
 
@@ -118,22 +128,22 @@ FILE_REPLACE_VIEW :: "file_picker_replace"
 // Save over a file of the folder: asked first, once (its answer comes to file_picker).
 @(private = "file")
 file_picker_ask :: proc(fp: ^File_Picker) {
-	fp.asked = true
+	fp.asked     = true
 	fp.ask_views = state_views(gs())
-	name := file_path_name(fp.ask_path, fp.sep)
+	name        := file_path_name(fp.ask_path, fp.sep)
 	confirm_open(FILE_REPLACE_VIEW, {
-		title = fmt.temp(i18n.tr("Replace {}?"), name),
-		note = i18n.tr("A file of this name is in this folder already. Saving replaces it."),
-		act = i18n.tr("Replace"),
-	}, fp.instance)
+			title = fmt.temp(i18n.tr("Replace {}?"), name),
+			note  = i18n.tr("A file of this name is in this folder already. Saving replaces it."),
+			act   = i18n.tr("Replace"),
+		}, fp.instance)
 }
 
 // A request's title when its options give none, and the word of its act.
 @(private)
 file_picker_words :: proc(kind: platform.File_Dialog_Kind) -> (title, act: string) {
 	switch kind {
-	case .Open:   return i18n.tr("Open"), i18n.tr("Open")
-	case .Save:   return i18n.tr("Save as"), i18n.tr("Save")
+	case .Open: return i18n.tr("Open"), i18n.tr("Open")
+	case .Save: return i18n.tr("Save as"), i18n.tr("Save")
 	case .Folder: return i18n.tr("Choose a folder"), i18n.tr("Choose")
 	}
 	return "", ""
@@ -153,15 +163,25 @@ file_picker_body :: proc(id: string, fp: ^File_Picker) -> (act: File_Action) {
 	if keys && !fp.asking { _ = type_to_field(fp.filter_key) }
 	next_default({width = fill(), height = fill()})
 	next_merge({axis = .Y})
-	if column(id = id) {
-		body := parent_box()
+	// The list gives up spare height before the body needs to scroll.
+	body := build_box({.Clip, .View_Scroll_Y, .View_Clamp_Y}, id)
+	_     = signal(body)
+	if parent(body) {
+		width  := body.size.x - scrollbar_room(body, .X)
+		narrow := width > 0 && width < em * (FILE_PLACES_EM + FILE_LIST_MIN_EM + 2 * DIALOG_MARGIN_EM + 0.6)
 		spacer(px(em * 0.5))
-		file_picker_bar(fp, &act)
+		request := "###fb_request"
+		if fp.switchable {
+			request = fmt.temp("###fb_request_{}", fp.serial)
+		}
+		file_picker_bar(fp, &act, narrow, width, request)
 		spacer(px(em * 0.4))
-		file_picker_main(fp, &act)
-		file_picker_bottom(fp, &act, act_word)
+		switch_source := file_picker_main(fp, &act, narrow, request)
+		next({width = fill(), height = children_sum()})
+		if column(id = request) { file_picker_bottom(fp, &act, act_word) }
 		file_picker_side_buttons(fp, body, &act)
-		s := gs()
+		if switch_source { act.kind = .Switch_Source }
+		s       := gs()
 		focused := collections.get(&s.boxes, s.focus_key) or_else nil
 		switch {
 		case s.focus_key == 0:
@@ -183,23 +203,23 @@ file_picker_body :: proc(id: string, fp: ^File_Picker) -> (act: File_Action) {
 @(private = "file")
 file_picker_side_buttons :: proc(fp: ^File_Picker, body: ^Box, act: ^File_Action) {
 	back, forward := mouse_pressed(.Back), mouse_pressed(.Forward)
-	if !back && !forward { return }
-	if !pointer_on(body) && !path_bar_pointer_on(&fp.bar) { return }
-	act.kind = back ? .Back : .Forward
+	if !back && !forward do return
+	if !pointer_on(body) && !path_bar_pointer_on(&fp.bar) do return
+	act.kind = back ? .Back: .Forward
 }
 
 // The keys of the picker, before its widgets take theirs: Escape's order, the shortcuts (docs/file-browser.md).
 @(private = "file")
 file_picker_keys :: proc(fp: ^File_Picker) -> (act: File_Action) {
-	s := gs()   // (the State it is built in: its owner's, or its own window's)
-	focused := (collections.get(&s.boxes, s.focus_key) or_else {}) if s.focus_key != 0 else nil
+	s        := gs() // (the State it is built in: its owner's, or its own window's)
+	focused  := (collections.get(&s.boxes, s.focus_key) or_else {}) if s.focus_key != 0 else nil
 	in_field := focused != nil && is_text_field(focused)
 	// (the path bar's field has its own: its dropdown closes, then the breadcrumb comes back)
 	if !path_bar_editing(&fp.bar) && key_press(.Escape) {
 		switch {
-		case table_band_cancel(&fp.table):   // (a rectangle being drawn: the selection there was)
+		case table_band_cancel(&fp.table): // (a rectangle being drawn: the selection there was)
 		case fp.renaming:
-			file_picker_rename_end(fp)   // (the name as it was; the list takes the keyboard)
+			file_picker_rename_end(fp) // (the name as it was; the list takes the keyboard)
 		case line_edit_string(&fp.filter) != "":
 			line_edit_clear(&fp.filter)
 			fp.focus_list = true
@@ -211,24 +231,20 @@ file_picker_keys :: proc(fp: ^File_Picker) -> (act: File_Action) {
 		}
 		if fp.focus_list { s.focus_key = 0 }
 	}
-	if key_press(.L, {.Ctrl}) { path_bar_edit(&fp.bar) }
-	if key_press(.H, {.Ctrl}) { fp.hidden = !fp.hidden }
-	if key_press(.P, {.Alt}) { fp.preview_off = !fp.preview_off }   // (Windows Explorer's key for its preview pane)
+	if key_press(.L, { .Ctrl }) { path_bar_edit(&fp.bar) }
+	if key_press(.H, { .Ctrl }) { fp.hidden = !fp.hidden }
+	if key_press(.P, { .Alt }) { fp.preview_off = !fp.preview_off } // (Windows Explorer's key for its preview pane)
 	if key_press(.F5) { act.kind = .Again }
-	if key_press(.N, {.Ctrl, .Shift}) { act.kind = .New_Folder }
-	if key_press(.Up, {.Alt}) { act.kind = .Up }
-	if key_press(.Home, {.Alt}) { act.kind = .Home }
-	if key_press(.Left, {.Alt}) { act.kind = .Back }
-	if key_press(.Right, {.Alt}) { act.kind = .Forward }
+	if key_press(.N, { .Ctrl, .Shift }) { act.kind = .New_Folder }
+	if key_press(.Up, { .Alt }) { act.kind = .Up }
+	if key_press(.Home, { .Alt }) { act.kind = .Home }
+	if key_press(.Left, { .Alt }) { act.kind = .Back }
+	if key_press(.Right, { .Alt }) { act.kind = .Forward }
 	if !in_field && key_press(.Backspace) { act.kind = .Up }
 	// (the rows' menu's keys: on the entries chosen, as the menu's items; a field keeps its own F2 and Delete)
 	if !in_field && !fp.renaming {
 		if key_press(.F2) { act.kind = .Rename }
 		if key_press(.Delete) { act.kind = .Trash }
-	}
-	// (the keyboard in the filter: the arrows and Enter are the list's still)
-	if s.focus_key == fp.filter_key && s.focus_key != 0 {
-		if ev := table_keys(&fp.table); ev.activated { act.kind = .Activate }
 	}
 	// (Shift+arrows in the list: the list's own selection)
 	return
@@ -236,62 +252,71 @@ file_picker_keys :: proc(fp: ^File_Picker) -> (act: File_Action) {
 
 // The path bar: Back, Forward, Up; the folder as a breadcrumb or as a field; the filter.
 @(private = "file")
-file_picker_bar :: proc(fp: ^File_Picker, act: ^File_Action) {
-	s := gs()   // (the State it is built in: its owner's, or its own window's)
-	em := font_size()
-	h := math.round(dense(em * 2.1))
-	next({width = fill(), height = px(h), axis = .X, cross = .Center})
+file_picker_bar :: proc(fp: ^File_Picker, act: ^File_Action, narrow: bool, width: f32, request: string) {
+	s         := gs() // (the State it is built in: its owner's, or its own window's)
+	em        := font_size()
+	h         := math.round(dense(em * 2.1))
+	tall      := narrow ?children_sum(): px(h)
+	margin    := em * DIALOG_MARGIN_EM
+	gap       := em * 0.5
+	available := max(1, width - 2 * margin)
+	next({width = fill(), height = tall})
 	if row(.Center, {}, "###fb_bar") {
-		spacer(px(em * DIALOG_MARGIN_EM))
+		spacer(px(margin))
+		next({width = fill(), height = tall, axis = .X, cross = narrow ? .Start: .Center, gap = {gap, em * 0.3}})
+		bar := build_box(narrow ? {.Wrap}: {}, request)
+		bar.wrap_items = .Center
+		push_parent(bar)
+		defer { pop_parent(); spacer(px(margin)) }
 		up := file_path_parent(fp.folder, fp.sep)
 		next({width = px(h), height = px(h)})
-		if button("fb_back", icon = lucide.ARROW_LEFT, o = {icon_font = lucide_icons(), tip = i18n.tr("Back (Alt+Left)"), disabled = fp.back.count == 0}).clicked { act.kind = .Back }
+		if button("fb_back", icon = lucide.ARROW_LEFT, o = { icon_font = lucide_icons(), tip = i18n.tr("Back"), shortcut = chord_text({ .Left, { .Alt } }), disabled = fp.back.count == 0 }).clicked { act.kind = .Back }
 		next({width = px(h), height = px(h)})
-		if button("fb_forward", icon = lucide.ARROW_RIGHT, o = {icon_font = lucide_icons(), tip = i18n.tr("Forward (Alt+Right)"), disabled = fp.forward.count == 0}).clicked { act.kind = .Forward }
+		if button("fb_forward", icon = lucide.ARROW_RIGHT, o = { icon_font = lucide_icons(), tip = i18n.tr("Forward"), shortcut = chord_text({ .Right, { .Alt } }), disabled = fp.forward.count == 0 }).clicked { act.kind = .Forward }
 		next({width = px(h), height = px(h)})
-		if button("fb_up", icon = lucide.ARROW_UP, o = {icon_font = lucide_icons(), tip = i18n.tr("Up (Backspace)"), disabled = up == "" || up == fp.folder}).clicked { act.kind = .Up }
-		spacer(px(em * 0.5))
+		if button("fb_up", icon = lucide.ARROW_UP, o = { icon_font = lucide_icons(), tip = i18n.tr("Parent folder"), shortcut = chord_text({ .Up, { .Alt } }), disabled = up == "" || up == fp.folder }).clicked { act.kind = .Up }
+		if narrow { file_picker_view_button(fp, h) }
 		was, field := fp.bar.editing, fp.bar.field_key
-		next({width = fill(), height = px(h)})
-		ev := path_bar("###fb_path", &fp.bar, fp.folder, {separator = fp.sep, name = i18n.tr("Folder"), placeholder = i18n.tr("A folder's path"), edit_shortcut = "Ctrl+L"})
+		path_width := fill()
+		if narrow {
+			// A path too short to edit takes its own line.
+			remaining := available - 4 * (h + math.ceiling(gap))
+			path_width = px(remaining >= 5.5 * em ?remaining: available)
+		}
+		next({width = path_width, height = px(h)})
+		ev := path_bar("###fb_path", &fp.bar, fp.folder, {separator = fp.sep, name = i18n.tr("Folder"), placeholder = i18n.tr("A folder's path"), edit_shortcut = chord_text({.L, {.Ctrl}})})
 		if p, ok := ev.go.?; ok {
 			// (a folder is entered at once; a path typed or a file is looked for in its folder: a file or a folder)
-			act^ = {kind = ev.branch ? .Go : .Path, path = p}
+			act^ = {kind = ev.branch ? .Go: .Path, path = p}
 		}
 		if w, ok := ev.wants.?; ok { file_picker_bar_wants(fp, w) }
 		if !was && fp.bar.editing { file_picker_bar_suggest(fp) }
 		// (the field left with the keyboard in it, Escape or Enter: the list takes it)
 		if was && !fp.bar.editing && (s.focus_key == field || s.focus_key == 0) {
-			s.focus_key = 0
+			s.focus_key   = 0
 			fp.focus_list = true
 		}
-		spacer(px(em * 0.5))
-		next({width = px(em * 13), height = px(h)})
+		next({width = px(narrow ?min(available, em * 13): em * 13), height = px(h)})
 		if input_frame("###fb_filter_frame") {
 			icon(lucide.SEARCH, em * 1.6, color("weak text"), lucide_icons())
 			next({width = fill(), height = pct(1)})
 			if tags("bare") {
 				a11y({name = i18n.tr("Filter")})
-				res := line_edit("###fb_filter", &fp.filter, {placeholder = fp.deep && fp.source.find != nil ? i18n.tr("Search") : i18n.tr("Filter"), clearable = true})
+				res := line_edit("###fb_filter", &fp.filter, {placeholder = fp.deep && fp.source.find != nil ?i18n.tr("Search"): i18n.tr("Filter"), clearable = true})
 				fp.filter_key = res.box.key
 				if res.committed { act.kind = .Activate }
 			}
 		}
 		if fp.source.find != nil {
-			spacer(px(em * 0.5))
 			_ = checkbox("###fb_deep", fmt.temp("{}###fb_deep_text", i18n.tr("In subfolders")), &fp.deep)
 		}
-		spacer(px(em * 0.5))
-		file_picker_view_button(fp, h)
-		// (only where the preview has room: a button that changes nothing is not shown)
-		if file_picker_preview_room(fp, em) {
-			spacer(px(em * 0.25))
+		if !narrow { file_picker_view_button(fp, h) }
+		if !narrow && file_picker_preview_room(fp, em) {
 			next({width = px(h), height = px(h)})
-			glyph := fp.preview_off ? lucide.PANEL_RIGHT_OPEN : lucide.PANEL_RIGHT_CLOSE
-			tip := fp.preview_off ? i18n.tr("Show the preview (Alt+P)") : i18n.tr("Hide the preview (Alt+P)")
-			if button("fb_preview_toggle", icon = glyph, o = {icon_font = lucide_icons(), tip = tip}).clicked { fp.preview_off = !fp.preview_off }
+			glyph := fp.preview_off ?lucide.PANEL_RIGHT_OPEN: lucide.PANEL_RIGHT_CLOSE
+			tip   := fp.preview_off ?i18n.tr("Show the preview"): i18n.tr("Hide the preview")
+			if button("fb_preview_toggle", icon = glyph, o = { icon_font = lucide_icons(), .tip, shortcut = chord_text({ .P, { .Alt } }) }).clicked { fp.preview_off = !fp.preview_off }
 		}
-		spacer(px(em * DIALOG_MARGIN_EM))
 	}
 }
 
@@ -308,7 +333,8 @@ file_picker_view_button :: proc(fp: ^File_Picker, h: f32) {
 	if b.clicked && b.box != nil { menu_open(file_view_menu(fp), b.box.rect, align = .End) }
 	if menu(file_view_menu(fp)) {
 		menu_heading(i18n.tr("View"))
-		for i in 0 ..< TABLE_ZOOMS {
+
+		for i in 0..<TABLE_ZOOMS {
 			if menu_item(fmt.temp("{}###fb_view_{}", table_zoom_label(i), i), checked = fp.table.zoom == i, icon = table_zoom_icon(i), icon_font = lucide_icons()).clicked {
 				_ = table_set_zoom(&fp.table, i)
 			}
@@ -324,58 +350,138 @@ file_picker_preview_room :: proc(fp: ^File_Picker, em: f32) -> bool {
 
 // The places, the list and the preview.
 @(private = "file")
-file_picker_main :: proc(fp: ^File_Picker, act: ^File_Action) {
-	em := font_size()
-	next({width = fill(), height = fill(), axis = .X})
+file_picker_main :: proc(fp: ^File_Picker, act: ^File_Action, narrow: bool, request: string) -> bool {
+	em       := font_size()
+	switched := false
+	// Keep room for the table header and a file row, even when the controls need to scroll.
+	least := em * 5
+	if narrow { least += math.round(dense(em * 2.1)) + em * 0.6 }
+	next({width = fill(), height = fill_least(least)})
 	if row(.Start, {}, "###fb_main") {
-		fp.main_width = parent_box().size.x   // (the last layout's: whether the preview has room)
+		fp.main_width = parent_box().size.x // (the last layout's: whether the preview has room)
 		spacer(px(em * DIALOG_MARGIN_EM))
-		file_picker_places(fp, act)
-		spacer(px(em * 0.6))
-		shown := file_picker_preview_room(fp, em) && !fp.preview_off
-		next({width = fill(), height = fill(), axis = .Y})
-		if column(id = "###fb_list") { file_picker_list(fp, act) }
-		file_preview_follow(fp, shown)
-		if shown {
-			total := fp.main_width / em - FILE_PLACES_EM - 2 * DIALOG_MARGIN_EM
-			_ = splitter("###fb_split", .X, &fp.split, FILE_PREVIEW_MIN_EM, total - FILE_LIST_MIN_EM, {default_size = FILE_PREVIEW_DEFAULT_EM, after = true, unit = em, total = total, min_other = FILE_LIST_MIN_EM})
-			next({width = px(math.round(clamp(fp.split, FILE_PREVIEW_MIN_EM, max(total - FILE_LIST_MIN_EM, FILE_PREVIEW_MIN_EM)) * em)), height = fill(), axis = .Y})
-			if column(id = "###fb_preview") {
-				a11y_default(parent_box(), {role = .Region, name = i18n.tr("Preview")})
-				file_preview_build(fp)
+		next({width = fill(), height = fill(), axis = narrow ? .Y: .X})
+		if parent(build_box({}, "###fb_content")) {
+			switched = file_picker_navigation(fp, act, narrow, request)
+			spacer(px(em * 0.6))
+			shown := !narrow && file_picker_preview_room(fp, em) && !fp.preview_off
+			next({width = fill(), height = fill(), axis = .Y})
+			if column(id = "###fb_list") {
+				next({width = fill(), height = fill(), axis = .Y})
+				if column(id = request) { file_picker_list(fp, act) }
+			}
+			file_preview_follow(fp, shown)
+			if shown {
+				total := fp.main_width / em - FILE_PLACES_EM - 2 * DIALOG_MARGIN_EM
+				_      = splitter("###fb_split", .X, &fp.split, FILE_PREVIEW_MIN_EM, total - FILE_LIST_MIN_EM, {default_size = FILE_PREVIEW_DEFAULT_EM, after = true, unit = em, .total, min_other = FILE_LIST_MIN_EM})
+				next({width = px(math.round(clamp(fp.split, FILE_PREVIEW_MIN_EM, max(total - FILE_LIST_MIN_EM, FILE_PREVIEW_MIN_EM)) * em)), height = fill(), axis = .Y})
+				if column(id = "###fb_preview") {
+					a11y_default(parent_box(), {role = .Region, name = i18n.tr("Preview")})
+					file_preview_build(fp)
+				}
 			}
 		}
 		spacer(px(em * DIALOG_MARGIN_EM))
 	}
+	return switched
+}
+
+// Keep the source control in the same scope at both widths and across requests.
+@(private = "file")
+file_picker_navigation :: proc(fp: ^File_Picker, act: ^File_Action, narrow: bool, request: string) -> bool {
+	em     := font_size()
+	h      := math.round(dense(em * 2.1))
+	width  := narrow ?fill(): px(em * FILE_PLACES_EM)
+	height := narrow ?children_sum(): fill()
+	next({.width, .height, axis = narrow ? .X: .Y})
+	nav := build_box({}, "###fb_navigation")
+	a11y_default(nav, {role = .Navigation, name = i18n.tr("Places")})
+	switched := false
+	if parent(nav) {
+		places_label := i18n.tr("Places")
+		places_width := h
+		available    := fp.main_width - 2 * em * DIALOG_MARGIN_EM
+		if fp.switchable {
+			source        := int(fp.result_source)
+			labels        := []string {i18n.tr("This computer"), i18n.tr("Server")}
+			options       := Dropdown_Options {}
+			control_width := fill()
+			if narrow {
+				gap     := em * 0.4
+				natural := dropdown_width(labels)
+				if natural + gap + h > available {
+					options = {compact = true, icons = {lucide.MONITOR, lucide.SERVER}, icon_font = lucide_icons()}
+					natural = h
+				}
+				control_width = px(natural)
+				available    -= natural + gap
+			}
+			next({width = control_width, height = px(h)})
+			a11y({name = i18n.tr("File source")})
+			switched = dropdown("###file_source_switch", labels, &source, options) && source != int(fp.result_source)
+			if switched {
+				s       := gs()
+				focused := collections.get(&s.boxes, s.focus_key) or_else nil
+				if focused == nil || !is_descendant(focused, nav) { s.focus_key = 0 }
+			}
+			spacer(px(em * 0.4))
+		}
+		if narrow {
+			menu_id     := fmt.temp("###fb_places_menu_{}_{}", fp.instance, fp.serial)
+			label_width := button_width(places_label, true)
+			if label_width <= available { places_width = label_width }
+			next({width = px(places_width), height = px(h)})
+			recent     := file_picker_memory(fp)
+			has_places := fp.source_places.count > 0 || len(fp.d.places) > 0 || (recent != nil && recent.recent.count > 0)
+			b := button("fb_places_toggle", places_width > h ?places_label: "", lucide.MAP_PIN, {icon_font = lucide_icons(), tip = places_label, disabled = !has_places})
+			a11y_default(b.box, {expanded = menu_is_open(menu_id), popup = .Menu})
+			if b.clicked { menu_open(menu_id, b.box.rect, b.box.key) }
+			if menu(menu_id) { file_picker_places(fp, act, true) }
+		} else {
+			next({width = fill(), height = fill()})
+			if column(id = request) {
+				next({width = fill(), height = fill()})
+				if scroll_y("###fb_places") { file_picker_places(fp, act, false) }
+			}
+		}
+	}
+	return switched
 }
 
 // The source's places, the program's, the recent folders of this dialog: the one that holds the folder shown is marked.
 @(private = "file")
-file_picker_places :: proc(fp: ^File_Picker, act: ^File_Action) {
+file_picker_places :: proc(fp: ^File_Picker, act: ^File_Action, in_menu: bool) {
 	em := font_size()
 	// (the place marked is the deepest one the folder is in)
 	marked := ""
 	consider :: proc(marked: ^string, path, folder: string, sep: u8) {
 		if file_path_within(folder, path, sep) && len(path) > len(marked^) { marked^ = path }
 	}
+
 	for p in collections.to_slice(&fp.source_places) { consider(&marked, p.path, fp.folder, fp.sep) }
+
 	for p in fp.d.places { consider(&marked, p.path, fp.folder, fp.sep) }
-	m := file_memory_of(&fp.state.files.memory, fp.d.remember_id)
-	next({width = px(em * FILE_PLACES_EM), height = fill()})
-	if scroll_y("###fb_places") {
-		a11y_default(parent_box(), {role = .Navigation, name = i18n.tr("Places")})
-		n := 0
-		file_places_heading(i18n.tr("Places"))
-		for p in collections.to_slice(&fp.source_places) { file_place_row(fp, p, marked, n, act); n += 1 }
-		if len(fp.d.places) > 0 {
-			spacer(px(em * 0.5))
-			for p in fp.d.places { file_place_row(fp, p, marked, n, act); n += 1 }
-		}
-		if m != nil && m.recent.count > 0 {
+
+	m := file_picker_memory(fp)
+	n := 0
+	if !in_menu { file_places_heading(i18n.tr("Places")) }
+
+	for p in collections.to_slice(&fp.source_places) { file_place_row(fp, p, marked, n, act, in_menu); n += 1 }
+
+	if len(fp.d.places) > 0 {
+		if !in_menu { spacer(px(em * 0.5)) }
+
+		for p in fp.d.places { file_place_row(fp, p, marked, n, act, in_menu); n += 1 }
+	}
+	if m != nil && m.recent.count > 0 {
+		if in_menu {
+			menu_heading(i18n.tr("Recent"))
+		} else {
 			spacer(px(em * 0.5))
 			file_places_heading(i18n.tr("Recent"))
-			for r in collections.to_slice(&m.recent) { file_place_row(fp, {path = r, icon = lucide.HISTORY}, "", n, act); n += 1 }
 		}
+
+		for r in collections.to_slice(&m.recent) { file_place_row(fp, { path = r, icon = lucide.HISTORY }, "", n, act, in_menu); n += 1 }
 	}
 }
 
@@ -390,96 +496,103 @@ file_places_heading :: proc(text: string) {
 
 // A place's row: its icon and its name; marked when it holds the folder shown.
 @(private = "file")
-file_place_row :: proc(fp: ^File_Picker, p: platform.File_Place, marked: string, n: int, act: ^File_Action) {
-	em := font_size()
-	on := marked != "" && p.path == marked
-	name := p.name != "" ? p.name : file_path_name(p.path, fp.sep)
+file_place_row :: proc(fp: ^File_Picker, p: platform.File_Place, marked: string, n: int, act: ^File_Action, in_menu: bool) {
+	em   := font_size()
+	on   := marked != "" && p.path == marked
+	name := p.name != "" ?p.name: file_path_name(p.path, fp.sep)
+	if in_menu {
+		if menu_item(fmt.temp("{}###fb_place_{}", text_shown(name), n), checked = on, icon = p.icon != "" ?p.icon: lucide.FOLDER, icon_font = lucide_icons()).clicked {
+			act^ = {kind = .Go, path = (strings.clone(p.path, context.temp_allocator) or_else "")}
+		}
+		return
+	}
 	push_tags("list_row", "nav")
 	defer pop_tags()
 	if on { push_tags("selected") }
 	defer if on { pop_tags() }
 	next({width = fill(), height = px(dense(em * 1.9)), axis = .X, cross = .Center, radius = em * shape_of(.Row)})
-	flags := Box_Flags{.Clickable, .Focusable, .Draw_Hot_Effects, .Row}
-	if on { flags += {.Draw_Background, .Chosen} }
+	flags := Box_Flags {.Clickable, .Focusable, .Draw_Hot_Effects, .Row}
+	if on { flags += { .Draw_Background, .Chosen } }
 	b := build_box(flags, fmt.temp("###fb_place_{}", n))
-	a11y_default(b, {role = .Link, name = name, description = p.path, current = on ? .Location : .False})
+	a11y_default(b, {role = .Link, .name, description = p.path, current = on ? .Location: .False})
 	sig := signal(b)
 	if parent(b) {
 		// (inside the face, inset in the row, past the accent's bar of the place shown)
 		spacer(px(em * 0.75))
-		icon(p.icon != "" ? p.icon : lucide.FOLDER, em * 1.5, nil, lucide_icons())
+		icon(p.icon != "" ?p.icon: lucide.FOLDER, em * 1.5, nil, lucide_icons())
 		spacer(px(em * 0.3))
 		next({width = fill(), height = pct(1), text_pad = 0})
 		label_tip(fmt.temp("{}###t", text_shown(name)))
 	}
-	if sig.clicked { act^ = {kind = .Go, path = (strings.clone(p.path, context.temp_allocator) or_else "")} }
+	if sig.clicked { act^ = { kind = .Go, path = (strings.clone(p.path, context.temp_allocator) or_else "") } }
 }
 
 // The list, or what stands in for it: a folder being read (after FILE_PICKER_SLOW_MS), empty, refused or failed.
 @(private = "file")
 file_picker_list :: proc(fp: ^File_Picker, act: ^File_Action) {
-	s := gs()   // (the State it is built in: its owner's, or its own window's)
-	em := font_size()
 	file_picker_find_follow(fp)
 	if file_picker_finds(fp) {
 		file_picker_found_list(fp, act)
 		return
 	}
 	if fp.new_folder { file_picker_new_row(fp, act) }
-	switch {
-	case remote.failed(&fp.listing):
-		refused := fp.listing.state == .Refused
-		next({width = fill(), height = fill()})
-		title := refused ? i18n.tr("This folder may not be read") : i18n.tr("This folder could not be read")
-		if empty_state("fb_failed", {icon = refused ? lucide.LOCK : lucide.ALERT_TRIANGLE, title = title, note = fp.listing.message,
-			actions = {{text = i18n.tr("Try again"), icon = lucide.REFRESH_CW, intent = .Primary}}}) == 0 {
-			act.kind = .Again
-		}
-		return
-	case (fp.listing.state == .Loading || fp.listing.state == .Idle) && fp.entries.count == 0:
-		// (Idle: the computer's first folder is not known yet)
-		waited := clock_ms(s) - fp.listing_ms
-		next({width = fill(), height = fill(), axis = .Y, cross = .Center})
-		if column(.Center, {}, "###fb_reading") {
-			if waited >= FILE_PICKER_SLOW_MS {
-				spacer(fill())
-				spinner("###fb_reading_spinner", em * 1.6)
-				spacer(px(em * 0.5))
-				if tags("weak") {
-					next({width = fill(), text_align = .Center})
-					label(fmt.temp("{}###fb_reading_text", i18n.tr("Reading this folder…")))
-				}
-				spacer(fill())
-				a11y_default(parent_box(), {role = .Status, name = i18n.tr("Reading this folder…"), busy = true, live = .Polite})
-			} else {
-				wake_within(s, int(FILE_PICKER_SLOW_MS - waited) + WAKE_MARGIN_MS)
-			}
-		}
-		return
-	case fp.listing.state == .Ready && fp.entries.count == 0 && !fp.new_folder:
-		next({width = fill(), height = fill()})
-		empty_state("fb_empty", {icon = lucide.FOLDER_OPEN, title = i18n.tr("This folder is empty")})
-		return
+	retry  := []Empty_Action {{text = i18n.tr("Try again"), icon = lucide.REFRESH_CW, intent = .Primary}}
+	status := ""
+	if fp.offline && fp.listing.state == .Failed {
+		age   := max(0.0, clock_ms(fp.state) - fp.listed_ms)
+		status = fmt.temp(i18n.tr("Offline · Last update: {}"), timefmt.age(age))
+		retry[0].text = i18n.tr("Reconnect")
+		minute       := timefmt.SECS_PER_MINUTE * timefmt.MS_PER_S
+		wake_within(fp.state, minute - int(age) % minute + WAKE_MARGIN_MS)
 	}
+	show, action := request_body("fb_listing", &fp.listing, {
+			cached_status = status,
+			loading = i18n.tr("Reading this folder…"), started_ms = fp.listing_ms, delay_ms = FILE_PICKER_SLOW_MS,
+			idle_loading = true, has_content = fp.entries.count > 0 || fp.new_folder,
+			empty   = {icon = lucide.FOLDER_OPEN, title = i18n.tr("This folder is empty")},
+			refused = {icon = lucide.LOCK, title = i18n.tr("This folder may not be read"), actions = retry},
+			failed  = {icon = lucide.ALERT_TRIANGLE, title = i18n.tr("This folder could not be read"), actions = retry},
+		})
+	if action == 0 {
+		act.kind       = .Again
+		fp.focus_list  = true
+		gs().focus_key = 0
+	}
+	if !show do return
 	file_picker_rows(fp, false)
-	empty := line_edit_string(&fp.filter) != "" ? i18n.tr("Nothing here matches the filter") : i18n.tr("Nothing here to show")
-	file_picker_table(fp, act, empty)
+	if !fp.new_folder && fp.table.rows.count == 0 && fp.listing.state == .Ready {
+		if line_edit_string(&fp.filter) != "" {
+			if empty_state("fb_no_match", { icon = lucide.SEARCH, title = i18n.tr("Nothing here matches the filter"),
+					actions = {{text = i18n.tr("Clear"), icon = lucide.X}}}) == 0 {act.kind = .Clear_Filter}
+			return
+		}
+		if fp.hidden_count > 0 && fp.hidden_count == fp.entries.count {
+			if empty_state("fb_only_hidden", { icon = lucide.FOLDER_OPEN, title = i18n.tr("All items are hidden"),
+					actions = {{text = i18n.tr("Show hidden files"), icon = lucide.EYE}}}) == 0 {act.kind = .Show_Hidden}
+			return
+		}
+	}
+	file_picker_table(fp, act, i18n.tr("Nothing here to show"))
 }
 
 // The rows' table, the folder's or the find's: a click on a title sorts them, Enter or a double click acts.
 @(private = "file")
 file_picker_table :: proc(fp: ^File_Picker, act: ^File_Action, empty: string) {
-	s := gs()   // (the State it is built in: its owner's, or its own window's)
-	fp.table.lead = file_row_lead
+	s := gs() // (the State it is built in: its owner's, or its own window's)
+	// Use the current rows when the filter field gives the table its navigation keys.
+	if s.focus_key == fp.filter_key && s.focus_key != 0 {
+		if ev := table_keys(&fp.table); ev.activated { act.kind = .Activate }
+	}
+	fp.table.lead      = file_row_lead
 	fp.table.lead_user = fp
-	fp.table.picture = file_card_picture
+	fp.table.picture   = file_card_picture
 	next({width = fill(), height = fill()})
 	a11y({name = i18n.tr("Files"), multiselectable = fp.table.vl.multi})
 	ev := table_build("###fb_table", &fp.table, &fp.data, empty)
 	// (after the cards: the thumbnails they asked go to the source, the newest first; the old ones go over the budget)
 	thumb_cache_frame(&fp.thumbs, file_thumb_ask, fp)
 	if ev.sorted { file_picker_rows(fp, true) }
-	if ev.activated && act.kind == .None { act^ = {kind = .Activate, double = s.double_key != 0} }
+	if ev.activated && act.kind == .None { act^ = { kind = .Activate, double = s.double_key != 0 } }
 	file_picker_row_menu(fp, ev, act)
 	// the keyboard is the list's when the dialog shows (Save: the name's)
 	if fp.focus_list && s.focus_key == 0 {
@@ -493,39 +606,17 @@ file_picker_table :: proc(fp: ^File_Picker, act: ^File_Action, empty: string) {
 // The answer of the last query stays while the next one is asked: the list does not flash at each letter.
 @(private = "file")
 file_picker_found_list :: proc(fp: ^File_Picker, act: ^File_Action) {
-	s := gs()   // (the State it is built in: its owner's, or its own window's)
-	em := font_size()
-	file_picker_rows(fp, false)   // (the find's rows, even empty: what the keys act on is what is shown)
-	switch {
-	case remote.failed(&fp.finding):
-		next({width = fill(), height = fill()})
-		empty_state("fb_find_failed", {icon = lucide.ALERT_TRIANGLE, title = i18n.tr("The search failed"), note = fp.finding.message})
-		return
-	case !remote.shows(&fp.finding):
-		// (Idle: the query is not quiet yet; Loading: asked, no answer yet)
-		waited := fp.finding.state == .Loading ? clock_ms(s) - fp.find_ms : 0
-		next({width = fill(), height = fill(), axis = .Y, cross = .Center})
-		if column(.Center, {}, "###fb_finding") {
-			if waited >= FILE_PICKER_SLOW_MS {
-				spacer(fill())
-				spinner("###fb_finding_spinner", em * 1.6)
-				spacer(px(em * 0.5))
-				if tags("weak") {
-					next({width = fill(), text_align = .Center})
-					label(fmt.temp("{}###fb_finding_text", i18n.tr("Searching…")))
-				}
-				spacer(fill())
-				a11y_default(parent_box(), {role = .Status, name = i18n.tr("Searching…"), busy = true, live = .Polite})
-			} else if fp.finding.state == .Loading {
-				wake_within(s, int(FILE_PICKER_SLOW_MS - waited) + WAKE_MARGIN_MS)
-			}
-		}
-		return
-	case fp.finding.state == .Ready && fp.found.count == 0:
-		next({width = fill(), height = fill()})
-		empty_state("fb_found_none", {icon = lucide.SEARCH, title = i18n.tr("Nothing found.")})
-		return
-	}
+	file_picker_rows(fp, false)
+	show, action := request_body("fb_find_result", &fp.finding, {
+			loading = i18n.tr("Searching…"), started_ms = fp.find_ms, delay_ms = FILE_PICKER_SLOW_MS,
+			has_content = fp.found.count > 0,
+			failed = {icon = lucide.ALERT_TRIANGLE, title = i18n.tr("The search failed"),
+				actions = {{text = i18n.tr("Try again"), icon = lucide.REFRESH_CW, intent = .Primary}}},
+			empty = {icon = lucide.SEARCH, title = i18n.tr("Nothing found."),
+				actions = {{text = i18n.tr("Clear"), icon = lucide.X}}},
+		})
+	if action == 0 { act.kind = remote.failed(&fp.finding) ? .Retry_Find: .Clear_Filter }
+	if !show do return
 	file_picker_table(fp, act, i18n.tr("Nothing found."))
 }
 
@@ -533,8 +624,8 @@ file_picker_found_list :: proc(fp: ^File_Picker, act: ^File_Action) {
 @(private = "file")
 file_row_lead :: proc(t: ^Table, row: int, size: f32) {
 	fp := (^File_Picker)(t.lead_user)
-	e := file_row_entry(fp, row)
-	if e == nil { return }
+	e  := file_row_entry(fp, row)
+	if e == nil do return
 	look := file_entry_look(e^)
 	tint: Maybe(Color)
 	if look == .Folder { tint = color("accent") }
@@ -546,13 +637,14 @@ file_row_lead :: proc(t: ^Table, row: int, size: f32) {
 @(private = "file")
 file_card_picture :: proc(t: ^Table, row: int, size: f32) {
 	fp := (^File_Picker)(t.lead_user)
-	e := file_row_entry(fp, row)
-	if e == nil { return }
-	if e.kind == .File && fp.source.thumbnail != nil {
+	e  := file_row_entry(fp, row)
+	if e == nil do return
+	if e.kind == .File && fp.data.selectable.data[row] && fp.source.thumbnail != nil {
 		path := fsx.path_join(fp.folder, e.name, fp.sep, context.temp_allocator)
 		// (the source's identity and generation in the key: a server's "/a.png" is not the computer's, nor another
 		// server's behind the same source, nor its own picture changed since; thumbnails.md)
-		key := fmt.temp("{:p}|{}|{}", fp.source.user, fp.source.generation, thumb_key(path, e.size, e.modified))
+		request := fp.switchable ?fp.serial: 0
+		key     := fmt.temp("{:p}|{}|{}|{}", fp.source.user, fp.source.generation, request, thumb_key(path, e.size, e.modified))
 		// (the card's picture's longer side: its width, the height `size` being TABLE_CARD_PICTURE of it)
 		th := thumb_cache_get(&fp.thumbs, key, path, size / TABLE_CARD_PICTURE)
 		if th.state == .Ready && !th.refused {
@@ -564,7 +656,7 @@ file_card_picture :: proc(t: ^Table, row: int, size: f32) {
 	// (the icon at the card's share, as the table's own cards: at the rows' font size it is a dot in a large card)
 	sz := table_card_icon_size(size)
 	spacer(fill())
-	if style({font_size = sz}) { file_row_lead(t, row, sz) }
+	if style({ font_size = sz }) { file_row_lead(t, row, sz) }
 	spacer(fill())
 }
 
@@ -577,15 +669,15 @@ file_thumb_ask :: proc(user: rawptr, path: string, side: int, ticket: u64) {
 		thumb_cache_failed(&fp.thumbs, ticket)
 		return
 	}
-	fp.source.thumbnail(&fp.source, path, side, {state = fp.state, picker = fp.id, serial = fp.serial, ticket = ticket, kind = .Thumbnail})
+	fp.source.thumbnail(&fp.source, path, side, {state = fp.state, picker = fp.id, serial = fp.serial, .ticket, kind = .Thumbnail})
 }
 
 // The row of a new folder: its name, being typed; Enter makes it, Escape gives it up.
 @(private = "file")
 file_picker_new_row :: proc(fp: ^File_Picker, act: ^File_Action) {
-	s := gs()   // (the State it is built in: its owner's, or its own window's)
+	s  := gs() // (the State it is built in: its owner's, or its own window's)
 	em := font_size()
-	h := math.round(dense(em * TABLE_ROW_EM * 1.2))
+	h  := math.round(dense(em * TABLE_ROW_EM * 1.2))
 	next({width = fill(), height = px(h), axis = .X, cross = .Center})
 	if row(.Center, {}, "###fb_new_row") {
 		spacer(px(em * 0.4))
@@ -620,23 +712,27 @@ file_picker_choices :: proc(fp: ^File_Picker, h: f32) {
 	next({width = fill(), height = children_sum(), axis = .X, cross = .Center})
 	if row(.Center, {}, "###fb_choices") {
 		spacer(px(em * DIALOG_MARGIN_EM))
+
 		for ch, i in fp.d.choices {
-			if i >= fp.choice_values.count { break }
+			if i >= fp.choice_values.count do break
 			if i > 0 { spacer(px(em * 1.2)) }
 			if len(ch.options) == 0 {
 				on := fp.choice_values.data[i] == 1
 				if checkbox(fmt.temp("###fb_choice_{}", i), fmt.temp("{}###fb_choice_text_{}", text_shown(ch.label), i), &on) {
-					fp.choice_values.data[i] = on ? 1 : 0
+					fp.choice_values.data[i] = on ?1: 0
 				}
 				continue
 			}
 			labels := (memory.make_slice(string, len(ch.options), context.temp_allocator) or_else nil)
-			for o, k in ch.options { labels[k] = o.label != "" ? o.label : o.id }
+
+			for o, k in ch.options { labels[k] = o.label != "" ?o.label: o.id }
+
 			next({width = text_size(em * 0.6), height = px(h)})
 			label(fmt.temp("{}###fb_choice_label_{}", text_shown(ch.label), i))
 			next({width = px(em * 12), height = px(h)})
 			_ = dropdown(fmt.temp("###fb_choice_{}", i), labels, &fp.choice_values.data[i])
 		}
+
 		spacer(px(em * DIALOG_MARGIN_EM))
 	}
 }
@@ -644,37 +740,49 @@ file_picker_choices :: proc(fp: ^File_Picker, h: f32) {
 // The bottom: Save's name and the type list; New folder, Hidden files, Cancel and the act.
 @(private = "file")
 file_picker_bottom :: proc(fp: ^File_Picker, act: ^File_Action, act_word: string) {
-	em := font_size()
-	h := math.round(dense(em * 2.2))
-	types := collections.array_make(string, 0, context.temp_allocator)
+	em    := font_size()
+	h     := math.round(dense(em * 2.2))
+	width := fp.main_width
+	if width <= 0 { width = gs().window_size.x }
+	narrow  := width < em * 32
+	compact := width < em * 20
+	types   := collections.array_make(string, 0, context.temp_allocator)
 	if fp.kind != .Folder {
-		for f in fp.d.filters { collections.append(&types, f.name != "" ? f.name : (strings.join(f.patterns, ", ", context.temp_allocator) or_else "")) }
-		if fp.d.all_files && types.count > 0 { collections.append(&types, i18n.tr("All files")) }
+		for f in fp.d.filters { _ = collections.append(&types, f.name != "" ?f.name: (strings.join(f.patterns, ", ", context.temp_allocator) or_else "")) }
+
+		if fp.d.all_files && types.count > 0 { _ = collections.append(&types, i18n.tr("All files")) }
 	}
-	show_types := types.count > 1 || (fp.kind == .Save && types.count > 0)
-	if fp.kind == .Save || show_types {
+	if fp.kind == .Save {
 		spacer(px(em * 0.6))
 		next({width = fill(), height = px(h), axis = .X, cross = .Center})
 		if row(.Center, {}, "###fb_naming") {
 			spacer(px(em * DIALOG_MARGIN_EM))
-			if fp.kind == .Save {
-				next({width = text_size(em * 0.6), height = pct(1)})
-				label(fmt.temp("{}###fb_name_label", i18n.tr("Name")))
-				next({width = fill(), height = px(h)})
-				a11y({name = i18n.tr("Name")})
-				res := line_edit("###fb_name", &fp.name)
-				fp.name_key = res.box.key
-				if res.committed { act.kind = .Act }
-				spacer(px(em * 0.6))
-			} else {
-				spacer(fill())
-			}
-			if show_types {
+			next({width = text_size(em * 0.6), height = pct(1)})
+			label(fmt.temp("{}###fb_name_label", i18n.tr("Name")))
+			next({width = fill(), height = px(h)})
+			a11y({name = i18n.tr("Name")})
+			res        := line_edit("###fb_name", &fp.name)
+			fp.name_key = res.box.key
+			if res.committed { act.kind = .Act }
+			spacer(px(em * DIALOG_MARGIN_EM))
+		}
+	}
+	if types.count > 0 {
+		spacer(px(em * 0.6))
+		next({width = fill(), height = px(h)})
+		if row(.Center, {}, "###fb_types") {
+			spacer(px(em * DIALOG_MARGIN_EM))
+			if !narrow {
 				next({width = text_size(em * 0.6), height = pct(1)})
 				label(fmt.temp("{}###fb_type_label", i18n.tr("Type")))
-				next({width = px(em * 14), height = px(h)})
-				if dropdown("###fb_type", collections.to_slice(&types), &fp.type_index) { file_picker_type_changed(fp) }
 			}
+			next({width = compact ?px(h): (narrow ?fill(): px(em * 12)), height = px(h)})
+			a11y({name = i18n.tr("Type")})
+			if dropdown("###fb_type", collections.to_slice(&types), &fp.type_index, { .compact }) { file_picker_type_changed(fp) }
+			spacer(px(em * 0.6))
+			if compact { next({ width = fill(), height = pct(1) }) }
+			_ = checkbox("###fb_show_other", i18n.tr("Show other files"), &fp.show_other)
+			if !narrow { spacer(fill()) }
 			spacer(px(em * DIALOG_MARGIN_EM))
 		}
 	}
@@ -684,16 +792,22 @@ file_picker_bottom :: proc(fp: ^File_Picker, act: ^File_Action, act_word: string
 	if row(.Center, {}, "###fb_buttons") {
 		spacer(px(em * DIALOG_MARGIN_EM))
 		if .Make_Folder in fp.source.caps && fp.source.make_folder != nil {
-			if button("fb_new_folder", i18n.tr("New folder"), lucide.FOLDER_PLUS, {icon_font = lucide_icons(), tip = i18n.tr("Shift+Ctrl+N"), disabled = fp.folder == "" || remote.failed(&fp.listing)}).clicked {
+			word := i18n.tr("New folder")
+			a11y({name = word})
+			if button("fb_new_folder", narrow ?"": word, lucide.FOLDER_PLUS, { icon_font = lucide_icons(), tip = narrow ?word: "", shortcut = chord_text({ .N, { .Ctrl, .Shift } }), disabled = fp.folder == "" || remote.failed(&fp.listing) }).clicked {
 				act.kind = .New_Folder
 			}
 			spacer(px(em * DIALOG_BUTTON_GAP_EM))
 		}
+		if compact { next({ width = fill(), height = px(h) }) }
 		_ = checkbox("###fb_hidden", fmt.temp("{}###fb_hidden_text", i18n.tr("Hidden files")), &fp.hidden)
-		spacer(fill())
-		if button("fb_cancel", i18n.tr("Cancel"), lucide.X, {icon_font = lucide_icons()}).clicked { act.kind = .Cancel }
+		if !compact { spacer(fill()) }
+		cancel := i18n.tr("Cancel")
+		a11y({name = cancel})
+		if button("fb_cancel", narrow ?"": cancel, lucide.X, { icon_font = lucide_icons(), tip = narrow ?cancel: "" }).clicked { act.kind = .Cancel }
 		spacer(px(em * DIALOG_BUTTON_GAP_EM))
-		if button("fb_act", act_word, fp.kind == .Save ? lucide.SAVE : lucide.CHECK, {icon_font = lucide_icons(), intent = .Primary, disabled = !file_picker_can_act(fp)}).clicked {
+		a11y({name = act_word})
+		if button("fb_act", compact ?"": act_word, fp.kind == .Save ?lucide.SAVE: lucide.CHECK, { icon_font = lucide_icons(), tip = compact ?act_word: "", intent = .Primary, disabled = !file_picker_can_act(fp) }).clicked {
 			act.kind = .Act
 		}
 		spacer(px(em * DIALOG_MARGIN_EM))

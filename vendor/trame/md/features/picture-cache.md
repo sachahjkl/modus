@@ -25,6 +25,11 @@ icons; the toolkit's replaces them.
   the next build. The renderer is not shared with the workers. A texture of `staged_from_bytes` and more is uploaded
   over several frames within `upload_budget` (`render.Upload`, [staged-upload.md](staged-upload.md)): the picture stays
   Pending until its last band, and its bytes count once it is Ready.
+- **Staged uploads follow the page and overlays.** `frame` queues at most one frame effect per cache and build. The effect
+  transfers the bands and checks the cache budget before drawing. The page sees Ready on the next build, so the final band
+  also requests a frame. Cache destruction cancels the effect before releasing its data.
+  Vulkan already waits for a slot's fence if a full transfer ring forces submission. The effect leaves that path in the
+  renderer and keeps driver dispatch outside the nonblocking build scope.
 - **Upright, and no larger than the class.** The decode asks for the EXIF orientation (a photo as a browser shows it)
   and for `need_side`, so a JPEG comes at the least of 1/2, 1/4, 1/8 that covers the class when the program has the
   native decoder.

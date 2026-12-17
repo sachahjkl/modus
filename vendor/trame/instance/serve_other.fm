@@ -9,13 +9,13 @@
 Wake :: struct { sema: sync.Sema }
 
 @(private)
-wake_make :: proc(w: ^Wake) -> bool { return true }
+wake_make :: proc(w: ^Wake) -> bool { _ = w; return true }
 
 @(private)
 wake_ring :: proc(w: ^Wake) { sync.sema_post(&w.sema) }
 
 @(private)
-wake_free :: proc(w: ^Wake) {}
+wake_free :: proc(w: ^Wake) { _ = w }
 
 @(private)
 serve_wait :: proc(s: ^Server) { sync.sema_wait(&s.wake.sema) }

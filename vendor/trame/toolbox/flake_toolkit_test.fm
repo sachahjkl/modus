@@ -7,41 +7,99 @@ fmt :: #import "std:format"
 testkit :: #import "../testkit"
 
 @(private = "file")
-LOCK :: `{"nodes": {"trame": {"flake": false, "locked": {"owner": "sachahjkl", "repo": "trame", "rev": "bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d", "type": "github"}}, "root": {"inputs": {"trame": "trame"}}}, "root": "root", "version": 7}`
+LOCK :: `{"root":"app","version":7,"nodes":{
+	"app":{"inputs":{"trame":"trame_14"}},
+	"trame":{"locked":{"rev":"other toolkit"}},
+	"trame_14":{"locked":{"rev":"bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d"},"inputs":{"formula":"formula_14"}},
+	"formula":{"locked":{"rev":"other compiler"}},
+	"formula_14":{"locked":{"rev":"toolkit compiler"}}
+}}`
 
 // flake.lock's pin is read; a lock without the toolkit pins nothing, and is not checked.
 @(test)
 the_flake_pin_of_the_toolkit_is_read :: proc(t: ^testing.T) {
-	rev, ok := flake_toolkit_pin(LOCK)
+	rev, ok := flake_pin(LOCK, "trame")
 	testing.expect(t, ok)
 	testing.expect_value(t, rev, "bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d")
-	_, none := flake_toolkit_pin(`{"nodes": {"root": {}}, "root": "root", "version": 7}`)
-	testing.expect(t, !none, "no toolkit input: no pin")
-	_, junk := flake_toolkit_pin("not json")
-	testing.expect(t, !junk)
+	formula, found := flake_pin(LOCK, "formula")
+	testing.expect(t, found && formula == "toolkit compiler")
 	testing.expect_value(t, flake_toolkit_says("bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d", "bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d"), "")
 	mismatch := flake_toolkit_says("bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d", "0a0f39b8e2d1c0b9a8f7e6d5c4b3a2918071605f")
 	testing.expect(t, mismatch != "", "a submodule moved without its pin")
 	testing.expect(t, strings.contains(mismatch, "github:sachahjkl/trame/0a0f39b8e2d1c0b9a8f7e6d5c4b3a2918071605f"), "mismatch points to the trame repository")
 }
 
+@(test)
+flake_pins_resolve_follows_from_the_root :: proc(t: ^testing.T) {
+	lock :: `{"root":"app","version":7,"nodes":{
+		"app":{"inputs":{"trame":"trame_2","formula":"direct","shared":"shared","alias":["trame","formula"],"nested":["trame","other"]}},
+		"trame_2":{"locked":{"rev":"toolkit"},"inputs":{"formula":["formula"],"other":["shared","compiler"]}},
+		"direct":{"locked":{"rev":"app compiler"}},
+		"shared":{"inputs":{"compiler":"indirect"}},
+		"indirect":{"locked":{"rev":"shared compiler"}}
+	}}`
+	formula, found := flake_pin(lock, "formula")
+	testing.expect(t, found && formula == "app compiler")
+	alias, followed := flake_pin(lock, "alias")
+	testing.expect(t, followed && alias == formula)
+	nested, resolved := flake_pin(lock, "nested")
+	testing.expect(t, resolved && nested == "shared compiler")
+}
+
+@(test)
+flake_pins_require_an_input_path :: proc(t: ^testing.T) {
+	for lock in string.[
+		"not json",
+		`{"nodes":{"trame":{"locked":{"rev":"toolkit"}}}}`,
+		`{"root":"missing","version":7,"nodes":{"trame":{"locked":{"rev":"toolkit"}}}}`,
+		`{"root":"app","version":7,"nodes":{"app":{},"trame":{"locked":{"rev":"toolkit"}}}}`,
+		`{"root":"app","version":7,"nodes":{"app":{"inputs":{}},"trame":{"locked":{"rev":"toolkit"}}}}`,
+		`{"root":"app","version":7,"nodes":{"app":{"inputs":{"trame":"missing"}},"trame":{"locked":{"rev":"toolkit"}}}}`,
+	] {
+		rev, found := flake_pin(lock, "trame")
+		testing.expect(t, !found && rev == "", lock)
+	}
+
+	missing :: `{"root":"app","version":7,"nodes":{
+		"app":{"inputs":{"trame":"trame"}},"trame":{"locked":{"rev":"toolkit"}},"formula":{"locked":{"rev":"other compiler"}}
+	}}`
+	rev, found := flake_pin(missing, "formula")
+	testing.expect(t, !found && rev == "")
+}
+
+@(test)
+a_broken_formula_input_does_not_inherit_the_trame_pin :: proc(t: ^testing.T) {
+	template :: `{"root":"app","version":7,"nodes":{
+		"app":{"inputs":{"trame":"trame","formula":EDGE}},
+		"trame":{"locked":{"rev":"toolkit"},"inputs":{"formula":"formula"}},
+		"formula":{"locked":{"rev":"toolkit compiler"}},
+		"unpinned":{"locked":{"rev":""}}
+	}}`
+
+	for edge in string.[`null`, `{}`, `"missing"`, `"unpinned"`, `[]`, `["missing"]`, `["trame","missing"]`, `["trame",0]`, `["formula"]`] {
+		lock       := strings.replace_all(template, "EDGE", edge, context.temp_allocator) or_else ""
+		rev, found := flake_pin(lock, "formula")
+		testing.expect(t, !found && rev == "", edge)
+	}
+}
+
 // A submodule's checkout: its .git file names its git folder, whose HEAD is a commit, or a branch in its refs.
 @(test)
 the_head_of_a_submodule_is_read :: proc(t: ^testing.T) {
 	root := testkit.temp_folder(t, "flake")
-	sub := fmt.temp("{}/ext/trame", root)
-	git := fmt.temp("{}/.git/modules/ext/trame", root)
+	sub  := fmt.temp("{}/ext/trame", root)
+	git  := fmt.temp("{}/.git/modules/ext/trame", root)
 	testing.expect(t, os.make_directory_all(sub) == .None && os.make_directory_all(fmt.temp("{}/refs/heads", git)) == .None)
-	_ = os.write_entire_file(fmt.temp("{}/.git", sub), transmute([]u8)string("gitdir: ../../.git/modules/ext/trame\n"))
-	_ = os.write_entire_file(fmt.temp("{}/HEAD", git), transmute([]u8)string("bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d\n"))
+	_         = os.write_entire_file(fmt.temp("{}/.git", sub), transmute([]u8) string("gitdir: ../../.git/modules/ext/trame\n"))
+	_         = os.write_entire_file(fmt.temp("{}/HEAD", git), transmute([]u8) string("bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d\n"))
 	head, ok := checkout_head(sub)
 	testing.expect(t, ok)
 	testing.expect_value(t, head, "bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d")
-	_ = os.write_entire_file(fmt.temp("{}/HEAD", git), transmute([]u8)string("ref: refs/heads/master\n"))
-	_ = os.write_entire_file(fmt.temp("{}/refs/heads/master", git), transmute([]u8)string("0a0f39b8e2d1c0b9a8f7e6d5c4b3a2918071605f\n"))
+	_        = os.write_entire_file(fmt.temp("{}/HEAD", git), transmute([]u8) string("ref: refs/heads/master\n"))
+	_        = os.write_entire_file(fmt.temp("{}/refs/heads/master", git), transmute([]u8) string("0a0f39b8e2d1c0b9a8f7e6d5c4b3a2918071605f\n"))
 	head, ok = checkout_head(sub)
 	testing.expect(t, ok)
 	testing.expect_value(t, head, "0a0f39b8e2d1c0b9a8f7e6d5c4b3a2918071605f")
-	_ = os.write_entire_file(fmt.temp("{}/flake.lock", root), transmute([]u8)string(LOCK))
+	_ = os.write_entire_file(fmt.temp("{}/flake.lock", root), transmute([]u8) string(LOCK))
 	testing.expect(t, !flake_toolkit_check({}, root), "the lock pins bcd84069, the submodule is at 0a0f39b8")
 }

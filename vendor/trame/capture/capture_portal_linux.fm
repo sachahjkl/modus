@@ -10,7 +10,6 @@
 // Each picture opens its own bus connection: a session may be used by one worker, then another, and a dbus.Conn is
 // driven by one thread.
 
-#import "base:runtime"
 #import "std:os"
 #import "std:text/strconv"
 #import "std:strings"
@@ -25,24 +24,24 @@ png :: #import "../png"
 @(private = "file") SCREENSHOT_IFACE :: "org.freedesktop.portal.Screenshot"
 @(private = "file") REQUEST_IFACE :: "org.freedesktop.portal.Request"
 @(private = "file") PROPERTIES_IFACE :: "org.freedesktop.DBus.Properties"
-@(private = "file") PORTAL_QUERY_MS :: 3000      // is the portal there: a missing one must not hold open()
-@(private = "file") PORTAL_CALL_MS :: 8000       // the request, not the picture
-@(private = "file") PORTAL_ANSWER_MS :: 120000   // the picture, a permission dialog included
+@(private = "file") PORTAL_QUERY_MS :: 3000 // is the portal there: a missing one must not hold open()
+@(private = "file") PORTAL_CALL_MS :: 8000 // the request, not the picture
+@(private = "file") PORTAL_ANSWER_MS :: 120000 // the picture, a permission dialog included
 @(private = "file") PORTAL_POLL_MS :: 200
 @(private = "file") RESPONSE_OK :: 0
 @(private = "file") RESPONSE_CANCELLED :: 1
 
 @(private)
 Portal_State :: struct {
-	requests: u32,      // the handle tokens made: each request names its own
-	size:     [2]i32,   // the last picture's: the one output there is without Wayland
+	requests: u32, // the handle tokens made: each request names its own
+	size:     [2]i32, // the last picture's: the one output there is without Wayland
 }
 
 // Whether the session bus has a portal with Screenshot (its `version` property answers).
 @(private)
 portal_available :: proc() -> bool {
 	conn := dbus.connect_bus(.Session)
-	if conn == nil { return false }
+	if conn == nil do return false
 	defer dbus.conn_close(conn)
 	w := dbus.body_writer()
 	dbus.w_string(&w, SCREENSHOT_IFACE)
@@ -56,21 +55,21 @@ portal_available :: proc() -> bool {
 Portal_Answer :: struct {
 	done: bool,
 	code: u32,
-	uri:  string,   // (the heap: the message's memory goes when the handler returns)
+	uri:  string, // (the heap: the message's memory goes when the handler returns)
 }
 
 // The whole desktop, as the portal's PNG: BGRA, scale 1, at {0, 0} (the caller places it).
 @(private)
 portal_screenshot :: proc(p: ^Portal_State, allocator: Allocator) -> (f: Frame, err: Error) {
 	conn := dbus.connect_bus(.Session)
-	if conn == nil { return {}, .Unsupported }
+	if conn == nil do return {}, .Unsupported
 	defer dbus.conn_close(conn)
 	p.requests += 1
 	digits: [16]u8
-	token := (strings.concatenate([]string{"gtcapture", (strconv.format_u64(digits[:], u64(p.requests), 10) or_else "")}, context.temp_allocator) or_else "")
+	token := (strings.concatenate([]string {"gtcapture", (strconv.format_u64(digits, u64(p.requests), 10) or_else "")}, context.temp_allocator) or_else "")
 
 	w := dbus.body_writer()
-	dbus.w_string(&w, "")   // parent_window: none
+	dbus.w_string(&w, "") // parent_window: none
 	ol, oc := dbus.arg_dict_begin(&w)
 	dbus.arg_dict_entry(&w, "handle_token"); dbus.arg_variant_string(&w, token)
 	dbus.arg_dict_entry(&w, "interactive"); dbus.arg_variant_bool(&w, false)
@@ -79,12 +78,12 @@ portal_screenshot :: proc(p: ^Portal_State, allocator: Allocator) -> (f: Frame, 
 	answer: Portal_Answer
 	defer memory.free(answer.uri, os.heap_allocator())
 	// (subscribed before the call: the answer may come before the call's own reply is read)
-	expected := request_path(conn, token)
-	sub := dbus.subscribe(conn, PORTAL_SERVICE, expected, REQUEST_IFACE, "Response", portal_response, &answer)
+	expected := dbus.portal_request_path(conn, token)
+	sub      := dbus.subscribe(conn, PORTAL_SERVICE, expected, REQUEST_IFACE, "Response", portal_response, &answer)
 	defer dbus.unsubscribe(conn, sub)
 	msg, ok := dbus.call(conn, PORTAL_SERVICE, PORTAL_PATH, SCREENSHOT_IFACE, "Screenshot", "sa{sv}", collections.to_slice(&w.buf), PORTAL_CALL_MS)
-	if !ok { return {}, msg.type == .Error ? .Denied : .Failed }
-	r := dbus.msg_reader(&msg)
+	if !ok { return {}, msg.type == .Error ? .Denied: .Failed }
+	r      := dbus.msg_reader(&msg)
 	handle := dbus.r_string(&r)
 	// (an old portal chose the handle itself)
 	other: u32
@@ -92,14 +91,16 @@ portal_screenshot :: proc(p: ^Portal_State, allocator: Allocator) -> (f: Frame, 
 	defer if other != 0 { dbus.unsubscribe(conn, other) }
 
 	waited := 0
+
 	for !answer.done && dbus.conn_alive(conn) && waited < PORTAL_ANSWER_MS {
 		dbus.dispatch(conn)
-		if answer.done { break }
-		pfd := posix.pollfd{fd = posix.FD(dbus.conn_fd(conn)), events = posix.POLLIN}
+		if answer.done do break
+		pfd := posix.pollfd {fd = posix.FD(dbus.conn_fd(conn)), events = posix.POLLIN}
 		posix.poll(&pfd, 1, PORTAL_POLL_MS)
 		waited += PORTAL_POLL_MS
 	}
-	if !answer.done { return {}, .Failed }
+
+	if !answer.done do return {}, .Failed
 	switch answer.code {
 	case RESPONSE_OK:
 	case RESPONSE_CANCELLED: return {}, .Denied
@@ -109,28 +110,21 @@ portal_screenshot :: proc(p: ^Portal_State, allocator: Allocator) -> (f: Frame, 
 	data := os.read_entire_file(path, os.heap_allocator()) or { return {}, .Failed }
 	defer memory.free(data, os.heap_allocator())
 	rgba, width, height, decoded := png.decode(data, os.heap_allocator())
-	if !decoded { return {}, .Failed }
+	if !decoded do return {}, .Failed
 	defer memory.free(rgba, os.heap_allocator())
-	f = frame_from_buffer(rgba, i32(width), i32(height), i32(width) * 4, .RGBA, .Normal, false, true, allocator)
+	f      = frame_from_buffer(rgba, i32(width), i32(height), i32(width) * 4, .RGBA, .Normal, false, true, allocator)
 	p.size = {f.width, f.height}
-	return f, .None
-}
-
-// /org/freedesktop/portal/desktop/request/SENDER/TOKEN: the sender is the connection's name without its colon, its dots
-// as underscores (temporary allocator).
-@(private = "file")
-request_path :: proc(conn: ^dbus.Conn, token: string) -> string {
-	sender, _ := strings.replace_all(strings.trim_prefix(dbus.conn_name(conn), ":"), ".", "_", context.temp_allocator)
-	return (strings.concatenate([]string{"/org/freedesktop/portal/desktop/request/", sender, "/", token}, context.temp_allocator) or_else "")
+	return f
 }
 
 // Response(u response, a{sv} results): results["uri"] is the picture's.
 @(private = "file")
 portal_response :: proc(user: rawptr, msg: ^dbus.Message) {
-	a := (^Portal_Answer)(user)
-	r := dbus.msg_reader(msg)
+	a     := (^Portal_Answer)(user)
+	r     := dbus.msg_reader(msg)
 	a.code = dbus.r_u32(&r)
-	end := dbus.r_array_begin(&r, "{sv}")
+	end   := dbus.r_array_begin(&r, "{sv}")
+
 	for r.pos < end && !r.err {
 		dbus.r_align_entry(&r)
 		key := dbus.r_string(&r)
@@ -140,6 +134,7 @@ portal_response :: proc(user: rawptr, msg: ^dbus.Message) {
 		memory.free(a.uri, os.heap_allocator())
 		a.uri = (strings.clone(dbus.r_string(&r), os.heap_allocator()) or_else "")
 	}
+
 	a.done = true
 }
 
@@ -150,7 +145,7 @@ portal_outputs :: proc(p: ^Portal_State, s: ^Session) {
 		f := portal_screenshot(p, s.allocator) or { return }
 		frame_destroy(&f)
 	}
-	collections.append(&s.outputs, Output{id = 0, name = (strings.clone("screen", s.allocator) or_else ""), rect = {0, 0, p.size.x, p.size.y}, scale = 1})
+	_ = collections.append(&s.outputs, Output {id = 0, name = (strings.clone("screen", s.allocator) or_else ""), rect = {0, 0, p.size.x, p.size.y}, scale = 1})
 }
 
 // The portal's picture placed over the outputs' bounding rectangle (`places`: the outputs' logical rects; none: the
@@ -158,15 +153,17 @@ portal_outputs :: proc(p: ^Portal_State, s: ^Session) {
 @(private)
 portal_desktop :: proc(p: ^Portal_State, places: []Rect, allocator: Allocator) -> (f: Frame, err: Error) {
 	f = portal_screenshot(p, allocator) or_return
-	if len(places) == 0 { return f, .None }
+	if len(places) == 0 do return f
 	x0, y0, x1, y1 := max(i32), max(i32), min(i32), min(i32)
+
 	for r in places {
 		x0, y0 = min(x0, r.x), min(y0, r.y)
 		x1, y1 = max(x1, r.x + r.w), max(y1, r.y + r.h)
 	}
+
 	if x1 > x0 {
 		f.origin = {x0, y0}
-		f.scale = f32(f.width) / f32(x1 - x0)
+		f.scale  = f32(f.width) / f32(x1 - x0)
 	}
-	return f, .None
+	return f
 }

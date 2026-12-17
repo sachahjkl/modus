@@ -1,0 +1,77 @@
+#module ui
+
+#import "base:target"
+#import "std:sync"
+#import "../base"
+#import "../font"
+#import "std:temporal"
+#import "std:testing"
+#import "std:threads"
+
+#if target.OS != .Modus {
+	@(test)
+	overlay_faces_publish_after_late_initialization :: proc(t: ^testing.T) {
+		fonts: font.State
+		font.init(&fonts)
+		defer font.destroy(&fonts)
+		regular, loaded := font.load_embedded(&fonts, font.FALLBACK_UI_DATA)
+		if !testing.expect(t, loaded, "load regular face") do return
+
+		s: State
+		base.interface_thread_mark()
+		init(&s, &fonts, nil)
+		defer destroy(&s)
+		testing.expect_value(t, widget_icons(), font.Font_Id(0))
+		testing.expect_value(t, lucide_icons(), font.Font_Id(0))
+		testing.expect_value(t, toast_title_face(&s, regular), regular)
+
+		font_faces_follow(&s, regular)
+		if !testing.expect(t, font_jobs_publish(&s), "font jobs publish within the bound") do return
+		font_faces_follow(&s, regular)
+		testing.expect(t, widget_icons() != 0, "widget icons are ready")
+		testing.expect(t, lucide_icons() != 0, "Lucide icons are ready")
+		testing.expect_value(t, s.toast_face.regular, regular)
+		bold := toast_title_face(&s, regular)
+		testing.expect(t, bold != 0, "title face is ready")
+		testing.expect_value(t, styled_face(regular, true, false), bold)
+		font_faces_follow(&s, regular)
+		testing.expect_value(t, sync.wait_group_count(&s.font_jobs), 0)
+		testing.expect_value(t, toast_title_face(&s, regular), bold)
+
+		set_family(&s, regular, widget_icons(), 0, 0)
+		testing.expect_value(t, toast_title_face(&s, regular), widget_icons())
+
+		if len(font.FALLBACK_MONO_DATA) != 0 {
+			mono := state_text_face(&s, .Mono)
+			testing.expect(t, mono != 0 && mono != s.paper_mono, "Paper Mono is ready with its default features")
+			use_text_features(&s, .Mono, "ss01")
+			testing.expect_value(t, state_text_face(&s, .Mono), mono)
+			if !testing.expect(t, font_jobs_publish(&s), "custom features publish within the bound") do return
+			testing.expect(t, state_text_face(&s, .Mono) != mono, "the feature change selects a different face")
+			testing.expect_value(t, sync.wait_group_count(&s.font_jobs), 0)
+		}
+
+		widgets, lucide := widget_icons(), lucide_icons()
+		independent: State
+		init(&independent, &fonts, nil)
+		testing.expect_value(t, widget_icons(), font.Font_Id(0))
+		destroy(&independent)
+		second: State
+		init(&second, &fonts, nil, share_faces_from = &s)
+		defer destroy(&second)
+		testing.expect_value(t, widget_icons(), widgets)
+		testing.expect_value(t, lucide_icons(), lucide)
+	}
+
+	@(private = "file")
+	font_jobs_publish :: proc(s: ^State) -> bool {
+		start := temporal.monotonic_now()
+
+		for sync.wait_group_count(&s.font_jobs) != 0 && temporal.monotonic_since(start) < 2 * temporal.Second {
+			_ = drain_posts(s)
+			threads.yield()
+		}
+
+		return sync.wait_group_count(&s.font_jobs) == 0
+	}
+}

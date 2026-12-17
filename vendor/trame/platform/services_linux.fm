@@ -22,4 +22,3 @@ idle_inhibit :: proc(w: ^Window, reason: string = "Playing media") -> Idle_Inhib
 idle_uninhibit :: proc(h: Idle_Inhibit) {
 	#if target.OS == .Linux { idle_uninhibit_linux(h) }
 }
-

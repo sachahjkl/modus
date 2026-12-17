@@ -19,17 +19,17 @@ time :: #import "std:temporal"
 TREE_CLOSE_BOUND :: 5 * time.Second
 
 Tree :: struct {
-	process: os.Process,   // what ends with the child: Linux its keeper (whose end is the child's), Windows the child
-	pid:     int,          // the child's own pid
-	keep:    uintptr,      // what holds the tree: Linux the life pipe's write end, Windows the job; TREE_GONE once let go
-	ended:   bool,         // tree_wait saw the end
+	process: os.Process, // what ends with the child: Linux its keeper (whose end is the child's), Windows the child
+	pid:     int, // the child's own pid
+	keep:    uintptr, // what holds the tree: Linux the life pipe's write end, Windows the job; TREE_GONE once let go
+	ended:   bool, // tree_wait saw the end
 	end:     Tree_End,
 }
 
 // How the child ended.
 Tree_End :: struct {
-	signaled: bool,   // by a signal (Linux): code is its number
-	code:     int,    // the exit code; Windows: the process's (an exception's NTSTATUS after a crash)
+	signaled: bool, // by a signal (Linux): code is its number
+	code:     int, // the exit code; Windows: the process's (an exception's NTSTATUS after a crash)
 }
 
 // Tree.keep once the tree is let go.

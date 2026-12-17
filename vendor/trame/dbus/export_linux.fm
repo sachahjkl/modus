@@ -30,19 +30,22 @@ Exported :: struct {
 // Registers an object at `path`; its handler answers method calls the bus routes there. One handler per path (a later
 // registration replaces an earlier one).
 export_object :: proc(c: ^Conn, path: string, handler: Object_Handler, user: rawptr) {
-	if c == nil { return }
+	if c == nil do return
 	if c.exports == nil {
-		c.exports = (memory.new(collections.Array(Exported), c.allocator) or_else nil)
+		c.exports  = (memory.new(collections.Array(Exported), c.allocator) or_else nil)
 		c.exports^ = collections.array_make(Exported, 0, c.allocator)
 	}
+
 	for &e in collections.to_slice(c.exports) {
 		if e.path == path { e.handler = handler; e.user = user; return }
 	}
-	collections.append(c.exports, Exported{path = (strings.clone(path, c.allocator) or_else ""), handler = handler, user = user})
+
+	_ = collections.append(c.exports, Exported {path = (strings.clone(path, c.allocator) or_else ""), .handler, .user})
 }
 
 export_remove :: proc(c: ^Conn, path: string) {
-	if c == nil || c.exports == nil { return }
+	if c == nil || c.exports == nil do return
+
 	for &e, i in collections.to_slice(c.exports) {
 		if e.path == path { memory.free(e.path, c.allocator); collections.unordered_remove(c.exports, i); return }
 	}
@@ -54,8 +57,8 @@ request_name :: proc(c: ^Conn, name: string, flags: u32 = 0) -> bool {
 	w := writer_make(context.temp_allocator)
 	w_string(&w, name)
 	w_u32(&w, flags)
-	msg := call(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", "su", collections.to_slice(&w.buf), BUS_CALL_TIMEOUT_MS) or { return false }
-	r := msg_reader(&msg)
+	msg  := call(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", "su", collections.to_slice(&w.buf), BUS_CALL_TIMEOUT_MS) or { return false }
+	r    := msg_reader(&msg)
 	code := r_u32(&r)
 	return code == REQUEST_NAME_PRIMARY_OWNER || code == REQUEST_NAME_ALREADY_OWNER
 }
@@ -77,8 +80,8 @@ export_handle_call :: proc(c: ^Conn, msg: ^Message) {
 	}
 	if c.exports != nil {
 		for &e in collections.to_slice(c.exports) {
-			if e.path != msg.path { continue }
-			if e.handler != nil && e.handler(e.user, c, msg) { return }
+			if e.path != msg.path do continue
+			if e.handler != nil && e.handler(e.user, c, msg) do return
 		}
 	}
 	// no object, or the handler declined: the caller expects an error unless it said NO_REPLY

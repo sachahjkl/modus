@@ -29,16 +29,16 @@ shell :: proc(line: string) -> []string {
 @(private = "file")
 file_url :: proc(path: string) -> string {
 	slashes, _ := strings.replace_all(path, "\\", "/", context.temp_allocator)
-	return strings.has_prefix(slashes, "/") ? fmt.temp("file://{}", slashes) : fmt.temp("file:///{}", slashes)
+	return strings.has_prefix(slashes, "/") ?fmt.temp("file://{}", slashes): fmt.temp("file:///{}", slashes)
 }
 
 @(test)
 sha256_of_bytes_and_of_a_file :: proc(t: ^testing.T) {
-	testing.expect_value(t, sha256_hex(transmute([]byte)string("abc")), ABC_SHA256)
+	testing.expect_value(t, sha256_hex(transmute([]byte) string("abc")), ABC_SHA256)
 	testing.expect_value(t, sha256_hex(nil), EMPTY_SHA256)
-	dir := testkit.temp_folder(t, "hash")
-	path := fmt.temp("{}/abc.txt", dir)
-	_ = os.write_entire_file(path, transmute([]byte)string("abc"))
+	dir     := testkit.temp_folder(t, "hash")
+	path    := fmt.temp("{}/abc.txt", dir)
+	_        = os.write_entire_file(path, transmute([]byte) string("abc"))
 	sum, ok := sha256_file(path)
 	testing.expect(t, ok)
 	testing.expect_value(t, sum, ABC_SHA256)
@@ -55,10 +55,13 @@ an_environment_with_and_without :: proc(t: ^testing.T) {
 	env := env_with({"TK_TOOLBOX_DROPPED"}, "TK_TOOLBOX_REPLACED=new", "TK_TOOLBOX_ADDED=yes")
 	count :: proc(env: []string, entry: string) -> (n: int) {
 		for e in env { if e == entry { n += 1 } }
+
 		return
 	}
+
 	named :: proc(env: []string, name: string) -> (n: int) {
 		for e in env { if env_name(e) == name { n += 1 } }
+
 		return
 	}
 	testing.expect_value(t, count(env, "TK_TOOLBOX_KEPT=1"), 1)
@@ -68,8 +71,11 @@ an_environment_with_and_without :: proc(t: ^testing.T) {
 	testing.expect_value(t, count(env, "TK_TOOLBOX_ADDED=yes"), 1)
 	testing.expect_value(t, env_name("=C:=C:\\work"), "")
 	testing.expect_value(t, env_name("PATH=/bin"), "PATH")
+
 	for e in env { testing.expect(t, e != "", "env_with keeps no empty entry") }
+
 	for e in env_with(nil) { testing.expect(t, e != "", "env_with(nil) keeps no empty entry") }
+
 	cleaned := env_merge({"", "A=1", "=C:=C:\\work", ""}, nil, {""})
 	testing.expect_value(t, len(cleaned), 2)
 	if len(cleaned) == 2 {
@@ -107,18 +113,18 @@ a_command_run :: proc(t: ^testing.T) {
 
 	dir := testkit.temp_folder(t, "run")
 	log := fmt.temp("{}/log.txt", dir)
-	_ = os.write_entire_file(log, transmute([]byte)string("before\n"))
-	testing.expect(t, run(shell("echo out && echo err 1>&2"), {log = log, echo = true}))
+	_    = os.write_entire_file(log, transmute([]byte) string("before\n"))
+	testing.expect(t, run(shell("echo out && echo err 1>&2"), {.log, echo = true}))
 	data, _ := os.read_entire_file(log, context.temp_allocator)
-	text := string(data)
+	text    := string(data)
 	testing.expect(t, strings.has_prefix(text, "before\n> "), text)
 	testing.expect(t, strings.contains(text, "out") && strings.contains(text, "err"), text)
 
 	began := time.monotonic_now()
 	#if target.OS == .Windows {
-		over := run({"ping", "-n", "60", "127.0.0.1"}, {limit = LIMIT, log = log})
+		over := run({"ping", "-n", "60", "127.0.0.1"}, {limit = LIMIT, .log})
 	} else {
-		over := run({"sleep", "60"}, {limit = LIMIT, log = log})
+		over := run({"sleep", "60"}, {limit = LIMIT, .log})
 	}
 	testing.expect(t, !over, "past its limit: a failure")
 	testing.expect(t, time.monotonic_since(began) < LIMIT_SLACK, "stopped, not waited for")
@@ -148,7 +154,7 @@ a_command_captured :: proc(t: ^testing.T) {
 	} else {
 		line := "echo $TK_TOOLBOX_SEEN && pwd"
 	}
-	out, code := capture(shell(line), {dir = dir, env = env_with(nil, "TK_TOOLBOX_SEEN=seen")})
+	out, code := capture(shell(line), {.dir, env = env_with(nil, "TK_TOOLBOX_SEEN=seen")})
 	testing.expect_value(t, code, 0)
 	lines, _ := strings.split_lines(strings.trim_space(out), context.temp_allocator)
 	testing.expect_value(t, len(lines), 2)
@@ -163,39 +169,41 @@ a_command_captured :: proc(t: ^testing.T) {
 // Offline: a file as pinned is kept, a file: URL is fetched and checked, a file that does not match is refused and removed.
 @(test)
 a_pinned_file :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "pinned")
+	dir  := testkit.temp_folder(t, "pinned")
 	have := fmt.temp("{}/have.txt", dir)
-	_ = os.write_entire_file(have, transmute([]byte)string("abc"))
+	_     = os.write_entire_file(have, transmute([]byte) string("abc"))
 	// as pinned: kept, nothing fetched (the address would not answer)
 	testing.expect_value(t, download_pinned("https://invalid.invalid/abc", have, ABC_SHA256, quiet = true), "")
 	data, _ := os.read_entire_file(have, context.temp_allocator)
 	testing.expect_value(t, string(data), "abc")
 
 	src := fmt.temp("{}/src.txt", dir)
-	_ = os.write_entire_file(src, transmute([]byte)string("abc"))
+	_    = os.write_entire_file(src, transmute([]byte) string("abc"))
 	got := fmt.temp("{}/sub/got.txt", dir)
 	testing.expect_value(t, download_pinned(file_url(src), got, ABC_SHA256, quiet = true), "")
 	data, _ = os.read_entire_file(got, context.temp_allocator)
 	testing.expect_value(t, string(data), "abc")
 
 	// a file there that is not as pinned is fetched again
-	_ = os.write_entire_file(got, transmute([]byte)string("old"))
+	_    = os.write_entire_file(got, transmute([]byte) string("old"))
 	log := fmt.temp("{}/log.txt", dir)
 	testing.expect_value(t, download_pinned(file_url(src), got, ABC_SHA256, log = log), "")
 	said, _ := os.read_entire_file(log, context.temp_allocator)
 	testing.expect(t, strings.contains(string(said), "downloading file:"), string(said))
 
-	_ = os.write_entire_file(src, transmute([]byte)string("abd"))
+	_    = os.write_entire_file(src, transmute([]byte) string("abd"))
 	bad := fmt.temp("{}/bad.txt", dir)
 	why := download_pinned(file_url(src), bad, ABC_SHA256, quiet = true)
 	testing.expect(t, strings.contains(why, "SHA-256 mismatch"), why)
 	testing.expect(t, !os.exists(bad), "the file that does not match is gone")
 	// No sibling .tmp file is left behind after a mismatch, and an existing file is preserved on failed re-download.
 	entries, _ := os.read_directory(dir, context.temp_allocator)
+
 	for e in entries { testing.expectf(t, !strings.has_suffix(e.name, ".tmp"), "stray temp file left behind: {}", e.name) }
+
 	keep := fmt.temp("{}/keep.txt", dir)
-	_ = os.write_entire_file(keep, transmute([]byte)string("keep-old"))
-	why = download_pinned(file_url(src), keep, ABC_SHA256, quiet = true)
+	_     = os.write_entire_file(keep, transmute([]byte) string("keep-old"))
+	why   = download_pinned(file_url(src), keep, ABC_SHA256, quiet = true)
 	testing.expect(t, strings.contains(why, "SHA-256 mismatch"), why)
 	kept, _ := os.read_entire_file(keep, context.temp_allocator)
 	testing.expect_value(t, string(kept), "keep-old")
@@ -214,7 +222,7 @@ a_release_names_its_assets :: proc(t: ^testing.T) {
 // Only a file of a GitHub release goes through the API; anything else is not asked of it (and nothing is written).
 @(test)
 only_a_release_goes_through_the_api :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "api")
+	dir  := testkit.temp_folder(t, "api")
 	path := fmt.temp("{}/not_a_release.bin", dir)
 	testing.expect(t, !download_through_api("https://example.com/a/b/releases/download/v1/x.zip", path, quiet = true), "another host")
 	testing.expect(t, !download_through_api("https://github.com/owner/repo/archive/refs/tags/v1.zip", path, quiet = true), "not a release's file")
@@ -224,25 +232,29 @@ only_a_release_goes_through_the_api :: proc(t: ^testing.T) {
 // A picture's width from its header: a PNG's, and a WebP's of each kind (lossy, lossless, extended); anything else is not one.
 @(test)
 a_picture_says_its_width :: proc(t: ^testing.T) {
-	png := []u8{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0x05, 0xb3, 0, 0, 0x03, 0x98}
+	png := []u8 {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0x05, 0xb3, 0, 0, 0x03, 0x98}
 	riff :: proc(kind: string, rest: []u8) -> []u8 {
 		b := collections.array_make(u8, 0, context.temp_allocator)
-		collections.append_slice(&b, transmute([]u8)("RIFF"))
-		collections.append_slice(&b, []u8{0, 0, 0, 0})
-		collections.append_slice(&b, transmute([]u8)("WEBP"))
-		collections.append_slice(&b, transmute([]u8)(kind))
-		collections.append_slice(&b, []u8{0, 0, 0, 0})
-		collections.append_slice(&b, rest)
-		for b.count < 30 { collections.append(&b, 0) }
+		_  = collections.append_slice(&b, transmute([]u8)("RIFF"))
+		_  = collections.append_slice(&b, []u8 {0, 0, 0, 0})
+		_  = collections.append_slice(&b, transmute([]u8)("WEBP"))
+		_  = collections.append_slice(&b, transmute([]u8)(kind))
+		_  = collections.append_slice(&b, []u8 {0, 0, 0, 0})
+		_  = collections.append_slice(&b, rest)
+
+		for b.count < 30 { _ = collections.append(&b, 0) }
+
 		return collections.to_slice(&b)
 	}
-	lossy := riff("VP8 ", {0, 0, 0, 0x9d, 0x01, 0x2a, 0xb3, 0x05, 0x98, 0x03})        // (frame tag, start code, 1459 then 920)
-	lossless := riff("VP8L", {0x2f, 0xb2, 0x05, 0, 0})                                // (1459 - 1 in its first 14 bits)
-	extended := riff("VP8X", {0, 0, 0, 0, 0xb2, 0x05, 0, 0x97, 0x03, 0})               // (flags, then 1459 - 1 and 920 - 1)
-	for c in ([][]u8{png, lossy, lossless, extended}) {
+	lossy    := riff("VP8 ", {0, 0, 0, 0x9d, 0x01, 0x2a, 0xb3, 0x05, 0x98, 0x03}) // (frame tag, start code, 1459 then 920)
+	lossless := riff("VP8L", {0x2f, 0xb2, 0x05, 0, 0}) // (1459 - 1 in its first 14 bits)
+	extended := riff("VP8X", {0, 0, 0, 0, 0xb2, 0x05, 0, 0x97, 0x03, 0}) // (flags, then 1459 - 1 and 920 - 1)
+
+	for c in ([][]u8 { png, lossy, lossless, extended }) {
 		w, ok := image_width(c)
 		testing.expect(t, ok && w == 1459, "1459 pixels wide")
 	}
-	_, ok := image_width(transmute([]u8)string("GIF89a and the rest of a picture"))
+
+	_, ok := image_width(transmute([]u8) string("GIF89a and the rest of a picture"))
 	testing.expect(t, !ok, "not a PNG or a WebP")
 }

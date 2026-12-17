@@ -8,12 +8,13 @@ win :: #import "std:sys/windows"
 @(private)
 ends_inherit :: proc(ends: [3]os.File) -> (before: [3]bool) {
 	for f, i in ends {
-		if !os.file_is_valid(f) || f.kind == .Null { continue }
+		if !os.file_is_valid(f) || f.kind == .Null do continue
 		h := win.HANDLE(os.fd(f))
 		flags: win.DWORD
 		before[i] = bool(win.GetHandleInformation(h, &flags)) && flags & win.HANDLE_FLAG_INHERIT != 0
-		_ = win.SetHandleInformation(h, win.HANDLE_FLAG_INHERIT, win.HANDLE_FLAG_INHERIT)
+		_         = win.SetHandleInformation(h, win.HANDLE_FLAG_INHERIT, win.HANDLE_FLAG_INHERIT)
 	}
+
 	return
 }
 
@@ -21,14 +22,14 @@ ends_inherit :: proc(ends: [3]os.File) -> (before: [3]bool) {
 @(private)
 ends_restore :: proc(ends: [3]os.File, before: [3]bool) {
 	for f, i in ends {
-		if !os.file_is_valid(f) || f.kind == .Null || before[i] { continue }
+		if !os.file_is_valid(f) || f.kind == .Null || before[i] do continue
 		_ = win.SetHandleInformation(win.HANDLE(os.fd(f)), win.HANDLE_FLAG_INHERIT, 0)
 	}
 }
 
 @(private)
 not_inherited :: proc(f: os.File) {
-	if !os.file_is_valid(f) || f.kind == .Null { return }
+	if !os.file_is_valid(f) || f.kind == .Null do return
 	_ = win.SetHandleInformation(win.HANDLE(os.fd(f)), win.HANDLE_FLAG_INHERIT, 0)
 }
 

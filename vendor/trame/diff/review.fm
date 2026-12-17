@@ -1,0 +1,121 @@
+#module diff
+
+#import "../ui"
+
+Revisions :: struct { old, new: u64 }
+Side :: enum u8 { Old, New }
+
+Review_Kind :: enum u8 { None, Select, Stage, Open }
+
+Review_Action :: struct {
+	kind:      Review_Kind,
+	revisions: Revisions,
+	hunk:      int,
+	side:      Side,
+	line:      int,
+}
+
+Review :: struct {
+	revisions: Revisions,
+	version:   u64,
+	layout:    Layout,
+	selected:  int,
+	side:      Side,
+}
+
+// Check at dispatch: a refresh can land after the key press.
+stage_current :: proc(action: Review_Action, current: Revisions) -> bool {
+	return action.kind == .Stage && action.hunk > 0 && action.revisions == current
+}
+
+@(private)
+Review_Frame :: struct {
+	state:  ^Review,
+	box:    ^ui.Box,
+	action: Review_Action,
+	stage, reset: bool,
+}
+
+review_view :: proc(id: string, state: ^Review, revisions: Revisions, d: ^Doc, layout: Layout, o: View_Options = {}, stage := false) -> Review_Action {
+	reset := state.version != d.version || state.revisions != revisions
+	if reset {
+		state^ = {version = d.version, .revisions, .layout}
+		if len(d.lines) > 0 && d.lines[0].kind == .Added { state.side = .New }
+	}
+	frame := Review_Frame {.state, .stage, .reset}
+	build_view(id, d, layout, o, &frame)
+	return frame.action
+}
+
+@(private)
+review_select :: proc(f: ^Review_Frame, l: Line, index: int, side: Side) {
+	s := f.state
+	s.selected, s.side = index, side
+	f.action = {kind = .Select, revisions = s.revisions, hunk = l.hunk, .side, line = side == .Old ?l.old_no: l.new_no}
+}
+
+@(private)
+review_input :: proc(f: ^Review_Frame, d: ^Doc, layout: Layout, box: ^ui.Box, h: f32) {
+	f.box = box
+	if f.reset { box.view_off.y, box.view_target.y = 0, 0 }
+	s := f.state
+	if len(d.lines) == 0 do return
+	if s.layout != layout {
+		// Map the top line, not the selection: the user can scroll away from it.
+		y   := max(0, box.view_off.y)
+		top := int(y / h)
+		if layout == .Split {
+			y += f32(d.lines[min(top, len(d.lines) - 1)].split_row - top) * h
+		} else {
+			r := d.rows[min(top, len(d.rows) - 1)]
+			i := r.left
+			if i < 0 || s.selected == r.right { i = r.right }
+			y += f32(i - top) * h
+		}
+		box.view_off.y, box.view_target.y = y, y
+		s.layout = layout
+	}
+	if ui.focus_key() != box.key do return
+	i, side := s.selected, s.side
+	l       := d.lines[i]
+	if ui.key_press(.Return) {
+		n := side == .Old ?l.old_no: l.new_no
+		if n > 0 { f.action = { kind = .Open, revisions = s.revisions, hunk = l.hunk, .side, line = n } }
+		return
+	}
+	if f.stage && ui.key_press(.Space) {
+		if l.hunk > 0 { f.action = { kind = .Stage, revisions = s.revisions, hunk = l.hunk } }
+		return
+	}
+	step := ui.key_press(.Down) ?1: ui.key_press(.Up) ? - 1: 0
+	if step == 0 {
+		if ui.key_press(.Left) { side = .Old } else if ui.key_press(.Right) { side = .New } else { return }
+	}
+	row   := layout == .Split ?l.split_row: i
+	count := layout == .Split ?len(d.rows): len(d.lines)
+
+	for {
+		row += step
+		if row < 0 || row >= count do return
+		i = row
+		if layout == .Split {
+			r := d.rows[row]
+			i  = side == .Old ?r.left: r.right
+			if i < 0 {
+				if step == 0 do return
+				i = max(r.left, r.right)
+			}
+		}
+		l = d.lines[i]
+		if l.kind != .Gap do break
+		if step == 0 do return
+	}
+
+	if l.kind == .Removed { side = .Old }
+	if l.kind == .Added { side = .New }
+	review_select(f, l, i, side)
+	top := f32(row) * h
+	box.view_target.y = clamp(box.view_target.y, max(0, top + h - max(h, box.size.y)), top)
+	// A distant selection must not build the intervening rows.
+	if abs(box.view_target.y - box.view_off.y) > box.size.y { box.view_off.y = box.view_target.y }
+}

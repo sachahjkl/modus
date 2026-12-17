@@ -21,8 +21,8 @@ Format :: enum u8 { RGBA, BGRA }
 
 Engine :: enum u8 {
 	None,
-	Tesseract,   // Linux: libtesseract.so.5
-	Windows,     // Windows.Media.Ocr
+	Tesseract, // Linux: libtesseract.so.5
+	Windows, // Windows.Media.Ocr
 }
 
 Recognize_Options :: struct {
@@ -49,29 +49,29 @@ Line :: struct {
 }
 
 Result :: struct {
-	text:     string,   // the lines in reading order (reading_order): a row's lines joined by a tab, the rows by "\n"
-	lines:    []Line,   // in the same order
+	text:     string, // the lines in reading order (reading_order): a row's lines joined by a tab, the rows by "\n"
+	lines:    []Line, // in the same order
 	engine:   Engine,
-	language: string,   // what the engine read with: "eng+fra", "en-US"
+	language: string, // what the engine read with: "eng+fra", "en-US"
 }
 
 Error :: enum u8 {
 	None,
-	No_Engine,     // this system has no OCR engine (Linux: no libtesseract)
-	No_Language,   // none of the languages asked is installed, or none is at all
-	Bad_Picture,   // a size, a stride or a length that do not match
-	Too_Large,     // larger than the engine takes (Windows: OcrEngine.MaxImageDimension)
-	Failed,        // the engine stopped with an error
+	No_Engine, // this system has no OCR engine (Linux: no libtesseract)
+	No_Language, // none of the languages asked is installed, or none is at all
+	Bad_Picture, // a size, a stride or a length that do not match
+	Too_Large, // larger than the engine takes (Windows: OcrEngine.MaxImageDimension)
+	Failed, // the engine stopped with an error
 }
 
 error_text :: proc(e: Error) -> string {
 	switch e {
-	case .None:        return i18n.tr("no error")
-	case .No_Engine:   return i18n.tr("this system has no text recognition (OCR) engine")
+	case .None: return i18n.tr("no error")
+	case .No_Engine: return i18n.tr("this system has no text recognition (OCR) engine")
 	case .No_Language: return i18n.tr("no text recognition language is installed for the languages asked")
 	case .Bad_Picture: return i18n.tr("the picture's size does not match its pixels")
-	case .Too_Large:   return i18n.tr("the picture is too large for text recognition")
-	case .Failed:      return i18n.tr("text recognition failed")
+	case .Too_Large: return i18n.tr("the picture is too large for text recognition")
+	case .Failed: return i18n.tr("text recognition failed")
 	}
 	return i18n.tr("unknown error")
 }
@@ -86,10 +86,10 @@ languages :: proc(allocator: Allocator = context.allocator) -> []string { return
 // The text in `pixels` (`width` x `height`, `stride` bytes a row, 4 bytes a pixel in `format`; alpha is not read).
 // Blocks: a second or more on a large picture. A picture with no text is no Error: its Result has no lines. The
 // rectangles are in the pixels given.
-recognize :: proc(pixels: []u8, width, height, stride: int, format: Format, o: Recognize_Options = Recognize_Options{}, allocator: Allocator = context.allocator) -> (r: Result, err: Error) {
+recognize :: proc(pixels: []u8, width, height, stride: int, format: Format, o: Recognize_Options = Recognize_Options {}, allocator: Allocator = context.allocator) -> (r: Result, err: Error) {
 	if width <= 0 || height <= 0 || stride < width * 4 || len(pixels) < stride * (height - 1) + width * 4 { return {}, .Bad_Picture }
 	max_side := system_max_side()
-	if max_side > 0 && max(width, height) > max_side { return {}, .Too_Large }
+	if max_side > 0 && max(width, height) > max_side do return {}, .Too_Large
 	p := prepare(pixels, width, height, stride, format, max_side, context.allocator)
 	defer prepared_destroy(&p)
 	lines: collections.Array(Line)
@@ -101,12 +101,15 @@ recognize :: proc(pixels: []u8, width, height, stride: int, format: Format, o: R
 		memory.free(r.language, allocator)
 		return {}, err
 	}
+
 	for &l in collections.to_slice(&lines) {
 		l.rect = unscale(l.rect, p.scale, width, height)
+
 		for &w in l.words { w.rect = unscale(w.rect, p.scale, width, height) }
 	}
+
 	r.lines = collections.to_slice(&lines)
-	r.text = reading_order(r.lines, allocator)
+	r.text  = reading_order(r.lines, allocator)
 	return r, .None
 }
 
@@ -122,6 +125,7 @@ result_destroy :: proc(r: ^Result, allocator: Allocator = context.allocator) {
 lines_destroy :: proc(lines: []Line, allocator: Allocator = context.allocator) {
 	for l in lines {
 		for w in l.words { memory.free(w.text, allocator) }
+
 		memory.free(l.words, allocator)
 		memory.free(l.text, allocator)
 	}
@@ -149,29 +153,35 @@ reading_order :: proc(lines: []Line, allocator: Allocator = context.allocator) -
 	rows, _ := memory.make_slice(int, len(lines), context.temp_allocator)
 	slice.stable_sort_by(lines, proc(a, b: Line) -> bool { return a.rect.y < b.rect.y })
 	// (sorted by their tops, a line can only share a row with the row last opened)
-	row := 0
+	row         := 0
 	top, bottom := lines[0].rect.y, lines[0].rect.y + lines[0].rect.height
+
 	for l, i in lines[1:] {
 		if !same_row(top, bottom, l.rect) {
-			row += 1
+			row        += 1
 			top, bottom = l.rect.y, l.rect.y + l.rect.height
 		} else {
 			top, bottom = min(top, l.rect.y), max(bottom, l.rect.y + l.rect.height)
 		}
 		rows[i + 1] = row
 	}
+
 	ordered, _ := memory.make_slice(Ordered, len(lines), context.temp_allocator)
-	for l, i in lines { ordered[i] = {l, rows[i]} }
+
+	for l, i in lines { ordered[i] = { l, rows[i] } }
+
 	slice.stable_sort_by(ordered, proc(a, b: Ordered) -> bool {
-		if a.row != b.row { return a.row < b.row }
-		return a.line.rect.x < b.line.rect.x
-	})
+			if a.row != b.row do return a.row < b.row
+			return a.line.rect.x < b.line.rect.x
+		})
 	b := strings.builder_make(0, allocator)
+
 	for o, i in ordered {
 		lines[i] = o.line
-		if i > 0 { strings.builder_write_byte(&b, ordered[i - 1].row == o.row ? '\t' : '\n') }
-		strings.builder_write_string(&b, o.line.text)
+		if i > 0 { _ = strings.builder_write_byte(&b, ordered[i - 1].row == o.row ?'\t': '\n') }
+		_, _ = strings.builder_write_string(&b, o.line.text)
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -193,14 +203,17 @@ same_row :: proc(top, bottom: int, r: Rect) -> bool {
 // English, the ones installed; else the first installed that is a language ("osd" and "equ" are not). Owned slice; its
 // strings are `installed`'s.
 default_languages :: proc(locale: string, installed: []string, allocator: Allocator = context.allocator) -> []string {
-	out := collections.array_make(string, 0, allocator)
-	wanted := [2]string{tesseract_code(locale), "eng"}
+	out    := collections.array_make(string, 0, allocator)
+	wanted := [2]string {tesseract_code(locale), "eng"}
+
 	for w in wanted {
-		if w == "" || slice.contains(collections.to_slice(&out), w) { continue }
-		for i in installed { if i == w { collections.append(&out, i); break } }
+		if w == "" || slice.contains(collections.to_slice(&out), w) do continue
+
+		for i in installed { if i == w { _ = collections.append(&out, i); break } }
 	}
+
 	if out.count == 0 {
-		for i in installed { if i != "osd" && i != "equ" { collections.append(&out, i); break } }
+		for i in installed { if i != "osd" && i != "equ" { _ = collections.append(&out, i); break } }
 	}
 	return collections.to_slice(&out)
 }
@@ -210,17 +223,19 @@ tesseract_code :: proc(locale: string) -> string {
 	lang := locale
 	if i := strings.index_any(lang, "_.@-"); i >= 0 { lang = lang[:i] }
 	if lang == "zh" {
-		region := locale[len(lang):]
+		region      := locale[len(lang):]
 		traditional := ascii.contains_fold(region, "tw") || ascii.contains_fold(region, "hk") || ascii.contains_fold(region, "hant")
-		return traditional ? "chi_tra" : "chi_sim"
+		return traditional ?"chi_tra": "chi_sim"
 	}
-	for c in LANGUAGE_CODES { if c[0] == lang { return c[1] } }
+
+	for c in LANGUAGE_CODES { if c[0] == lang do return c[1] }
+
 	return ""
 }
 
 // ISO 639-1 to Tesseract's codes (ISO 639-2/T, with its own names for a few), for the languages most desktops run in.
 @(private, rodata)
-LANGUAGE_CODES := [38][2]string{
+LANGUAGE_CODES := [38][2]string {
 	{"en", "eng"}, {"fr", "fra"}, {"de", "deu"}, {"es", "spa"}, {"it", "ita"}, {"pt", "por"}, {"nl", "nld"},
 	{"sv", "swe"}, {"da", "dan"}, {"nb", "nor"}, {"nn", "nor"}, {"no", "nor"}, {"fi", "fin"}, {"pl", "pol"},
 	{"cs", "ces"}, {"sk", "slk"}, {"hu", "hun"}, {"ro", "ron"}, {"ru", "rus"}, {"uk", "ukr"}, {"el", "ell"},

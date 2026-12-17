@@ -31,14 +31,14 @@ time :: #import "std:temporal"
 
 Pacer :: struct {
 	cadence:        platform.Cadence,
-	choices:        platform.Cadence_Choices,   // what the application asks of the frames: a target, a ceiling
-	adopted:        platform.Cadence_Choices,   // those the plan was made with
+	choices:        platform.Cadence_Choices, // what the application asks of the frames: a target, a ceiling
+	adopted:        platform.Cadence_Choices, // those the plan was made with
 	display_serial: u64,
-	size:           [2]int,   // the window's size at the last frame
-	presented:      bool,     // a frame reached the swap chain
-	slot_held:      bool,     // the swap chain's slot was waited for, no present since
-	just_in_time:   u64,      // frames started just in time (a test, the diagnostics: whether it runs on this screen)
-	just_in_time_late: u64,   // frames timed just in time whose start was past (a frame dearer than the refresh): at once
+	size:         [2]int, // the window's size at the last frame
+	presented:    bool, // a frame reached the swap chain
+	slot_held:    bool, // the swap chain's slot was waited for, no present since
+	just_in_time: u64, // frames started just in time (a test, the diagnostics: whether it runs on this screen)
+	just_in_time_late: u64, // frames timed just in time whose start was past (a frame dearer than the refresh): at once
 }
 
 // Before a frame reads its input: the cadence's decision executed (the screen's plan adopted when the display changed,
@@ -49,16 +49,16 @@ pace_frame :: proc(p: ^Pacer, r: ^Renderer, w: ^platform.Window, idled: bool = f
 		platform.cadence_adopt(&p.cadence, platform.cadence_plan(d, p.choices))
 	}
 	resized := w.size != p.size
-	p.size = w.size
+	p.size   = w.size
 	latency := 1
 	if inner {
 		at_once = platform.cadence_inner_frame(&p.cadence, resized, p.presented, i64(time.monotonic_now()))
 		if at_once { latency = 2 } else if !p.slot_held { p.slot_held = wait_frame_slot(r, w) }
 	} else {
 		// (the screen's vblanks, for the start just in time: unknown, the frame waits for its slot alone)
-		in_ := platform.Cadence_Inputs{
-			now_ns = i64(time.monotonic_now()), idled = idled, input = false,
-			presented = p.presented, resized = resized, slot_held = p.slot_held, dragging = dragging,
+		in_ := platform.Cadence_Inputs {
+			now_ns = i64(time.monotonic_now()), .idled, input = false,
+			presented = p.presented, .resized, slot_held = p.slot_held, .dragging,
 		}
 		if last, period, ok := vblank_grid(r); ok {
 			in_.vblank_ns, in_.period_ns, in_.lead_ns = i64(last), period, r.present.lead_ns
@@ -69,7 +69,13 @@ pace_frame :: proc(p: ^Pacer, r: ^Renderer, w: ^platform.Window, idled: bool = f
 		if d.just_in_time_late { p.just_in_time_late += 1 }
 		// wait_frame_slot pumps and timestamps input during the latency wait on Windows, and avoids acquiring a
 		// swap chain image before wait_slot sleeps for the JIT window on Linux.
-		if d.wait_swap_chain && !p.slot_held { p.slot_held = wait_frame_slot(r, w) }
+		if d.wait_swap_chain && !p.slot_held {
+			#if SYSTEM_DIRECT3D {
+				p.slot_held = wait_paced_frame_slot(r, w)
+			} else {
+				p.slot_held = wait_frame_slot(r, w)
+			}
+		}
 		// No frame before its slot: on a screen that does not hold the app back, a 1 kHz mouse made 430 frames a second. After
 		// the swap chain, and only what is left: the decision is made just after the last present, always early, and a screen
 		// that paces the app has by now passed the slot. Slept before, the two waits add up (60 Hz: 40 frames a second).

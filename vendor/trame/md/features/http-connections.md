@@ -1,5 +1,8 @@
 # Connections reused by `trame:http`'s requests
 
+The Linux trust store belongs to the process. A mutex protects its first load. All requests read the same immutable
+store after that, including requests that do not reuse a connection.
+
 `http.request` and `http.get` keep their connections open and reuse them for the next request to the same server. Each
 request made its own connection before (0.287.0 to 0.288.1): libcurl's easy handle was made and cleaned per request,
 and WinHTTP's session was opened and closed per request, and each one holds its connection cache. opencode native moved

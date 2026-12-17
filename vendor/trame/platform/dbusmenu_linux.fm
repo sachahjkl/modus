@@ -1,131 +1,220 @@
 #+build linux
 #module platform
 
-// com.canonical.dbusmenu for the tray's context menu. The host (the panel) reads the menu layout
-// with GetLayout, draws it, and reports a click with Event; we turn that into a Menu_Item Tray_Event. The layout is a
-// recursive (ia{sv}av) structure: an id, a dictionary of properties (label, type, enabled, visible, toggle-type,
-// toggle-state, children-display, shortcut), and an array of child variants.
-//
-// dbusmenu ids are integers of our own (0 is the root); tray.menu_ids maps them to the app's Tray_Menu_Item.id.
+// com.canonical.dbusmenu for the tray's context menu. The panel reads the layout and properties,
+// then reports a click with Event. The three methods share the index of the current menu revision.
 
 #import "../dbus"
 #import "std:collections"
 
 @(private)
+Dbusmenu_Node :: struct {
+	item:        ^Tray_Menu_Item,
+	subtree_end: int, // first ID after this subtree, so the layout can skip to the next sibling
+}
+
+@(private)
+dbusmenu_index_items :: proc(index: ^collections.Array(Dbusmenu_Node), items: []Tray_Menu_Item) {
+	for &item in items {
+		slot := index.count
+		_     = collections.append(index, {item = &item})
+		dbusmenu_index_items(index, item.children)
+		index.data[slot].subtree_end = index.count + 1
+	}
+}
+
+@(private)
+Dbusmenu_Property :: enum { Label, Type, Enabled, Toggle_Type, Toggle_State, Children_Display, Shortcut }
+@(private)
+Dbusmenu_Properties :: bit_set[Dbusmenu_Property]
+@(private)
+DBUSMENU_ALL_PROPERTIES :: Dbusmenu_Properties {.Label, .Type, .Enabled, .Toggle_Type, .Toggle_State, .Children_Display, .Shortcut}
+
+@(private)
 dbusmenu_handler :: proc(user: rawptr, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
 	t := (^Tray)(user)
-	if msg.iface != DBUSMENU_IFACE && msg.iface != "" { return false }
+	if msg.iface != DBUSMENU_IFACE && msg.iface != "" do return false
 	switch msg.member {
-	case "GetLayout":
-		return dbusmenu_get_layout(t, c, msg)
+	case "GetLayout", "GetGroupProperties":
+		w := dbus.body_writer()
+		signature, problem := dbusmenu_read_reply(t, msg, &w)
+		if problem != "" {
+			dbus.reply_error(c, msg, "org.freedesktop.DBus.Error.InvalidArgs", problem)
+		} else {
+			dbus.reply_return(c, msg, signature, collections.to_slice(&w.buf))
+		}
+		return true
 	case "Event":
 		return dbusmenu_event(t, c, msg)
 	case "AboutToShow":
 		w := dbus.body_writer()
-		dbus.w_bool(&w, false)   // nothing changed since the last layout
+		dbus.w_bool(&w, false) // nothing changed since the last layout
 		dbus.reply_return(c, msg, "b", collections.to_slice(&w.buf))
-		return true
-	case "GetGroupProperties":
-		// a(ia{sv}): properties for a set of ids; an empty answer is acceptable (the host falls back to GetLayout)
-		w := dbus.body_writer()
-		al, ac := dbus.w_array_begin(&w, DBUS_ALIGN_STRUCT)
-		dbus.w_array_end(&w, al, ac)
-		dbus.reply_return(c, msg, "a(ia{sv})", collections.to_slice(&w.buf))
 		return true
 	}
 	return false
 }
 
-// GetLayout(parentId i, recursionDepth i, propertyNames as) -> (revision u, layout (ia{sv}av)). We return the whole
-// tree from the requested parent.
 @(private)
-dbusmenu_get_layout :: proc(t: ^Tray, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
-	// rebuild the id map so Event can resolve a click
-	collections.clear(&t.menu_ids)
-	t.next_menu_id = 1
-	w := dbus.body_writer()
-	dbus.w_u32(&w, t.menu_revision)
-	// the root item (id 0) with the menu's items as children
-	dbusmenu_write_root(t, &w)
-	dbus.reply_return(c, msg, "u(ia{sv}av)", collections.to_slice(&w.buf))
-	return true
+dbusmenu_read_reply :: proc(t: ^Tray, msg: ^dbus.Message, w: ^dbus.Writer) -> (signature, problem: string) {
+	r := dbus.msg_reader(msg)
+	switch msg.member {
+	case "GetLayout":
+		if msg.signature != "iias" { return "", "Expected parent ID, depth and property names" }
+		parent        := int(dbus.r_i32(&r))
+		depth         := dbus.r_i32(&r)
+		filter, valid := dbusmenu_read_filter(&r)
+		if !valid || depth < -1 { return "", "Invalid depth or property names" }
+		if parent < 0 || parent > t.menu_index.count { return "", "Unknown menu parent ID" }
+		dbus.w_u32(w, t.menu_revision)
+		dbusmenu_write_layout(t, w, parent, depth, filter)
+		return "u(ia{sv}av)", ""
+	case "GetGroupProperties":
+		if msg.signature != "aias" { return "", "Expected item IDs and property names" }
+		ids_end := dbus.r_array_begin(&r, "i")
+		if r.err || ids_end > len(r.buf) || (ids_end - r.pos) % 4 != 0 {
+			return "", "Invalid menu item IDs"
+		}
+		ids  := r
+		r.pos = ids_end
+		filter, valid := dbusmenu_read_filter(&r)
+		if !valid do return "", "Invalid property names"
+		dbusmenu_write_group(t, w, &ids, ids_end, filter)
+		return "a(ia{sv})", ""
+	}
+	return "", "Unknown menu read"
 }
 
 @(private)
-dbusmenu_write_root :: proc(t: ^Tray, w: ^dbus.Writer) {
-	dbus.w_struct(w)
-	dbus.w_i32(w, 0)   // root id
-	// root properties: children-display = submenu
-	pl, pc := dbus.arg_dict_begin(w)
-	dbus.arg_dict_entry(w, "children-display")
-	dbus.arg_variant_string(w, "submenu")
-	dbus.arg_dict_end(w, pl, pc)
-	// children: av, each a variant wrapping a (ia{sv}av)
-	al, ac := dbus.w_array_begin(w, 1)   // variant alignment 1
-	for &it in collections.to_slice(&t.menu) { dbusmenu_write_item(t, w, &it) }
+dbusmenu_read_filter :: proc(r: ^dbus.Reader) -> (filter: Dbusmenu_Properties, valid: bool) {
+	end := dbus.r_array_begin(r, "s")
+	if r.err || end != len(r.buf) do return {}, false
+	if r.pos == end do return DBUSMENU_ALL_PROPERTIES, true
+
+	for r.pos < end && !r.err {
+		switch dbus.r_string(r) {
+		case "label": filter |= {.Label}
+		case "type": filter |= {.Type}
+		case "enabled": filter |= {.Enabled}
+		case "toggle-type": filter |= {.Toggle_Type}
+		case "toggle-state": filter |= {.Toggle_State}
+		case "children-display": filter |= {.Children_Display}
+		case "shortcut": filter |= {.Shortcut}
+		}
+	}
+
+	return filter, !r.err
+}
+
+@(private)
+dbusmenu_node :: proc(t: ^Tray, id: int) -> Dbusmenu_Node {
+	if id == 0 { return { subtree_end = t.menu_index.count + 1 } }
+	return t.menu_index.data[id - 1]
+}
+
+@(private)
+dbusmenu_write_group :: proc(t: ^Tray, w: ^dbus.Writer, ids: ^dbus.Reader, ids_end: int, filter: Dbusmenu_Properties) {
+	al, ac := dbus.w_array_begin(w, DBUS_ALIGN_STRUCT)
+	if ids.pos == ids_end {
+		for id in 0..=t.menu_index.count {
+			dbusmenu_write_entry(w, id, dbusmenu_node(t, id), filter)
+		}
+	} else {
+		for ids.pos < ids_end {
+			id := int(dbus.r_i32(ids))
+			if id >= 0 && id <= t.menu_index.count {
+				dbusmenu_write_entry(w, id, dbusmenu_node(t, id), filter)
+			}
+		}
+	}
 	dbus.w_array_end(w, al, ac)
 }
 
 @(private)
-dbusmenu_write_item :: proc(t: ^Tray, w: ^dbus.Writer, it: ^Tray_Menu_Item) {
-	// a variant holding (ia{sv}av)
-	dbus.w_signature(w, "(ia{sv}av)")
+dbusmenu_write_layout :: proc(t: ^Tray, w: ^dbus.Writer, id: int, depth: i32, filter: Dbusmenu_Properties) {
+	node := dbusmenu_node(t, id)
+	dbusmenu_write_entry(w, id, node, filter)
+	al, ac := dbus.w_array_begin(w, 1)
+	if depth != 0 {
+		child_depth := depth > 0 ?depth - 1: depth
+
+		for child := id + 1; child < node.subtree_end; child = dbusmenu_node(t, child).subtree_end {
+			dbus.w_signature(w, "(ia{sv}av)")
+			dbusmenu_write_layout(t, w, child, child_depth, filter)
+		}
+	}
+	dbus.w_array_end(w, al, ac)
+}
+
+@(private)
+dbusmenu_write_entry :: proc(w: ^dbus.Writer, id: int, node: Dbusmenu_Node, filter: Dbusmenu_Properties) {
 	dbus.w_struct(w)
-	id := t.next_menu_id
-	t.next_menu_id += 1
-	collections.set(&t.menu_ids, id, it.id)
-	dbus.w_i32(w, id)
-	// properties
+	dbus.w_i32(w, i32(id))
 	pl, pc := dbus.arg_dict_begin(w)
-	if it.kind == .Separator {
-		dbus.arg_dict_entry(w, "type")
-		dbus.arg_variant_string(w, "separator")
+	it     := node.item
+	if it == nil {
+		if .Children_Display in filter && node.subtree_end > 1 {
+			dbus.arg_dict_entry(w, "children-display")
+			dbus.arg_variant_string(w, "submenu")
+		}
+	} else if it.kind == .Separator {
+		if .Type in filter {
+			dbus.arg_dict_entry(w, "type")
+			dbus.arg_variant_string(w, "separator")
+		}
 	} else {
-		dbus.arg_dict_entry(w, "label")
-		dbus.arg_variant_string(w, it.text)
-		if it.disabled {
+		if .Label in filter && it.text != "" {
+			dbus.arg_dict_entry(w, "label")
+			dbus.arg_variant_string(w, it.text)
+		}
+		if .Enabled in filter && it.disabled {
 			dbus.arg_dict_entry(w, "enabled")
 			dbus.arg_variant_bool(w, false)
 		}
-		switch it.kind {
-		case .Check, .Radio:
-			dbus.arg_dict_entry(w, "toggle-type")
-			dbus.arg_variant_string(w, it.kind == .Check ? "checkmark" : "radio")
-			dbus.arg_dict_entry(w, "toggle-state")
-			dbus.arg_variant_i32(w, it.checked ? 1 : 0)
-		case .Item, .Separator:
+		if it.kind == .Check || it.kind == .Radio {
+			if .Toggle_Type in filter {
+				dbus.arg_dict_entry(w, "toggle-type")
+				dbus.arg_variant_string(w, it.kind == .Check ?"checkmark": "radio")
+			}
+			if .Toggle_State in filter {
+				dbus.arg_dict_entry(w, "toggle-state")
+				dbus.arg_variant_i32(w, it.checked ?1: 0)
+			}
 		}
 		if len(it.children) > 0 {
-			dbus.arg_dict_entry(w, "children-display")
-			dbus.arg_variant_string(w, "submenu")
-		} else if keys, ok := dbusmenu_shortcut(it.shortcut); ok {
-			// aas: one array per key press of a sequence; ours are single presses
-			dbus.arg_dict_entry(w, "shortcut")
-			dbus.w_signature(w, "aas")
-			sl, sc := dbus.w_array_begin(w, 4)
-			kl, kc := dbus.w_array_begin(w, 4)
-			for k in keys { dbus.w_string(w, k) }
-			dbus.w_array_end(w, kl, kc)
-			dbus.w_array_end(w, sl, sc)
+			if .Children_Display in filter {
+				dbus.arg_dict_entry(w, "children-display")
+				dbus.arg_variant_string(w, "submenu")
+			}
+		} else if .Shortcut in filter && it.shortcut != "" {
+			if keys, ok := dbusmenu_shortcut(it.shortcut); ok {
+				// aas: one array per key press of a sequence; ours are single presses
+				dbus.arg_dict_entry(w, "shortcut")
+				dbus.w_signature(w, "aas")
+				sl, sc := dbus.w_array_begin(w, DBUS_ALIGN_STRING)
+				kl, kc := dbus.w_array_begin(w, DBUS_ALIGN_STRING)
+
+				for k in keys { dbus.w_string(w, k) }
+
+				dbus.w_array_end(w, kl, kc)
+				dbus.w_array_end(w, sl, sc)
+			}
 		}
 	}
 	dbus.arg_dict_end(w, pl, pc)
-	// children
-	al, ac := dbus.w_array_begin(w, 1)
-	for &child in it.children { dbusmenu_write_item(t, w, &child) }
-	dbus.w_array_end(w, al, ac)
 }
 
 // Event(id i, eventId s, data v, timestamp u): a "clicked" eventId on an item id becomes a Menu_Item Tray_Event.
 @(private)
 dbusmenu_event :: proc(t: ^Tray, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
-	r := dbus.msg_reader(msg)
-	id := dbus.r_i32(&r)
+	r     := dbus.msg_reader(msg)
+	id    := int(dbus.r_i32(&r))
 	event := dbus.r_string(&r)
 	dbus.reply_return(c, msg, "", nil)
-	if event == "clicked" {
-		if app_id, ok := collections.get(&t.menu_ids, id); ok {
-			tray_push(t, {kind = .Menu_Item, item = app_id})
+	if !r.err && event == "clicked" && id > 0 && id <= t.menu_index.count {
+		it := dbusmenu_node(t, id).item
+		if it.kind != .Separator && len(it.children) == 0 && !it.disabled {
+			tray_push(t, {kind = .Menu_Item, item = it.id})
 		}
 	}
 	return true

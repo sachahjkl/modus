@@ -35,9 +35,8 @@ toggled tool under the pointer lifts less than a free one, a press goes to the p
 A ghost button, a row of a list, a menu's item, a tab not chosen: there is no face at rest. Under the pointer the face
 appears, in the box's shape: the colour of what is under it (`box_under` of its parent) stepped toward the tint, opaque.
 It appears with the hover's ease; once settled it is opaque, not a veil. A tag's `hover_sheen` (0..1) says whether the
-face that appears is raised: the ghost and glyph buttons and the tabs are (in the gradient finish the
-finish's light at that strength; machined and edged, the key rises out of the plate: `machined_bevel` faded in); rows
-are not (a row is flat).
+face that appears is raised. A ghost with words can rise like a key. An icon in a row or tab strip
+only changes colour. A bevel there looks like a second control over the row and cuts into its edges.
 
 ### A face that is translucent at rest
 
@@ -126,6 +125,8 @@ A list's selected rows are `selected` while the list has the keyboard and the wi
 ## What stayed
 
 - The keyboard's focus ring is not a state of the face: it stays a ring around the box (or the well's accent edge).
+  Its glow must also be hollow. A transparent comparison shows the surface behind it. A filled glow under
+  that surface changes the contrast of every line and the colours that distinguish insertions from removals.
 - `.Draw_Hot_Effects` keeps its name: the programs' own rows carry it, and it now means "the face reacts".
 - The theme's names `hover_fill`, `press_fill` and `hover_border` stay: they are the steps of the face.
 

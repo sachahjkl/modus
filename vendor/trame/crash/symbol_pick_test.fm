@@ -22,7 +22,7 @@ symbol_displacement_validation :: proc(t: ^testing.T) {
 @(test)
 pick_symbol_source_prefers_valid_and_closer :: proc(t: ^testing.T) {
 	mod_size := u64(0x20_0000)
-	wrapped := u64(0xFFFF_FFFF_FFFF_E100)
+	wrapped  := u64(0xFFFF_FFFF_FFFF_E100)
 	// Wrapped negative DbgHelp displacement must yield to COFF fallback.
 	testing.expect_value(t, pick_symbol_source(true, wrapped, true, 0x18, mod_size), Symbol_Source.Fallback)
 	// Wrapped negative DbgHelp with no COFF fallback yields nothing.

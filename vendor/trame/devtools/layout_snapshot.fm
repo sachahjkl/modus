@@ -1,0 +1,118 @@
+#module devtools
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "../ui"
+
+@(private)
+LAYOUT_LIMIT :: 128
+
+@(private)
+Frozen_Layout :: struct {
+	build: u64,
+	keys:  [LAYOUT_LIMIT]ui.Key,
+	count: int,
+	data:  string,
+}
+
+@(private)
+layout_clear :: proc(layout: ^Frozen_Layout) {
+	if layout.data != "" { memory.free(layout.data, os.heap_allocator()) }
+	layout^ = {}
+}
+
+@(private)
+layout_read :: proc(sb: ^strings.Builder, layout: ^Frozen_Layout, build: f64, key: ui.Key) -> bool {
+	if key == 0 || f64(layout.build) != build do return false
+
+	for i in 0..<layout.count {
+		if layout.keys[i] != key do continue
+		_, _ = fmt.write(sb, `{{"index":{},"snapshot":`, i)
+		_, _ = strings.builder_write_string(sb, layout.data)
+		_    = strings.builder_write_byte(sb, '}')
+		return true
+	}
+
+	return false
+}
+
+@(private)
+layout_freeze :: proc(srv: ^Server, s: ^ui.State, box: ^ui.Box, build: f64, rule: string) -> bool {
+	if build != f64(s.build_index) do return false
+	if box.key == 0 || !ui.box_current(s, box) do return false
+	nodes: [LAYOUT_LIMIT]^ui.Box
+	parents: [LAYOUT_LIMIT]int
+	partial: [LAYOUT_LIMIT]bool
+	count := 0
+
+	for b := box; b != nil; b = b.parent {
+		if count == LAYOUT_LIMIT do return false
+		nodes[count]   = b
+		parents[count] = b.parent == nil ? - 1: count + 1
+		count         += 1
+	}
+
+	// The path already contains one child of each ancestor, even past the sibling limit.
+	depth := count
+
+	for i := 0; i < count; i += 1 {
+		for child := nodes[i].first; child != nil; child = child.next {
+			if i > 0 && i < depth && child == nodes[i - 1] do continue
+			if count == LAYOUT_LIMIT { partial[i] = true; break }
+			nodes[count]   = child
+			parents[count] = i
+			count         += 1
+		}
+	}
+
+	for b in nodes[:count] {
+		if len(b.name) > 1024 || (b.key_origin != nil && len(b.key_origin.file) > 4096) { return false }
+	}
+
+	if box.duplicate_origin != nil && len(box.duplicate_origin.file) > 4096 { return false }
+	if box.finding_profile != nil && (len(box.finding_profile.theme) > 1024 || len(box.finding_profile.reason) > 1024) { return false }
+	items := ui.findings(s, box.key)
+	if rule != "" {
+		found := false
+
+		for item in items {
+			if item.build == s.build_index && item.key_path[0] == box.key && item.rule == rule { found = true; break }
+		}
+
+		if !found do return false
+	}
+	sb := strings.builder_make(0, context.temp_allocator)
+	layout_findings(&sb, s, items)
+	_, _ = strings.builder_write_string(&sb, `],"nodes":[`)
+
+	for b, i in nodes[:count] {
+		if i != 0 { _ = strings.builder_write_byte(&sb, ',') }
+		layout_box(&sb, srv, s, b)
+		captured := false
+
+		for key in s.active_key { if key != 0 && key == b.key { captured = true } }
+
+		_, _ = fmt.write(&sb, `,"parent":{},"childrenTruncated":{},"pointerCapture":{},"animation":{{"hot":{:g},"active":{:g},"focus":{:g},"disabled":{:g}}}`,
+			parents[i], partial[i], captured, b.hot_t, b.active_t, b.focus_t, b.disabled_t)
+		if b.key_origin == nil { _, _ = strings.builder_write_string(&sb, `,"file":null,"line":null`) }
+		if ui.a11y_active(s) && s.a11y.full.nodes.count <= LAYOUT_LIMIT && b.key != 0 && ui.a11y_find(s, b.key) >= 0 {
+			_, _ = fmt.write(&sb, `,"accessibilityPeer":"{:x}"`, u64(b.key))
+		} else { _, _ = strings.builder_write_string(&sb, `,"accessibilityPeer":null`) }
+		_, _ = strings.builder_write_string(&sb, `,"margin":null,"exclusiveBuildUs":null,"exclusiveDrawUs":null}`)
+		if len(strings.to_string(&sb)) > 256 * 1024 - 2 do return false
+	}
+
+	_, _  = strings.builder_write_string(&sb, "]}")
+	data := strings.clone(strings.to_string(&sb), os.heap_allocator()) or_else ""
+	if data == "" do return false
+	layout_clear(&srv.layout)
+	srv.layout.build = s.build_index
+	srv.layout.data  = data
+	srv.layout.count = count
+
+	for b, i in nodes[:count] { srv.layout.keys[i] = b.key }
+
+	return true
+}

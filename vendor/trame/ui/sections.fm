@@ -17,7 +17,6 @@ fmt :: #import "std:format"
 i18n :: #import "../i18n"
 #import "../font"
 #import "std:memory"
-#import "std:os"
 
 // The hues of the theme shown (its palette's), for what a program colours by meaning.
 Hue :: enum u8 { Accent, Blue, Purple, Green, Yellow, Red, Cyan, Rose }
@@ -31,7 +30,7 @@ theme_color :: proc(name: string) -> Color { return color_from_tags(gs(), 0, nam
 
 // hue(), under a name a parameter called `hue` does not hide.
 hue_color :: proc(h: Hue) -> Color {
-	NAMES := [Hue]string{.Accent = "hue_accent", .Blue = "hue_blue", .Purple = "hue_purple", .Green = "hue_green", .Yellow = "hue_yellow", .Red = "hue_red", .Cyan = "hue_cyan", .Rose = "hue_rose"}
+	NAMES := [Hue]string {.Accent = "hue_accent", .Blue = "hue_blue", .Purple = "hue_purple", .Green = "hue_green", .Yellow = "hue_yellow", .Red = "hue_red", .Cyan = "hue_cyan", .Rose = "hue_rose"}
 	names := NAMES
 	return color_from_tags(gs(), 0, names[h])
 }
@@ -44,11 +43,11 @@ hue_color :: proc(h: Hue) -> Color {
 // A section's header: a stripe of `c`, `title` in capitals and bold in `c`, `note` weak after it, `value` large at its right
 // ("" : none). As tall as its words; full width, or as wide as its words when `inline` (in a row with other things).
 section_header :: proc(id, title: string, c: Color, note: string = "", value: string = "", inline: bool = false) {
-	s := gs()
-	em := font_size()
-	st := top_style()
+	s    := gs()
+	em   := font_size()
+	st   := top_style()
 	bold := styled_face(st.font, true, false)
-	next({width = inline ? children_sum() : fill(), height = children_sum()})
+	next({width = inline ?children_sum(): fill(), height = children_sum()})
 	set_next_axis(.X, .Center)
 	row_box := build_box({}, id)
 	a11y_default(row_box, {role = .Heading, name = title})
@@ -57,13 +56,13 @@ section_header :: proc(id, title: string, c: Color, note: string = "", value: st
 	next({width = px(max(1, math.round(SECTION_STRIPE_PX * s.scale))), height = px(math.round(em * 1.1)), bg = c})
 	build_box({.Draw_Background}, "###stripe")
 	spacer(px(em * 0.55))
-	small := math.round(em * SECTION_TITLE_SCALE)   // (the title and its note: one size, one line)
+	small := math.round(em * SECTION_TITLE_SCALE) // (the title and its note: one size, one line)
 	next({width = text_size(), height = text_size(), text_pad = 0, font = bold, font_size = small, fg = c})
 	build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###title", (strings.to_upper(title, context.temp_allocator) or_else "")))
 	if note != "" {
 		spacer(px(em * 0.7))
 		push_tags("weak")
-		next({width = inline ? text_size() : fill(), height = text_size(), text_pad = 0, font_size = small})
+		next({width = inline ?text_size(): fill(), height = text_size(), text_pad = 0, font_size = small})
 		build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###note", note))
 		pop_tags()
 	} else if !inline {
@@ -85,23 +84,23 @@ Tile_Draw :: struct { face: Color }
 
 @(private)
 tile_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Tile_Draw)(user)
-	face := draw.mix(d.face, Color{1, 1, 1, 1}, 0.06 * b.hot_t)
+	d    := (^Tile_Draw)(user)
+	face := draw.mix(d.face, Color {1, 1, 1, 1}, 0.06 * b.hot_t)
 	relief_face(dc, b.rect, face, box_drawn_radius(gs(), b))
-	draw_box_text(gs(), dc, b)   // (over its face: a box's own text is drawn before its custom drawing)
+	draw_box_text(gs(), dc, b) // (over its face: a box's own text is drawn before its custom drawing)
 }
 
 // A raised face of colour `c` in the finish shown: in the edged and machined ones a lit line along its top, a darker one
 // along its bottom, a dark hairline around; else a plain face. For a program's own tiles and parts.
 relief_face :: proc(dc: ^draw.Context, r: Rect, c: Color, radius: f32) {
 	draw.rect(dc, r, c, radius)
-	if !machined() || r.max.y - r.min.y < 4 { return }
+	if !machined() || r.max.y - r.min.y < 4 do return
 	// (a relief of rings: its raised rings, not the machined lines: theme-design.md, layer 10)
 	if rl := relief_ringed(); rl != nil {
 		if radius > px1() { relief_round(dc, r, radius, rl.raised, c, c) } else { relief_rings(dc, r, rl.raised, c) }
 		return
 	}
-	p := px1()
+	p     := px1()
 	inset := max(p, radius * 0.6)
 	draw.rect(dc, {{r.min.x + inset, r.min.y}, {r.max.x - inset, r.min.y + p}}, relief_shine(0.22))
 	draw.rect(dc, {{r.min.x + inset, r.max.y - 2 * p}, {r.max.x - inset, r.max.y}}, relief_shade(0.25))
@@ -112,10 +111,10 @@ relief_face :: proc(dc: ^draw.Context, r: Rect, c: Color, radius: f32) {
 // is under it; its text light.
 tile :: proc(id, text: string, c: Color) {
 	em := font_size()
-	next({width = text_size(em * 0.45), height = px(dense(em * 1.6)), text_align = .Center, font = mono_font(), radius = rad(em * 0.15), fg = draw.mix(c, Color{1, 1, 1, 1}, TILE_TEXT)})
-	b := build_box({.No_Text_Trunc}, fmt.temp("{}###{}", text, id))
-	d := frame_new(Tile_Draw)
-	d.face = srgb_mix(box_under(b.parent != nil ? b.parent : b), c, TILE_TINT)
+	next({width = text_size(em * 0.45), height = px(dense(em * 1.6)), text_align = .Center, font = mono_font(), radius = rad(em * 0.15), fg = draw.mix(c, Color {1, 1, 1, 1}, TILE_TEXT)})
+	b       := build_box({.No_Text_Trunc}, fmt.temp("{}###{}", text, id))
+	d       := frame_new(Tile_Draw)
+	d.face   = srgb_mix(box_under(b.parent != nil ?b.parent: b), c, TILE_TINT)
 	d.face.a = 1
 	b.custom, b.custom_user = tile_draw, d
 }
@@ -137,23 +136,24 @@ stacked_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	d := (^Stacked_Draw)(user)
 	r := b.rect
 	if machined() { machined_well(dc, r, 0, d.well) } else { draw.rect(dc, r, d.well) }
-	if d.total <= 0 { return }
-	w := r.max.x - r.min.x
-	x := r.min.x
+	if d.total <= 0 do return
+	w  := r.max.x - r.min.x
+	x  := r.min.x
 	sz := b.font_size
+
 	for part, i in d.parts {
-		x1 := i == len(d.parts) - 1 ? r.min.x + w * min(1, part.value / d.total + (x - r.min.x) / w) : math.round(x + w * part.value / d.total)
-		pr := Rect{{x, r.min.y}, {x1, r.max.y}}
-		x = x1
-		if pr.max.x - pr.min.x < 1 { continue }
+		x1 := i == len(d.parts) - 1 ?r.min.x + w * min(1, part.value / d.total + (x - r.min.x) / w): math.round(x + w * part.value / d.total)
+		pr := Rect {{x, r.min.y}, {x1, r.max.y}}
+		x   = x1
+		if pr.max.x - pr.min.x < 1 do continue
 		relief_face(dc, pr, part.color, 0)
-		if part.label == "" { continue }
+		if part.label == "" do continue
 		tw := font.text_width(s.fonts, b.font, sz, part.label)
-		if tw + sz > pr.max.x - pr.min.x { continue }
-		m := font.metrics(s.fonts, b.font, sz)   // (a baseline: as text_origin centres a line)
+		if tw + sz > pr.max.x - pr.min.x do continue
+		m   := font.metrics(s.fonts, b.font, sz) // (a baseline: as text_origin centres a line)
 		lum := 0.2126 * part.color.r + 0.7152 * part.color.g + 0.0722 * part.color.b
-		ink := lum > 0.25 ? Color{0.02, 0.03, 0.05, 1} : Color{1, 1, 1, 1}   // (linear light: a mid colour reads dark text)
-		pos := Vec2{math.round((pr.min.x + pr.max.x - tw) * 0.5), math.round((pr.min.y + pr.max.y + m.ascent - m.descent) * 0.5)}
+		ink := lum > 0.25 ?Color {0.02, 0.03, 0.05, 1}: Color {1, 1, 1, 1} // (linear light: a mid colour reads dark text)
+		pos := Vec2 {math.round((pr.min.x + pr.max.x - tw) * 0.5), math.round((pr.min.y + pr.max.y + m.ascent - m.descent) * 0.5)}
 		draw.text(dc, b.font, sz, pos, ink, part.label)
 	}
 }
@@ -162,20 +162,24 @@ stacked_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 // from `next` (full width, two lines high by default).
 stacked_bar :: proc(id: string, parts: []Bar_Part) {
 	em := font_size()
-	s := gs()
+	s  := gs()
 	if s.next_mod.width == nil { s.next_mod.width = fill() }
 	if s.next_mod.height == nil { s.next_mod.height = px(dense(em * 1.9)) }
 	s.has_next = true
-	if s.next_mod.font == nil { s.next_mod.font = styled_face(mono_font(), true, false) }   // (bold: words on colour)
-	b := build_box({}, id)
-	d := frame_new(Stacked_Draw)
+	if s.next_mod.font == nil { s.next_mod.font = styled_face(mono_font(), true, false) } // (bold: words on colour)
+	b      := build_box({}, id)
+	d      := frame_new(Stacked_Draw)
 	d.parts = (memory.make_slice(Bar_Part, len(parts), frame_allocator()) or_else nil)
 	copy(d.parts, parts)
+
 	for p in parts { d.total += max(0, p.value) }
+
 	d.well = color_from_tags(s, b.tags_key, "well")
 	b.custom, b.custom_user = stacked_draw, d
 	said := strings.builder_make(0, frame_allocator())
-	for p, i in parts { fmt.write(&said, "{}{}", i > 0 ? ", " : "", p.label) }
+
+	for p, i in parts { _, _ = fmt.write(&said, "{}{}", i > 0 ?", ": "", p.label) }
+
 	a11y_default(b, {role = .Image, name = strings.to_string(&said)})
 }
 
@@ -196,7 +200,7 @@ stacked_bar :: proc(id: string, parts: []Bar_Part) {
 caption_face :: proc(dc: ^draw.Context, r: Rect, top, bottom: Color, lit: bool = true) {
 	p := px1()
 	switch {
-	case !machined():   // (flat: one colour, between the two)
+	case !machined(): // (flat: one colour, between the two)
 		draw.rect(dc, r, draw.mix(top, bottom, 0.5))
 		return
 	case relief_ringed() != nil:
@@ -206,18 +210,27 @@ caption_face :: proc(dc: ^draw.Context, r: Rect, top, bottom: Color, lit: bool =
 		draw.rect(dc, r, face)
 		relief_rings(dc, r, relief_ringed().bar, face)
 		return
-	case !edged():
-		draw.rect_corners(dc, r, {top, bottom, top, bottom}, {})
-		draw.rect(dc, {r.min, {r.max.x, r.min.y + p}}, relief_shine(0.05))
-		return
 	}
-	from := color_from_tags(gs(), 0, "accent")
-	if !lit { from = draw.mix(from, top, CAPTION_UNLIT) }   // (not the one in use: the accent dimmed toward the bar, as a window behind)
-	end := r.min.x + min((r.max.x - r.min.x) * CAPTION_FADE_END, CAPTION_FADE_MAX_PX * scale())
-	draw.rect_corners(dc, {r.min, {end, r.max.y}}, {from, from, top, top}, {})
-	draw.rect(dc, {{end, r.min.y}, r.max}, top)
-	draw.rect(dc, {r.min, {r.max.x, r.min.y + p}}, relief_shine(0.28))
-	draw.rect(dc, {{r.min.x, r.max.y - p}, r.max}, relief_shade(0.45))
+	is_edged := edged()
+	if !is_edged {
+		draw.rect_corners(dc, r, {top, bottom, top, bottom}, {})
+	} else {
+		from := color_from_tags(gs(), 0, "accent")
+		if !lit { from = draw.mix(from, top, CAPTION_UNLIT) } // (not the one in use: the accent dimmed toward the bar, as a window behind)
+		end := r.min.x + min((r.max.x - r.min.x) * CAPTION_FADE_END, CAPTION_FADE_MAX_PX * scale())
+		draw.rect_corners(dc, {r.min, {end, r.max.y}}, {from, from, top, top}, {})
+		draw.rect(dc, {{end, r.min.y}, r.max}, top)
+	}
+	top_edge := Rect {r.min, {r.max.x, r.min.y + p}}
+	draw.rect(dc, top_edge, relief_shine(is_edged ?0.28: 0.05))
+	bottom_edge: Rect
+	if is_edged {
+		bottom_edge = {{r.min.x, r.max.y - p}, r.max}
+		draw.rect(dc, bottom_edge, relief_shade(0.45))
+	}
+	if s := current; s != nil && s.caption_edges != nil {
+		s.caption_edges.top, s.caption_edges.bottom = top_edge, bottom_edge
+	}
 }
 
 // The colour words of colour `c` take on a caption_face: in the edged finish toward white (they stand on the accent); under
@@ -229,8 +242,8 @@ caption_ink :: proc(c: Color) -> Color {
 			return {i.r, i.g, i.b, c.a}
 		}
 	}
-	if !edged() { return c }
-	return draw.mix(c, Color{1, 1, 1, c.a}, CAPTION_INK_WHITE)
+	if !edged() do return c
+	return draw.mix(c, Color {1, 1, 1, c.a}, CAPTION_INK_WHITE)
 }
 
 @(private)
@@ -243,15 +256,15 @@ strip_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	if c := caption_shown(); caption_has_band(c) { caption_band_fill(dc, b.rect, c, true); return }
 	if edged() { caption_face(dc, b.rect, d.top, d.top); return }
 	// (outside the edged finish a strip is the accent fading out all the same: it is what the strip is)
-	r := b.rect
+	r    := b.rect
 	from := color_from_tags(gs(), 0, "accent")
-	end := r.min.x + (r.max.x - r.min.x) * CAPTION_FADE_END
+	end  := r.min.x + (r.max.x - r.min.x) * CAPTION_FADE_END
 	draw.rect_corners(dc, {r.min, {end, r.max.y}}, {from, from, d.top, d.top}, {})
 	draw.rect(dc, {{end, r.min.y}, r.max}, d.top)
 }
 
 @(private)
-strip_close_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+strip_close_draw :: proc(b: ^Box, _: rawptr, dc: ^draw.Context) {
 	close_block(dc, b.rect, b.hot_t, b.active_t)
 	// the cross: two strokes of whole pixels
 	c := draw.rect_center(b.rect)
@@ -265,22 +278,22 @@ strip_close_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 // pointer, darker held.
 @(private)
 close_block :: proc(dc: ^draw.Context, r: Rect, hot, held: f32) {
-	red := color_from_tags(gs(), 0, "hue_red")
-	face := draw.mix(red, Color{1, 1, 1, 1}, 0.12 * hot)
-	if held > 0.5 { face = draw.mix(red, Color{0, 0, 0, 1}, 0.2) }
+	red  := color_from_tags(gs(), 0, "hue_red")
+	face := draw.mix(red, Color {1, 1, 1, 1}, 0.12 * hot)
+	if held > 0.5 { face = draw.mix(red, Color { 0, 0, 0, 1 }, 0.2) }
 	relief_face(dc, r, face, 0)
 }
 
 // `if title_strip(id, "Boot") { open = false }`: a dialog's or a floating panel's title, white and bold on a strip of the
 // accent fading to the bar's colour, a red block at its right that closes it (true when clicked). Full width, 2.2 lines.
 title_strip :: proc(id, title: string) -> (closed: bool) {
-	s := gs()
+	s  := gs()
 	em := font_size()
-	h := dense(em * 2.2)
+	h  := dense(em * 2.2)
 	next({width = fill(), height = px(h)})
 	set_next_axis(.X, .Center)
-	b := build_box({}, id)
-	d := frame_new(Strip_Draw)
+	b    := build_box({}, id)
+	d    := frame_new(Strip_Draw)
 	d.top = color_from_tags(s, 0, "bar background")
 	b.custom, b.custom_user = strip_draw, d
 	a11y_default(b, {role = .Title_Bar, name = title})
@@ -290,7 +303,7 @@ title_strip :: proc(id, title: string) -> (closed: bool) {
 	next({width = fill(), height = pct(1), font = styled_face(top_style().font, true, false), fg = {1, 1, 1, 1}})
 	build_box({.Draw_Text}, fmt.temp("{}###title", title))
 	next({width = px(math.round(h * 1.25)), height = pct(1)})
-	x := build_box({.Clickable}, "###close")
+	x       := build_box({.Clickable}, "###close")
 	x.custom = strip_close_draw
 	a11y_default(x, {role = .Button, name = i18n.tr("Close")})
 	closed = signal(x).clicked

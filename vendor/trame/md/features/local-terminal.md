@@ -4,6 +4,9 @@ A program runs a shell, or a command, on this machine, in a pseudo-terminal, and
 runs its recipes and a shell in it; Tower logs an agent in through it; any program that wants a terminal gets the same
 one. Before, only Tower had a terminal, and its pseudo-terminals ran on the opencode server, far away.
 
+The default copy action uses the same queue as a paste request. Linux uses the window pump; Windows uses the clipboard
+worker. A paste requested after a copy reads the new selection.
+
 ## The parts
 
 - **`trame:pty`: the pseudo-terminal and its child.** Linux opens a pseudo-terminal (`openpty`), and its child becomes a
@@ -31,7 +34,8 @@ one. Before, only Tower had a terminal, and its pseudo-terminals ran on the open
   the toolkit's release publishes and the Nix package the cache holds, beside `trame_native`: a program's CI downloads it
   and builds nothing (the rule since the toolkit's v0.375). Zig is needed only where the toolkit builds its natives.
 - **The interface never waits.** Reading the child blocks: a thread per child. Writing can block when the child does
-  not read: the keys go to a queue that the same thread writes. Start and stop run on a chore.
+  not read. The interface publishes input batches without locking. The writer takes the batches in arrival order,
+  even when a paste arrives during a build. Start and stop run on a chore.
 - **The size goes at rest**, once (`trame:term`'s rule): a shell paints its whole screen for each size it takes.
 - **The child ends with the program**: its process tree (Linux: its group; Windows: a job object), so a shell left open
   is never orphaned.
@@ -76,6 +80,7 @@ one. Before, only Tower had a terminal, and its pseudo-terminals ran on the open
   waits for a frame to take it: `yes` fills no memory, and the interface's queue never fills with its posts.
 - **The size from the emulation's `resized`**, which `trame:term` calls once the grid rests: the keeper tells the child the
   last size it finds, and a size asked before the child started is the one it starts with.
+  The build publishes both dimensions together. A worker wakes the keeper, so the build never waits for its lock.
 - **`TERM` and `COLORTERM` are the emulation's**: `xterm-256color` and `truecolor` replace this process's (which describe
   the terminal the program was started from); the program's `env` comes last and wins.
 - **`live()` counts the `Core`s not yet freed**: the one global, a process's count (atomic). A test, or a program's

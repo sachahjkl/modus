@@ -1,0 +1,112 @@
+#+build linux
+#module platform
+
+#import "../dbus"
+#import "std:collections"
+#import "std:text/utf8"
+
+@(private) ATSPI_TEXT :: "org.a11y.atspi.Text"
+
+@(private)
+atspi_has_text :: proc(role: A11y_Role) -> bool {
+	return role == .Text_Input || role == .Multiline_Text_Input || role == .Search_Input || role == .Label
+}
+
+// The reader sees scalars. Each editor position must also be a boundary in the published grapheme table.
+@(private)
+atspi_position :: proc(n: ^Atspi_Node, scalar: int, run, index: u64) -> (offset: int, id, character: u64, ok: bool) {
+	text := a11y_node_string(&n.data, 0, .Value)
+	at   := 0
+
+	for child in a11y_node_children(&n.data, 0) {
+		c := collections.get(&n.bridge.nodes, child) or { return }
+		if A11y_Role(c.data.nodes.data[0].role) != .Text_Run do return
+		line := a11y_node_string(&c.data, 0, .Value)
+		if len(line) > len(text) - at || text[at:][:len(line)] != line do return
+		id, character = child, 0
+		if scalar == offset || (run == id && index == 0) do return offset, id, 0, true
+		start := at
+
+		for p in a11y_node_props(&c.data, 0) {
+			if p.kind != .Character_Lengths do continue
+
+			for size in collections.to_slice(&c.data.bytes)[p.a:][:p.len] {
+				next := at + int(size)
+				if size == 0 || next > start + len(line) || (next < len(text) && text[next] & 0xc0 == 0x80) { return }
+				offset    += utf8.rune_count_in_string(text[at:next])
+				at         = next
+				character += 1
+				if scalar == offset || (run == id && character == index) { return offset, id, character, true }
+			}
+		}
+
+		if at != start + len(line) do return
+	}
+
+	return
+}
+
+@(private)
+atspi_selection :: proc(n: ^Atspi_Node) -> (anchor, focus: int) {
+	for p in a11y_node_props(&n.data, 0) {
+		if p.kind != .Text_Selection || p.len != 4 do continue
+		s := collections.to_slice(&n.data.ids)[p.a:][:4]
+		a, _, _, first := atspi_position(n, -1, s[0], s[1])
+		f, _, _, last  := atspi_position(n, -1, s[2], s[3])
+		if first && last do return a, f
+	}
+
+	return -1, -1
+}
+
+@(private)
+atspi_text :: proc(n: ^Atspi_Node, msg: ^dbus.Message, w: ^dbus.Writer) -> string {
+	node := n.data.nodes.data[0]
+	if !atspi_has_text(A11y_Role(node.role)) do return ""
+	r    := dbus.msg_reader(msg)
+	text := a11y_node_string(&n.data, 0, .Value)
+	if msg.member == "GetText" && msg.signature == "ii" {
+		start     := int(dbus.r_i32(&r))
+		end       := int(dbus.r_i32(&r))
+		lo, first := a11y_text_byte(text, start)
+		hi, last  := len(text), true
+		if end != -1 { hi, last = a11y_text_byte(text, end) }
+		if r.err || !first || !last || hi < lo do return ""
+		dbus.w_string(w, text[lo:hi])
+		return "s"
+	}
+	anchor, focus := n.anchor, n.focus
+	selected      := anchor != focus
+	switch msg.member {
+	case "GetNSelections":
+		dbus.w_i32(w, selected ?1: 0)
+		return "i"
+	case "GetSelection":
+		if msg.signature != "i" || dbus.r_i32(&r) != 0 || r.err || !selected { return "" }
+		dbus.w_i32(w, i32(min(anchor, focus)))
+		dbus.w_i32(w, i32(max(anchor, focus)))
+		return "ii"
+	case "SetCaretOffset":
+		if msg.signature != "i" do return ""
+		focus  = int(dbus.r_i32(&r))
+		anchor = focus
+	case "RemoveSelection":
+		if msg.signature != "i" || dbus.r_i32(&r) != 0 || !selected do return ""
+		anchor = focus
+	case "AddSelection", "SetSelection":
+		if msg.member == "SetSelection" {
+			if msg.signature != "iii" || dbus.r_i32(&r) != 0 do return ""
+		} else if msg.signature != "ii" || selected { return "" }
+		anchor = int(dbus.r_i32(&r))
+		focus  = int(dbus.r_i32(&r))
+	case: return ""
+	}
+	_, an, ai, first := atspi_position(n, anchor, 0, 0)
+	_, fn, fi, last  := atspi_position(n, focus, 0, 0)
+	valid := !r.err && first && last && anchor >= 0 && focus >= 0 && .Set_Text_Selection in node.actions && .Disabled not_in node.flags
+	if valid {
+		atspi_queue(n, {target = node.id, action = .Set_Text_Selection, data = .Text_Selection, sel = {an, ai, fn, fi}})
+	}
+	dbus.w_bool(w, valid)
+	return "b"
+}

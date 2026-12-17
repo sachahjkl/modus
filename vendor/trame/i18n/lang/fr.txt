@@ -176,6 +176,24 @@ fr Épingler : ce panneau dans une vue à part
 en Filter
 fr Filtrer
 
+en On
+fr Oui
+
+en Off
+fr Non
+
+en Mixed
+fr Mixte
+
+en Apply
+fr Appliquer
+
+en Cancel
+fr Annuler
+
+en Invalid value
+fr Valeur incorrecte
+
 en ok
 fr ok
 
@@ -651,12 +669,6 @@ fr Ce dossier ne peut pas être lu
 en Nothing matches
 fr Aucun résultat
 
-en Off
-fr Non
-
-en On
-fr Oui
-
 en Reading the fonts…
 fr Lecture des polices…
 
@@ -783,11 +795,11 @@ fr Redémarrer pour passer à {}
 en the program
 fr le programme
 
-en Put {0} in the application menu, with its icon. The desktop then knows {0} by its name: its shortcuts and its windows' places come from that.
-fr Mettre {0} dans le menu des applications, avec son icône. Le bureau connaît alors {0} par son nom : ses raccourcis et la place de ses fenêtres en dépendent.
-
 en Put {0} in the Start menu, with its icon. The desktop then knows {0} by its name: its shortcuts and its windows' places come from that.
 fr Mettre {0} dans le menu Démarrer, avec son icône. Le bureau connaît alors {0} par son nom : ses raccourcis et la place de ses fenêtres en dépendent.
+
+en Put {0} in the application menu, with its icon. The desktop then knows {0} by its name: its shortcuts and its windows' places come from that.
+fr Mettre {0} dans le menu des applications, avec son icône. Le bureau connaît alors {0} par son nom : ses raccourcis et la place de ses fenêtres en dépendent.
 
 en General
 fr Général
@@ -902,6 +914,12 @@ fr Animations
 
 en Whether transitions move: as the system asks (its setting to reduce motion), always, or never.
 fr Si les transitions bougent : comme le demande le système (son réglage de réduction des animations), toujours, ou jamais.
+
+en Instant submenus and tooltips
+fr Sous-menus et infobulles instantanés
+
+en Turn this off to use the configured submenu and tooltip delays.
+fr Désactivez cette option pour utiliser les délais définis pour les sous-menus et les infobulles.
 
 en Diagrams
 fr Diagrammes
@@ -1558,6 +1576,9 @@ fr La commande {} est maintenant {}.
 en Pin {} to the taskbar again: the pin of {} starts nothing now.
 fr Épinglez de nouveau {} à la barre des tâches : l'épingle de {} ne lance plus rien.
 
+en Setup could not start the task. Try again.
+fr Le programme d’installation n’a pas pu démarrer la tâche. Réessayez.
+
 en Install folder
 fr Dossier d'installation
 
@@ -2094,6 +2115,12 @@ fr Copier les diagnostics
 en Diagnostics copied.
 fr Diagnostics copiés.
 
+en Path
+fr Chemin
+
+en The folders above
+fr Les dossiers au-dessus
+
 en Previous
 fr Précédent
 
@@ -2141,9 +2168,6 @@ fr Opacité
 
 en Colour
 fr Couleur
-
-en Cancel
-fr Annuler
 
 en {} (Enter)
 fr {} (Entrée)
@@ -2405,14 +2429,11 @@ fr Choisir un dossier
 en Choose
 fr Choisir
 
-en Back (Alt+Left)
-fr Précédent (Alt+Gauche)
+en Forward
+fr Suivant
 
-en Forward (Alt+Right)
-fr Suivant (Alt+Droite)
-
-en Up (Backspace)
-fr Dossier parent (Retour arrière)
+en Parent folder
+fr Dossier parent
 
 en A folder's path
 fr Le chemin d'un dossier
@@ -2420,11 +2441,11 @@ fr Le chemin d'un dossier
 en In subfolders
 fr Dans les sous-dossiers
 
-en Show the preview (Alt+P)
-fr Afficher l’aperçu (Alt+P)
+en Show the preview
+fr Afficher l’aperçu
 
-en Hide the preview (Alt+P)
-fr Masquer l’aperçu (Alt+P)
+en Hide the preview
+fr Masquer l’aperçu
 
 en View (Ctrl+wheel, Ctrl+= and Ctrl+-)
 fr Vue (Ctrl+molette, Ctrl+= et Ctrl+-)
@@ -2435,14 +2456,23 @@ fr Vue
 en Preview
 fr Aperçu
 
-en This folder may not be read
-fr Ce dossier ne peut pas être lu
+en This computer
+fr Cet ordinateur
 
-en This folder could not be read
-fr Ce dossier n'a pas pu être lu
+en Server
+fr Serveur
+
+en File source
+fr Source des fichiers
 
 en Try again
 fr Réessayer
+
+en Offline · Last update: {}
+fr Hors connexion · Dernière mise à jour : {}
+
+en Reconnect
+fr Se reconnecter
 
 en Reading this folder…
 fr Lecture de ce dossier…
@@ -2450,8 +2480,23 @@ fr Lecture de ce dossier…
 en This folder is empty
 fr Ce dossier est vide
 
+en This folder may not be read
+fr Ce dossier ne peut pas être lu
+
+en This folder could not be read
+fr Ce dossier n'a pas pu être lu
+
 en Nothing here matches the filter
 fr Rien ici ne correspond au filtre
+
+en Clear
+fr Effacer
+
+en All items are hidden
+fr Tous les éléments sont masqués
+
+en Show hidden files
+fr Afficher les fichiers masqués
 
 en Nothing here to show
 fr Rien à afficher ici
@@ -2459,11 +2504,11 @@ fr Rien à afficher ici
 en Files
 fr Fichiers
 
-en The search failed
-fr La recherche a échoué
-
 en Searching…
 fr Recherche en cours…
+
+en The search failed
+fr La recherche a échoué
 
 en Nothing found.
 fr Rien n'a été trouvé.
@@ -2474,8 +2519,8 @@ fr Le nom du nouveau dossier
 en Type
 fr Type
 
-en Shift+Ctrl+N
-fr Maj+Ctrl+N
+en Show other files
+fr Afficher les autres fichiers
 
 en Hidden files
 fr Fichiers cachés
@@ -2746,9 +2791,6 @@ fr Masquer le mot de passe
 en Show the password
 fr Afficher le mot de passe
 
-en Clear
-fr Effacer
-
 en Tools
 fr Outils
 
@@ -2844,9 +2886,6 @@ fr Tirets
 
 en Dotted
 fr Pointillés
-
-en Path
-fr Chemin
 
 en Straight: drag its middle to bend it
 fr Droite : tirez son milieu pour la courber
@@ -2991,9 +3030,6 @@ fr En dessous
 
 en Move to {}
 fr Déplacer vers {}
-
-en The folders above
-fr Les dossiers au-dessus
 
 en Type a path
 fr Taper un chemin

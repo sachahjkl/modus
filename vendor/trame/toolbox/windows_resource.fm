@@ -33,29 +33,33 @@ Windows_Identity :: struct {
 }
 
 // The program's icon: Project.icon, else assets/<name>.ico (what a tool's logo command writes).
-project_icon :: proc(p: Project) -> string { return p.icon != "" ? p.icon : fmt.temp("assets/{}.ico", p.name) }
+project_icon :: proc(p: Project) -> string { return p.icon != "" ?p.icon: fmt.temp("assets/{}.ico", p.name) }
 
 // The program as people read it: Project.title, else its name.
-project_title :: proc(p: Project) -> string { return p.title != "" ? p.title : p.name }
+project_title :: proc(p: Project) -> string { return p.title != "" ?p.title: p.name }
 
 // The three numbers of a version "x.y.z"; ok = false for anything else.
 version_numbers :: proc(version: string) -> (n: [3]int, ok: bool) {
 	parts, _ := strings.split(version, ".", context.temp_allocator)
-	if len(parts) != 3 { return }
+	if len(parts) != 3 do return
+
 	for part, i in parts {
-		if part == "" { return }
-		for c in part { if c < '0' || c > '9' { return } }
+		if part == "" do return
+
+		for c in part { if c < '0' || c > '9' do return }
+
 		n[i] = strconv.parse_int(part, 10) or_return
-		if n[i] > 65535 { return }   // (each is a 16-bit word of VS_FIXEDFILEINFO)
+		if n[i] > 65535 do return // (each is a 16-bit word of VS_FIXEDFILEINFO)
 	}
+
 	return n, true
 }
 
 // Builds and validates a `pe.Program_Identity` from `p`, loading the icon bytes from `project_icon(p)` and checking
 // the version, icon file, and `pe.resources_layout`. Returns `why == ""` on success.
 project_program_identity :: proc(p: Project, allocator: Allocator = context.temp_allocator) -> (identity: pe.Program_Identity, why: string) {
-	version := project_version(p)
-	v := version_numbers(version) or { return {}, fmt.temp("{}: {:q} is not a version of three numbers", p.version_file, version) }
+	version   := project_version(p)
+	v         := version_numbers(version) or { return {}, fmt.temp("{}: {:q} is not a version of three numbers", p.version_file, version) }
 	icon_path := project_icon(p)
 	if !os.exists(icon_path) { return {}, fmt.temp("{} is not there: the tool's logo command writes it (Project.icon)", icon_path) }
 	icon_bytes := os.read_entire_file(icon_path, allocator) or err { return {}, fmt.temp("{}: cannot be read ({})", icon_path, int(err)) }
@@ -64,7 +68,7 @@ project_program_identity :: proc(p: Project, allocator: Allocator = context.temp
 		return {}, fmt.temp("{}: out of memory for icon", icon_path)
 	}
 	icons[0] = icon_bytes
-	identity = pe.Program_Identity{
+	identity = pe.Program_Identity {
 		name        = p.name,
 		title       = project_title(p),
 		description = p.description,
@@ -76,7 +80,7 @@ project_program_identity :: proc(p: Project, allocator: Allocator = context.temp
 	if _, layout_err := pe.resources_layout(identity); layout_err.problem != .None {
 		memory.free(icon_bytes, allocator)
 		memory.free(icons, allocator)
-		subject := layout_err.problem == .Version_Too_Long ? p.name : icon_path
+		subject := layout_err.problem == .Version_Too_Long ?p.name: icon_path
 		return {}, fmt.temp("{}: invalid Windows identity ({})", subject, identity_problem_text(layout_err.problem))
 	}
 	return identity, ""
@@ -86,8 +90,8 @@ project_program_identity :: proc(p: Project, allocator: Allocator = context.temp
 // `formula_build_plan`. Returns `why == ""` on success.
 windows_identity :: proc(p: Project, allocator: Allocator = context.temp_allocator) -> (id: Windows_Identity, why: string) {
 	program_id, err := project_program_identity(p, context.temp_allocator)
-	if err != "" { return {}, err }
-	return Windows_Identity{
+	if err != "" do return {}, err
+	return Windows_Identity {
 		name        = strings.clone(program_id.name, allocator) or_else "",
 		title       = strings.clone(program_id.title, allocator) or_else "",
 		description = strings.clone(program_id.description, allocator) or_else "",
@@ -101,13 +105,13 @@ windows_identity :: proc(p: Project, allocator: Allocator = context.temp_allocat
 @(private = "file")
 identity_problem_text :: proc(problem: pe.Identity_Problem) -> string {
 	switch problem {
-	case .None:                 return ""
-	case .Icon_Unknown_Format:  return "icon is neither a PNG nor an .ico file"
-	case .Icon_Truncated:       return "icon ends before its header"
-	case .Icon_Size:            return "PNG icon is not 1 to 256 pixels on each side"
-	case .Icon_Without_Images:  return ".ico file has no image"
+	case .None: return ""
+	case .Icon_Unknown_Format: return "icon is neither a PNG nor an .ico file"
+	case .Icon_Truncated: return "icon ends before its header"
+	case .Icon_Size: return "PNG icon is not 1 to 256 pixels on each side"
+	case .Icon_Without_Images: return ".ico file has no image"
 	case .Too_Many_Icon_Images: return "icon has more than 65,535 images"
-	case .Version_Too_Long:     return "version information exceeds 65,535 bytes"
+	case .Version_Too_Long: return "version information exceeds 65,535 bytes"
 	}
 	return ""
 }

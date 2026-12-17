@@ -13,18 +13,18 @@ fmt :: #import "std:format"
 #import "std:strings"
 lucide :: #import "../lucide"
 #import "../platform"
+#import "../render"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // What a backend is asked to open: hidden, at this size, where the system puts it unless `at` says.
 View_Window_Ask :: struct {
-	title:          string,          // the view's title, as it shows it now (temporary)
-	size:           [2]int,          // the client area, logical pixels
-	at:             Maybe([2]int),   // its outer top left on the screen, physical pixels (nil: the system's choice)
-	owner:          ^platform.Window,
-	owner_state:    ^State,          // the window that owns the view: its backend frames the view's window after its frames
-	under_children: bool,            // View_Options.under_children: it gets a native child window (a web view)
+	title: string, // the view's title, as it shows it now (temporary)
+	size:  [2]int, // the client area, logical pixels
+	at:    Maybe([2]int), // its outer top left on the screen, physical pixels (nil: the system's choice)
+	owner: ^platform.Window,
+	owner_state:    ^State, // the window that owns the view: its backend frames the view's window after its frames
+	under_children: bool, // View_Options.under_children: it gets a native child window (a web view)
 	// the program's own decorations (its owner's window has an integrated title bar, window.system_title off): it opens
 	// with none of the system's, its header is its title bar (platform.set_integrated_title follows at each step too)
 	integrated_title: bool,
@@ -35,27 +35,29 @@ View_Window_Ask :: struct {
 // on the screen and activates it; the backend draws its next frame at once. `close` ends it (ui.destroy of its State):
 // never from inside that window's frame.
 View_Windows :: struct {
+	renderer:     ^render.Renderer,
+	drag_frame:   proc(user: rawptr, state: ^State),
 	open:         proc(user: rawptr, ask: View_Window_Ask) -> (state: ^State, win: ^platform.Window, handle: rawptr),
 	show:         proc(user: rawptr, handle: rawptr),
-	hide:         proc(user: rawptr, handle: rawptr),   // off the screen, its State kept (its owner hid: views_windows_follow)
+	hide:         proc(user: rawptr, handle: rawptr), // off the screen, its State kept (its owner hid: views_windows_follow)
 	close:        proc(user: rawptr, handle: rawptr),
-	no_positions: bool,   // a test's: as on Wayland, whatever platform.positions_known says
+	no_positions: bool, // a test's: as on Wayland, whatever platform.positions_known says
 	user:         rawptr,
 }
 
 // A drag of an external window's header (where positions are known): the window follows the pointer on the screen.
 @(private)
 View_Window_Drag :: struct {
-	press_screen: [2]int,   // the pointer on the screen when the press began
-	press_outer:  [2]int,   // the window's outer top left then
-	owner_at:     Vec2,     // the pointer in the owner window's pixels (its dock targets)
+	press_screen: [2]int, // the pointer on the screen when the press began
+	press_outer:  [2]int, // the window's outer top left then
+	owner_at:     Vec2, // the pointer in the owner window's pixels (its dock targets)
 	over_owner:   bool,
 }
 
 // Where an external window's height comes from when nothing else says (ems).
 VIEW_WINDOW_HEIGHT_EM :: f32(24)
 // The least size a view's window opens at (logical pixels).
-VIEW_WINDOW_MIN :: [2]int{240, 160}
+VIEW_WINDOW_MIN :: [240, 160]
 
 // The backend of the external windows of `vs`. Without one, a view asked to be External floats inside its owner and
 // says so (Window_Refused).
@@ -77,7 +79,7 @@ views_windows_ready :: proc(vs: ^Views) -> bool { return vs.windows.open != nil 
 // The State of the window a view is in now (nil: it is in no window of its own).
 view_window_state :: proc(vs: ^Views, id: string, instance: string = "") -> ^State {
 	r := view_record_find(vs, id, instance)
-	return r != nil ? r.w_state : nil
+	return r != nil ?r.w_state: nil
 }
 
 @(private)
@@ -93,13 +95,19 @@ views_positions :: proc(vs: ^Views, w: ^platform.Window) -> bool {
 // The backend calls it after each frame of `s`, then draws the frames of the windows.
 views_windows_step :: proc(s: ^State) {
 	assert(!building(), "views_windows_step: between two frames, not in a build")
+
 	for vi := 0; vi < s.views_attached.count; vi += 1 {
 		vs := s.views_attached.data[vi]
 		vs.building += 1
+		if vs.panel_drag.tabs.from.window == s.window && s.window != nil {
+			view_panel_drag_run(vs, s)
+		}
+
 		for i := 0; i < vs.records.count; i += 1 {
 			r := vs.records.data[i]
 			if r.owner == s { view_window_step(vs, r) }
 		}
+
 		vs.building -= 1
 		views_sweep(vs)
 	}
@@ -117,7 +125,7 @@ view_window_step :: proc(vs: ^Views, r: ^View_Record) {
 		return
 	}
 	st := r.w_state
-	if st == nil { return }
+	if st == nil do return
 	style_follow(st, r.owner)
 	view_window_chrome(r)
 	if title := view_title_shown(r); title != r.w_title {
@@ -129,20 +137,24 @@ view_window_step :: proc(vs: ^Views, r: ^View_Record) {
 		platform.move_window(r.w_win, at.x, at.y)
 		r.w_move_to = nil
 	}
-	if r.w_shown_build != 0 { return }
+	if r.workspace_size != {} {
+		platform.set_size(r.w_win, r.workspace_size)
+		r.workspace_size = {}
+	}
+	if r.w_shown_build != 0 do return
 	// its unseen layouts, as an internal window's: shown once two agree (or after MODAL_MEASURES_MAX)
 	b := collections.get(&st.boxes, r.roots[.External]) or_else nil
 	if b == nil || r.roots[.External] == 0 || b.last_build != st.build_index { return }
-	sig := modal_layout_signature(b)
-	settled := r.w_measures > 0 && sig == r.w_layout
+	sig       := modal_layout_signature(b)
+	settled   := r.w_measures > 0 && sig == r.w_layout
 	r.w_layout = sig
 	r.w_measures += 1
-	if !settled && r.w_measures < MODAL_MEASURES_MAX { return }
+	if !settled && r.w_measures < MODAL_MEASURES_MAX do return
 	// (its owner is hidden: it shows with it, views_windows_follow)
-	if r.owner != nil && r.owner.views_hidden { return }
+	if r.owner != nil && r.owner.views_hidden do return
 	vs.windows.show(vs.windows.user, r.w_handle)
 	r.w_shown_build = st.build_index
-	r.focus_in = true
+	r.focus_in      = true
 	// (its owner settles once the window drew a frame after this: views_frame or end_build, view_settle)
 	if r.owner != nil { r.owner.anim_busy = true }
 }
@@ -154,7 +166,7 @@ view_window_open :: proc(vs: ^Views, r: ^View_Record) {
 		return
 	}
 	title := view_title_shown(r)
-	ask := View_Window_Ask{title = title, size = view_window_size(vs, r), at = r.w_at, owner = r.owner.window, owner_state = r.owner, under_children = r.kind.o.under_children,
+	ask := View_Window_Ask {.title, size = view_window_size(vs, r), at = r.w_at, owner = r.owner.window, owner_state = r.owner, under_children = r.kind.o.under_children,
 		integrated_title = r.owner.window != nil && platform.is_integrated_title(r.owner.window)}
 	if ask.at == nil && views_positions(vs, r.owner.window) { ask.at = views_memory_of(vs, r.kind.id).at }
 	r.w_at = nil
@@ -186,7 +198,7 @@ view_window_open :: proc(vs: ^Views, r: ^View_Record) {
 // `background`, at each frame).
 @(private = "file")
 view_window_chrome :: proc(r: ^View_Record) {
-	if r.w_win == nil || r.owner == nil || r.owner.window == nil { return }
+	if r.w_win == nil || r.owner == nil || r.owner.window == nil do return
 	platform.set_dark_title(r.w_win, platform.is_dark_title(r.owner.window))
 	platform.set_integrated_title(r.w_win, platform.is_integrated_title(r.owner.window))
 }
@@ -202,25 +214,29 @@ view_window_integrated :: proc(r: ^View_Record) -> bool {
 view_window_close :: proc(vs: ^Views, r: ^View_Record, remember: bool) {
 	r.w_close, r.w_want = false, false
 	st := r.w_state
-	if st == nil { return }
+	if st == nil do return
 	win := r.w_win
 	if remember && win != nil && r.w_shown_build != 0 {
-		m := views_memory_of(vs, r.kind.id)
-		sc := max(win.dpi_scale, 0.01)
+		m       := views_memory_of(vs, r.kind.id)
+		sc      := max(win.dpi_scale, 0.01)
 		m.window = {i32(math.round(f32(win.size.x) / sc)), i32(math.round(f32(win.size.y) / sc))}
-		if views_positions(vs, win) {
-			o := platform.outer_rect(win)
-			m.at = [2]int{o[0], o[1]}
+		if r.w_forget_position {
+			m.at = nil
+		} else if views_positions(vs, win) {
+			m.at = platform.outer_origin_cached(win)
 		}
 		views_memory_write(vs, r.kind.id, m)
 	}
+	r.w_forget_position = false
 	active := win != nil && win.active
 	handle := r.w_handle
 	r.w_state, r.w_win, r.w_handle, r.w_shown_build = nil, nil, nil, 0
 	r.roots[.External] = 0
+
 	for x, i in collections.to_slice(&vs.states) {
 		if x == st { collections.unordered_remove(&vs.states, i); break }
 	}
+
 	if vs.windows.close != nil { vs.windows.close(vs.windows.user, handle) }
 	// (the window had the user: the owner gets them back)
 	if active && r.owner != nil && r.owner.window != nil { platform.raise_window(r.owner.window) }
@@ -235,9 +251,13 @@ view_window_close :: proc(vs: ^Views, r: ^View_Record, remember: bool) {
 // width_em by VIEW_WINDOW_HEIGHT_EM (or height_em). Logical pixels.
 @(private = "file")
 view_window_size :: proc(vs: ^Views, r: ^View_Record) -> [2]int {
+	if size := r.workspace_size; size != {} {
+		r.workspace_size = {}
+		return size
+	}
 	m := views_memory_of(vs, r.kind.id)
-	if m.window[0] > 0 && m.window[1] > 0 { return {int(m.window[0]), int(m.window[1])} }
-	s := r.owner
+	if m.window[0] > 0 && m.window[1] > 0 { return { int(m.window[0]), int(m.window[1]) } }
+	s  := r.owner
 	sc := max(s.scale, 0.01)
 	em := f32(15)
 	if s.style_stack.count > 0 { em = s.style_stack.data[0].font_size / sc }
@@ -245,10 +265,10 @@ view_window_size :: proc(vs: ^Views, r: ^View_Record) -> [2]int {
 	from := view_shown_in(r.machine)
 	if b := collections.get(&s.boxes, r.roots[from]) or_else nil; b != nil && r.roots[from] != 0 && from != .External {
 		size = (b.rect.max - b.rect.min) / sc
-		if from == .Panel { size.y += em * DIALOG_HEADER_EM }   // (a panel has no header: the window's adds one)
+		if from == .Panel { size.y += em * DIALOG_HEADER_EM } // (a panel has no header: the window's adds one)
 	} else {
-		o := r.kind.o
-		size = {(o.width_em > 0 ? o.width_em : DIALOG_WIDTH_EM) * em, (o.height_em > 0 ? o.height_em : VIEW_WINDOW_HEIGHT_EM) * em}
+		o   := r.kind.o.dialog
+		size = {(o.width_em > 0 ?o.width_em: DIALOG_WIDTH_EM) * em, (o.height_em > 0 ?o.height_em: VIEW_WINDOW_HEIGHT_EM) * em}
 	}
 	return {max(int(math.round(size.x)), VIEW_WINDOW_MIN.x), max(int(math.round(size.y)), VIEW_WINDOW_MIN.y)}
 }
@@ -257,11 +277,12 @@ view_window_size :: proc(vs: ^Views, r: ^View_Record) -> [2]int {
 // 4.1, decision 9). Between two frames; the host's host_hide and host_show call it. A window shown again comes back
 // where it was (where the system keeps places), with its State as it was.
 views_windows_follow :: proc(s: ^State, shown: bool) {
-	if s == nil || s.views_hidden == !shown { return }
+	if s == nil || s.views_hidden == !shown do return
 	s.views_hidden = !shown
+
 	for vs in collections.to_slice(&s.views_attached) {
 		for r in collections.to_slice(&vs.records) {
-			if r.owner != s || r.w_state == nil || r.w_shown_build == 0 { continue }
+			if r.owner != s || r.w_state == nil || r.w_shown_build == 0 do continue
 			if !shown && !r.w_hidden && vs.windows.hide != nil {
 				vs.windows.hide(vs.windows.user, r.w_handle)
 				r.w_hidden = true
@@ -273,6 +294,7 @@ views_windows_follow :: proc(s: ^State, shown: bool) {
 			views_windows_follow(r.w_state, shown)
 		}
 	}
+
 	if shown { s.anim_busy = true }
 }
 
@@ -281,7 +303,7 @@ views_windows_follow :: proc(s: ^State, shown: bool) {
 view_window_close_asked :: proc(s: ^State) {
 	for vs in collections.to_slice(&s.views_attached) {
 		for r in collections.to_slice(&vs.records) {
-			if r.w_state != s || r.machine.state == .Closed { continue }
+			if r.w_state != s || r.machine.state == .Closed do continue
 			view_apply(vs, r, {kind = .Reattach})
 			if r.owner != nil { r.owner.anim_busy = true }
 			return
@@ -300,9 +322,10 @@ views_window_build :: proc() {
 	// (the program's window keys: the program reads them in its own window's build only, so its palette's are read
 	// here; the palette opens over this window. src/md/features/palette.md, Keys)
 	if root := style_root(s); root != s && root.palette != nil { palette_keys_read(root.palette) }
+
 	for vs in collections.to_slice(&s.views_attached) {
 		for r in collections.to_slice(&vs.records) {
-			if r.w_state != s || r.machine.state == .Closed { continue }
+			if r.w_state != s || r.machine.state == .Closed do continue
 			vs.building += 1
 			v := view_external_build(vs, r)
 			// (still counted as building: what the overlays close is swept after, not under the record)
@@ -316,30 +339,33 @@ views_window_build :: proc() {
 @(private = "file")
 view_external_build :: proc(vs: ^Views, r: ^View_Record) -> View {
 	s := gs()
-	k := r.kind
+	if vs.panel_drag.source == r && key_press(.Escape) { vs.panel_drag.cancelled = true }
+	k     := r.kind
 	shown := r.w_shown_build != 0
 	r.flag, r.ending, r.tools, r.header = true, nil, 0, 0
-	push_tags_isolated("floating")   // (its surface and its header are a floating window's)
+	push_tags_isolated("floating") // (its surface and its header are a floating window's)
 	next({width = fill(), height = fill(), axis = .Y})
 	frame := build_box({.Draw_Background}, fmt.temp("###external_{}", r.modal_name))
 	r.panel, r.roots[.External] = frame.key, frame.key
 	view_input_arrive(r, shown)
 	push_parent(frame)
-	v := View{id = k.id, instance = r.instance, presentation = .External, place = r.machine.place, shown = shown, record = r}
+	v := View {id = k.id, instance = r.instance, presentation = .External, place = r.machine.place, .shown, record = r}
 	if k.o.backdrop != nil { k.o.backdrop(&v, r.data) }
-	view_header_begin(vs, r, .External)
+	data := r.data
+	view_header_begin(vs, &v, data)
 	next({width = fill(), height = fill(), axis = .Y})
 	body := build_box({.Clip}, "###view_body")
 	push_parent(body)
-	k.build(&v, r.data)
+	k.build(&v, data)
 	pop_parent()
 	view_header_end(vs, r, .External)
+	if vs.panel_drag.source == r && vs.panel_drag.tabs.started { frame.transparency = 0.55 }
 	pop_parent()
 	pop_tags_isolated()
 	if !shown {
-		s.anim_busy = true   // (each unseen layout at once: views_windows_step shows it)
+		s.anim_busy = true // (each unseen layout at once: views_windows_step shows it)
 	} else {
-		if r.flag && r.ending == nil && (key_press(.Escape) || key_press(.W, {.Ctrl})) { r.flag = false }
+		if r.flag && r.ending == nil && (key_press(.Escape) || key_press(.W, { .Ctrl })) { r.flag = false }
 		if r.focus_in {
 			r.focus_in = false
 			if !view_focus_inside(s, frame.key) { if first := view_first_stop(frame); first != 0 { s.focus_key = first } }
@@ -353,7 +379,8 @@ view_external_build :: proc(vs: ^Views, r: ^View_Record) -> View {
 @(private)
 view_window_header_buttons :: proc(vs: ^Views, r: ^View_Record, at_home: bool) {
 	labels := view_labels(vs)
-	if !at_home && view_header_icon("view_reattach", lucide.UNDO_2, labels.reattach, true) { view_apply(vs, r, {kind = .Reattach}) }
+	if !at_home && view_header_icon("view_reattach", lucide.UNDO_2, labels.reattach, true) { view_apply(vs, r, { kind = .Reattach }) }
+	if r.kind.o.external_strip_em > 0 do return
 	if view_header_icon("view_close", lucide.X, labels.close_view, true) { r.flag = false }
 }
 
@@ -362,13 +389,13 @@ view_window_header_buttons :: proc(vs: ^Views, r: ^View_Record, at_home: bool) {
 // nothing: the system's title bar moves the window.
 @(private)
 view_window_header_drag :: proc(vs: ^Views, r: ^View_Record, hb: ^Box, sig: Signal, em: f32) {
-	s := gs()
+	s   := gs()
 	win := r.w_win
-	if win == nil || r.owner == nil || !views_positions(vs, win) { return }
-	o := platform.client_origin(win)
-	m := mouse_pos()
-	screen := [2]int{o.x + int(math.round(m.x)), o.y + int(math.round(m.y))}
-	d := &r.w_drag
+	if win == nil || r.owner == nil || !views_positions(vs, win) do return
+	o      := platform.client_origin_cached(win).? or { return }
+	m      := mouse_pos()
+	screen := [2]int {o.x + int(math.round(m.x)), o.y + int(math.round(m.y))}
+	d      := &r.w_drag
 	if r.machine.state == .Dragged {
 		if s.active_key[.Left] != hb.key {
 			// released: on a target of the owner, a panel there (this window goes at the next step); else here
@@ -388,23 +415,22 @@ view_window_header_drag :: proc(vs: ^Views, r: ^View_Record, hb: ^Box, sig: Sign
 		}
 		// (only from a move of the pointer: its position is the window's where it is now; the last one, once the
 		// window moved under it, would move it again and again)
-		if !s.mouse_moved { return }
+		if !s.mouse_moved do return
 		r.w_move_to = d.press_outer + (screen - d.press_screen)
-		if r.owner.window != nil {
-			oo := platform.client_origin(r.owner.window)
+		if oo, ok := platform.client_origin_cached(r.owner.window).?; ok {
 			d.owner_at = {f32(screen.x - oo.x), f32(screen.y - oo.y)}
-			ws := r.owner.window_size
+			ws        := r.owner.window_size
 			d.over_owner = d.owner_at.x >= 0 && d.owner_at.y >= 0 && d.owner_at.x < ws.x && d.owner_at.y < ws.y
 		}
-		r.owner.anim_busy = true   // (its targets follow the pointer)
-		s.anim_busy = true
+		r.owner.anim_busy = true // (its targets follow the pointer)
+		s.anim_busy       = true
 		return
 	}
-	if !sig.dragging || r.machine.state != .Shown { return }
+	if vs.drag_locked || !sig.dragging || r.machine.state != .Shown do return
 	dd := sig.drag_delta
-	if math.sqrt(dd.x * dd.x + dd.y * dd.y) < DOCK_DRAG_EM * em { return }
-	outer := platform.outer_rect(win)
-	d^ = {press_screen = screen - {int(math.round(dd.x)), int(math.round(dd.y))}, press_outer = {outer[0], outer[1]}}
+	if math.sqrt(dd.x * dd.x + dd.y * dd.y) < DOCK_DRAG_EM * em do return
+	outer := platform.outer_origin_cached(win).? or { return }
+	d^     = {press_screen = screen - {int(math.round(dd.x)), int(math.round(dd.y))}, press_outer = outer}
 	view_apply(vs, r, {kind = .Drag_Start})
 }
 
@@ -414,12 +440,12 @@ view_window_header_drag :: proc(vs: ^Views, r: ^View_Record, hb: ^Box, sig: Sign
 view_drop_outside :: proc(vs: ^Views, r: ^View_Record) -> bool {
 	s := gs()
 	if !views_windows_ready(vs) || s.window == nil || !views_positions(vs, s.window) { return false }
-	p := mouse_pos()
+	p  := mouse_pos()
 	ws := s.window_size
-	if p.x >= 0 && p.y >= 0 && p.x < ws.x && p.y < ws.y { return false }
-	o := platform.client_origin(s.window)
-	grab := p - r.irect.min
-	r.w_at = [2]int{o.x + int(math.round(p.x - grab.x)), o.y + int(math.round(p.y - grab.y))}
+	if p.x >= 0 && p.y >= 0 && p.x < ws.x && p.y < ws.y do return false
+	o     := platform.client_origin_cached(s.window).? or { return false }
+	grab  := p - r.irect.min
+	r.w_at = [2]int {o.x + int(math.round(p.x - grab.x)), o.y + int(math.round(p.y - grab.y))}
 	view_apply(vs, r, {kind = .Drop_Outside})
 	return true
 }

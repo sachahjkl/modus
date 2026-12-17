@@ -1,12 +1,9 @@
 #+build linux
 #module platform
 
-#import "std:sync"
 #import "std:testing"
 #import "../dbus"
 #import "std:collections"
-#import "std:os"
-fmt :: #import "std:format"
 
 @(private = "file")
 make_variant_u32_msg :: proc(v: u32, nested: bool) -> dbus.Message {
@@ -14,7 +11,7 @@ make_variant_u32_msg :: proc(v: u32, nested: bool) -> dbus.Message {
 	if nested { dbus.w_signature(&w, "v") }
 	dbus.w_signature(&w, "u")
 	dbus.w_u32(&w, v)
-	return dbus.Message{type = .Method_Return, body_bytes = collections.to_slice(&w.buf)}
+	return dbus.Message {type = .Method_Return, body_bytes = collections.to_slice(&w.buf)}
 }
 
 @(private = "file")
@@ -24,7 +21,7 @@ make_setting_changed_u32 :: proc(ns, key: string, v: u32) -> dbus.Message {
 	dbus.w_string(&w, key)
 	dbus.w_signature(&w, "u")
 	dbus.w_u32(&w, v)
-	return dbus.Message{type = .Signal, body_bytes = collections.to_slice(&w.buf)}
+	return dbus.Message {type = .Signal, body_bytes = collections.to_slice(&w.buf)}
 }
 
 @(private = "file")
@@ -33,26 +30,26 @@ make_setting_changed_str :: proc(ns, key, val: string) -> dbus.Message {
 	dbus.w_string(&w, ns)
 	dbus.w_string(&w, key)
 	dbus.arg_variant_string(&w, val)
-	return dbus.Message{type = .Signal, body_bytes = collections.to_slice(&w.buf)}
+	return dbus.Message {type = .Signal, body_bytes = collections.to_slice(&w.buf)}
 }
 
 // ReadOne (v(u)) and Read (v(v(u))) both parse 0/2 as light, 1 as dark, and reject unknown or non-integer values.
 @(test)
 portal_color_scheme_message_parsing :: proc(t: ^testing.T) {
-	for nested in ([2]bool{false, true}) {
-		m0 := make_variant_u32_msg(0, nested)
+	for nested in ([2]bool { false, true }) {
+		m0       := make_variant_u32_msg(0, nested)
 		dark, ok := portal_parse_color_scheme_msg(&m0)
 		testing.expectf(t, ok && !dark, "nested={} scheme 0 -> light", nested)
 
-		m1 := make_variant_u32_msg(1, nested)
+		m1      := make_variant_u32_msg(1, nested)
 		dark, ok = portal_parse_color_scheme_msg(&m1)
 		testing.expectf(t, ok && dark, "nested={} scheme 1 -> dark", nested)
 
-		m2 := make_variant_u32_msg(2, nested)
+		m2      := make_variant_u32_msg(2, nested)
 		dark, ok = portal_parse_color_scheme_msg(&m2)
 		testing.expectf(t, ok && !dark, "nested={} scheme 2 -> light", nested)
 
-		m99 := make_variant_u32_msg(99, nested)
+		m99  := make_variant_u32_msg(99, nested)
 		_, ok = portal_parse_color_scheme_msg(&m99)
 		testing.expectf(t, !ok, "nested={} scheme 99 -> unknown", nested)
 	}
@@ -60,27 +57,27 @@ portal_color_scheme_message_parsing :: proc(t: ^testing.T) {
 	// Non-integer variant must fail instead of returning 0 (light).
 	w := dbus.writer_make(context.temp_allocator)
 	dbus.arg_variant_string(&w, "dark")
-	ms := dbus.Message{type = .Method_Return, body_bytes = collections.to_slice(&w.buf)}
+	ms    := dbus.Message {type = .Method_Return, body_bytes = collections.to_slice(&w.buf)}
 	_, ok := portal_parse_color_scheme_msg(&ms)
 	testing.expect(t, !ok, "string variant is rejected")
 
 	// Empty / truncated body must fail instead of returning 0 (light).
-	empty := dbus.Message{type = .Method_Return}
-	_, ok = portal_parse_color_scheme_msg(&empty)
+	empty := dbus.Message {type = .Method_Return}
+	_, ok  = portal_parse_color_scheme_msg(&empty)
 	testing.expect(t, !ok, "empty body is rejected")
 }
 
 @(private = "file")
 cb_state: struct {
-	calls:        int,
-	last_dark:    bool,
-	pref_in_cb:   bool,
+	calls:      int,
+	last_dark:  bool,
+	pref_in_cb: bool,
 }
 
 @(private = "file")
 test_theme_cb :: proc(dark: bool) {
-	cb_state.calls += 1
-	cb_state.last_dark = dark
+	cb_state.calls     += 1
+	cb_state.last_dark  = dark
 	cb_state.pref_in_cb = dark_mode_preferred()
 }
 
@@ -90,13 +87,13 @@ test_theme_cb :: proc(dark: bool) {
 portal_setting_changed_updates_state_and_callback :: proc(t: ^testing.T) {
 	saved_scheme := scheme_dark.load()
 	saved_serial := scheme_serial.load()
-	saved_cb := session.theme_changed
-	saved_sub := session.theme_sub
+	saved_cb     := session.theme_changed
+	saved_sub    := session.theme_sub
 	defer {
 		scheme_dark.store(saved_scheme)
 		scheme_serial.store(saved_serial)
 		session.theme_changed = saved_cb
-		session.theme_sub = saved_sub
+		session.theme_sub     = saved_sub
 		cb_state = {}
 	}
 
@@ -112,7 +109,7 @@ portal_setting_changed_updates_state_and_callback :: proc(t: ^testing.T) {
 
 	// Signal: 0 (no preference -> light)
 	serial0 := scheme_serial.load()
-	sig0 := make_setting_changed_u32("org.freedesktop.appearance", "color-scheme", 0)
+	sig0    := make_setting_changed_u32("org.freedesktop.appearance", "color-scheme", 0)
 	portal_setting_changed(nil, &sig0)
 	testing.expect_value(t, cb_state.calls, 1)
 	testing.expect(t, !cb_state.last_dark, "scheme 0 notifies light")
@@ -139,7 +136,7 @@ portal_setting_changed_updates_state_and_callback :: proc(t: ^testing.T) {
 	testing.expect_value(t, scheme_serial.load(), serial0 + 2)
 
 	// Clearing the app callback keeps internal tracking active
-	_ = watch_color_scheme(nil)
+	_     = watch_color_scheme(nil)
 	sig2 := make_setting_changed_u32("org.freedesktop.appearance", "color-scheme", 2)
 	portal_setting_changed(nil, &sig2)
 	testing.expect_value(t, cb_state.calls, 2)

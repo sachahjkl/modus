@@ -14,13 +14,13 @@
 grid_rect :: proc(i: int, col: [4]f32) -> Rect_Inst {
 	x := f32((i % 16) * 8)
 	y := f32((i / 16) * 8)
-	return Rect_Inst{
-		dst = {x, y, x + 8, y + 8},
-		colors = {col, col, col, col},
-		soft = 1,
-		use_tex = KIND_SHAPE,
+	return Rect_Inst {
+		dst      = {x, y, x + 8, y + 8},
+		colors   = {col, col, col, col},
+		soft     = 1,
+		use_tex  = KIND_SHAPE,
 		tex_size = 1,
-		flags = FLAG_PLAIN,
+		flags    = FLAG_PLAIN,
 	}
 }
 
@@ -31,10 +31,12 @@ inst_diff_ranges_finds_minimal_dirty_runs :: proc(t: ^testing.T) {
 	b, _ := memory.make_slice(Rect_Inst, int(N), context.allocator)
 	defer memory.free(a, context.allocator)
 	defer memory.free(b, context.allocator)
-	for i in 0 ..< N {
+
+	for i in 0..<N {
 		a[i] = grid_rect(i, {1, 0, 0, 1})
 		b[i] = a[i]
 	}
+
 	shadow: collections.Array(Rect_Inst)
 	defer collections.destroy(&shadow)
 	ranges: collections.Array([2]int)
@@ -43,7 +45,7 @@ inst_diff_ranges_finds_minimal_dirty_runs :: proc(t: ^testing.T) {
 	// Empty shadow uploads whole slice.
 	inst_diff_ranges(collections.to_slice(&shadow), a, &ranges)
 	testing.expect_value(t, ranges.count, 1)
-	testing.expect_value(t, ranges.data[0], [2]int{0, N})
+	testing.expect_value(t, ranges.data[0], [2]int {0, N})
 	inst_shadow_commit(&shadow, a, collections.to_slice(&ranges))
 
 	// Identical slice uploads nothing.
@@ -54,16 +56,16 @@ inst_diff_ranges_finds_minimal_dirty_runs :: proc(t: ^testing.T) {
 	b[117] = grid_rect(117, {0, 1, 0, 1})
 	inst_diff_ranges(collections.to_slice(&shadow), b, &ranges)
 	testing.expect_value(t, ranges.count, 1)
-	testing.expect_value(t, ranges.data[0], [2]int{117, 118})
+	testing.expect_value(t, ranges.data[0], [2]int {117, 118})
 	inst_shadow_commit(&shadow, b, collections.to_slice(&ranges))
 
 	// Two widely separated edits emit two minimal ranges.
-	b[5] = grid_rect(5, {0, 0, 1, 1})
+	b[5]   = grid_rect(5, {0, 0, 1, 1})
 	b[180] = grid_rect(180, {1, 1, 0, 1})
 	inst_diff_ranges(collections.to_slice(&shadow), b, &ranges)
 	testing.expect_value(t, ranges.count, 2)
-	testing.expect_value(t, ranges.data[0], [2]int{5, 6})
-	testing.expect_value(t, ranges.data[1], [2]int{180, 181})
+	testing.expect_value(t, ranges.data[0], [2]int {5, 6})
+	testing.expect_value(t, ranges.data[1], [2]int {180, 181})
 	inst_shadow_commit(&shadow, b, collections.to_slice(&ranges))
 
 	// Shorter identical prefix uploads nothing and keeps shadow tail.
@@ -74,7 +76,7 @@ inst_diff_ranges_finds_minimal_dirty_runs :: proc(t: ^testing.T) {
 	b[190] = grid_rect(190, {0, 1, 1, 1})
 	inst_diff_ranges(collections.to_slice(&shadow), b, &ranges)
 	testing.expect_value(t, ranges.count, 1)
-	testing.expect_value(t, ranges.data[0], [2]int{190, 191})
+	testing.expect_value(t, ranges.data[0], [2]int {190, 191})
 }
 
 @(test)
@@ -83,17 +85,19 @@ dirty_instance_upload_skips_unchanged_and_updates_single_rect_on_gpu :: proc(t: 
 	H :: 64
 	N :: 128
 	r: Renderer
-	if !init_offscreen(&r, {W, H}, software = true) { return }
+	if !init_offscreen(&r, { W, H }, software = true) do return
 	defer destroy(&r)
 
 	insts, _ := memory.make_slice(Rect_Inst, int(N), context.allocator)
 	defer memory.free(insts, context.allocator)
-	for i in 0 ..< N { insts[i] = grid_rect(i, {0.9, 0.1, 0.1, 1}) }
-	batches := [1]Batch{{clip = {0, 0, W, H}, first = 0, count = N}}
+
+	for i in 0..<N { insts[i] = grid_rect(i, { 0.9, 0.1, 0.1, 1 }) }
+
+	batches := [1]Batch {{clip = {0, 0, W, H}, first = 0, count = N}}
 
 	// Frame 1: cold buffer uploads all N instances.
 	frame_begin(&r, {0, 0, 0, 1})
-	frame_submit(&r, {insts = insts, batches = batches[:]})
+	frame_submit(&r, {.insts, batches = batches[:]})
 	frame_end(&r)
 	st1 := frame_stats(&r)
 	testing.expect_value(t, st1.insts_uploaded, N)
@@ -102,13 +106,13 @@ dirty_instance_upload_skips_unchanged_and_updates_single_rect_on_gpu :: proc(t: 
 	// Frame 2: the same frame. (Each backend writes every instance into the frame's upload ring, which no frame keeps: no
 	// range is skipped. The pixels below are checked all the same)
 	frame_begin(&r, {0, 0, 0, 1})
-	frame_submit(&r, {insts = insts, batches = batches[:]})
+	frame_submit(&r, {.insts, batches = batches[:]})
 	frame_end(&r)
 
 	// Frame 3: change only cell #73 (row 4, col 9 -> center x=76, y=36) to green.
 	insts[73] = grid_rect(73, {0.1, 0.9, 0.1, 1})
 	frame_begin(&r, {0, 0, 0, 1})
-	frame_submit(&r, {insts = insts, batches = batches[:]})
+	frame_submit(&r, {.insts, batches = batches[:]})
 	frame_end(&r)
 
 	px := read_pixels(&r)
@@ -129,7 +133,7 @@ dirty_instance_upload_skips_unchanged_and_updates_single_rect_on_gpu :: proc(t: 
 	// Frame 4: after device loss + recovery, full buffer is re-uploaded and cell 73 stays green.
 	simulate_device_loss(&r)
 	frame_begin(&r, {0, 0, 0, 1})
-	frame_submit(&r, {insts = insts, batches = batches[:]})
+	frame_submit(&r, {.insts, batches = batches[:]})
 	frame_end(&r)
 	st4 := frame_stats(&r)
 	testing.expect_value(t, st4.insts_uploaded, N)

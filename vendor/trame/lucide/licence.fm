@@ -1,0 +1,3 @@
+#module lucide
+
+LICENCE :: #load("LICENSE.txt", string)

@@ -13,6 +13,6 @@ CRASH_LINKER_FLAGS :: "-Wl,--build-id"
 
 // The exit code of a finished process; -1 when it did not exit.
 exit_code :: proc(state: os.Process_State) -> int {
-	if !state.exited { return -1 }
+	if !state.exited do return -1
 	return state.exit_code
 }

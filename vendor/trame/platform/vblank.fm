@@ -10,12 +10,12 @@
 #import "std:math"
 
 Vblank_Timing :: struct {
-	last_ns:   i64,   // the vblank the last picture shown reached the screen at, on std:temporal's tick clock (0: none yet)
-	msc:       u64,   // the output's refresh counter at that vblank (0: the compositor keeps none)
-	period_ns: f64,   // the refresh period: the compositor's, else measured (0: not known yet)
-	lead_ns:   f64,   // how long before a vblank a present must be made to be shown at it, learned (vblank_lead_learn)
-	shown:     u64,   // pictures the compositor showed
-	discarded: u64,   // pictures it never showed: a later one replaced it before a repaint, or the window was not shown
+	last_ns:   i64, // the vblank the last picture shown reached the screen at, on std:temporal's tick clock (0: none yet)
+	msc:       u64, // the output's refresh counter at that vblank (0: the compositor keeps none)
+	period_ns: f64, // the refresh period: the compositor's, else measured (0: not known yet)
+	lead_ns:   f64, // how long before a vblank a present must be made to be shown at it, learned (vblank_lead_learn)
+	shown:     u64, // pictures the compositor showed
+	discarded: u64, // pictures it never showed: a later one replaced it before a repaint, or the window was not shown
 }
 
 // Two answers further apart than this many refreshes do not measure the period (a rest, a hidden window).
@@ -41,8 +41,8 @@ vblank_presented :: proc(v: ^Vblank_Timing, at_ns: i64, msc: u64, refresh_ns: u3
 		// (neither period nor counter, sway's headless output: the gap between two pictures shown is a whole number of
 		// refreshes, counted against the period known, else the mode's; a gap of more than a few refreshes, a rest, says
 		// nothing)
-		gap := f64(at_ns - v.last_ns)
-		guess := v.period_ns != 0 ? v.period_ns : hint_ns
+		gap   := f64(at_ns - v.last_ns)
+		guess := v.period_ns != 0 ?v.period_ns: hint_ns
 		if guess > 0 {
 			k := math.round(gap / guess)
 			if k >= 1 && k <= VBLANK_GAP_REFRESHES_MAX && abs(gap / k - guess) < guess * VBLANK_GAP_TOLERANCE {
@@ -51,7 +51,7 @@ vblank_presented :: proc(v: ^Vblank_Timing, at_ns: i64, msc: u64, refresh_ns: u3
 		}
 	}
 	v.last_ns, v.msc = at_ns, msc
-	v.shown += 1
+	v.shown         += 1
 }
 
 // Two pictures with no counter further apart than this many refreshes do not measure the period (a rest).
@@ -61,8 +61,8 @@ vblank_presented :: proc(v: ^Vblank_Timing, at_ns: i64, msc: u64, refresh_ns: u3
 
 @(private = "file")
 vblank_period_sample :: proc(v: ^Vblank_Timing, per: f64) {
-	if per <= VBLANK_PERIOD_MIN_NS || per >= VBLANK_PERIOD_MAX_NS { return }
-	v.period_ns = v.period_ns == 0 ? per : v.period_ns + (per - v.period_ns) * VBLANK_PERIOD_SMOOTHING
+	if per <= VBLANK_PERIOD_MIN_NS || per >= VBLANK_PERIOD_MAX_NS do return
+	v.period_ns = v.period_ns == 0 ?per: v.period_ns + (per - v.period_ns) * VBLANK_PERIOD_SMOOTHING
 }
 
 // A picture was never shown. Pure.
@@ -81,15 +81,15 @@ vblank_discarded :: proc(v: ^Vblank_Timing) { v.discarded += 1 }
 // lead drops to what this picture took. On time: the lead drops a little, so that input is read later and a change of
 // the compositor is followed (src/md/infrastructure/vblank.md, "The start just in time"). Pure.
 vblank_lead_learn :: proc(lead: ^f64, present_ns, shown_ns: i64, period_ns: f64) {
-	if period_ns <= 0 || present_ns <= 0 || shown_ns <= present_ns { return }
+	if period_ns <= 0 || present_ns <= 0 || shown_ns <= present_ns do return
 	took := f64(shown_ns - present_ns)
 	// (the vblanks after the one the lead predicted: the first whose deadline the present made)
 	late := math.floor((took - lead^) / period_ns)
 	switch {
-	case late < 0:  lead^ = took
+	case late < 0: lead^ = took
 	case late == 0: lead^ -= period_ns * VBLANK_LEAD_AGE
 	case late == 1: lead^ = max(lead^, took - period_ns + VBLANK_LEAD_STEP_NS)
-	case:           return   // (two refreshes late or more: a hiccup or a queue)
+	case: return // (two refreshes late or more: a hiccup or a queue)
 	}
 	lead^ = clamp(lead^, 0, period_ns * VBLANK_LEAD_MAX_PERIODS)
 }

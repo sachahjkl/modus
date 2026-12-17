@@ -1,8 +1,23 @@
 # Live Note-Driven GUI Designer (`trame:designer`)
 
+Breadcrumb items carry their own IDs in the editable list. Moving or translating a label preserves its button.
+The canvas and exporter share the parser so that repeated labels select distinct destinations in both views.
+
+The executable owns the program identity and icon. The film tool imports only the application module so it can
+record the same interface without declaring a second executable identity.
+
+A typed toggle keeps the label on the declaring field. The inspector translates it each frame and gives
+the control the same accessible name. A separate binding supplies stable IDs. Neither the row index nor
+the translated words identify the control. Edits still target the original field for the source patch.
+The session binds a pointer to each annotated boolean during typed initialization. Both inspectors edit the same field.
+Undo and source patches use the usual session history.
+
 A live GUI designer built directly on Formula's compile-time `@(...)` typed notes, `base:compiler` introspection, `std:lang/lexer`, and `std:lang/parser`. A developer marks a plain Formula struct with `@(designer.Editable)` and field notes (`Section`, `Range`, `Color`, `Padding`, `Rect_Handle`, `Label`, `Hidden`, `Read_Only`). At compile time, `#run designer.schema_of(T)` extracts a static schema value with zero runtime reflection setup and records the source file path from `compiler.type_source_span(T)`. At run time, the designer renders a dense inspector and direct-manipulation canvas handles over the live interface, tracks transactions through `trame:undo`, and patches the originating `.fm` source file on disk without blocking the interface thread.
 
 ## Irreducible constraints
+
+Read each field and its typed notes from the same descriptor in `type_info(T).fields`.
+Declaration order determines section membership. Enum choices retain their declared values even when the schema limits the number of choices.
 
 1. **Identity-anchored patching, never stale byte offsets.** `compiler.type_source_span(T)` identifies the source file at compile time, never the write offset. After the first save, any edit that changes literal width (`8` -> `12.5`) shifts every byte offset that follows. Every write therefore re-reads the current `.fm` file on a worker thread, re-parses it with `std:lang/lexer` and `std:lang/parser`, locates the target declaration by semantic anchor (`source_symbol` keyed compound literal or struct field default), and resolves fresh byte spans on every save.
 2. **Zero main-thread I/O.** Reading the `.fm` file, hashing it with BLAKE3, lexing and parsing its AST, splicing the replacement slices, re-parsing to verify validity, and writing the temporary file atomically via `fsx.write_atomic` all run on a `trame:tasks` worker. The interface thread only updates live struct memory, builds the inspector and canvas overlay, and drains completed sync results.
@@ -25,9 +40,9 @@ Notes are ordinary Formula structs in `trame:designer`:
 - `@(designer.Rect_Handle{box_id = "card", axis = .Width})`: binds a scalar width/height/radius field to direct drag handles over the named `ui.Box`.
 - `@(designer.Hidden)` / `@(designer.Read_Only)`: omits a field or shows it read-only without patching.
 
-`comptime_inspector.fm` provides the zero-RTTI compile-time path powered by Formula's `#for f, idx in #fields(T)`, `#for ev, vi in #variants(E)`, `f.has_note(N)`, `f.note(N)`, and typed `v.(f)` lvalue field access:
+`comptime_inspector.fm` provides the zero-RTTI compile-time path powered by Formula's `#for f, idx in type_info(T).fields`, `#for ev, vi in type_info(E).variants`, `f.has_note(N)`, `f.note(N)`, and typed `v.(f)` lvalue field access:
 
-- `designer.inspect(target: ^$T, state: ^Inspect_State, baseline: ^T = nil)` unrolls every visible field of `T` directly into dense Trame inspector controls at check time. `@(designer.Hidden)` fields compile out completely, enum dropdowns unroll from `#variants(f.type)`, and edits mutate `&target.(f)` directly with zero `std:reflect`, zero `rawptr` casts, zero `#run schema_of` boilerplate, and no fixed `MAX_FIELDS` or `MAX_ENUM_VARIANTS` capacity limits.
+- `designer.inspect(target: ^$T, state: ^Inspect_State, baseline: ^T = nil)` unrolls every visible field of `T` directly into dense Trame inspector controls at check time. `@(designer.Hidden)` fields compile out completely, enum dropdowns unroll from `type_info(f.type).variants`, and edits mutate `&target.(f)` directly with zero `std:reflect`, zero `rawptr` casts, zero `#run schema_of` boilerplate, and no fixed `MAX_FIELDS` or `MAX_ENUM_VARIANTS` capacity limits.
 - `designer.struct_fields_equal`, `designer.struct_dirty_count`, `designer.struct_patch_entries`, and `designer.enum_variant_name` perform zero-RTTI equality checks, dirty counts, and Formula source-literal generation directly from `T` so callers can feed `designer.patch_source` without `std:reflect`.
 
 For full background file-sync sessions (`Session`) with canvas drag handles, `designer.schema_of($T)` still extracts a plain `Schema` value inside `#run` alongside `compiler.type_source_span(T)`.
@@ -42,7 +57,13 @@ Pure, deterministic, headless-testable transformation over source bytes:
 - Refuses non-literal initializers (`Expr_Binary`, `Expr_Call`, `Expr_Ident` other than `true`/`false`) unless the caller explicitly forces overwrite, returning `.Expression_Locked`.
 - Produces both the patched source bytes and a unified line-diff summary for the live code-morph preview pane.
 
+The Designer example submits a snapshot of the card when an edit changes it. A worker parses the source and prepares the diff rows. The latest edit owns delivery. Reset and close cancel delivery so an older job cannot restore an obsolete preview.
+
 ### Layer 3: Async file sync state machine (`sync.fm`)
+
+Each session allows one source job at a time. Submit it through the worker pool's nonblocking ingress ring.
+The worker publishes its result before waking the interface. Polling transfers that result without taking a lock.
+The session and the job each hold a reference so a job can finish after the inspector closes.
 
 Explicit state machine per `Session`:
 

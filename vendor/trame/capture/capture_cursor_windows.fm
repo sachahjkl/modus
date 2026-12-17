@@ -30,11 +30,11 @@ gdi32_cursor :: #foreign "system:Gdi32.lib"
 @(private)
 pointer_paint :: proc(f: ^Frame, physical: Rect) {
 	if f.order != .BGRA || physical.w <= 0 || physical.h <= 0 || f.width <= 0 || f.height <= 0 { return }
-	ci := win.CURSORINFO{cbSize = size_of(win.CURSORINFO)}
+	ci := win.CURSORINFO {cbSize = size_of(win.CURSORINFO)}
 	if !win.GetCursorInfo(&ci) || ci.flags & CURSOR_SHOWING == 0 || ci.hCursor == nil { return }
 	icon := win.HICON(ci.hCursor)
 	info: win.ICONINFO
-	if !GetIconInfo(icon, &info) { return }
+	if !GetIconInfo(icon, &info) do return
 	// (GetIconInfo hands copies of the cursor's bitmaps: they are ours to delete)
 	defer {
 		if info.hbmMask != nil { win.DeleteObject(win.HGDIOBJ(info.hbmMask)) }
@@ -48,44 +48,48 @@ pointer_paint :: proc(f: ^Frame, physical: Rect) {
 	} else if info.hbmMask != nil && win.GetObjectW(win.HANDLE(info.hbmMask), size_of(win.BITMAP), &bm) != 0 {
 		size = {bm.bmWidth, bm.bmHeight / 2}
 	}
-	if size.x <= 0 || size.y <= 0 { return }
+	if size.x <= 0 || size.y <= 0 do return
 	// Its top left in the picture's pixels (a picture of the output is its physical size; the ratio stands for another).
-	corner := [2]i32{ci.ptScreenPos.x - i32(info.xHotspot) - physical.x, ci.ptScreenPos.y - i32(info.yHotspot) - physical.y}
-	at := [2]i32{i32(f64(corner.x) * f64(f.width) / f64(physical.w)), i32(f64(corner.y) * f64(f.height) / f64(physical.h))}
+	corner := [2]i32 {ci.ptScreenPos.x - i32(info.xHotspot) - physical.x, ci.ptScreenPos.y - i32(info.yHotspot) - physical.y}
+	at     := [2]i32 {i32(f64(corner.x) * f64(f.width) / f64(physical.w)), i32(f64(corner.y) * f64(f.height) / f64(physical.h))}
 	dst, src, extent, ok := patch_clip({f.width, f.height}, at, size)
-	if !ok { return }
+	if !ok do return
 
 	dc := win.CreateCompatibleDC(nil)
-	if dc == nil { return }
+	if dc == nil do return
 	defer win.DeleteDC(dc)
-	bmi := win.BITMAPINFO{bmiHeader = {
-		biSize        = size_of(win.BITMAPINFOHEADER),
-		biWidth       = size.x,
-		biHeight      = -size.y,   // negative: rows top to bottom, as the frame's
-		biPlanes      = 1,
-		biBitCount    = 32,
-		biCompression = win.BI_RGB,
-	}}
+	bmi := win.BITMAPINFO {bmiHeader = {
+			biSize        = size_of(win.BITMAPINFOHEADER),
+			biWidth       = size.x,
+			biHeight      = -size.y, // negative: rows top to bottom, as the frame's
+			biPlanes      = 1,
+			biBitCount    = 32,
+			biCompression = win.BI_RGB,
+		}}
 	bits: rawptr
 	bitmap := win.CreateDIBSection(dc, &bmi, win.DIB_RGB_COLORS, &bits, nil, 0)
-	if bitmap == nil || bits == nil { return }
+	if bitmap == nil || bits == nil do return
 	defer win.DeleteObject(win.HGDIOBJ(bitmap))
 	previous := win.SelectObject(dc, win.HGDIOBJ(bitmap))
 	defer win.SelectObject(dc, previous)
 	patch := ([^]u8)(bits)[:int(size.x) * int(size.y) * 4]
-	row := int(extent.x) * 4
+	row   := int(extent.x) * 4
+
 	// (what is under the pointer first: a cursor that inverts, or is translucent, is drawn over it)
-	for y in 0 ..< int(extent.y) {
+	for y in 0..<int(extent.y) {
 		from := f.pixels[(int(dst.y) + y) * int(f.stride) + int(dst.x) * 4:][:row]
 		copy(patch[((int(src.y) + y) * int(size.x) + int(src.x)) * 4:][:row], from)
 	}
+
 	gdi_flush()
-	if !DrawIconEx(dc, 0, 0, icon, size.x, size.y, 0, nil, DI_NORMAL) { return }
+	if !DrawIconEx(dc, 0, 0, icon, size.x, size.y, 0, nil, DI_NORMAL) do return
 	// (GDI batches its calls: the bits are there once the batch ran)
 	gdi_flush()
-	for y in 0 ..< int(extent.y) {
+
+	for y in 0..<int(extent.y) {
 		to := f.pixels[(int(dst.y) + y) * int(f.stride) + int(dst.x) * 4:][:row]
 		copy(to, patch[((int(src.y) + y) * int(size.x) + int(src.x)) * 4:][:row])
+
 		// (GDI leaves the alpha as it pleases: a screen is opaque)
 		for x := 3; x < row; x += 4 { to[x] = 255 }
 	}

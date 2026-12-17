@@ -9,9 +9,9 @@ fmt :: #import "std:format"
 
 Init_Error :: enum u8 {
 	None,
-	No_Driver,   // the graphics API found no device: no driver, or one the program cannot load
-	No_Window,   // a device exists but cannot draw into this window
-	Failed,      // the device, its swap chain or its pipelines failed after the driver answered
+	No_Driver, // the graphics API found no device: no driver, or one the program cannot load
+	No_Window, // a device exists but cannot draw into this window
+	Failed, // the device, its swap chain or its pipelines failed after the driver answered
 	Shader_Model, // Direct3D 12: the device runs an older shader model than the program's shaders (backend_choose)
 }
 
@@ -21,15 +21,15 @@ Init_Error :: enum u8 {
 // of its own, and the failure must outlive that thread's allocations.
 Init_Failure :: struct {
 	error:      Init_Error,
-	detail:     [INIT_DETAIL_BYTES]u8,   // the driver's words, cut to fit
+	detail:     [INIT_DETAIL_BYTES]u8, // the driver's words, cut to fit
 	detail_len: int,
 }
 
 // The graphics API the renderer draws with, as a person knows it. Pass `r` for a specific renderer's active backend, or
 // nil for the process's chosen backend.
 graphics_api :: proc(r: ^Renderer = nil) -> string {
-	b := r != nil ? renderer_backend(r) : active_backend()
-	return b == .Vulkan ? "Vulkan" : "Direct3D 12"
+	b := r != nil ?renderer_backend(r): active_backend()
+	return b == .Vulkan ?"Vulkan": "Direct3D 12"
 }
 
 // Why the last init of `r` failed. `detail` points into `r`.
@@ -45,8 +45,8 @@ init_failure_text :: proc(r: ^Renderer, allocator: Allocator = context.allocator
 
 @(private)
 init_failure_sentence :: proc(error: Init_Error, detail: string, allocator: Allocator = context.allocator, api: string = "") -> string {
-	api := api != "" ? api : graphics_api()
-	why := detail != "" ? fmt.temp(": {}", detail) : ""
+	api  := api != "" ?api: graphics_api()
+	why  := detail != "" ?fmt.temp(": {}", detail): ""
 	hint := INSTALL_HINT
 	switch error {
 	case .None:
@@ -81,7 +81,9 @@ init_fail :: proc(r: ^Renderer, error: Init_Error, detail: string) -> bool {
 	r.failure.error = error
 	// (cut at a character's start: the detail is shown as text)
 	n := min(len(detail), INIT_DETAIL_BYTES)
+
 	for n > 0 && n < len(detail) && detail[n] & 0xC0 == 0x80 { n -= 1 }
+
 	r.failure.detail_len = copy(r.failure.detail[:], strings.trim_space(detail[:n]))
 	return false
 }

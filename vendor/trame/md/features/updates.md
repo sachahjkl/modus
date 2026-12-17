@@ -13,6 +13,13 @@ them are `prefs_page`'s already, and `update` stays a package with no interface.
 
 ## Decisions
 
+- **A frame reads a published status.** The updater owns the mutable offer. It copies the version and
+  result before it sends news. Readers pin the published strings while copying them. The next publication
+  with no reader frees old copies. A slow reader never makes the updater wait.
+- **Buttons submit requests to the window's chores.** A request holds the updater until delivery or rejection.
+  An install names the serial of the displayed offer. A change of channel or offer cancels a stale click.
+  Stop closes admission under the updater lock before releasing the program's reference.
+
 - **The rule of update.auto is read at each follow, not pushed by the program.** It is the preference and
   `Install.known && Install.running_it`. Each program called its `updates_auto` from three places (the start, the
   preference's change, the end of the install's reading) and one forgot a place. A map lookup and two fields a frame

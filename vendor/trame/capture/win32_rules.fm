@@ -6,23 +6,23 @@
 
 // What the Windows backend reads about a top-level window before it decides to list it.
 Win32_Window_Facts :: struct {
-	visible:    bool,     // IsWindowVisible
-	cloaked:    bool,     // DWMWA_CLOAKED: on another virtual desktop, a suspended UWP app, a hidden shell surface
-	minimized:  bool,     // IsIconic
-	has_owner:  bool,     // GetWindow(GW_OWNER): a dialog or a palette of another window
-	ex_style:   u32,      // GWL_EXSTYLE
+	visible:    bool, // IsWindowVisible
+	cloaked:    bool, // DWMWA_CLOAKED: on another virtual desktop, a suspended UWP app, a hidden shell surface
+	minimized:  bool, // IsIconic
+	has_owner:  bool, // GetWindow(GW_OWNER): a dialog or a palette of another window
+	ex_style:   u32, // GWL_EXSTYLE
 	class_name: string,
 	title:      string,
-	frame:      Rect,     // DWMWA_EXTENDED_FRAME_BOUNDS, physical
+	frame:      Rect, // DWMWA_EXTENDED_FRAME_BOUNDS, physical
 }
 
 WIN32_WS_EX_TOOLWINDOW :: 0x0000_0080
-WIN32_WS_EX_APPWINDOW  :: 0x0004_0000
+WIN32_WS_EX_APPWINDOW :: 0x0004_0000
 WIN32_WS_EX_NOACTIVATE :: 0x0800_0000
 
 // The shell's own surfaces: the wallpaper (Progman, WorkerW) and the taskbars. Visible, uncloaked, sometimes titled
 // ("Program Manager"), never what a user means by a window.
-WIN32_SHELL_CLASSES :: [4]string{"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+WIN32_SHELL_CLASSES :: ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"]
 
 // Whether a screenshot tool lists the window: what Alt+Tab shows, plus titled owned windows (a dialog is worth a
 // screenshot). In order:
@@ -33,13 +33,15 @@ WIN32_SHELL_CLASSES :: [4]string{"Progman", "WorkerW", "Shell_TrayWnd", "Shell_S
 //   - no area on screen and not minimized: an invisible helper;
 //   - then: listed when it has a title, or when it is an owner-less app window (WS_EX_APPWINDOW, no owner) with none.
 win32_window_listed :: proc(f: Win32_Window_Facts) -> bool {
-	if !f.visible || f.cloaked { return false }
+	if !f.visible || f.cloaked do return false
 	shell := WIN32_SHELL_CLASSES
-	for c in shell { if f.class_name == c { return false } }
+
+	for c in shell { if f.class_name == c do return false }
+
 	app_window := f.ex_style & WIN32_WS_EX_APPWINDOW != 0
 	if !app_window && f.ex_style & (WIN32_WS_EX_TOOLWINDOW | WIN32_WS_EX_NOACTIVATE) != 0 { return false }
-	if !f.minimized && (f.frame.w <= 0 || f.frame.h <= 0) { return false }
-	if f.title != "" { return true }
+	if !f.minimized && (f.frame.w <= 0 || f.frame.h <= 0) do return false
+	if f.title != "" do return true
 	return app_window && !f.has_owner
 }
 
@@ -62,11 +64,12 @@ Win32_Wait_Steps :: struct {
 // call it on a capture's worker, never on an interface's thread.
 win32_wait_until_gone :: proc(steps: Win32_Wait_Steps, limit_ms, poll_ms: i64) -> (seen, gone: bool) {
 	start := steps.now_ms(steps.data)
+
 	for {
-		if !steps.present(steps.data) { return seen, true }
-		seen = true
+		if !steps.present(steps.data) do return seen, true
+		seen     = true
 		elapsed := steps.now_ms(steps.data) - start
-		if elapsed >= limit_ms { return seen, false }
+		if elapsed >= limit_ms do return seen, false
 		steps.sleep(steps.data, clamp(poll_ms, 1, limit_ms - elapsed))
 	}
 }
@@ -80,9 +83,9 @@ Win32_Rotation :: enum i32 { Unspecified = 0, Identity = 1, Rotate90 = 2, Rotate
 // top-right one.
 win32_rotated_source :: proc(rotation: Win32_Rotation, x, y, w, h: i32) -> (sx, sy: i32) {
 	switch rotation {
-	case .Rotate90:            return h - 1 - y, x
-	case .Rotate180:           return w - 1 - x, h - 1 - y
-	case .Rotate270:           return y, w - 1 - x
+	case .Rotate90: return h - 1 - y, x
+	case .Rotate180: return w - 1 - x, h - 1 - y
+	case .Rotate270: return y, w - 1 - x
 	case .Identity, .Unspecified:
 	}
 	return x, y
@@ -92,7 +95,8 @@ win32_rotated_source :: proc(rotation: Win32_Rotation, x, y, w, h: i32) -> (sx, 
 // Windows.
 win32_executable_name :: proc(path: string) -> string {
 	for i := len(path) - 1; i >= 0; i -= 1 {
-		if path[i] == '\\' || path[i] == '/' { return path[i + 1:] }
+		if path[i] == '\\' || path[i] == '/' do return path[i + 1:]
 	}
+
 	return path
 }

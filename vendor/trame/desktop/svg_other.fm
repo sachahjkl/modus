@@ -1,0 +1,5 @@
+#+build !linux
+#module desktop
+
+@(private)
+svg_render_native :: proc(_: []u8, _: int, _: Allocator) -> (icon: File_Icon, ok: bool) { return }

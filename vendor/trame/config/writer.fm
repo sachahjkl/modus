@@ -14,8 +14,6 @@
 //	}
 //	config.user_writer_stop(&app.writer, &app.prefs)          // the last changes written, the thread ended
 
-#import "base:runtime"
-#import "std:sync"
 store :: #import "../store"
 #import "std:os"
 
@@ -23,9 +21,9 @@ store :: #import "../store"
 // version and the text.)
 User_Writer :: struct {
 	file:    store.Writer,
-	version: u64,    // the user_version of the last text handed over (or read from the file)
+	version: u64, // the user_version of the last text handed over (or read from the file)
 	open:    bool,
-	failed:  Atomic(bool),   // (atomic) a write failed since user_writer_failed last said so
+	failed:  Atomic(bool), // (atomic) a write failed since user_writer_failed last said so
 }
 
 // Starts the writer of `path`. The file has the values `p` holds now (just read): nothing to write until they change.
@@ -36,9 +34,9 @@ user_writer_start :: proc(wr: ^User_Writer, p: ^Prefs, path: string) {
 
 // The user's values, handed to the thread when they changed since the last text. On the loop, once per round.
 user_writer_save :: proc(wr: ^User_Writer, p: ^Prefs) {
-	if !wr.open || p.user_version == wr.version { return }
+	if !wr.open || p.user_version == wr.version do return
 	wr.version = p.user_version
-	store.writer_put(&wr.file, transmute([]u8)export(p, .Own, allocator = context.temp_allocator))
+	store.writer_put(&wr.file, transmute([]u8) export(p, .Own, allocator = context.temp_allocator))
 }
 
 // Whether a write failed since the last call (a full disk, a folder that cannot be made); the next change tries again.
@@ -46,7 +44,7 @@ user_writer_failed :: proc(wr: ^User_Writer) -> bool { return wr.failed.exchange
 
 // The last changes written, then the thread ends (when the program closes). False: a write failed and was not told.
 user_writer_stop :: proc(wr: ^User_Writer, p: ^Prefs) -> bool {
-	if !wr.open { return true }
+	if !wr.open do return true
 	user_writer_save(wr, p)
 	store.writer_close(&wr.file)
 	ok := !wr.failed.load(.Acquire)

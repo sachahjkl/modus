@@ -1,0 +1,110 @@
+#module store
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+
+// The worker checks for new requests without a wake on the producer's thread.
+@(private) STORE_UPDATE_POLL :: 50 * time.Millisecond
+
+@(private)
+Store_Update :: struct {
+	next:   ^Store_Update,
+	key:    string,
+	value:  string,
+	remove: bool,
+}
+
+// Read the initial file at startup. After opening, the producer keeps its own current state and calls set_later
+// and remove_later. The worker applies those changes in order. Flush and close drain every accepted request.
+open_queued :: proc(s: ^Store, path: string, allocator: Allocator = context.allocator,
+	separator: u8 = SEPARATOR, wait_ms := WAIT_MS, most_ms := MOST_MS,
+	on_failed: Failed_Proc = nil, user: rawptr = nil) -> bool {
+	s.saver.queued_store = s
+	return open(s, path, separator, wait_ms, most_ms, on_failed = on_failed, user = user, allocator = allocator)
+}
+
+// Enable queued writes for an existing store during startup, before its interface producer begins.
+@(private)
+store_enable_queue :: proc(s: ^Store) {
+	if s.saver.queued_store == s do return
+	sync.mutex_lock(&s.saver.mutex)
+	s.saver.queued_store = s
+	sync.cond_signal(&s.saver.changed)
+	sync.mutex_unlock(&s.saver.mutex)
+}
+
+// Queue a key and value for the worker. False means the request was refused. An empty path keeps no file.
+@(nonblocking)
+set_later :: proc(s: ^Store, key, value: string) -> bool {
+	if !fits(s, key, value) do return false
+	return store_update_publish(s, key, value, false)
+}
+
+// Queue a removal. False means the request was refused. Order is the same as for set_later.
+@(nonblocking)
+remove_later :: proc(s: ^Store, key: string) -> bool {
+	if !fits(s, key, "") do return false
+	return store_update_publish(s, key, "", true)
+}
+
+@(private = "file")
+store_update_publish :: proc(s: ^Store, key, value: string, remove: bool) -> bool {
+	if s.saver.queued_store != s do return false
+	if s.saver.path == "" do return true
+	if s.saver.thread == nil do return false
+	heap      := os.heap_allocator()
+	update    := memory.new(Store_Update, heap) or { return false }
+	update.key = strings.clone(key, heap) or { memory.free(update, heap); return false }
+	update.value = strings.clone(value, heap) or {
+		memory.free(update.key, heap)
+		memory.free(update, heap)
+		return false
+	}
+	update.remove = remove
+	head         := intrinsics.atomic_load(&s.updates)
+
+	for {
+		update.next = head
+		previous, published := intrinsics.atomic_compare_exchange_strong(&s.updates, head, update)
+		if published do return true
+		head = previous
+	}
+}
+
+@(private)
+store_updates_pending :: proc(s: ^Store) -> bool {
+	return s != nil && intrinsics.atomic_load(&s.updates) != nil
+}
+
+// The saver holds its mutex. Detach and reverse a whole batch so replacements and removals keep publication order.
+@(private)
+store_updates_drain :: proc(s: ^Store) -> bool {
+	head := intrinsics.atomic_exchange(&s.updates, nil)
+	if head == nil do return false
+	ordered: ^Store_Update
+
+	for head != nil {
+		next := head.next
+		head.next, ordered, head = ordered, head, next
+	}
+
+	heap    := os.heap_allocator()
+	changed := false
+
+	for ordered != nil {
+		update := ordered
+		ordered = update.next
+		if update.remove { changed = remove_locked(s, update.key) || changed }
+		else { changed = set_locked(s, update.key, update.value) || changed }
+		memory.free(update.key, heap)
+		memory.free(update.value, heap)
+		memory.free(update, heap)
+	}
+
+	if changed { saver_touch(&s.saver) }
+	return true
+}

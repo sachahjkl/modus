@@ -20,7 +20,7 @@ Dl_Info :: struct {
 	dladdr :: proc(addr: rawptr, info: ^Dl_Info) -> i32 ---
 }
 
-@(private = "file") SIGNALS :: [4]posix.Signal{.SIGILL, .SIGFPE, .SIGSEGV, .SIGBUS}
+@(private = "file") SIGNALS :: [4]posix.Signal {.SIGILL, .SIGFPE, .SIGSEGV, .SIGBUS}
 
 // The handlers replaced, per signal (written once under `lock`, read in the handler).
 @(private = "file") replaced: [4]posix.sigaction_t
@@ -32,12 +32,13 @@ Dl_Info :: struct {
 // after the runner's main started: session.start, unwatched.run and testkit.temp_folder do.
 arm :: proc() {
 	sync.mutex_lock(&lock); defer sync.mutex_unlock(&lock)
+
 	for sig, i in SIGNALS {
 		cur: posix.sigaction_t
-		if posix.sigaction(sig, nil, &cur) != .OK { continue }
-		if .SIGINFO in cur.sa_flags && cur.sa_sigaction == handler { continue }
+		if posix.sigaction(sig, nil, &cur) != .OK do continue
+		if .SIGINFO in cur.sa_flags && cur.sa_sigaction == handler do continue
 		replaced[i] = cur
-		act := posix.sigaction_t{sa_flags = {.SIGINFO, .ONSTACK}}
+		act        := posix.sigaction_t {sa_flags = {.SIGINFO, .ONSTACK}}
 		act.sa_sigaction = handler
 		posix.sigemptyset(&act.sa_mask)
 		posix.sigaction(sig, &act, nil)
@@ -47,10 +48,10 @@ arm :: proc() {
 @(private = "file")
 signal_name :: proc "contextless" (sig: posix.Signal) -> string {
 	#partial switch sig {
-	case .SIGILL:  return "SIGILL"
-	case .SIGFPE:  return "SIGFPE"
+	case .SIGILL: return "SIGILL"
+	case .SIGFPE: return "SIGFPE"
 	case .SIGSEGV: return "SIGSEGV"
-	case .SIGBUS:  return "SIGBUS"
+	case .SIGBUS: return "SIGBUS"
 	}
 	return "signal"
 }
@@ -70,38 +71,42 @@ pc_of :: proc "contextless" (info: ^posix.siginfo_t, uctx: rawptr) -> uintptr {
 
 @(private = "file")
 cstr :: proc "contextless" (c: cstring) -> string {
-	if c == nil { return "" }
+	if c == nil do return ""
 	p := ([^]u8)(c)
 	n := 0
+
 	for p[n] != 0 { n += 1 }
+
 	return string(p[:n])
 }
 
 @(private = "file")
 handler :: proc "c" (sig: posix.Signal, info: ^posix.siginfo_t, uctx: rawptr) {
 	i := -1
+
 	for s, k in SIGNALS { if s == sig { i = k } }
-	pc := pc_of(info, uctx)
-	again := pc != 0 && pc == last_pc
+
+	pc     := pc_of(info, uctx)
+	again  := pc != 0 && pc == last_pc
 	last_pc = pc
 
-	s := Site{signal = signal_name(sig), pc = pc, again = again}
+	s := Site {signal = signal_name(sig), .pc, .again}
 	if sig == .SIGSEGV || sig == .SIGBUS { s.memory, s.fault = true, uintptr(info.si_addr) }
 	#if target.ARCH == .amd64 {
-		if sig == .SIGILL && pc != 0 { s.trap = (^[2]u8)(pc)^ == {0x0f, 0x0b} }
+		if sig == .SIGILL && pc != 0 { s.trap = (^[2]u8)(pc)^ == { 0x0f, 0x0b } }
 	}
 	dl: Dl_Info
 	if pc != 0 && dladdr(rawptr(pc), &dl) != 0 {
-		s.module, s.base = cstr(dl.fname), uintptr(dl.fbase)
+		s.module, s.base     = cstr(dl.fname), uintptr(dl.fbase)
 		s.symbol, s.sym_addr = cstr(dl.sname), uintptr(dl.saddr)
 	}
 	buf: [512]u8
-	n := format(buf[:], s)
+	n := format(buf, s)
 	posix.write(posix.STDERR_FILENO, raw_data(buf[:]), uint(n))
 
 	if again || i < 0 {
 		// (the replaced handler returned and the thread faulted again: end by the signal, not spin)
-		dfl := posix.sigaction_t{}
+		dfl := posix.sigaction_t {}
 		dfl.sa_handler = cast(rawptr)(posix.SIG_DFL)
 		posix.sigaction(sig, &dfl, nil)
 		return
@@ -113,10 +118,10 @@ handler :: proc "c" (sig: posix.Signal, info: ^posix.siginfo_t, uctx: rawptr) {
 	}
 	h := prev.sa_handler
 	if rawptr(h) == rawptr(posix.SIG_DFL) || rawptr(h) == rawptr(posix.SIG_IGN) {
-		dfl := posix.sigaction_t{}
+		dfl := posix.sigaction_t {}
 		dfl.sa_handler = cast(rawptr)(posix.SIG_DFL)
 		posix.sigaction(sig, &dfl, nil)
-		return   // (the instruction runs again under the default: the process ends by the signal)
+		return // (the instruction runs again under the default: the process ends by the signal)
 	}
 	(transmute(proc "c" (posix.Signal))(h))(sig)
 }

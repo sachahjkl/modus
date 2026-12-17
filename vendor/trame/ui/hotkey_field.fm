@@ -15,30 +15,29 @@ fmt :: #import "std:format"
 #import "std:math"
 i18n :: #import "../i18n"
 #import "../platform"
-#import "std:os"
 
 hotkey_field :: proc(id: string, hk: ^platform.Hotkey) -> (changed: bool) {
-	s := gs()
-	em := font_size()
-	key := key_from_string(parent_box().key, id)   // (the key build_box gives it: its state is known before it is built)
+	s         := gs()
+	em        := font_size()
+	key       := key_from_string(parent_box().key, id) // (the key build_box gives it: its state is known before it is built)
 	recording := s.hotkey_recorder == key
-	if recording && s.focus_key != key { s.hotkey_recorder, recording = 0, false }   // (the keyboard went elsewhere)
+	if recording && s.focus_key != key { s.hotkey_recorder, recording = 0, false } // (the keyboard went elsewhere)
 	if recording {
 		if got, ok := key_take(); ok {
 			switch {
 			case got.key == .Escape && got.mods == {}:
 				s.hotkey_recorder, recording = 0, false
 			case platform.hotkey_complete(got):
-				hk^ = got
+				hk^     = got
 				changed = true
 				s.hotkey_recorder, recording = 0, false
-			}   // (a key alone is no shortcut, Print Screen apart: the field waits for one)
+			} // (a key alone is no shortcut, Print Screen apart: the field waits for one)
 		}
 	}
 	empty := hk.key == .None && hk.char == 0
-	text := recording ? i18n.tr("Press the keys…") : empty ? i18n.tr("Click, then press the keys") : platform.key_text(hk^)
-	if !s.has_next || s.next_mod.height == nil { next_default({height = px(math.round(em * 2))}) }
-	next_default({radius = em * shape_of(.Control)})   // (a button's corners)
+	text  := recording ?i18n.tr("Press the keys…"): empty ?i18n.tr("Click, then press the keys"): platform.key_text(hk^)
+	if !s.has_next || s.next_mod.height == nil { next_default({ height = px(math.round(em * 2)) }) }
+	next_default({radius = em * shape_of(.Control)}) // (a button's corners)
 	push_tags("input")
 	if recording || empty { push_tags("weak") }
 	b := build_box({.Clickable, .Focusable, .Draw_Background, .Draw_Border, .Draw_Focus_Ring, .Sunken, .Draw_Text}, fmt.temp("{}{}", text, id_part(id)))
@@ -62,6 +61,7 @@ hotkey_recording :: proc() -> bool { return gs().hotkey_recorder != 0 }
 // The part of an id that makes the key ("###keys" of "words###keys"), kept when the field writes its own words.
 @(private = "file")
 id_part :: proc(id: string) -> string {
-	for i := 0; i + 3 <= len(id); i += 1 { if id[i:i + 3] == "###" { return id[i:] } }
+	for i := 0; i + 3 <= len(id); i += 1 { if id[i:i + 3] == "###" do return id[i:] }
+
 	return fmt.temp("###{}", id)
 }

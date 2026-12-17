@@ -1,12 +1,15 @@
 #module ui
 
 #import "std:math"
+#import "std:sync"
 #import "std:text/utf8"
 #import "../draw"
 i18n :: #import "../i18n"
 #import "../font"
 #import "../platform"
 #import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // An integrated title bar (platform.set_integrated_title): the app's own boxes are the title bar.
 //
@@ -26,8 +29,8 @@ i18n :: #import "../i18n"
 // Logical size of a caption button (Windows 10 / 11: 46 x 32 px at 100 %); its height is the title bar's. It follows
 // the interface scale, zoom included (caption_button_size, features/caption-buttons.md).
 CAPTION_BUTTON_WIDTH :: 46
-CAPTION_GLYPH_SIZE   :: 10
-CAPTION_CLOSE_HOT    :: 0xc42b1cff   // the system's close button under the pointer
+CAPTION_GLYPH_SIZE :: 10
+CAPTION_CLOSE_HOT :: 0xc42b1cff // the system's close button under the pointer
 // Windows' caption buttons (WinUI: subtle fill secondary / tertiary), dark and light themes, in sRGB; how much a press
 // dims the close button and the glyphs; the glyph of an inactive window.
 @(private = "file") CAPTION_FILL_HOT_DARK :: 0.0605
@@ -38,18 +41,19 @@ CAPTION_CLOSE_HOT    :: 0xc42b1cff   // the system's close button under the poin
 @(private = "file") CAPTION_CLOSE_GLYPH_PRESS_DIM :: 0.3
 @(private = "file") CAPTION_GLYPH_PRESS_DIM :: 0.2
 @(private = "file") CAPTION_GLYPH_INACTIVE_ALPHA :: 0.36
-@(private = "file") CAPTION_DRAWN_EPS :: 0.001    // hot + press under this: nothing to fill
+@(private = "file") CAPTION_DRAWN_EPS :: 0.001 // hot + press under this: nothing to fill
 @(private = "file") CAPTION_STATE_EPS :: 0.01
 // Segoe Fluent Icons / Segoe MDL2 Assets.
 @(private = "file") CAPTION_GLYPH_MINIMIZE :: 0xE921
 @(private = "file") CAPTION_GLYPH_MAXIMIZE :: 0xE922
 @(private = "file") CAPTION_GLYPH_RESTORE :: 0xE923
 @(private = "file") CAPTION_GLYPH_CLOSE :: 0xE8BB
-@(private = "file") CAPTION_RESTORE_OFFSET :: 0.2   // the back square of the restore shape, of the glyph's size
+@(private = "file") CAPTION_RESTORE_OFFSET :: 0.2 // the back square of the restore shape, of the glyph's size
 
 // `if title_bar(id) { ... }`: a row (size from `next` / the style) whose empty parts drag the window.
 // Under a theme's caption (Theme_Caption, theme-design.md layer 9) the bar draws its band over its face, and what is
 // built in it takes the caption's ink and, when it says so, the bold face.
+@(scoped)
 title_bar :: proc(id: string, flags: Box_Flags = {}) -> bool #expand {
 	__deferred_r0 := __title_bar_impl(id, flags)
 	defer title_bar_end()
@@ -84,6 +88,7 @@ title_bar_end :: proc() {
 // `if ui.caption_text() { ... }`: what the block builds takes the text of the theme's band (its bold face when the
 // theme says so), for a program that draws its own title bar with caption_band. Its ink goes on the bar's box:
 // `b.ink = ink` from caption_band_ink.
+@(scoped)
 caption_text :: proc() -> bool #expand {
 	__deferred_r0 := __caption_text_impl()
 	defer pop_style()
@@ -122,14 +127,87 @@ set_window_button_names :: proc(s: ^State, minimize, maximize, restore, close: s
 
 @(private)
 Caption_Draw :: struct {
-	button: platform.Caption_Button,
-	maxed:  bool,
-	active: bool,
-	dark:   bool,
-	under:  Color,   // what the button is drawn over (the title bar's background)
+	button:     platform.Caption_Button,
+	maxed:      bool,
+	active:     bool,
+	dark:       bool,
+	under:      Color, // what the button is drawn over (the title bar's background)
 	glyph_font: font.Font_Id,
-	dpi:    f32,
-	keys:   bool,    // the theme's keys (Caption_Buttons.Keys), not the system's buttons
+	dpi:        f32,
+	keys:       bool, // the theme's keys (Caption_Buttons.Keys), not the system's buttons
+}
+
+@(private)
+Chrome_Window_State :: struct {
+	maximized:      bool,
+	drag_threshold: Vec2,
+	requested:      collections.Array(platform.Caption_Button),
+}
+
+// Read the native state at the host boundary, before building the caption and tab strips.
+@(private)
+chrome_window_prepare :: proc(s: ^State, win: ^platform.Window) {
+	s.chrome_window.maximized      = win != nil && platform.is_integrated_title(win) && platform.is_maximized(win)
+	s.chrome_window.drag_threshold = platform.drag_threshold(win)
+}
+
+// Native window commands belong to the window owner, outside the build.
+@(private)
+chrome_window_apply :: proc(s: ^State) {
+	requests := s.chrome_window.requested
+	s.chrome_window.requested = {}
+	window := s.window
+	if window == nil do return
+
+	for button in collections.to_slice(&requests) {
+		switch button {
+		case .Minimize: platform.minimize(window)
+		case .Maximize: platform.toggle_maximize(window)
+		case .Close: platform.request_close(window)
+		}
+	}
+}
+
+@(private = "file")
+Caption_Font_Job :: struct {
+	state:  ^State,
+	face:   font.Font_Id,
+	worked: bool,
+}
+
+@(private = "file")
+caption_font_request :: proc(s: ^State) {
+	if s.caption_font_tried || s.fonts == nil do return
+	job      := memory.new(Caption_Font_Job, os.heap_allocator()) or { return }
+	job.state = s
+	sync.wait_group_add(&s.font_jobs, 1)
+	s.caption_font_tried = task_submit(s, caption_font_load, caption_font_ready, job, caption_font_release, nil, false)
+	if !s.caption_font_tried { s.anim_busy = true }
+}
+
+@(private = "file")
+caption_font_load :: proc(data: rawptr) {
+	job       := (^Caption_Font_Job)(data)
+	job.worked = true
+	defer sync.wait_group_done(&job.state.font_jobs)
+	face, found := font.load_system(job.state.fonts, "Segoe Fluent Icons")
+	if !found { face, _ = font.load_system(job.state.fonts, "Segoe MDL2 Assets") }
+	job.face = face
+}
+
+@(private = "file")
+caption_font_ready :: proc(data: rawptr, _: u64) {
+	job := (^Caption_Font_Job)(data)
+	job.state.caption_font = job.face
+	if job.face != 0 { job.state.anim_busy = true }
+	caption_font_release(data)
+}
+
+@(private = "file")
+caption_font_release :: proc(data: rawptr) {
+	job := (^Caption_Font_Job)(data)
+	if !job.worked { sync.wait_group_done(&job.state.font_jobs) }
+	memory.free(job, os.heap_allocator())
 }
 
 // The caption buttons (minimize, maximize or restore, close) in the current row, as tall as it, at the system's width
@@ -138,21 +216,23 @@ Caption_Draw :: struct {
 // is the system's (platform.set_integrated_title false): the system draws them there.
 window_buttons :: proc() -> (clicked: platform.Caption_Button, ok: bool) {
 	s := gs()
-	if s.window != nil && !platform.is_integrated_title(s.window) { return }
-	maxed := s.window != nil && platform.is_maximized(s.window)
+	if s.window != nil && !platform.is_integrated_title(s.window) do return
+	maxed  := s.chrome_window.maximized
 	active := s.window == nil || s.window.active
 	// (a name the program did not set is the toolkit's, in the language in use)
-	names := s.caption_names
-	defaults := [4]string{i18n.tr("window", "Minimize"), i18n.tr("window", "Maximize"), i18n.tr("window", "Close"), i18n.tr("window", "Restore")}
+	names    := s.caption_names
+	defaults := [4]string {i18n.tr("window", "Minimize"), i18n.tr("window", "Maximize"), i18n.tr("window", "Close"), i18n.tr("window", "Restore")}
+
 	for &n, i in names { if n == "" { n = defaults[i] } }
-	ids := [platform.Caption_Button]string{.Minimize = "###wb_min", .Maximize = "###wb_max", .Close = "###wb_close"}
+
+	ids := [platform.Caption_Button]string {.Minimize = "###wb_min", .Maximize = "###wb_max", .Close = "###wb_close"}
 	clicked, ok, s.caption_keys = caption_row(ids, {.Minimize, .Maximize, .Close}, maxed, active, names)
 	if ok && s.window != nil {
-		switch clicked {
-		case .Minimize: platform.minimize(s.window)
-		case .Maximize: platform.toggle_maximize(s.window)
-		case .Close:    platform.request_close(s.window)
+		requests := &s.chrome_window.requested
+		if requests.allocator.procedure == nil {
+			requests^ = collections.array_make(platform.Caption_Button, 1, frame_allocator())
 		}
+		_ = collections.append(requests, clicked)
 	}
 	return
 }
@@ -169,74 +249,106 @@ caption_button_size :: proc(s: ^State) -> (width, glyph: f32) {
 // close, restore). Returns the one clicked and the boxes' keys (0: not built).
 @(private)
 caption_row :: proc(ids: [platform.Caption_Button]string, shown: bit_set[platform.Caption_Button], maxed, active: bool, names: [4]string) -> (clicked: platform.Caption_Button, ok: bool, keys: [platform.Caption_Button]Key) {
-	s := gs()
+	s    := gs()
 	w, _ := caption_button_size(s)
-	dpi := s.scale
-	if !s.caption_font_tried {
-		s.caption_font_tried = true
-		// Windows 11's icon font, else Windows 10's; without either the glyphs are drawn as shapes
-		id, found := font.load_system(s.fonts, "Segoe Fluent Icons")
-		if !found { id, found = font.load_system(s.fonts, "Segoe MDL2 Assets") }
-		s.caption_font = found ? id : 0
-	}
+	dpi  := s.scale
+	caption_font_request(s)
 	under := parent_box().bg
 	if under.a < 0.5 { under = s.backdrop }
-	dark := color("hover").r > 0.5   // the palette's hover tint is white on dark themes
+	dark    := color("hover").r > 0.5 // the palette's hover tint is white on dark themes
 	as_keys := caption_shown().buttons == .Keys
+
 	for b in platform.Caption_Button {
-		if b not_in shown { continue }
+		if b not_in shown do continue
 		next({width = px(w), height = pct(1)})
-		box := build_box({.Clickable}, ids[b])
+		box       := build_box({.Clickable}, ids[b])
 		box.cursor = .Arrow
-		d := frame_new(Caption_Draw)
-		d^ = {button = b, maxed = maxed, active = active, dark = dark, under = under, glyph_font = s.caption_font, dpi = dpi, keys = as_keys}
+		d         := frame_new(Caption_Draw)
+		d^         = {button = b, .maxed, .active, .dark, .under, glyph_font = s.caption_font, .dpi, keys = as_keys}
 		box.custom, box.custom_user = caption_draw, d
 		keys[b] = box.key
-		at := b == .Maximize && maxed ? 3 : int(b)
+		at     := b == .Maximize && maxed ?3: int(b)
 		a11y_default(box, {role = .Button, name = names[at]})
 		if signal(box).clicked { clicked, ok = b, true }
 	}
+
 	return
+}
+
+@(private)
+Caption_Edges :: struct {
+	top, bottom: Rect,
+	parent:      ^Caption_Edges,
+}
+
+// Keep the ancestor's painted strips outside the fill without moving the button or clipping its glyph.
+@(private = "file")
+caption_fill_rect :: proc(r: Rect) -> Rect {
+	fill := r
+
+	for edges := gs().caption_edges; edges != nil; edges = edges.parent {
+		top, bottom := edges.top, edges.bottom
+		if top.min.x <= r.min.x && r.max.x <= top.max.x && top.min.y <= r.min.y && r.min.y < top.max.y {
+			fill.min.y = max(fill.min.y, top.max.y)
+		}
+		if bottom.min.x <= r.min.x && r.max.x <= bottom.max.x && bottom.min.y < r.max.y && r.max.y <= bottom.max.y {
+			fill.max.y = min(fill.max.y, bottom.min.y)
+		}
+	}
+
+	return fill
 }
 
 @(private)
 caption_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	d := (^Caption_Draw)(user)
 	if d.keys { caption_key_draw(b, d, dc); return }
-	hot := b.hot_t
+	hot   := b.hot_t
 	press := b.active_t
 	// the system's fills (WinUI: subtle fill secondary / tertiary), mixed in sRGB over the title bar as it does
-	glyph := d.dark ? draw.Color{1, 1, 1, 1} : draw.Color{0, 0, 0, 1}
+	glyph := d.dark ?draw.Color {1, 1, 1, 1}: draw.Color {0, 0, 0, 1}
 	bg: Color
-	if d.button == .Close && edged() {   // (the edged finish: a red block, at rest too, as a console's window has)
-		close_block(dc, b.rect, hot, press)
-		glyph = {1, 1, 1, d.active || hot > CAPTION_STATE_EPS ? 1 : 0.75}
+	block := d.button == .Close && edged()
+	if block { // (the edged finish: a red block, at rest too, as a console's window has)
+		glyph = {1, 1, 1, d.active || hot > CAPTION_STATE_EPS ?1: 0.75}
 	} else if d.button == .Close && hot + press > CAPTION_DRAWN_EPS {
-		red := draw.hex(CAPTION_CLOSE_HOT)
-		bg = srgb_mix(d.under, red, min(hot + press, 1) * (1 - CAPTION_CLOSE_PRESS_DIM * press))
-		glyph = draw.mix(glyph, draw.Color{1, 1, 1, 1}, min(hot + press, 1))
+		red    := draw.hex(CAPTION_CLOSE_HOT)
+		bg      = srgb_mix(d.under, red, min(hot + press, 1) * (1 - CAPTION_CLOSE_PRESS_DIM * press))
+		glyph   = draw.mix(glyph, draw.Color {1, 1, 1, 1}, min(hot + press, 1))
 		glyph.a = 1 - CAPTION_CLOSE_GLYPH_PRESS_DIM * press
 	} else {
-		tint := d.dark ? draw.Color{1, 1, 1, 1} : draw.Color{0, 0, 0, 1}
-		k := d.dark ? CAPTION_FILL_HOT_DARK * hot * (1 - press) + CAPTION_FILL_PRESS_DARK * press : CAPTION_FILL_HOT_LIGHT * hot * (1 - press) + CAPTION_FILL_PRESS_LIGHT * press
-		bg = srgb_mix(d.under, tint, k)
+		tint := d.dark ?draw.Color {1, 1, 1, 1}: draw.Color {0, 0, 0, 1}
+		k    := d.dark ?CAPTION_FILL_HOT_DARK * hot * (1 - press) + CAPTION_FILL_PRESS_DARK * press: CAPTION_FILL_HOT_LIGHT * hot * (1 - press) + CAPTION_FILL_PRESS_LIGHT * press
+		bg    = srgb_mix(d.under, tint, k)
 		if !d.active && hot < CAPTION_STATE_EPS { glyph.a = CAPTION_GLYPH_INACTIVE_ALPHA }
 		else if press > CAPTION_STATE_EPS { glyph.a = 1 - CAPTION_GLYPH_PRESS_DIM * press }
 	}
-	if hot + press > CAPTION_DRAWN_EPS && !(d.button == .Close && edged()) { draw.rect(dc, b.rect, bg) }
-	glyph_size := math.round(CAPTION_GLYPH_SIZE * d.dpi)   // (caption_button_size's glyph)
+	if block || hot + press > CAPTION_DRAWN_EPS {
+		fill := caption_fill_rect(b.rect)
+		if fill.min.y < fill.max.y {
+			if block {
+				// Clip the original block so it adds no second edge next to the caption's.
+				if fill != b.rect { draw.push_clip(dc, fill) }
+				close_block(dc, b.rect, hot, press)
+				if fill != b.rect { draw.pop_clip(dc) }
+			} else {
+				draw.rect(dc, fill, bg)
+			}
+		}
+	}
+	glyph_size := math.round(CAPTION_GLYPH_SIZE * d.dpi) // (caption_button_size's glyph)
 	c := draw.rect_center(b.rect)
 	if d.glyph_font != 0 {
 		cp: rune
 		switch d.button {
 		case .Minimize: cp = CAPTION_GLYPH_MINIMIZE
-		case .Maximize: cp = d.maxed ? CAPTION_GLYPH_RESTORE : CAPTION_GLYPH_MAXIMIZE
-		case .Close:    cp = CAPTION_GLYPH_CLOSE
+		case .Maximize: cp = d.maxed ?CAPTION_GLYPH_RESTORE: CAPTION_GLYPH_MAXIMIZE
+		case .Close: cp = CAPTION_GLYPH_CLOSE
 		}
 		gl := font.glyph(gs().fonts, d.glyph_font, glyph_size, cp)
 		if gl.size.x > 0 {
 			buf, n := utf8.encode_rune(cp)
-			pen := draw.Vec2{math.round(c.x - (gl.offset.x + gl.size.x * 0.5)), math.round(c.y - (gl.offset.y + gl.size.y * 0.5))}
+			pen    := draw.Vec2 {math.round(c.x - (gl.offset.x + gl.size.x * 0.5)), math.round(c.y - (gl.offset.y + gl.size.y * 0.5))}
 			draw.text(dc, d.glyph_font, glyph_size, pen, glyph, string(buf[:n]))
 			return
 		}
@@ -255,21 +367,21 @@ caption_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 // caption button's width: it is the window's hit region (Snap Layouts over the maximise button).
 @(private = "file")
 caption_key_draw :: proc(b: ^Box, d: ^Caption_Draw, dc: ^draw.Context) {
-	s := gs()
-	h := math.round((b.rect.max.y - b.rect.min.y) * CAPTION_KEY_HEIGHT)
-	w := math.round(h * CAPTION_KEY_ASPECT)
-	c := draw.rect_center(b.rect)
-	at := Vec2{math.round(c.x - w * 0.5), math.round(c.y - h * 0.5)}
-	key := Rect{at, at + Vec2{w, h}}
-	k := color_from_tags(s, b.tags_key, "button background")
+	s    := gs()
+	h    := math.round((b.rect.max.y - b.rect.min.y) * CAPTION_KEY_HEIGHT)
+	w    := math.round(h * CAPTION_KEY_ASPECT)
+	c    := draw.rect_center(b.rect)
+	at   := Vec2 {math.round(c.x - w * 0.5), math.round(c.y - h * 0.5)}
+	key  := Rect {at, at + Vec2 {w, h}}
+	k    := color_from_tags(s, b.tags_key, "button background")
 	held := b.active_t >= 0.5
-	pressed: f32 = held ? 1 : 0
+	pressed: f32 = held ?1: 0
 	machined_bevel(dc, key, 0, {k.r, k.g, k.b, 1}, b.hot_t, pressed)
-	ink := color_from_tags(s, b.tags_key, "text")
+	ink  := color_from_tags(s, b.tags_key, "text")
 	ink.a = 1
 	size := math.round(h * CAPTION_KEY_GLYPH)
-	gc := draw.rect_center(key)
-	if held { p := px1(); gc += Vec2{p, p} }
+	gc   := draw.rect_center(key)
+	if held { p := px1(); gc += Vec2 { p, p } }
 	// (the minimise bar lies at the foot of the glyph's square, as Windows drew it)
 	if d.button == .Minimize { gc.y += math.round(size * 0.5) - max(1, math.round(d.dpi)) }
 	caption_shape(dc, d, gc, size, ink)
@@ -278,17 +390,17 @@ caption_key_draw :: proc(b: ^Box, d: ^Caption_Draw, dc: ^draw.Context) {
 // The glyphs drawn as shapes, when no icon font is installed: 1 px strokes on whole pixels.
 @(private)
 caption_shape :: proc(dc: ^draw.Context, d: ^Caption_Draw, c: Vec2, size: f32, color: Color) {
-	t := max(1, math.round(d.dpi))
-	half := math.round(size * 0.5)
+	t      := max(1, math.round(d.dpi))
+	half   := math.round(size * 0.5)
 	cx, cy := math.round(c.x), math.round(c.y)
 	switch d.button {
 	case .Minimize:
 		draw.rect(dc, {{cx - half, cy}, {cx + half, cy + t}}, color)
 	case .Maximize:
 		if d.maxed {
-			o := math.round(size * CAPTION_RESTORE_OFFSET)
-			back := Rect{{cx - half + o, cy - half}, {cx + half, cy + half - o}}
-			front := Rect{{cx - half, cy - half + o}, {cx + half - o, cy + half}}
+			o     := math.round(size * CAPTION_RESTORE_OFFSET)
+			back  := Rect {{cx - half + o, cy - half}, {cx + half, cy + half - o}}
+			front := Rect {{cx - half, cy - half + o}, {cx + half - o, cy + half}}
 			draw.rect(dc, {back.min, {back.max.x, back.min.y + t}}, color)
 			draw.rect(dc, {{back.max.x - t, back.min.y}, back.max}, color)
 			draw.rect(dc, front, color, 0, t)
@@ -297,8 +409,9 @@ caption_shape :: proc(dc: ^draw.Context, d: ^Caption_Draw, c: Vec2, size: f32, c
 		}
 	case .Close:
 		len := size * math.SQRT_TWO
-		bar := Rect{{cx - len * 0.5, cy - t * 0.5}, {cx + len * 0.5, cy + t * 0.5}}
-		for angle in ([2]f32{0.125, -0.125}) {
+		bar := Rect {{cx - len * 0.5, cy - t * 0.5}, {cx + len * 0.5, cy + t * 0.5}}
+
+		for angle in ([2]f32 { 0.125, -0.125 }) {
 			draw.push_transform(dc, draw.affine_around(draw.affine_rotate(angle), {cx, cy}))
 			draw.rect(dc, bar, color)
 			draw.pop_transform(dc)
@@ -309,10 +422,10 @@ caption_shape :: proc(dc: ^draw.Context, d: ^Caption_Draw, c: Vec2, size: f32, c
 // `a` and `b` (linear) mixed by `t` as an sRGB blend would (how the system's caption buttons are specified).
 @(private)
 srgb_mix :: proc(a, b: Color, t: f32) -> Color {
-	enc :: proc(c: f32) -> f32 { return c <= 0.0031308 ? c * 12.92 : 1.055 * math.pow(c, 1 / 2.4) - 0.055 }
-	ea := [3]f32{enc(a.r), enc(a.g), enc(a.b)}
-	eb := [3]f32{enc(b.r), enc(b.g), enc(b.b)}
-	m := ea + (eb - ea) * t
+	enc :: proc(c: f32) -> f32 { return c <= 0.0031308 ?c * 12.92: 1.055 * math.pow(c, 1 / 2.4) - 0.055 }
+	ea  := [3]f32 {enc(a.r), enc(a.g), enc(a.b)}
+	eb  := [3]f32 {enc(b.r), enc(b.g), enc(b.b)}
+	m   := ea + (eb - ea) * t
 	out := draw.srgb(m.x, m.y, m.z, 1)
 	return out
 }
@@ -326,64 +439,65 @@ chrome_collect :: proc(s: ^State) {
 	if c.caption.count > 0 {
 		collect_holes(s, s.root, s.root.rect, c)
 	}
+
 	for b in platform.Caption_Button {
 		k := s.caption_keys[b]
-		if k == 0 { continue }
+		if k == 0 do continue
 		if box := (collections.get(&s.boxes, k) or_else {}); box != nil && box.last_build == s.build_index {
-			c.buttons[b] = platform.Region{box.rect.min, box.rect.max}
+			c.buttons[b] = platform.Region {box.rect.min, box.rect.max}
 		}
 	}
+
 	// the open menus are the app's wherever they are: one that reaches the window's edge or corner takes the pointer
 	// there, not the resize band (whose cursor showed over the menu, and whose moves never reached it)
 	for lv in collections.to_slice(&s.menus) {
 		if box := (collections.get(&s.boxes, lv.panel) or_else {}); box != nil && box.last_build == s.build_index {
-			r := clip_rect(box.rect, s.root.rect)
-			if r.max.x > r.min.x && r.max.y > r.min.y { collections.append(&c.overlays, platform.Region{r.min, r.max}) }
+			r := draw.rect_intersect(box.rect, s.root.rect)
+			if r.max.x > r.min.x && r.max.y > r.min.y { _ = collections.append(&c.overlays, platform.Region { r.min, r.max }) }
 		}
 	}
+
 	if s.window != nil && platform.is_integrated_title(s.window) { platform.set_chrome_regions(s.window, c) }
 }
 
 @(private)
-clip_rect :: proc(a, b: Rect) -> Rect {
-	return {{max(a.min.x, b.min.x), max(a.min.y, b.min.y)}, {min(a.max.x, b.max.x), min(a.max.y, b.max.y)}}
-}
-
-@(private)
 collect_captions :: proc(b: ^Box, clip: Rect, c: ^platform.Chrome_Regions) {
-	r := clip_rect(b.rect, clip)
-	if r.max.x <= r.min.x || r.max.y <= r.min.y { return }
-	if .Window_Caption in b.flags { collections.append(&c.caption, platform.Region{r.min, r.max}) }
-	inner := .Clip in b.flags ? r : clip
+	r := draw.rect_intersect(b.rect, clip)
+	if r.max.x <= r.min.x || r.max.y <= r.min.y do return
+	if .Window_Caption in b.flags { _ = collections.append(&c.caption, platform.Region { r.min, r.max }) }
+	inner := .Clip in b.flags ?r: clip
+
 	for ch := b.first; ch != nil; ch = ch.next { collect_captions(ch, inner, c) }
 }
 
 // Every clickable box over a caption (wherever it is in the tree: a popup over the title bar too) is the app's.
 @(private)
 collect_holes :: proc(s: ^State, b: ^Box, clip: Rect, c: ^platform.Chrome_Regions) {
-	r := clip_rect(b.rect, clip)
-	if r.max.x <= r.min.x || r.max.y <= r.min.y { return }
+	r := draw.rect_intersect(b.rect, clip)
+	if r.max.x <= r.min.x || r.max.y <= r.min.y do return
 	if .Clickable in b.flags && !is_caption_button_key(s, b.key) {
 		for cap in collections.to_slice(&c.caption) {
-			o := clip_rect(r, Rect{cap.min, cap.max})
+			o := draw.rect_intersect(r, Rect {cap.min, cap.max})
 			if o.max.x > o.min.x && o.max.y > o.min.y {
 				// a leaning box keeps its shape unless a clip cut it (then its rect is what is left of it)
 				if b.slant != {} && r == b.rect {
-					collections.append(&c.slanted, platform.Slanted_Region{b.rect.min, b.rect.max, b.slant})
+					_ = collections.append(&c.slanted, platform.Slanted_Region {b.rect.min, b.rect.max, b.slant})
 				} else {
-					collections.append(&c.holes, platform.Region{r.min, r.max})
+					_ = collections.append(&c.holes, platform.Region {r.min, r.max})
 				}
 				break
 			}
 		}
 	}
-	inner := .Clip in b.flags ? r : clip
+	inner := .Clip in b.flags ?r: clip
+
 	for ch := b.first; ch != nil; ch = ch.next { collect_holes(s, ch, inner, c) }
 }
 
 @(private)
 is_caption_button_key :: proc(s: ^State, k: Key) -> bool {
-	for ck in s.caption_keys { if ck == k { return true } }
+	for ck in s.caption_keys { if ck == k do return true }
+
 	return false
 }
 

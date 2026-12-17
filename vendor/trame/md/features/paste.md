@@ -5,6 +5,15 @@ takes; the toolkit asks the clipboard, decides which kind wins once the clipboar
 the chores when the widget asks for its pixels. Before this, the toolkit's paste knew only text, and opencode native
 asked the files, the image and the text itself (`attachments.fm`, `Composer_Paste`).
 
+On Windows each clipboard test creates its own named window station. An unnamed station can select the service
+station in an SSH session and fail with access denied. Refuse an existing station before touching the clipboard.
+
+The test driver reads the offscreen store between frames. On Windows it must wait for previously queued copies
+before inspecting or replacing that store. Otherwise it can see a previous test's text. The application never waits.
+
+The synchronous rich clipboard getters report blocking calls only on paths that can wait for the desktop clipboard.
+An offscreen window reads the process store. On Linux the getters also use that store when the window owns the selection.
+
 ## What a paste gives
 
 One `ui.Paste_Answer` for the widget that asked, in a later build:
@@ -32,8 +41,8 @@ This is the rule opencode native had; it moves here unchanged.
 ## How it is asked
 
 The kinds are asked one after the other, in that order, and the next is asked only when the last came empty. Each step
-is a `platform.clipboard_request`, which returns at once; its answer is a `Clipboard_Data` event of a later poll. When
-a kind comes, the paste is decided: nothing more is asked. When none comes, the answer is `.Nothing`: galerie's Paste
+uses the platform's asynchronous read. When a kind comes, the paste is decided: nothing more is asked.
+When none comes, the answer is `.Nothing`: galerie's Paste
 with no picture on the clipboard did nothing, and the person could not tell a paste that failed from a key that was not
 read. Refused: no answer (the program cannot say "nothing to paste"), a timeout in the program (it does not know how
 many kinds are asked, nor how slow the owner is). A text field takes text only (`{.Text}`), so its paste of nothing
@@ -80,8 +89,14 @@ and the decode in `ui`.
 
 - Linux: each read is the window's loop's, without a wait (a pipe on Wayland, `ConvertSelection` on X11). The requests
   of a window run one after the other.
-- Windows: the system keeps what was copied; `OpenClipboard` and a copy of the bytes are done in the call, as for the
-  text. The copy of a large image is a memory copy, no decode.
+- Windows: one platform worker processes deferred text writes, rich writes and widget reads in submission order across
+  windows. A paste after a rich copy reads that copy, even if no window has polled since the copy.
+- Windows writes own their content before admission. Only the offscreen flag crosses threads. A worker creates its own
+  temporary clipboard owner for a native write. A read posts its reply through a counted UI link, so closing the state
+  discards its reply. `OpenClipboard` retries and `GetClipboardData` waits stay on the worker.
+- Windows prepares the worker when it opens a window or starts the UI chores. Admission never starts a thread.
+  Stopping the chores closes admission and drains accepted requests within the shutdown bound. If a worker outlives
+  that bound, a new worker cannot publish until the old one exits.
 - The decode (PNG, JPEG, BMP, a DIB to RGBA) is a chore (`ui.task`). Its result comes at the start of a later build,
   then the widget takes it in that build. A 4K screenshot is tens of milliseconds to decode: never on the interface's
   thread.

@@ -5,7 +5,7 @@
 filepath :: #import "std:path"
 #import "std:strings"
 
-USER_DIR_SEPARATOR :: "/"   // (between a folder and the next: a program's folder written as vendor and name)
+USER_DIR_SEPARATOR :: "/" // (between a folder and the next: a program's folder written as vendor and name)
 
 // macOS's folders of a user (Apple's File System Programming Guide): a program's settings, data and state in
 // ~/Library/Application Support/<program> (its settings are its own files, not NSUserDefaults' plists of
@@ -20,8 +20,8 @@ user_dir_base :: proc(kind: User_Dir) -> string {
 	home, found := os.lookup_env("HOME", context.temp_allocator)
 	if !found || !filepath.is_absolute(home) { return "" }
 	switch kind {
-	case .Config, .Data, .State: return (strings.concatenate([]string{home, "/Library/Application Support"}, context.temp_allocator) or_else "")
-	case .Cache:                 return (strings.concatenate([]string{home, "/Library/Caches"}, context.temp_allocator) or_else "")
+	case .Config, .Data, .State: return (strings.concatenate([]string {home, "/Library/Application Support"}, context.temp_allocator) or_else "")
+	case .Cache: return (strings.concatenate([]string {home, "/Library/Caches"}, context.temp_allocator) or_else "")
 	case .Runtime:
 	}
 	return ""
@@ -29,7 +29,7 @@ user_dir_base :: proc(kind: User_Dir) -> string {
 
 // (settings and data share the program's folder of Application Support: its state goes in a folder of it, as on Windows)
 @(private)
-user_dir_leaf :: proc(kind: User_Dir) -> string { return kind == .State ? "state" : "" }
+user_dir_leaf :: proc(kind: User_Dir) -> string { return kind == .State ?"state": "" }
 
 // macOS has no session runtime folder of the kind XDG names: user_dir(.Runtime) is the user's $TMPDIR.
 session_runtime_dir :: proc(allocator: Allocator = context.allocator, loc := #caller_location) -> (dir: string, ok: bool) {

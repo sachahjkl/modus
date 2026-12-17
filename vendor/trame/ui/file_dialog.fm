@@ -5,7 +5,6 @@
 // prefers it, the system's dialog on the chores. Its picker is the State's (File_Pickers.dialog), kept from one dialog
 // to the next: its thumbnails serve the next one.
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:strings"
 lucide :: #import "../lucide"
@@ -31,18 +30,31 @@ File_Dialog_Done :: proc(r: platform.Dialog_Result, user: rawptr)
 // program's sources too), or the system's (a preference of the person: general.file_dialog).
 File_Dialogs :: enum u8 { Toolkit, System }
 
+// Enables a choice between the computer's files and one remote source in the toolkit's dialog.
+File_Dialog_Sources :: struct {
+	remote: ^File_Source,
+	remote_start_dir:   string,
+	remote_remember_id: string,
+	initial: platform.Dialog_Source,
+}
+
 set_file_dialogs :: proc(s: ^State, d: File_Dialogs) { s.file_dialogs = d }
+
 file_dialogs :: proc(s: ^State) -> File_Dialogs { return s.file_dialogs }
 
 // The dialog of a State: its picker, and what its answer goes to.
 @(private)
 File_Dialog_Host :: struct {
-	picker:   File_Picker,   // set up at the first dialog (picker.state), kept
+	picker:   File_Picker, // set up at the first dialog (picker.state), kept
 	open:     bool,
 	done:     File_Dialog_Done,
 	user:     rawptr,
-	views:    ^Views,        // where its view is: its owner window's
-	instance: string,        // its view's instance: its owner window's (heap)
+	views:    ^Views, // where its view is: its owner window's
+	instance: string, // its view's instance: its owner window's (heap)
+	local_options: platform.File_Dialog,
+	remote:        File_Source,
+	remote_start_dir, remote_remember_id: string,
+	visited: [platform.Dialog_Source]bool,
 }
 
 // Shows a file dialog with no wait here; `done(result, user)` comes at a next build of `s`, on its thread. The strings
@@ -51,23 +63,25 @@ File_Dialog_Host :: struct {
 // is the system's: the system's dialogs are modal loops (Windows) or another process (zenity, kdialog, the portal) that
 // this thread would wait for, the window frozen meanwhile, so it runs on the chores. A dialog asked while the picker
 // shows another one cancels that one. With platform.dialog_test_hook set (a program's end-to-end test), the hook
-// answers for the computer's files, whichever dialog is chosen.
-file_dialog :: proc(s: ^State, kind: platform.File_Dialog_Kind, d: platform.File_Dialog, done: File_Dialog_Done, user: rawptr = nil, source: ^File_Source = nil) {
-	if source != nil || (s.file_dialogs == .Toolkit && platform.dialog_test_hook == nil) {
-		file_dialog_open(s, kind, d, done, user, source)
+// answers for the computer's files in a single-source dialog. With sources.remote, the toolkit shows both sources.
+// The source descriptor and strings are copied. The remote source's user data must live until the dialog closes.
+file_dialog :: proc(s: ^State, kind: platform.File_Dialog_Kind, d: platform.File_Dialog, done: File_Dialog_Done, user: rawptr = nil, source: ^File_Source = nil, sources: File_Dialog_Sources = {}) {
+	if sources.remote != nil || source != nil || (s.file_dialogs == .Toolkit && platform.dialog_test_hook == nil) {
+		file_dialog_open(s, kind, d, done, user, source, sources)
 		return
 	}
 	a := os.heap_allocator()
 	j := (memory.new(File_Dialog_Job, a) or_else nil)
-	j^ = {kind = kind, d = platform.file_dialog_clone(d, a), done = done, user = user}
+	j^ = {.kind, d = platform.file_dialog_clone(d, a), .done, .user}
 	work :: proc(data: rawptr) {
 		j := (^File_Dialog_Job)(data)
 		switch j.kind {
-		case .Open:   j.result = platform.open_file_dialog(j.d, os.heap_allocator())
-		case .Save:   j.result = platform.save_file_dialog(j.d, os.heap_allocator())
+		case .Open: j.result = platform.open_file_dialog(j.d, os.heap_allocator())
+		case .Save: j.result = platform.save_file_dialog(j.d, os.heap_allocator())
 		case .Folder: j.result = platform.pick_folder_dialog(j.d, os.heap_allocator())
 		}
 	}
+
 	back :: proc(data: rawptr, word: u64) {
 		j := (^File_Dialog_Job)(data)
 		if j.done != nil { j.done(j.result, j.user) }
@@ -101,12 +115,12 @@ file_dialog_shown :: proc(s: ^State) -> bool { return s.files != nil && s.files.
 
 // The picker of the toolkit's file dialog of `s` (nil before the first): a test reads it (file_picker_counts).
 file_dialog_picker :: proc(s: ^State) -> ^File_Picker {
-	if s.files == nil || s.files.dialog.picker.state == nil { return nil }
+	if s.files == nil || s.files.dialog.picker.state == nil do return nil
 	return &s.files.dialog.picker
 }
 
 @(private = "file")
-file_dialog_open :: proc(s: ^State, kind: platform.File_Dialog_Kind, d: platform.File_Dialog, done: File_Dialog_Done, user: rawptr, source: ^File_Source) {
+file_dialog_open :: proc(s: ^State, kind: platform.File_Dialog_Kind, d: platform.File_Dialog, done: File_Dialog_Done, user: rawptr, source: ^File_Source, sources: File_Dialog_Sources) {
 	dh := &file_pickers_of(s).dialog
 	fp := &dh.picker
 	if fp.state == nil {
@@ -117,9 +131,44 @@ file_dialog_open :: proc(s: ^State, kind: platform.File_Dialog_Kind, d: platform
 	if dh.open { file_picker_answer(fp, .Cancelled) }
 	dh.open = true
 	dh.done, dh.user = done, user
-	file_picker_start(fp, kind, d, source)
-	file_picker_focus(fp)
-	file_dialog_view_open(dh, s)
+	if sources.remote != nil {
+		a := os.heap_allocator()
+		dh.local_options = platform.file_dialog_clone(d, a)
+		dh.remote        = sources.remote^
+		dh.remote_start_dir   = (strings.clone(sources.remote_start_dir, a) or_else "")
+		dh.remote_remember_id = (strings.clone(sources.remote_remember_id, a) or_else "")
+		file_dialog_start_source(dh, kind, sources.initial)
+	} else {
+		file_picker_start(fp, kind, d, source)
+	}
+	if dh.open { file_dialog_view_open(dh, s) }
+}
+
+@(private = "file")
+file_dialog_start_source :: proc(dh: ^File_Dialog_Host, kind: platform.File_Dialog_Kind, side: platform.Dialog_Source) {
+	d := dh.local_options
+	source: ^File_Source
+	if side == .Remote {
+		source = &dh.remote
+		d.start_dir, d.remember_id = dh.remote_start_dir, dh.remote_remember_id
+		d.start_known, d.places    = .None, nil
+	}
+	if dh.visited[side] { d.start_dir = "" }
+	file_picker_start_request(&dh.picker, kind, d, source, true, side)
+}
+
+// Keep the view and its callback. Only the picker request changes.
+@(private)
+file_dialog_switch_source :: proc(fp: ^File_Picker) {
+	dh := &fp.state.files.dialog
+	if !dh.open || !fp.switchable || fp != &dh.picker do return
+	file_picker_sort_back(fp)
+	file_memory_remember(fp, "")
+	dh.visited[fp.result_source] = fp.folder != ""
+	side: platform.Dialog_Source = fp.result_source == .Local ? .Remote: .Local
+	type_index, show_other      := fp.type_index, fp.show_other
+	file_dialog_start_source(dh, fp.kind, side)
+	fp.type_index, fp.show_other = type_index, show_other
 }
 
 // The picker answered (file_picker_answer): the dialog closes, then `done` gets the answer, once (`done` may ask for
@@ -127,7 +176,7 @@ file_dialog_open :: proc(s: ^State, kind: platform.File_Dialog_Kind, d: platform
 @(private)
 file_dialog_answered :: proc(fp: ^File_Picker) {
 	dh := &fp.state.files.dialog
-	if !dh.open || fp != &dh.picker { return }
+	if !dh.open || fp != &dh.picker do return
 	a := os.heap_allocator()
 	r := fp.answer
 	fp.answer, fp.answered = {}, false
@@ -140,9 +189,14 @@ file_dialog_answered :: proc(fp: ^File_Picker) {
 // Closes the dialog with no answer: its picker stops, its view goes (the program's close of it: no on_end).
 @(private = "file")
 file_dialog_close :: proc(dh: ^File_Dialog_Host) {
-	if !dh.open { return }
+	if !dh.open do return
 	dh.open = false
 	file_picker_stop(&dh.picker)
+	a := os.heap_allocator()
+	platform.file_dialog_free(&dh.local_options, a)
+	memory.free(dh.remote_start_dir, a)
+	memory.free(dh.remote_remember_id, a)
+	dh.remote, dh.remote_start_dir, dh.remote_remember_id, dh.visited = {}, "", "", {}
 	if dh.views != nil { view_close(dh.views, FILE_DIALOG_VIEW, dh.instance) }
 }
 
@@ -163,11 +217,10 @@ file_dialog_view_open :: proc(dh: ^File_Dialog_Host, s: ^State) {
 	vs := state_views(s)
 	views_ready(vs)
 	if !view_registered(vs, FILE_DIALOG_VIEW) {
-		view_register(vs, FILE_DIALOG_VIEW, file_dialog_view, View_Options{
-			title = "Open", width_em = FILE_DIALOG_WIDTH_EM, height_em = FILE_DIALOG_HEIGHT_EM,
-			min_width_em = FILE_DIALOG_MIN_WIDTH_EM, min_height_em = FILE_DIALOG_MIN_HEIGHT_EM, resizable = true,
-			quick = true,   // (summoned by a key, Ctrl+P, every time: views.md 3.4)
-		})
+		view_register(vs, FILE_DIALOG_VIEW, file_dialog_view, View_Options {title = "Open",
+				panel  = {fold_below_em = FILE_DIALOG_MIN_WIDTH_EM, size_em = {FILE_DIALOG_WIDTH_EM, FILE_DIALOG_HEIGHT_EM}},
+				dialog = {width_em = FILE_DIALOG_WIDTH_EM, height_em = FILE_DIALOG_HEIGHT_EM, min_width_em = FILE_DIALOG_MIN_WIDTH_EM, min_height_em = FILE_DIALOG_MIN_HEIGHT_EM, resizable = true, quick = true}, // (summoned by a key, Ctrl+P, every time: views.md 3.4)
+			})
 		// (the person's close, the close cross or a press outside, is the picker's Cancel: `done` is called once)
 		(collections.get(&vs.kinds, FILE_DIALOG_VIEW) or_else {}).on_end = proc(data: rawptr, code: int) {
 			dh := (^File_Dialog_Host)(data)
@@ -176,34 +229,34 @@ file_dialog_view_open :: proc(dh: ^File_Dialog_Host, s: ^State) {
 	}
 	a := os.heap_allocator()
 	if dh.instance == "" { dh.instance = fmt.to_string("{:x}", uintptr(s), allocator = a) }
-	dh.views = vs
-	fp := &dh.picker
-	r := view_open_raw(vs, FILE_DIALOG_VIEW, dh, typeid_of(File_Dialog_Host), dh.instance, s)
+	dh.views  = vs
+	fp       := &dh.picker
+	r        := view_open_raw(vs, FILE_DIALOG_VIEW, dh, typeid_of(File_Dialog_Host), dh.instance, s)
 	title, _ := file_picker_words(fp.kind)
 	if fp.d.title != "" { title = fp.d.title }
 	memory.free(r.title, r.allocator)
 	r.title = (strings.clone(title, r.allocator) or_else "")
-	r.icon, r.icon_set = fp.kind == .Save ? lucide.SAVE : (fp.kind == .Folder ? lucide.FOLDER_OPEN : lucide.FOLDER), false
-	if fp.size != {} { r.size = fp.size }   // (what this remember_id was left at)
+	r.icon, r.icon_set = fp.kind == .Save ?lucide.SAVE: (fp.kind == .Folder ?lucide.FOLDER_OPEN: lucide.FOLDER), false
+	if fp.size != {} { r.size = fp.size } // (what this remember_id was left at)
 }
 
 // Whether the dialog of `s` holds its window's keys before the program's code (overlay_capture_keys): open as a dialog
 // of that window. A floating window, a panel, a window of its own take keys as views do.
 @(private)
 file_dialog_holds_keys :: proc(s: ^State) -> bool {
-	if s.files == nil { return false }
+	if s.files == nil do return false
 	dh := &s.files.dialog
-	if !dh.open || dh.views == nil { return false }
+	if !dh.open || dh.views == nil do return false
 	r := view_record_find(dh.views, FILE_DIALOG_VIEW, dh.instance)
 	return r != nil && r.owner == s && r.machine.state != .Closed && view_shown_in(r.machine) == .Dialog
 }
 
 // The view's build: the keys held for it (as a dialog), then its picker. Its answer reaches file_dialog_answered.
 @(private = "file")
-file_dialog_view :: proc(v: ^View, dh: ^File_Dialog_Host) {
+file_dialog_view :: proc(_: ^View, dh: ^File_Dialog_Host) {
 	// (the keys held from the program since begin_build: the dialog's own)
 	overlay_release_keys(gs(), .File_Dialog)
-	if !dh.open { return }
+	if !dh.open do return
 	fp := &dh.picker
 	// (its size as the person leaves it, remembered with its remember_id when it answers)
 	if r := view_record_find(dh.views, FILE_DIALOG_VIEW, dh.instance); r != nil && r.size != {} { fp.size = r.size }

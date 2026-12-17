@@ -22,7 +22,6 @@
 // See docs/dbus.md.
 #module dbus
 
-#import "base:runtime"
 #import "std:memory"
 #import "std:collections"
 
@@ -38,9 +37,9 @@ Bus_Kind :: enum u8 { Session, System }
 
 // The outcome of a blocking call.
 Call_Status :: enum u8 {
-	Ok,          // a METHOD_RETURN came back (its body is in the reply)
-	Error,       // an ERROR came back (its name and message are in the reply)
-	Timeout,     // no reply within the deadline
+	Ok, // a METHOD_RETURN came back (its body is in the reply)
+	Error, // an ERROR came back (its name and message are in the reply)
+	Timeout, // no reply within the deadline
 	Disconnected, // the connection was lost
 }
 
@@ -55,10 +54,10 @@ Reply_Handler :: proc(user: rawptr, status: Call_Status, msg: ^Message)
 // A registered signal subscription.
 @(private)
 Subscription :: struct {
-	rule:    string,          // the match rule sent to the bus (for RemoveMatch)
-	iface:   string,          // the interface and member matched (fast pre-filter before the rule's finer parts)
+	rule:    string, // the match rule sent to the bus (for RemoveMatch)
+	iface:   string, // the interface and member matched (fast pre-filter before the rule's finer parts)
 	member:  string,
-	path:    string,          // "" matches any path
+	path:    string, // "" matches any path
 	handler: Signal_Handler,
 	user:    rawptr,
 	id:      u32,
@@ -70,7 +69,7 @@ Pending :: struct {
 	serial:   u32,
 	handler:  Reply_Handler,
 	user:     rawptr,
-	deadline: i64,            // monotonic ns; 0 = no deadline
+	deadline: i64, // monotonic ns; 0 = no deadline
 }
 
 // A synchronous call waiting for its reply (by serial).
@@ -85,35 +84,31 @@ Waiter :: struct {
 // a poll(2) loop has nothing left to wake on. There is no way back from Lost; conn_close still has to free the Conn.
 @(private)
 Conn_State :: enum u8 {
-	Handshake,   // SASL and Hello are running, inside connect_bus
-	Ready,       // what a caller of connect_bus is given
-	Lost,        // EOF, a failed read or send, or a stream that cannot be read: fd is -1
+	Handshake, // SASL and Hello are running, inside connect_bus
+	Ready, // what a caller of connect_bus is given
+	Lost, // EOF, a failed read or send, or a stream that cannot be read: fd is -1
 }
 
 // A connection to a bus. Opaque to callers; its fd is given out through conn_fd.
 Conn :: struct {
-	allocator:   Allocator, // owns every heap allocation of this connection, freed in conn_close
-	bus:         Bus_Kind,
-	state:       Conn_State,
-	fd:          i32,         // the Unix socket, -1 once Lost
-	unique_name: string,      // this connection's name on the bus (":1.42"), learned from Hello
-	serial:      u32,         // the next outgoing serial
-	unix_fds:    bool,        // the bus agreed to pass file descriptors (asked at connect_bus)
+	allocator: Allocator, // owns every heap allocation of this connection, freed in conn_close
+	bus:       Bus_Kind,
+	state:     Conn_State,
+	fd:        i32, // the Unix socket, -1 once Lost
+	unique_name: string, // this connection's name on the bus (":1.42"), learned from Hello
+	serial:      u32, // the next outgoing serial
+	unix_fds:    bool, // the bus agreed to pass file descriptors (asked at connect_bus)
 	// an incoming-byte buffer: whole messages are parsed out of it, a partial message stays until the rest arrives
-	in_buf:      collections.Array(u8),
+	in_buf: collections.Array(u8),
 	// the callers waiting synchronously, the innermost last (a handler may call while another call waits)
-	waiters:     collections.Array(Waiter),
+	waiters: collections.Array(Waiter),
 	// a reply's memory, one per depth: valid until the next call at that depth (msg_arena's goes back once a message is routed)
 	reply_arenas: collections.Array(^memory.Growing_Arena),
-	subs:        collections.Array(Subscription),
-	next_sub_id: u32,
-	pending:     collections.Array(Pending),
+	subs:         collections.Array(Subscription),
+	next_sub_id:  u32,
+	pending:      collections.Array(Pending),
 	// a scratch allocator for parsing one message (its memory goes back once it is routed), so a signal handler's reads do not leak
-	msg_arena:   memory.Growing_Arena,
-	exports:     ^collections.Array(Exported),   // objects we serve (export_object), nil until the first
-	running:     int,         // handlers on the stack (conn_close must not free what they stand on)
+	msg_arena: memory.Growing_Arena,
+	exports:   ^collections.Array(Exported), // objects we serve (export_object), nil until the first
+	running:   int, // handlers on the stack (conn_close must not free what they stand on)
 }
-
-// The connection's per-message scratch allocator.
-@(private)
-mem_arena_allocator :: proc(c: ^Conn) -> Allocator { return memory.allocator(&c.msg_arena) }

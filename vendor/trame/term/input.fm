@@ -16,20 +16,20 @@ fmt :: #import "std:format"
 
 // What became of an event.
 Outcome :: enum u8 {
-	Ignored,   // the interface sees it too (a press: the box takes the focus; a release, a move: whatever else they end)
-	Taken,     // the grid's alone
-	Copy,      // a copy key, with a selection: selection_text goes to the clipboard
-	Paste,     // a paste key: the clipboard's text goes to paste
-	Menu,      // a right click: the program's menu, at the event's position
+	Ignored, // the interface sees it too (a press: the box takes the focus; a release, a move: whatever else they end)
+	Taken, // the grid's alone
+	Copy, // a copy key, with a selection: selection_text goes to the clipboard
+	Paste, // a paste key: the clipboard's text goes to paste
+	Menu, // a right click: the program's menu, at the event's position
 }
 
 // One event for this view. The program decides that it is this view's: see the head of this file.
 event :: proc(v: ^View, e: platform.Event) -> Outcome {
 	#partial switch e.kind {
-	case .Key_Press:   return key_event(v, e)
-	case .Key_Release: return typed(v) ? .Taken : .Ignored
+	case .Key_Press: return key_event(v, e)
+	case .Key_Release: return typed(v) ? .Taken: .Ignored
 	case .Text:
-		if !typed(v) { return .Ignored }
+		if !typed(v) do return .Ignored
 		if e.text >= ' ' && e.text != 127 {
 			b, n := utf8.encode_rune(e.text)
 			send_typed(v, string(b[:n]))
@@ -37,14 +37,14 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 		return .Taken
 	case .Scroll:
 		// (Ctrl+wheel zooms: the interface's, which routes it to the grid's zone under the pointer)
-		if .Ctrl in e.mods { return .Ignored }
+		if .Ctrl in e.mods do return .Ignored
 		if tracks_mouse(v) {
-			button := e.delta.y > 0 ? Mouse_Button.Wheel_Down : Mouse_Button.Wheel_Up
+			button := e.delta.y > 0 ?Mouse_Button.Wheel_Down: Mouse_Button.Wheel_Up
 			mouse_send(v, .Press, button, e.pos, e.mods, false)
 			mouse_send(v, .Release, button, e.pos, e.mods, false)
 			return .Taken
 		}
-		n := platform.wheel_lines()   // (the lines the system says; where it says a page, a page less a line)
+		n := platform.wheel_lines() // (the lines the system says; where it says a page, a page less a line)
 		if n <= 0 { n = f32(max(v.rows - 1, 1)) }
 		scroll(v, int(math.round(e.delta.y * n)))
 		return .Taken
@@ -89,12 +89,12 @@ typed :: proc(v: ^View) -> bool { return !v.read_only && v.source.write != nil }
 @(private)
 key_event :: proc(v: ^View, e: platform.Event) -> Outcome {
 	// (the zoom keys are never the shell's: the interface routes them to the grid's zone, which has the keyboard)
-	if ui.zoom_key_action(e.key, e.mods) != .None { return .Ignored }
+	if ui.zoom_key_action(e.key, e.mods) != .None do return .Ignored
 	switch {
 	// (Ctrl+C alone is the program's: an interrupt. Ctrl+Insert: the terminals' other copy.)
 	case (e.key == .C && (e.mods == {.Ctrl, .Shift} || (v.read_only && e.mods == {.Ctrl}))) || (e.key == .Insert && e.mods == {.Ctrl}):
-		return has_selection(v) ? .Copy : .Taken
-	// (Shift+Insert: the terminals' other paste)
+		return has_selection(v) ? .Copy: .Taken
+		// (Shift+Insert: the terminals' other paste)
 	case ((e.key == .V && e.mods == {.Ctrl, .Shift}) || (e.key == .Insert && e.mods == {.Shift})) && typed(v):
 		return .Paste
 	case e.key == .Page_Up && e.mods == {.Shift}:
@@ -105,7 +105,7 @@ key_event :: proc(v: ^View, e: platform.Event) -> Outcome {
 		return .Ignored
 	case e.key == .Shift || e.key == .Ctrl || e.key == .Alt:
 	case:
-		if s := encode_key(v, {e.key, e.mods, e.repeat}); s != "" { send_typed(v, s) }
+		if s := encode_key(v, { e.key, e.mods, e.repeat }); s != "" { send_typed(v, s) }
 	}
 	return .Taken
 }
@@ -120,16 +120,16 @@ send_typed :: proc(v: ^View, s: string) {
 
 // Bytes for the program behind the screen (nothing when it reads only).
 write :: proc(v: ^View, s: string) {
-	if len(s) == 0 || v.source.write == nil { return }
+	if len(s) == 0 || v.source.write == nil do return
 	v.source.write(v.source.data, s)
 }
 
-modes :: proc(v: ^View) -> Modes { return v.source.modes != nil ? v.source.modes(v.source.data) : {} }
+modes :: proc(v: ^View) -> Modes { return v.source.modes != nil ?v.source.modes(v.source.data): {} }
 
 // The keys whose character comes as a Text event, with the keyboard's layout.
 key_printable :: proc(k: platform.Key) -> bool {
 	#partial switch k {
-	case .A ..= .Z, .N0 ..= .N9, .Space, .Comma, .Period, .Slash, .Grave, .Minus, .Equal, .Num_Add, .Num_Subtract: return true
+	case .A..=.Z, .N0..=.N9, .Space, .Comma, .Period, .Slash, .Grave, .Minus, .Equal, .Num_Add, .Num_Subtract: return true
 	}
 	return false
 }
@@ -137,9 +137,9 @@ key_printable :: proc(k: platform.Key) -> bool {
 // What the program gets for a key, in the temporary allocator ("": nothing). A printable key alone gives nothing: its Text
 // event says the character. Ctrl and Alt together are AltGr on many keyboards: a character too.
 encode_key :: proc(v: ^View, k: Key_Input) -> string {
-	if key_printable(k.key) && (k.mods & {.Ctrl, .Alt} == {} || k.mods & {.Ctrl, .Alt} == {.Ctrl, .Alt}) { return "" }
+	if key_printable(k.key) && (k.mods & { .Ctrl, .Alt } == {} || k.mods & { .Ctrl, .Alt } == { .Ctrl, .Alt }) { return "" }
 	buf, _ := memory.make_slice(u8, int(KEY_BYTES), context.temp_allocator)
-	n := 0
+	n      := 0
 	if v.source.encode_key != nil {
 		n = v.source.encode_key(v.source.data, k, buf)
 	} else {
@@ -151,48 +151,49 @@ encode_key :: proc(v: ^View, k: Key_Input) -> string {
 // The keys as xterm says them, without any of its later protocols: what a source without an encoder of its own sends.
 // `app_cursor`: the arrows, Home and End say ESC O (DECCKM). Returns the bytes written in `buf`.
 xterm_key :: proc(k: Key_Input, app_cursor: bool, buf: []u8) -> string {
-	m := 1   // (xterm's modifier parameter: 1 + Shift 1, Alt 2, Ctrl 4)
+	m := 1 // (xterm's modifier parameter: 1 + Shift 1, Alt 2, Ctrl 4)
 	if .Shift in k.mods { m += 1 }
 	if .Alt in k.mods { m += 2 }
 	if .Ctrl in k.mods { m += 4 }
-	alt := .Alt in k.mods ? "\x1b" : ""
+	alt := .Alt in k.mods ?"\x1b": ""
 	letter :: proc(final: rune, m: int, app_cursor: bool, buf: []u8) -> string {
 		if m > 1 { return (fmt.to_buffer(buf, "\x1b[1;{}{}", m, final) or_else "") }
-		return (fmt.to_buffer(buf, "{}{}", app_cursor ? "\x1bO" : "\x1b[", final) or_else "")
+		return (fmt.to_buffer(buf, "{}{}", app_cursor ?"\x1bO": "\x1b[", final) or_else "")
 	}
+
 	tilde :: proc(n, m: int, buf: []u8) -> string {
 		if m > 1 { return (fmt.to_buffer(buf, "\x1b[{};{}~", n, m) or_else "") }
 		return (fmt.to_buffer(buf, "\x1b[{}~", n) or_else "")
 	}
 	#partial switch k.key {
-	case .Return:    return (fmt.to_buffer(buf, "{}\r", alt) or_else "")
-	case .Backspace: return (fmt.to_buffer(buf, "{}{}", alt, .Ctrl in k.mods ? "\x08" : "\x7f") or_else "")
-	case .Tab:       return .Shift in k.mods ? (fmt.to_buffer(buf, "\x1b[Z") or_else "") : (fmt.to_buffer(buf, "{}\t", alt) or_else "")
-	case .Escape:    return (fmt.to_buffer(buf, "{}\x1b", alt) or_else "")
-	case .Up:        return letter('A', m, app_cursor, buf)
-	case .Down:      return letter('B', m, app_cursor, buf)
-	case .Right:     return letter('C', m, app_cursor, buf)
-	case .Left:      return letter('D', m, app_cursor, buf)
-	case .Home:      return letter('H', m, app_cursor, buf)
-	case .End:       return letter('F', m, app_cursor, buf)
-	case .F1 ..= .F4:
+	case .Return: return (fmt.to_buffer(buf, "{}\r", alt) or_else "")
+	case .Backspace: return (fmt.to_buffer(buf, "{}{}", alt, .Ctrl in k.mods ?"\x08": "\x7f") or_else "")
+	case .Tab: return .Shift in k.mods ? (fmt.to_buffer(buf, "\x1b[Z") or_else ""): (fmt.to_buffer(buf, "{}\t", alt) or_else "")
+	case .Escape: return (fmt.to_buffer(buf, "{}\x1b", alt) or_else "")
+	case .Up: return letter('A', m, app_cursor, buf)
+	case .Down: return letter('B', m, app_cursor, buf)
+	case .Right: return letter('C', m, app_cursor, buf)
+	case .Left: return letter('D', m, app_cursor, buf)
+	case .Home: return letter('H', m, app_cursor, buf)
+	case .End: return letter('F', m, app_cursor, buf)
+	case .F1..=.F4:
 		final := rune('P' + int(k.key) - int(platform.Key.F1))
 		if m > 1 { return (fmt.to_buffer(buf, "\x1b[1;{}{}", m, final) or_else "") }
 		return (fmt.to_buffer(buf, "\x1bO{}", final) or_else "")
-	case .F5 ..= .F12:
-		NUMBERS := [8]int{15, 17, 18, 19, 20, 21, 23, 24}
+	case .F5..=.F12:
+		NUMBERS := [15, 17, 18, 19, 20, 21, 23, 24]
 		return tilde(NUMBERS[int(k.key) - int(platform.Key.F5)], m, buf)
-	case .Insert:    return tilde(2, m, buf)
-	case .Delete:    return tilde(3, m, buf)
-	case .Page_Up:   return tilde(5, m, buf)
+	case .Insert: return tilde(2, m, buf)
+	case .Delete: return tilde(3, m, buf)
+	case .Page_Up: return tilde(5, m, buf)
 	case .Page_Down: return tilde(6, m, buf)
-	case .A ..= .Z:
+	case .A..=.Z:
 		c := rune('a' + int(k.key) - int(platform.Key.A))
 		if .Ctrl in k.mods { return (fmt.to_buffer(buf, "{}{}", alt, c - 'a' + 1) or_else "") }
 		if .Shift in k.mods { c -= 'a' - 'A' }
 		return (fmt.to_buffer(buf, "{}{}", alt, c) or_else "")
-	case .N0 ..= .N9:
-		if .Ctrl in k.mods { return "" }
+	case .N0..=.N9:
+		if .Ctrl in k.mods do return ""
 		return (fmt.to_buffer(buf, "{}{}", alt, rune('0' + int(k.key) - int(platform.Key.N0))) or_else "")
 	case .Space:
 		if .Ctrl in k.mods { return (fmt.to_buffer(buf, "{}\x00", alt) or_else "") }
@@ -206,13 +207,13 @@ xterm_key :: proc(k: Key_Input, app_cursor: bool, buf: []u8) -> string {
 paste_text :: proc(v: ^View, s: string, allocator: Allocator = context.temp_allocator) -> string {
 	if .Bracketed_Paste in modes(v) { return fmt.to_string("\x1b[200~{}\x1b[201~", s, allocator = allocator) }
 	flat, _ := strings.replace_all(s, "\r\n", "\r", allocator)
-	flat, _ = strings.replace_all(flat, "\n", "\r", allocator)
+	flat, _  = strings.replace_all(flat, "\n", "\r", allocator)
 	return flat
 }
 
 // The clipboard's text, typed in (Outcome.Paste).
 paste :: proc(v: ^View, s: string) {
-	if !typed(v) || s == "" { return }
+	if !typed(v) || s == "" do return
 	write(v, paste_text(v, s))
 }
 
@@ -228,7 +229,7 @@ scroll_bottom :: proc(v: ^View) {
 }
 
 scrollbar :: proc(v: ^View) -> (bar: Scrollbar, ok: bool) {
-	if v.source.scrollbar == nil { return }
+	if v.source.scrollbar == nil do return
 	return v.source.scrollbar(v.source.data)
 }
 
@@ -247,7 +248,7 @@ has_selection :: proc(v: ^View) -> bool {
 
 // The text selected, wherever it is now (out of the rows shown too). "": none.
 selection_text :: proc(v: ^View, allocator: Allocator = context.temp_allocator) -> string {
-	if v.source.selection_text == nil || !has_selection(v) { return "" }
+	if v.source.selection_text == nil || !has_selection(v) do return ""
 	return v.source.selection_text(v.source.data, allocator)
 }
 
@@ -270,15 +271,15 @@ select_begin :: proc(v: ^View, cell: [2]int) {
 
 // The drag is over `cell`: from where it began to there, once it has left the cell it began on.
 select_to :: proc(v: ^View, cell: [2]int) {
-	if v.source.select == nil { return }
-	if cell == v.press_cell && !has_selection(v) { return }
+	if v.source.select == nil do return
+	if cell == v.press_cell && !has_selection(v) do return
 	v.source.select(v.source.data, .Extend, cell_clamp(v, cell))
 }
 
 // What the button held on the grid stops, wherever it was let go or whatever took it away: the selection is what it is
 // by now, and a program told of a press is told of its release.
 press_end :: proc(v: ^View) {
-	press := v.press
+	press  := v.press
 	v.press = .None
 	switch press {
 	case .None:
@@ -312,8 +313,8 @@ tracks_mouse :: proc(v: ^View) -> bool {
 @(private)
 mouse_button_of :: proc(b: platform.Mouse_Button) -> Mouse_Button {
 	#partial switch b {
-	case .Left:   return .Left
-	case .Right:  return .Right
+	case .Left: return .Left
+	case .Right: return .Right
 	case .Middle: return .Middle
 	}
 	return .None
@@ -321,12 +322,12 @@ mouse_button_of :: proc(b: platform.Mouse_Button) -> Mouse_Button {
 
 @(private)
 mouse_send :: proc(v: ^View, action: Mouse_Action, button: Mouse_Button, at: [2]f32, mods: platform.Modifiers, held: bool) {
-	if v.source.encode_mouse == nil { return }
+	if v.source.encode_mouse == nil do return
 	r := v.rect
 	// (a position outside the grid is not one an encoder can say: the nearest in it)
-	pos := [2]f32{clamp(at.x, r.min.x, r.max.x - 1), clamp(at.y, r.min.y, r.max.y - 1)}
-	m := Mouse_Input{
-		action = action, button = button, mods = mods, held = held,
+	pos := [2]f32 {clamp(at.x, r.min.x, r.max.x - 1), clamp(at.y, r.min.y, r.max.y - 1)}
+	m := Mouse_Input {
+		.action, .button, .mods, .held,
 		pos = pos - r.min, size = r.max - r.min, cell = {v.metrics.cell_w, v.metrics.cell_h},
 		pad_lo = v.origin - r.min, pad_hi = r.max - v.origin - {f32(v.cols) * v.metrics.cell_w, f32(v.rows) * v.metrics.cell_h},
 	}
@@ -337,9 +338,9 @@ mouse_send :: proc(v: ^View, action: Mouse_Action, button: Mouse_Button, at: [2]
 
 // Whether `p` is on the grid's scroll bar (where the toolkit takes a press on it): that press is the interface's.
 on_bar :: proc(v: ^View, p: [2]f32) -> bool {
-	if v.box == 0 { return false }
+	if v.box == 0 do return false
 	b := ui.box_from_key(v.box)
-	if b == nil { return false }
+	if b == nil do return false
 	_, on := ui.scrollbar_under(b, p)
 	return on
 }
@@ -361,7 +362,7 @@ zoom_set :: proc(v: ^View, zoom: f32) {
 @(private)
 zoom_follow :: proc(v: ^View) {
 	z := ui.zoom_zone_value(&v.zone)
-	if z == v.zoom { return }
-	v.zoom = z
+	if z == v.zoom do return
+	v.zoom     = z
 	v.moved_ms = ui.now_ms()
 }

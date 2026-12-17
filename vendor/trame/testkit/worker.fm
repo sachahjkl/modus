@@ -1,0 +1,14 @@
+#module testkit
+
+#import "std:testing"
+thread :: #import "std:threads"
+
+// Runs fixture work outside a frame. Join before returning so data can point into the caller's stack.
+run_worker :: proc(t: ^testing.T, work: proc(data: rawptr), data: rawptr) -> bool {
+	worker := thread.create_and_start_with_data(data, work)
+	if !testing.expect(t, worker != nil, "could not start fixture worker") { return false }
+	defer thread.destroy(worker)
+
+	thread.join(worker)
+	return testing.expect(t, thread.is_done(worker), "fixture worker did not finish")
+}

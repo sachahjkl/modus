@@ -7,7 +7,6 @@
 //	ui.set_logo(&state, {LOGO_32_PNG, LOGO_64_PNG, LOGO_256_PNG})   // once, after the State exists (its files: constants)
 //	if ui.title_bar("###bar") { ui.logo("###logo", em * 1.2); ... }
 
-#import "base:runtime"
 #import "std:math"
 #import "../draw"
 img :: #import "../image"
@@ -22,32 +21,32 @@ LOGO_NATIVE_SHARE :: 0.25
 // One size of the logo: its pixels once decoded, its texture once drawn (uploaded again after a new device).
 @(private)
 Logo_Size :: struct {
-	rgba:     []u8,      // straight RGBA8 (heap; kept: a new device or another renderer takes them again)
-	side:     [2]int,
-	kept:     render.Kept_Texture,
+	rgba: []u8, // straight RGBA8 (heap; kept: a new device or another renderer takes them again)
+	side: [2]int,
+	kept: render.Kept_Texture,
 }
 
 @(private)
 Program_Logo :: struct {
-	sizes:    collections.Array(Logo_Size),   // smallest first
-	asked:    bool,                 // set_logo was called: its decode runs or ran
+	sizes: collections.Array(Logo_Size), // smallest first
+	asked: bool, // set_logo was called: its decode runs or ran
 }
 
 @(private = "file")
 Logo_Job :: struct {
 	s:     ^State,
-	files: [][]u8,          // (the program's constants: not copied)
+	files: [][]u8, // (the program's constants: not copied)
 	sizes: collections.Array(Logo_Size),
 }
 
 // Gives the program's logo: its PNG (or other picture) files, one per size, the program's constants. Decoded on a chore;
 // until then logo() draws nothing and the About modal its glyph, if any. Once per State: a second call is ignored.
 set_logo :: proc(s: ^State, files: [][]u8) {
-	if s.logo.asked || len(files) == 0 { return }
+	if s.logo.asked || len(files) == 0 do return
 	s.logo.asked = true
-	heap := os.heap_allocator()
-	job := (memory.new(Logo_Job, heap) or_else nil)
-	job^ = {s = s, files = (memory.make_slice([]u8, len(files), heap) or_else nil)}
+	heap        := os.heap_allocator()
+	job         := (memory.new(Logo_Job, heap) or_else nil)
+	job^         = {.s, files = (memory.make_slice([]u8, len(files), heap) or_else nil)}
 	copy(job.files, files)
 	task(s, logo_decode, logo_done, job, logo_lost)
 }
@@ -63,7 +62,7 @@ logo :: proc(id: string, side: f32) {
 }
 
 @(private = "file")
-logo_box_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+logo_box_draw :: proc(b: ^Box, _: rawptr, dc: ^draw.Context) {
 	logo_draw_in(gs(), dc, b.rect, 0)
 }
 
@@ -71,35 +70,37 @@ logo_box_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 @(private)
 logo_draw_in :: proc(s: ^State, dc: ^draw.Context, r: Rect, radius: f32) -> bool {
 	l := &s.logo
-	if l.sizes.count == 0 || dc == nil || dc.renderer == nil { return false }
+	if l.sizes.count == 0 || dc == nil || dc.renderer == nil do return false
 	want := max(r.max.x - r.min.x, r.max.y - r.min.y)
 	// (a picture within LOGO_NATIVE_SHARE of the box is drawn at its own pixels: resampled by a small factor with no
 	// mipmaps, 32 px drawn at 17 px or 16 px at 20 px, a logo blurs; pick the closest size within that share)
 	pick, native := -1, false
-	best_diff := max(f32)
+	best_diff    := max(f32)
+
 	for z, i in collections.to_slice(&l.sizes) {
-		if z.kept.refused { continue }
+		if z.kept.refused do continue
 		diff := abs(f32(max(z.side.x, z.side.y)) - want)
 		if diff <= want * LOGO_NATIVE_SHARE && diff < best_diff {
 			pick, native, best_diff = i, true, diff
 		}
 	}
+
 	// (else the smallest picture that covers the box in pixels: a 256 px logo drawn at 24 px with no mipmaps shimmers)
 	if !native {
 		for z, i in collections.to_slice(&l.sizes) {
-			if z.kept.refused { continue }
+			if z.kept.refused do continue
 			pick = i
-			if f32(max(z.side.x, z.side.y)) >= want { break }
+			if f32(max(z.side.x, z.side.y)) >= want do break
 		}
 	}
-	if pick < 0 { return false }
-	z := &l.sizes.data[pick]
+	if pick < 0 do return false
+	z       := &l.sizes.data[pick]
 	texture := render.kept_texture(dc.renderer, &z.kept, z.rgba, z.side.x, z.side.y)
-	if texture == 0 { return false }
-	w, h := r.max.x - r.min.x, r.max.y - r.min.y
-	k := native ? 1 : min(w / f32(z.side.x), h / f32(z.side.y))
+	if texture == 0 do return false
+	w, h   := r.max.x - r.min.x, r.max.y - r.min.y
+	k      := native ?1: min(w / f32(z.side.x), h / f32(z.side.y))
 	dw, dh := f32(z.side.x) * k, f32(z.side.y) * k
-	o := Vec2{math.round(r.min.x + (w - dw) * 0.5), math.round(r.min.y + (h - dh) * 0.5)}
+	o      := Vec2 {math.round(r.min.x + (w - dw) * 0.5), math.round(r.min.y + (h - dh) * 0.5)}
 	draw.image(dc, texture, {o, {o.x + math.round(dw), o.y + math.round(dh)}}, radius = radius)
 	return true
 }
@@ -113,7 +114,9 @@ logo_release :: proc(l: ^Program_Logo) {
 @(private)
 logo_destroy :: proc(l: ^Program_Logo) {
 	logo_release(l)
+
 	for z in collections.to_slice(&l.sizes) { memory.free(z.rgba, os.heap_allocator()) }
+
 	collections.destroy(&l.sizes)
 	l^ = {}
 }
@@ -121,16 +124,18 @@ logo_destroy :: proc(l: ^Program_Logo) {
 // (a chore)
 @(private = "file")
 logo_decode :: proc(data: rawptr) {
-	job := (^Logo_Job)(data)
-	heap := os.heap_allocator()
+	job      := (^Logo_Job)(data)
+	heap     := os.heap_allocator()
 	job.sizes = collections.array_make(Logo_Size, 0, heap)
+
 	for f in job.files {
 		pic, _, ok := img.decode(f, heap)
-		if !ok || pic.width <= 0 || pic.height <= 0 { continue }
-		collections.append(&job.sizes, Logo_Size{rgba = pic.pixels, side = {pic.width, pic.height}})
+		if !ok || pic.width <= 0 || pic.height <= 0 do continue
+		_ = collections.append(&job.sizes, Logo_Size {rgba = pic.pixels, side = {pic.width, pic.height}})
 	}
+
 	// smallest first (a few: an insertion sort)
-	for i in 1 ..< job.sizes.count {
+	for i in 1..<job.sizes.count {
 		for j := i; j > 0 && max(job.sizes.data[j].side.x, job.sizes.data[j].side.y) < max(job.sizes.data[j - 1].side.x, job.sizes.data[j - 1].side.y); j -= 1 {
 			job.sizes.data[j], job.sizes.data[j - 1] = job.sizes.data[j - 1], job.sizes.data[j]
 		}
@@ -140,7 +145,7 @@ logo_decode :: proc(data: rawptr) {
 // (the interface's thread)
 @(private = "file")
 logo_done :: proc(data: rawptr, _: u64) {
-	job := (^Logo_Job)(data)
+	job  := (^Logo_Job)(data)
 	heap := os.heap_allocator()
 	logo_destroy(&job.s.logo)
 	job.s.logo.sizes, job.s.logo.asked = job.sizes, true
@@ -150,9 +155,11 @@ logo_done :: proc(data: rawptr, _: u64) {
 
 @(private = "file")
 logo_lost :: proc(data: rawptr) {
-	job := (^Logo_Job)(data)
+	job  := (^Logo_Job)(data)
 	heap := os.heap_allocator()
+
 	for z in collections.to_slice(&job.sizes) { memory.free(z.rgba, heap) }
+
 	collections.destroy(&job.sizes)
 	memory.free(job.files, heap)
 	memory.free(job, heap)

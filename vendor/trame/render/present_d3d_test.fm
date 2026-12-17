@@ -1,6 +1,7 @@
 #+build windows
 #module render
 
+#import "std:collections"
 #import "std:testing"
 win :: #import "std:sys/windows"
 #import "vendor:directx/dxgi"
@@ -19,13 +20,13 @@ Fake_Present_Call :: struct {
 
 @(private = "file")
 Fake_SwapChain :: struct {
-	vtable:       ^dxgi.ISwapChain1_VTable,
-	next_hr:      win.HRESULT,
-	retry_hr:     win.HRESULT,
-	retry:        bool,   // (retry_hr is what the next call returns: S_OK is 0, so a flag says it is set)
-	present_seq:  u32,
-	calls:        [8]Fake_Present_Call,
-	call_count:   int,
+	vtable:      ^dxgi.ISwapChain1_VTable,
+	next_hr:     win.HRESULT,
+	retry_hr:    win.HRESULT,
+	retry:       bool, // (retry_hr is what the next call returns: S_OK is 0, so a flag says it is set)
+	present_seq: u32,
+	calls:       [8]Fake_Present_Call,
+	call_count:  int,
 }
 
 @(private = "file")
@@ -36,10 +37,10 @@ fake_present1 :: proc "system" (this: ^dxgi.ISwapChain1, sync: u32, flags: dxgi.
 		c.sync, c.flags = sync, flags
 		if params != nil {
 			c.dirty_count = params.DirtyRectsCount
-			c.has_scroll = params.pScrollRect != nil || params.pScrollOffset != nil
+			c.has_scroll  = params.pScrollRect != nil || params.pScrollOffset != nil
 			n := min(int(params.DirtyRectsCount), MAX_DAMAGE_RECTS)
 			if params.pDirtyRects != nil {
-				for i in 0 ..< n { c.rects[i] = params.pDirtyRects[i] }
+				for i in 0..<n { c.rects[i] = params.pDirtyRects[i] }
 			}
 		}
 		f.call_count += 1
@@ -58,37 +59,39 @@ fake_get_last_present_count :: proc "system" (this: ^dxgi.ISwapChain, out: ^u32)
 }
 
 @(private = "file")
-fake_get_frame_statistics :: proc "system" (this: ^dxgi.ISwapChain, out: ^dxgi.FRAME_STATISTICS) -> win.HRESULT {
+fake_get_frame_statistics :: proc "system" (_: ^dxgi.ISwapChain, _: ^dxgi.FRAME_STATISTICS) -> win.HRESULT {
 	return dxgi.ERROR_FRAME_STATISTICS_DISJOINT
 }
 
 @(test)
 d3d_present_frame_hands_dirty_rects_to_present1 :: proc(t: ^testing.T) {
-	vtable := dxgi.ISwapChain1_VTable{
+	vtable := dxgi.ISwapChain1_VTable {
 		Present1 = fake_present1,
 		idxgiswapchain_vtable = {
 			GetLastPresentCount = fake_get_last_present_count,
 			GetFrameStatistics  = fake_get_frame_statistics,
 		},
 	}
-	fake := Fake_SwapChain{vtable = &vtable}
+	fake := Fake_SwapChain {vtable = &vtable}
 	r: Renderer
 	defer present_destroy(&r)
-	r.swapchain = (^dxgi.ISwapChain1)(&fake)
-	r.size = {800, 600}
+	r.swapchain   = (^dxgi.ISwapChain1)(&fake)
+	r.size        = {800, 600}
 	r.buffer_size = {800, 600}
 	r.source_size = {800, 600}
 	r.damage.have_region = true
-	r.damage.count = 2
-	r.damage.rects[0] = {10, 20, 120, 80}
-	r.damage.rects[1] = {700, 500, 850, 650}
+	r.damage.count       = 2
+	r.damage.rects[0]    = {10, 20, 120, 80}
+	r.damage.rects[1]    = {700, 500, 850, 650}
 
 	// 1. First present returns DXGI_STATUS_OCCLUDED: must be full-frame and NOT mark presented_full.
 	fake.next_hr = dxgi.STATUS_OCCLUDED
 	testing.expect_value(t, present_frame(&r, true), dxgi.STATUS_OCCLUDED)
+	testing.expect_value(t, r.present.dxgi_result, Maybe(win.HRESULT)(dxgi.STATUS_OCCLUDED))
 	testing.expect_value(t, fake.call_count, 1)
 	testing.expect_value(t, fake.calls[0].dirty_count, u32(0))
 	testing.expect(t, !r.present.presented_full, "occluded first present did not flip")
+	testing.expect_value(t, r.present.presents, u64(0))
 
 	// 2. Second present returns S_OK: still full-frame because the first was occluded, now sets presented_full.
 	fake.next_hr = 0
@@ -98,29 +101,212 @@ d3d_present_frame_hands_dirty_rects_to_present1 :: proc(t: ^testing.T) {
 	testing.expect(t, r.present.presented_full, "first S_OK present unlocks dirty rects")
 
 	// 3. Third present: dirty rects are clamped to source_size and handed to Present1.
-	r.source_size = {780, 590}   // simulate SetSourceSize smaller than buffer_size
+	r.source_size = {780, 590} // simulate SetSourceSize smaller than buffer_size
 	r.present.presented_full = true
 	testing.expect_value(t, present_frame(&r, true), win.HRESULT(0))
 	testing.expect_value(t, fake.call_count, 3)
 	testing.expect_value(t, fake.calls[2].dirty_count, u32(2))
 	testing.expect(t, !fake.calls[2].has_scroll, "no scroll rect set")
-	testing.expect_value(t, fake.calls[2].rects[0], dxgi.RECT{10, 20, 120, 80})
-	testing.expect_value(t, fake.calls[2].rects[1], dxgi.RECT{700, 500, 780, 590})
+	testing.expect_value(t, fake.calls[2].rects[0], dxgi.RECT {10, 20, 120, 80})
+	testing.expect_value(t, fake.calls[2].rects[1], dxgi.RECT {700, 500, 780, 590})
 
 	// 4. Driver rejects dirty rects with DXGI_ERROR_INVALID_CALL: falls back to a full-frame retry.
 	fake.next_hr = dxgi.ERROR_INVALID_CALL
 	fake.retry_hr, fake.retry = 0, true
 	testing.expect_value(t, present_frame(&r, true), win.HRESULT(0))
+	testing.expect_value(t, r.present.dxgi_result, Maybe(win.HRESULT)(win.HRESULT(0)))
 	testing.expect_value(t, fake.call_count, 5)
 	testing.expect_value(t, fake.calls[3].dirty_count, u32(2))
 	testing.expect_value(t, fake.calls[4].dirty_count, u32(0))
 
 	// 5. Tearing present sends DirtyRectsCount = 0 even when presented_full and have_region are true.
 	r.present.tearing_ok = true
-	r.swap_flags = {.ALLOW_TEARING}
+	r.swap_flags         = {.ALLOW_TEARING}
 	set_present_mode(&r, .Tearing)
 	testing.expect_value(t, present_frame(&r, false), win.HRESULT(0))
 	testing.expect_value(t, fake.call_count, 6)
 	testing.expect_value(t, fake.calls[5].dirty_count, u32(0))
 	testing.expect(t, .ALLOW_TEARING in fake.calls[5].flags, "tearing flag set")
+
+	frame_end(&r)
+	testing.expect_value(t, r.present.dxgi_result, Maybe(win.HRESULT)(nil))
+}
+
+#if HAS_D3D12 {
+	@(test)
+	d3d_occlusion_keeps_the_frame_for_a_full_present_retry :: proc(t: ^testing.T) {
+		vtable := dxgi.ISwapChain1_VTable {
+			Present1 = fake_present1,
+			idxgiswapchain_vtable = {
+				GetLastPresentCount = fake_get_last_present_count,
+				GetFrameStatistics  = fake_get_frame_statistics,
+			},
+		}
+		chain := Fake_SwapChain {vtable = &vtable, next_hr = dxgi.STATUS_OCCLUDED}
+		r: Renderer
+		defer present_destroy(&r)
+		r.swapchain = (^dxgi.ISwapChain1)(&chain)
+		r.size, r.buffer_size = {800, 600}, {800, 600}
+		r.damage.have_region  = true
+		r.damage.count        = 1
+		r.damage.rects[0]     = {10, 20, 120, 80}
+		r.present.presented_full = true
+		r.present.slot_taken     = true
+		r.latency_handle         = win.CreateSemaphoreW(nil, 0, 3, nil)
+		if !testing.expect(t, r.latency_handle != nil, "the fake swap chain has a latency object") do return
+		defer win.CloseHandle(r.latency_handle)
+
+		d12_window_present(&r, true)
+		testing.expect(t, r.d12_window.frame_ready, "occlusion does not change the frame image")
+		testing.expect(t, !r.present.presented_full, "occlusion invalidates the DXGI baseline")
+		testing.expect_value(t, r.present.presents, u64(0))
+		testing.expect_value(t, r.d12.presents, u64(0))
+		testing.expect(t, r.present.slot_taken, "a rejected frame keeps its slot")
+		testing.expect(t, latency_take(&r.present, r.latency_handle, 0), "the retry reuses that slot")
+
+		chain.next_hr = 0
+		d12_window_present(&r, true)
+		testing.expect_value(t, chain.call_count, 2)
+		testing.expect_value(t, chain.calls[0].dirty_count, u32(1))
+		testing.expect_value(t, chain.calls[1].dirty_count, u32(0))
+		testing.expect(t, r.present.presented_full, "the full present restores the DXGI baseline")
+		testing.expect(t, !r.present.slot_taken, "the successful retry consumes its slot")
+		testing.expect_value(t, r.present.latency_debt, 0)
+		testing.expect_value(t, r.present.presents, u64(1))
+		testing.expect_value(t, r.d12.presents, u64(1))
+	}
+
+	@(private = "file")
+	Fake_Composition_Visual :: struct {
+		vtable:  ^IDCompositionVisual_VTable,
+		content: ^win.IUnknown,
+		calls:   int,
+		hr:      win.HRESULT,
+	}
+
+	@(private = "file")
+	Fake_Composition_Device :: struct {
+		vtable:  ^IDCompositionDevice_VTable,
+		visual:  ^Fake_Composition_Visual,
+		visible: ^win.IUnknown,
+		calls:   int,
+		hr:      win.HRESULT,
+	}
+
+	@(private = "file")
+	fake_set_content :: proc "system" (this: ^IDCompositionVisual, content: ^win.IUnknown) -> win.HRESULT {
+		f       := (^Fake_Composition_Visual)(this)
+		f.calls += 1
+		if f.hr == 0 { f.content = content }
+		return f.hr
+	}
+
+	@(private = "file")
+	fake_commit :: proc "system" (this: ^IDCompositionDevice) -> win.HRESULT {
+		f       := (^Fake_Composition_Device)(this)
+		f.calls += 1
+		if f.hr == 0 { f.visible = f.visual.content }
+		return f.hr
+	}
+
+	@(test)
+	d3d_replacement_keeps_the_old_visual_until_the_full_retry_commits :: proc(t: ^testing.T) {
+		sc_vtable := dxgi.ISwapChain1_VTable {
+			Present1 = fake_present1,
+			idxgiswapchain_vtable = {
+				GetLastPresentCount = fake_get_last_present_count,
+				GetFrameStatistics  = fake_get_frame_statistics,
+			},
+		}
+		visual_vtable := IDCompositionVisual_VTable {SetContent = fake_set_content}
+		device_vtable := IDCompositionDevice_VTable {Commit = fake_commit}
+		old   := Fake_SwapChain {vtable = &sc_vtable}
+		fresh := Fake_SwapChain {vtable = &sc_vtable}
+		old_content, new_content := (^win.IUnknown)(&old), (^win.IUnknown)(&fresh)
+		visual := Fake_Composition_Visual {vtable = &visual_vtable, content = old_content}
+		device := Fake_Composition_Device {vtable = &device_vtable, visual = &visual, visible = old_content}
+		r: Renderer
+		defer present_destroy(&r)
+		defer collections.destroy(&r.d12.retired)
+		r.swapchain, r.swap_retired = (^dxgi.ISwapChain1)(&fresh), (^dxgi.ISwapChain1)(&old)
+		r.dcomp, r.dcomp_visual     = (^IDCompositionDevice)(&device), (^IDCompositionVisual)(&visual)
+		r.size, r.buffer_size       = {800, 600}, {800, 600}
+		r.damage.mode = .On
+		r.d12_window.frame_ready = true
+		r.present.presents       = 12
+		r.present.slot_taken     = true
+		r.latency_handle         = win.CreateSemaphoreW(nil, 0, 3, nil)
+		if !testing.expect(t, r.latency_handle != nil, "the fake swap chain has a latency object") do return
+		defer win.CloseHandle(r.latency_handle)
+
+		// Mirror d12_frame_submit without a GPU. The frame has no operations that read from itself.
+		prepare_region :: proc(r: ^Renderer, rect: Damage_Rect) {
+			damage_begin(r)
+			damage_add(r, rect)
+			region  := damage_resolve(r, {})
+			partial := region && r.d12_window.frame_ready
+			r.damage.have_region  = partial
+			r.damage.skip_present = damage_skips_present(r, partial)
+		}
+		rect := Damage_Rect {10, 20, 120, 80}
+		prepare_region(&r, rect)
+		testing.expect(t, r.damage.have_region, "the old frame is a valid baseline for a partial redraw")
+
+		for hr in ([2]win.HRESULT { dxgi.STATUS_OCCLUDED, dxgi.ERROR_INVALID_CALL }) {
+			fresh.next_hr = hr
+			d12_window_present(&r, true)
+			testing.expect_value(t, r.present.dxgi_result, Maybe(win.HRESULT)(hr))
+			testing.expect(t, !r.d12_window.frame_ready, "a rejected present invalidates the redraw baseline")
+			testing.expect_value(t, r.present.presents, u64(12))
+			testing.expect_value(t, r.present.latency_debt, 0)
+			testing.expect(t, r.present.slot_taken, "a rejected frame keeps its slot")
+			testing.expect(t, latency_take(&r.present, r.latency_handle, 0), "the retry has a slot even before DXGI signals")
+			testing.expect(t, !r.present.presented_full, "a rejected frame cannot enable dirty presents")
+			testing.expect(t, device.visible == old_content && r.swap_retired == (^dxgi.ISwapChain1)(&old), "the old chain is still visible and owned")
+
+			prepare_region(&r, {})
+			testing.expect(t, !r.damage.skip_present, "an unchanged frame retries after rejection")
+			prepare_region(&r, rect)
+		}
+
+		testing.expect_value(t, visual.calls, 0)
+		testing.expect_value(t, device.calls, 0)
+
+		fresh.next_hr, visual.hr = 0, dxgi.ERROR_INVALID_CALL
+		d12_window_present(&r, true)
+		testing.expect(t, !r.d12_window.frame_ready, "SetContent failure keeps the redraw baseline invalid")
+		testing.expect(t, r.present.presented_full, "DXGI accepted the frame before SetContent failed")
+		testing.expect_value(t, r.present.presents, u64(13))
+		testing.expect_value(t, r.present.latency_debt, 0)
+		testing.expect(t, !r.present.slot_taken, "the successful present uses the slot retained across rejections")
+		testing.expect(t, device.visible == old_content && r.swap_retired != nil, "SetContent failure keeps the old chain")
+		testing.expect_value(t, device.calls, 0)
+
+		visual.hr, device.hr = 0, dxgi.ERROR_INVALID_CALL
+		prepare_region(&r, rect)
+		d12_window_present(&r, true)
+		testing.expect(t, !r.d12_window.frame_ready, "Commit failure keeps the redraw baseline invalid")
+		testing.expect_value(t, r.present.presents, u64(14))
+		testing.expect_value(t, r.present.latency_debt, 1)
+		testing.expect(t, device.visible == old_content && r.swap_retired != nil, "Commit failure keeps the old chain")
+		testing.expect(t, visual.content == old_content, "a later commit cannot expose the pending replacement")
+
+		device.hr = 0
+		prepare_region(&r, rect)
+		d12_window_present(&r, true)
+		testing.expect(t, r.d12_window.frame_ready, "a successful commit restores the redraw baseline")
+		testing.expect_value(t, r.present.presents, u64(15))
+		testing.expect_value(t, r.present.latency_debt, 2)
+		testing.expect_value(t, fresh.call_count, 5)
+
+		for call in fresh.calls[:fresh.call_count] { testing.expect_value(t, call.dirty_count, u32(0)) }
+
+		prepare_region(&r, rect)
+		plan := present_damage_for(&r, false)
+		testing.expect_value(t, plan.count, 1)
+		testing.expect_value(t, plan.rects[0], rect)
+
+		testing.expect(t, device.visible == new_content && r.swap_retired == nil, "only the successful commit switches the visible chain")
+		testing.expect_value(t, r.d12.retired.count, 1)
+	}
 }

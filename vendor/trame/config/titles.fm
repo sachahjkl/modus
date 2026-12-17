@@ -12,7 +12,6 @@ fmt :: #import "std:format"
 i18n :: #import "../i18n"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 // The title of a preference, derived from its name (the definitions stay one name each: no second label to keep in
 // step, and every preference gets one). Its groups are the name's other segments (path_of), which a settings page shows
@@ -32,7 +31,7 @@ i18n :: #import "../i18n"
 // A title of the definition's own is English, shown in the language in use (i18n.tr); a title made from the name stays
 // as it is (no catalogue has it).
 title_of :: proc(d: Def, allocator: Allocator = context.temp_allocator, keep_unit: bool = false) -> string {
-	if d.title != "" { return (strings.clone(i18n.tr(d.title), allocator) or_else "") }   // (the program's words: an acronym, a phrase)
+	if d.title != "" { return (strings.clone(i18n.tr(d.title), allocator) or_else "") } // (the program's words: an acronym, a phrase)
 	words := split_words(leaf_of(d.name), context.temp_allocator)
 	if !keep_unit && len(words) > 1 && is_unit_word(words[len(words) - 1]) { words = words[:len(words) - 1] }
 	if d.kind == .Bool && len(words) > 1 && words[len(words) - 1] == "enabled" { words = words[:len(words) - 1] }
@@ -46,15 +45,17 @@ title_of :: proc(d: Def, allocator: Allocator = context.temp_allocator, keep_uni
 
 // A group's title and its place among its siblings.
 Group :: struct {
-	title: string,   // owned
-	order: int,      // lower first; equal orders keep the order their first preference was registered in
+	title: string, // owned
+	order: int, // lower first; equal orders keep the order their first preference was registered in
 }
 
 // The path of each group of `name`, from the top: "appearance.text.gamma" -> {"appearance", "appearance.text"}; a name of
 // one segment is in no group. The strings are slices of `name`.
 path_of :: proc(name: string, allocator: Allocator = context.temp_allocator) -> []string {
 	out := collections.array_make(string, 0, allocator)
-	for i in 0 ..< len(name) { if name[i] == '.' && i > 0 { collections.append(&out, name[:i]) } }
+
+	for i in 0..<len(name) { if name[i] == '.' && i > 0 { _ = collections.append(&out, name[:i]) } }
+
 	return collections.to_slice(&out)
 }
 
@@ -63,10 +64,10 @@ path_of :: proc(name: string, allocator: Allocator = context.temp_allocator) -> 
 title_register :: proc(p: ^Prefs, path: string, title: string, order: int = 0) {
 	if old, ok := collections.get(&p.groups, path); ok {
 		memory.free(old.title, p.allocator)
-		collections.set(&p.groups, path, {title = (strings.clone(title, p.allocator) or_else ""), order = order})
+		_ = collections.set(&p.groups, path, {title = (strings.clone(title, p.allocator) or_else ""), .order})
 		return
 	}
-	collections.set(&p.groups, (strings.clone(path, p.allocator) or_else ""), {title = (strings.clone(title, p.allocator) or_else ""), order = order})
+	_ = collections.set(&p.groups, (strings.clone(path, p.allocator) or_else ""), {title = (strings.clone(title, p.allocator) or_else ""), .order})
 }
 
 // The title of the group at `path`: the registered one, in the language in use (i18n.tr), else made from its last
@@ -81,18 +82,25 @@ group_title :: proc(p: ^Prefs, path: string, allocator: Allocator = context.temp
 groups_of :: proc(p: ^Prefs, parent: string = "", allocator: Allocator = context.temp_allocator) -> []string {
 	Child :: struct { path: string, order, first: int }
 	kids := collections.array_make(Child, 0, context.temp_allocator)
+
 	for e, i in collections.to_slice(&p.entries) {
-		if e.def.hidden { continue }
+		if e.def.hidden do continue
+
 		for path in path_of(e.def.name) {
-			if parent_of(path) != parent { continue }
+			if parent_of(path) != parent do continue
 			found := false
+
 			for k in collections.to_slice(&kids) { if k.path == path { found = true; break } }
-			if !found { collections.append(&kids, Child{path = path, order = (collections.get(&p.groups, path) or_else {}).order, first = i}) }
+
+			if !found { _ = collections.append(&kids, Child { .path, order = (collections.get(&p.groups, path) or_else {}).order, first = i }) }
 		}
 	}
-	slice.sort_by(collections.to_slice(&kids), proc(a, b: Child) -> bool { return a.order != b.order ? a.order < b.order : a.first < b.first })
+
+	slice.sort_by(collections.to_slice(&kids), proc(a, b: Child) -> bool { return a.order != b.order ?a.order < b.order: a.first < b.first })
 	out := (memory.make_slice(string, kids.count, allocator) or_else nil)
+
 	for k, i in collections.to_slice(&kids) { out[i] = k.path }
+
 	return out
 }
 
@@ -114,23 +122,27 @@ parent_of :: proc(path: string) -> string {
 // sentence ends at a full stop followed by a space and a capital letter, outside parentheses, and not after a common
 // abbreviation ("e.g.", "i.e.", "etc.", "vs.", "cf."), so "0.5", "e.g. foo" and "(see below. Then)" do not cut it.
 summary_of :: proc(description: string) -> (summary, more: string) {
-	s := description
+	s     := description
 	depth := 0
+
 	for i := 0; i < len(s); i += 1 {
 		switch s[i] {
 		case '(', '[': depth += 1
 		case ')', ']': depth = max(depth - 1, 0)
 		case '.', '!', '?':
-			if depth > 0 || i + 1 >= len(s) || s[i + 1] != ' ' { continue }
-			if s[i] == '.' && after_abbreviation(s[:i]) { continue }
+			if depth > 0 || i + 1 >= len(s) || s[i + 1] != ' ' do continue
+			if s[i] == '.' && after_abbreviation(s[:i]) do continue
 			j := i + 1
+
 			for j < len(s) && s[j] == ' ' { j += 1 }
-			if j >= len(s) { return strings.trim_space(s[:i + 1]), "" }
+
+			if j >= len(s) do return strings.trim_space(s[:i + 1]), ""
 			r, _ := utf8.decode_rune_in_string(s[j:])
 			if !unicode.is_upper(r) && r != '(' && r != '"' && r != '\'' && r != '`' { continue }
 			return strings.trim_space(s[:i + 1]), strings.trim_space(s[j:])
 		}
 	}
+
 	return strings.trim_space(s), ""
 }
 
@@ -152,10 +164,12 @@ description_text :: proc(d: Def, text: string, allocator: Allocator = context.te
 // description are searched as shown and in English: one who knows a setting by its English words finds it too.
 matches :: proc(p: ^Prefs, d: Def, query: string) -> bool {
 	groups := collections.array_make(string, 0, context.temp_allocator)
+
 	for path in path_of(d.name) {
-		collections.append(&groups, group_title(p, path))
-		if g, ok := collections.get(&p.groups, path); ok { collections.append(&groups, g.title) }
+		_ = collections.append(&groups, group_title(p, path))
+		if g, ok := collections.get(&p.groups, path); ok { _ = collections.append(&groups, g.title) }
 	}
+
 	return words_match(query, d.name, title_of(d), d.title, description_of(d), description_text(d, d.description),
 		(strings.join(d.tags, " ", context.temp_allocator) or_else ""), (strings.join(collections.to_slice(&groups), " ", context.temp_allocator) or_else ""))
 }
@@ -164,30 +178,34 @@ matches :: proc(p: ^Prefs, d: Def, query: string) -> bool {
 split_words :: proc(s: string, allocator: Allocator = context.temp_allocator) -> []string {
 	words := collections.array_make(string, 0, allocator)
 	start := 0
-	for i in 0 ..= len(s) {
+
+	for i in 0..=len(s) {
 		if i == len(s) || s[i] == '.' || s[i] == '_' || s[i] == '-' {
-			if i > start { collections.append(&words, s[start:i]) }
+			if i > start { _ = collections.append(&words, s[start:i]) }
 			start = i + 1
 		}
 	}
+
 	return collections.to_slice(&words)
 }
 
 @(private = "file")
 phrase :: proc(words: []string, allocator: Allocator = context.temp_allocator) -> string {
 	sb := strings.builder_make(0, allocator)
+
 	for w, i in words {
-		if i > 0 { strings.builder_write_byte(&sb, ' ') }
+		if i > 0 { _ = strings.builder_write_byte(&sb, ' ') }
 		if sp := spelling(w); sp != "" {
-			strings.builder_write_string(&sb, sp)
+			_, _ = strings.builder_write_string(&sb, sp)
 		} else if i == 0 {
 			r, n := utf8.decode_rune_in_string(w)
-			strings.builder_write_rune(&sb, unicode.to_upper(r))
-			strings.builder_write_string(&sb, w[n:])
+			_, _  = strings.builder_write_rune(&sb, unicode.to_upper(r))
+			_, _  = strings.builder_write_string(&sb, w[n:])
 		} else {
-			strings.builder_write_string(&sb, w)
+			_, _ = strings.builder_write_string(&sb, w)
 		}
 	}
+
 	return strings.to_string(&sb)
 }
 
@@ -202,11 +220,12 @@ is_unit_word :: proc(w: string) -> bool {
 
 @(private = "file")
 after_abbreviation :: proc(before: string) -> bool {
-	for a in ([]string{"e.g", "i.e", "etc", "vs", "cf", "approx"}) {
-		if !strings.has_suffix(before, a) { continue }
+	for a in ([]string { "e.g", "i.e", "etc", "vs", "cf", "approx" }) {
+		if !strings.has_suffix(before, a) do continue
 		k := len(before) - len(a)
-		if k == 0 || before[k - 1] == ' ' || before[k - 1] == '(' { return true }
+		if k == 0 || before[k - 1] == ' ' || before[k - 1] == '(' do return true
 	}
+
 	return false
 }
 
@@ -279,7 +298,7 @@ spelling :: proc(w: string) -> string {
 	case "webgpu": return "WebGPU"
 	case "webgl": return "WebGL"
 	case "webauthn": return "WebAuthn"
-	case "websocket", "websockets": return w == "websocket" ? "WebSocket" : "WebSockets"
+	case "websocket", "websockets": return w == "websocket" ?"WebSocket": "WebSockets"
 	case "webrtc": return "WebRTC"
 	case "devtools": return "DevTools"
 	case "idb", "indexeddb": return "IndexedDB"

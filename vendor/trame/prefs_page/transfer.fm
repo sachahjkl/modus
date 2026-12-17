@@ -9,7 +9,6 @@
 // registry, which is this thread's) and written by a task; a file imported is read by a task, then its values set here
 // (config.load_text), each change told to Page_Options.changed as a change of the page.
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:strings"
 #import "std:text/ascii"
@@ -23,16 +22,17 @@ i18n :: #import "../i18n"
 #import "std:os"
 
 // The extension of each format (config.Export_Format: the order of the dialog's types).
-@(private = "file", rodata) EXPORT_EXTS := [config.Export_Format]string{.Json = "json", .Toml = "toml", .Ini = "ini", .Own = "txt"}
+@(private = "file", rodata) EXPORT_EXTS := [config.Export_Format]string {.Json = "json", .Toml = "toml", .Ini = "ini", .Own = "txt"}
 
 // The format of a file by its extension ("settings.json": Json); a name with none of them: `chosen`, the type picked in
 // the dialog.
 export_format_of :: proc(path: string, chosen: config.Export_Format = config.Export_Format.Json) -> config.Export_Format {
-	dot := strings.last_index_byte(path, '.')
+	dot   := strings.last_index_byte(path, '.')
 	slash := max(strings.last_index_byte(path, '/'), strings.last_index_byte(path, '\\'))
 	if dot > slash {
 		ext := path[dot + 1:]
-		for e, f in EXPORT_EXTS { if ascii.equal_fold(ext, e) { return f } }
+
+		for e, f in EXPORT_EXTS { if ascii.equal_fold(ext, e) do return f }
 	}
 	return chosen
 }
@@ -40,16 +40,16 @@ export_format_of :: proc(path: string, chosen: config.Export_Format = config.Exp
 // The Export button: the system's dialog to save, then export_to.
 @(private)
 export_ask :: proc(p: ^Page) {
-	if p.state == nil { return }
-	json := [1]string{"*.json"}
-	toml := [1]string{"*.toml"}
-	ini := [1]string{"*.ini"}
-	own := [1]string{"*.txt"}
-	filters := [4]platform.File_Filter{{name = "JSON", patterns = json[:]}, {name = "TOML", patterns = toml[:]}, {name = "INI", patterns = ini[:]}, {name = i18n.tr("This program's settings (to import)"), patterns = own[:]}}
+	if p.state == nil do return
+	json    := ["*.json"]
+	toml    := ["*.toml"]
+	ini     := ["*.ini"]
+	own     := ["*.txt"]
+	filters := [4]platform.File_Filter {{name = "JSON", patterns = json[:]}, {name = "TOML", patterns = toml[:]}, {name = "INI", patterns = ini[:]}, {name = i18n.tr("This program's settings (to import)"), patterns = own[:]}}
 	ui.file_dialog(p.state, .Save, {title = i18n.tr("Export the settings"), filters = filters[:], suggested_name = "settings.json", default_ext = "json", overwrite_prompt = true, remember_id = "prefs_page.export"},
 		proc(r: platform.Dialog_Result, user: rawptr) {
 			p := (^Page)(user)
-			if r.status != .Chosen || len(r.paths) == 0 { return }
+			if r.status != .Chosen || len(r.paths) == 0 do return
 			chosen := config.Export_Format(clamp(r.filter, 0, int(max(config.Export_Format))))
 			export_to(p, r.paths[0], export_format_of(r.paths[0], chosen))
 		}, p)
@@ -57,29 +57,30 @@ export_ask :: proc(p: ^Page) {
 
 @(private = "file")
 Write_Job :: struct {
-	page:  ^Page,
-	path:  string,   // heap
-	text:  string,   // heap
-	ok:    bool,
+	page: ^Page,
+	path: string, // heap
+	text: string, // heap
+	ok:   bool,
 }
 
 // Writes the user's settings to `path` in `format`: the text is made now, a task writes it; what came of it shows at the
 // foot of the sidebar (Page.note). The page's state must be built once (build) before.
 export_to :: proc(p: ^Page, path: string, format: config.Export_Format) {
-	if p.state == nil || p.prefs == nil { return }
+	if p.state == nil || p.prefs == nil do return
 	flush(p)
-	a := os.heap_allocator()
+	a    := os.heap_allocator()
 	j, _ := memory.new(Write_Job, a)
 	path_copy, _ := strings.clone(path, a)
 	j^ = {page = p, path = path_copy, text = config.export(p.prefs, format, allocator = a)}
 	work :: proc(d: rawptr) {
-		j := (^Write_Job)(d)
-		j.ok = fsx.write_atomic(j.path, transmute([]u8)j.text, fsx.DOCUMENT)   // (a file the person chose)
+		j   := (^Write_Job)(d)
+		j.ok = fsx.write_atomic(j.path, transmute([]u8) j.text, fsx.DOCUMENT) // (a file the person chose)
 	}
+
 	done :: proc(d: rawptr, _: u64) {
-		j := (^Write_Job)(d)
+		j     := (^Write_Job)(d)
 		shown := home_short(j.path, context.temp_allocator)
-		note_set(j.page, j.ok ? fmt.temp(i18n.tr("Exported to {}."), shown) : fmt.temp(i18n.tr("{} could not be written."), shown), !j.ok)
+		note_set(j.page, j.ok ?fmt.temp(i18n.tr("Exported to {}."), shown): fmt.temp(i18n.tr("{} could not be written."), shown), !j.ok)
 		write_job_free(d)
 	}
 	ui.task(p.state, work, done, j, write_job_free)
@@ -97,13 +98,13 @@ write_job_free :: proc(d: rawptr) {
 // The Import button: the system's dialog to open, then import_from.
 @(private)
 import_ask :: proc(p: ^Page) {
-	if p.state == nil { return }
-	own := [1]string{"*.txt"}
-	filters := [1]platform.File_Filter{{name = i18n.tr("This program's settings"), patterns = own[:]}}
+	if p.state == nil do return
+	own     := ["*.txt"]
+	filters := [1]platform.File_Filter {{name = i18n.tr("This program's settings"), patterns = own[:]}}
 	ui.file_dialog(p.state, .Open, {title = i18n.tr("Import settings"), filters = filters[:], all_files = true, remember_id = "prefs_page.export"},
 		proc(r: platform.Dialog_Result, user: rawptr) {
 			p := (^Page)(user)
-			if r.status != .Chosen || len(r.paths) == 0 { return }
+			if r.status != .Chosen || len(r.paths) == 0 do return
 			import_from(p, r.paths[0])
 		}, p)
 }
@@ -111,8 +112,8 @@ import_ask :: proc(p: ^Page) {
 @(private = "file")
 Import_Job :: struct {
 	page: ^Page,
-	path: string,   // heap
-	text: []byte,   // heap
+	path: string, // heap
+	text: []byte, // heap
 	ok:   bool,
 }
 
@@ -120,8 +121,8 @@ Import_Job :: struct {
 // values are the user's, as if set on the page (Page_Options.changed for each that changed; the loop's writer saves them).
 // What came of it shows at the foot of the sidebar.
 import_from :: proc(p: ^Page, path: string) {
-	if p.state == nil || p.prefs == nil { return }
-	a := os.heap_allocator()
+	if p.state == nil || p.prefs == nil do return
+	a    := os.heap_allocator()
 	j, _ := memory.new(Import_Job, a)
 	path_copy, _ := strings.clone(path, a)
 	j^ = {page = p, path = path_copy}
@@ -129,21 +130,26 @@ import_from :: proc(p: ^Page, path: string) {
 		j := (^Import_Job)(d)
 		j.text, j.ok = fsx.read_all(j.path, os.heap_allocator())
 	}
+
 	done :: proc(d: rawptr, _: u64) {
-		j := (^Import_Job)(d)
-		p := j.page
+		j     := (^Import_Job)(d)
+		p     := j.page
 		shown := home_short(j.path, context.temp_allocator)
 		if !j.ok {
 			note_set(p, fmt.temp(i18n.tr("{} could not be read."), shown), true)
 		} else {
 			// (what each value was, to tell the program of those that changed)
 			before, _ := memory.make_slice(string, p.prefs.entries.count, context.temp_allocator)
+
 			for _, i in collections.to_slice(&p.prefs.entries) { before[i] = config.value_string(p.prefs, config.Ref(i)) }
+
 			applied, problems := config.load_text(p.prefs, string(j.text), .User, shown, change = true)
-			for i in 0 ..< min(len(before), p.prefs.entries.count) {
-				if p.changed == nil { break }
+
+			for i in 0..<min(len(before), p.prefs.entries.count) {
+				if p.changed == nil do break
 				if config.value_string(p.prefs, config.Ref(i)) != before[i] { p.changed(p.user, p.prefs.entries.data[i].def.name) }
 			}
+
 			// (each count takes its own form: two forms of one sentence cannot follow two counts)
 			imported := fmt.temp(i18n.tr(applied, "Imported {} settings from {}", "Imported {} settings from {}"), applied, shown)
 			switch {
@@ -171,6 +177,6 @@ import_job_free :: proc(d: rawptr) {
 @(private = "file")
 note_set :: proc(p: ^Page, text: string, bad: bool) {
 	memory.free(p.note, context.allocator)
-	p.note, _ = strings.clone(text, context.allocator)
+	p.note, _  = strings.clone(text, context.allocator)
 	p.note_bad = bad
 }

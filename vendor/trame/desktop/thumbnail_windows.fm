@@ -8,19 +8,17 @@
 // RGBA. COM is started once on each thread that asks (com_thread_start). The shell fills its cache itself:
 // thumbnail_store writes nothing.
 
-#import "base:runtime"
 win :: #import "std:sys/windows"
 base :: #import "../base"
 #import "std:memory"
-#import "std:os"
 
-@(private = "file") SIIGBF_BIGGERSIZEOK  :: 0x01
+@(private = "file") SIIGBF_BIGGERSIZEOK :: 0x01
 @(private = "file") SIIGBF_THUMBNAILONLY :: 0x08
-@(private = "file") SIIGBF_INCACHEONLY   :: 0x10
+@(private = "file") SIIGBF_INCACHEONLY :: 0x10
 
 // IShellItemImageFactory's interface id.
 @(private = "file", rodata)
-IID_IShellItemImageFactory := win.GUID{0xBCC18B79, 0xBA16, 0x442F, {0x80, 0xC4, 0x8A, 0x59, 0xC3, 0x0C, 0x46, 0x3B}}
+IID_IShellItemImageFactory := win.GUID {0xBCC18B79, 0xBA16, 0x442F, {0x80, 0xC4, 0x8A, 0x59, 0xC3, 0x0C, 0x46, 0x3B}}
 
 @(private = "file")
 IShellItemImageFactory :: struct { using vtbl: ^IShellItemImageFactory_Vtbl }
@@ -33,7 +31,7 @@ IShellItemImageFactory_Vtbl :: struct {
 }
 
 @(private)
-thumbnail_native :: proc(path: string, size: int, mode: Thumbnail_Mode, allocator: Allocator) -> (thumb: Thumbnail, ok: bool) {
+thumbnail_native :: proc(path: string, size: int, mode: Thumbnail_Mode, allocator: Allocator, _: ^string = nil) -> (thumb: Thumbnail, ok: bool) {
 	com_thread_start()
 	factory: ^IShellItemImageFactory
 	wpath := base.utf8_to_wstring(path, context.temp_allocator)
@@ -41,7 +39,7 @@ thumbnail_native :: proc(path: string, size: int, mode: Thumbnail_Mode, allocato
 	defer factory.Release(factory)
 	flags := i32(SIIGBF_THUMBNAILONLY)
 	if mode == .Cached { flags |= SIIGBF_INCACHEONLY }
-	side := win.SIZE{i32(size), i32(size)}
+	side := win.SIZE {i32(size), i32(size)}
 	bitmap: win.HBITMAP
 	if factory.GetImage(factory, side, flags, &bitmap) < 0 || bitmap == nil {
 		bitmap = nil
@@ -49,22 +47,22 @@ thumbnail_native :: proc(path: string, size: int, mode: Thumbnail_Mode, allocato
 	}
 	defer win.DeleteObject(win.HGDIOBJ(bitmap))
 	rgba, w, h, read := bitmap_rgba(bitmap, allocator)
-	if !read { return }
+	if !read do return
 	return thumbnail_fit(rgba, w, h, size, allocator), true
 }
 
 @(private)
-thumbnail_store_native :: proc(path: string, rgba: []u8, width, height: int) -> bool { return false }
+thumbnail_store_native :: proc(_: string, _: []u8, _, _, _: int) -> bool { return false }
 
 // A 32-bit bitmap of the shell as straight RGBA, rows from the top. Its pixels are BGRA with the alpha premultiplied; a
 // bitmap whose alpha is 0 everywhere (a picture with none: a photo's thumbnail) is opaque.
 @(private = "file")
 bitmap_rgba :: proc(bitmap: win.HBITMAP, allocator: Allocator) -> (rgba: []u8, w, h: int, ok: bool) {
 	bm: win.BITMAP
-	if win.GetObjectW(win.HANDLE(bitmap), size_of(bm), &bm) == 0 { return }
+	if win.GetObjectW(win.HANDLE(bitmap), size_of(bm), &bm) == 0 do return
 	w, h = int(bm.bmWidth), abs(int(bm.bmHeight))
-	if w <= 0 || h <= 0 { return }
-	bi := win.BITMAPINFO{bmiHeader = {biSize = size_of(win.BITMAPINFOHEADER), biWidth = i32(w), biHeight = -i32(h), biPlanes = 1, biBitCount = 32, biCompression = win.BI_RGB}}
+	if w <= 0 || h <= 0 do return
+	bi := win.BITMAPINFO {bmiHeader = {biSize = size_of(win.BITMAPINFOHEADER), biWidth = i32(w), biHeight = -i32(h), biPlanes = 1, biBitCount = 32, biCompression = win.BI_RGB}}
 	px := (memory.make_slice(u8, w * h * 4, allocator) or_else nil)
 	dc := win.CreateCompatibleDC(nil)
 	defer win.DeleteDC(dc)
@@ -73,7 +71,9 @@ bitmap_rgba :: proc(bitmap: win.HBITMAP, allocator: Allocator) -> (rgba: []u8, w
 		return nil, 0, 0, false
 	}
 	any_alpha := false
+
 	for i := 3; i < len(px); i += 4 { if px[i] != 0 { any_alpha = true; break } }
+
 	for i := 0; i < len(px); i += 4 {
 		b, g, r, a := u32(px[i]), u32(px[i + 1]), u32(px[i + 2]), u32(px[i + 3])
 		if !any_alpha {
@@ -83,5 +83,6 @@ bitmap_rgba :: proc(bitmap: win.HBITMAP, allocator: Allocator) -> (rgba: []u8, w
 		}
 		px[i], px[i + 1], px[i + 2], px[i + 3] = u8(r), u8(g), u8(b), u8(a)
 	}
+
 	return px, w, h, true
 }

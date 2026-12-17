@@ -1,0 +1,109 @@
+#module ui
+
+#import "../draw"
+#import "std:math"
+
+Image_Layer :: struct { paint: Preview_Draw_Proc, user: rawptr }
+
+Image_View :: struct {
+	preview: Preview,
+	turns:   int,
+	compare: bool,
+	split:   f32, // zero selects the middle
+}
+
+Image_View_Result :: struct {
+	preview: Preview_Result,
+	turned, comparison_changed: bool,
+}
+
+@(private = "file")
+Image_View_Draw :: struct {
+	a, b:  Image_Layer,
+	turns: int,
+	split: f32,
+	box:   ^Box,
+}
+
+@(private = "file")
+image_layer_draw :: proc(dc: ^draw.Context, dst: Rect, layer: Image_Layer, turns: int) {
+	c    := draw.rect_center(dst)
+	half := draw.rect_size(dst) * 0.5
+	if turns % 2 != 0 { half = { half.y, half.x } }
+	// Exact quarter turns avoid trigonometric drift on large images.
+	m := draw.Affine {1, 0, 0, 1, c.x, c.y}
+	switch turns {
+	case 1: m = {0, 1, -1, 0, c.x, c.y}
+	case 2: m = {-1, 0, 0, -1, c.x, c.y}
+	case 3: m = {0, -1, 1, 0, c.x, c.y}
+	}
+	draw.push_transform(dc, m)
+	layer.paint(dc, {-half, half}, layer.user)
+	draw.pop_transform(dc)
+}
+
+@(private = "file")
+image_view_draw :: proc(dc: ^draw.Context, dst: Rect, user: rawptr) {
+	d := (^Image_View_Draw)(user)
+	if d.split == 0 {
+		image_layer_draw(dc, dst, d.a, d.turns)
+		return
+	}
+	r := d.box.rect
+	x := math.round(r.min.x + (r.max.x - r.min.x) * d.split)
+	draw.push_clip(dc, {r.min, {x, r.max.y}})
+	image_layer_draw(dc, dst, d.a, d.turns)
+	draw.pop_clip(dc)
+	draw.push_clip(dc, {{x, r.min.y}, r.max})
+	image_layer_draw(dc, dst, d.b, d.turns)
+	draw.pop_clip(dc)
+	draw.rect(dc, {{x - 1, r.min.y}, {x, r.max.y}}, {0, 0, 0, 1})
+	draw.rect(dc, {{x, r.min.y}, {x + 1, r.max.y}}, draw.WHITE)
+}
+
+image_view :: proc(id: string, v: ^Image_View, size: Vec2, a: Image_Layer, b: Image_Layer = {}, o: Preview_Options = {}) -> (res: Image_View_Result) {
+	content := size
+	if v.turns % 2 != 0 { content = { size.y, size.x } }
+	key := key_from_string(parent_box().key, id)
+	if box := box_from_key(key); box != nil && !o.no_keys && focus_key() == key {
+		back := key_press(.R, {.Shift})
+		if back || key_press(.R) {
+			view    := draw.rect_size(box.rect)
+			at      := mouse_pos() - draw.rect_center(box.rect)
+			fit     := preview_fit(content, view, o.grow)
+			half    := content * fit * v.preview.zoom * 0.5
+			visible := draw.rect_intersect({-view * 0.5, view * 0.5}, {v.preview.pan - half, v.preview.pan + half})
+			if !draw.rect_contains(visible, at) {
+				at = draw.rect_center(visible)
+			}
+			offset  := at - v.preview.pan
+			content  = {content.y, content.x}
+			rotated := Vec2 {-offset.y, offset.x}
+			if back { rotated = -rotated }
+			pan := at - rotated * (preview_fit(content, view, o.grow) / fit)
+			v.preview.grab += pan - v.preview.pan
+			v.preview.pan   = pan
+			v.turns         = (v.turns + (back ?3: 1)) % 4
+			res.turned      = true
+		}
+		if b.paint != nil {
+			if key_press(.C) { v.compare = !v.compare; res.comparison_changed = true }
+			if v.compare {
+				left := key_press(.Left, {.Shift})
+				if left || key_press(.Right, { .Shift }) {
+					v.split = clamp((v.split == 0 ?f32(0.5): v.split) + (left ? - 0.05: 0.05), 0.05, 0.95)
+					res.comparison_changed = true
+				}
+			}
+		}
+	}
+	d := frame_new(Image_View_Draw)
+	d^ = {.a, .b, turns = v.turns}
+	if v.compare && b.paint != nil { d.split = v.split == 0 ?0.5: clamp(v.split, 0.05, 0.95) }
+	options        := o
+	options.margins = true
+	res.preview     = preview(id, &v.preview, content, image_view_draw, d, options)
+	d.box = res.preview.box
+	if res.turned || res.comparison_changed { res.preview.changed = true; wake_within(gs(), 1) }
+	return
+}

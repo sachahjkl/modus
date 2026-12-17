@@ -216,7 +216,8 @@ any level ──its item gone from its source's answer──▶ List, nothing pu
   that starts with a dot shows only when the part typed does. Up and Down choose one, Tab (or a click) puts it in the
   field, a folder with its separator, so the next Tab goes on inside it; Enter keeps the field's text. The folder is
   read on a chore when the folder typed changes, never at each build and never on the interface's thread (a share that
-  hangs costs the palette nothing but "Reading the folder…"). Tab belongs to the run mode's control
+  hangs costs the palette nothing but "Reading the folder…"). Resolve the home folder on that same worker.
+  If the queue refuses a read, clear the request before the next build retries it. Tab belongs to the run mode's control
   (`Palette_Run_Keys.tab`), and the control writes the field with `palette_run_set_text`, as the person typing would.
   Refused: completing on each key typed (a shell's way): the field would change under the fingers.
 - **Undo.** The runner notes the value before and whether it was the default. Escape puts it back (a reset when it was

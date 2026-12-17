@@ -11,7 +11,7 @@
 // (ext_image_copy_capture_cursor_session_v1) is the way to know it elsewhere. The sessions are made at the first call
 // and kept with the outputs.
 pointer :: proc(s: ^Session) -> (at: [2]i32, output: u64, ok: bool) {
-	if s == nil || !revive(s) { return }
+	if s == nil || !revive(s) do return
 	at, output, ok = platform_pointer(s)
 	if !ok && s.streams == 0 && platform_broken(s) && revive(s) {
 		at, output, ok = platform_pointer(s)
@@ -24,8 +24,8 @@ pointer :: proc(s: ^Session) -> (at: [2]i32, output: u64, ok: bool) {
 // covers `place` exactly, whatever the output's scale. The point may be outside the buffer: it is then outside `place`.
 pointer_from_buffer :: proc(pos, size: [2]i32, turn: Turn, place: Rect) -> [2]i32 {
 	width, height := size.x, size.y
-	ow, oh := turned_size(width, height, turn)
-	if ow <= 0 || oh <= 0 { return {place.x, place.y} }
+	ow, oh        := turned_size(width, height, turn)
+	if ow <= 0 || oh <= 0 do return { place.x, place.y }
 	// The inverse of frame_from_buffer_into's mapping (upright to buffer): the buffer's point turned upright, then
 	// mirrored.
 	ux, uy: i32

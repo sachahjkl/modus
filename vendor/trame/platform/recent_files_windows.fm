@@ -6,7 +6,6 @@
 
 win :: #import "std:sys/windows"
 base :: #import "../base"
-#import "std:os"
 
 shell32_recent :: #foreign "system:Shell32.lib"
 @(default_calling_convention = "system", private = "file")
@@ -15,10 +14,10 @@ shell32_recent :: #foreign "system:Shell32.lib"
 	SHAddToRecentDocs :: proc(flags: win.UINT, pv: win.LPCWSTR) ---
 }
 
-@(private = "file") SHARD_PATHW :: 0x00000003   // pv is a path in UTF-16
+@(private = "file") SHARD_PATHW :: 0x00000003 // pv is a path in UTF-16
 
 @(private)
 add_recent_file_windows :: proc(path: string) {
-	if path == "" { return }
+	if path == "" do return
 	SHAddToRecentDocs(SHARD_PATHW, base.utf8_to_wstring(path, context.temp_allocator))
 }

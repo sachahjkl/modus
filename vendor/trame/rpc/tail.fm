@@ -8,13 +8,13 @@
 
 Tail :: struct {
 	buf:   []u8,
-	start: int,   // the oldest byte
+	start: int, // the oldest byte
 	len:   int,
 }
 
 tail_make :: proc(capacity: int, allocator: Allocator = context.allocator) -> Tail {
 	buf, _ := memory.make_slice(u8, max(capacity, 1), allocator)
-	return Tail{buf = buf}
+	return Tail {.buf}
 }
 
 tail_destroy :: proc(t: ^Tail, allocator: Allocator = context.allocator) {
@@ -31,21 +31,21 @@ tail_write :: proc(t: ^Tail, data: []u8) {
 		t.start, t.len = 0, n
 		return
 	}
-	end := (t.start + t.len) % n
+	end   := (t.start + t.len) % n
 	first := copy(t.buf[end:], d)
 	copy(t.buf, d[first:])
 	t.len += len(d)
 	if t.len > n {
 		t.start = (t.start + t.len - n) % n
-		t.len = n
+		t.len   = n
 	}
 }
 
 // The bytes kept, oldest first, in `allocator`.
 tail_text :: proc(t: ^Tail, allocator: Allocator = context.allocator) -> string {
 	out, _ := memory.make_slice(u8, t.len, allocator)
-	n := len(t.buf)
-	first := copy(out, t.buf[t.start:min(t.start + t.len, n)])
+	n      := len(t.buf)
+	first  := copy(out, t.buf[t.start:min(t.start + t.len, n)])
 	copy(out[first:], t.buf[:t.len - first])
 	return string(out)
 }

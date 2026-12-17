@@ -1,0 +1,192 @@
+#module ui
+
+#import "std:collections"
+#import "std:encoding/json"
+#import "std:math"
+#import "std:memory"
+#import "std:strings"
+
+@(private = "file") WORKSPACE_PREFIX :: "/workspace/"
+
+@(private = "file")
+workspace_key :: proc(name: string) -> string {
+	if strings.trim_space(name) == "" || strings.index_any(name, "\t\r\n") >= 0 { return "" }
+	return strings.concatenate([]string {WORKSPACE_PREFIX, name}, context.temp_allocator) or_else ""
+}
+
+views_workspace_names :: proc(vs: ^Views) -> []string {
+	keys := view_storage_keys(&vs.memory)
+	n    := 0
+
+	for key in keys {
+		if !strings.has_prefix(key, WORKSPACE_PREFIX) do continue
+		keys[n] = key[len(WORKSPACE_PREFIX):]
+		n      += 1
+	}
+
+	return keys[:n]
+}
+
+views_workspace_remove :: proc(vs: ^Views, name: string) {
+	if key := workspace_key(name); key != "" { view_storage_remove(&vs.memory, key) }
+}
+
+@(private = "file")
+workspace_row :: proc(rows: ^json.Array, fields: []json.Value) {
+	row := json.array_make(len(fields), context.temp_allocator)
+
+	for field in fields { _ = json.array_append(&row, field) }
+
+	_ = json.array_append(rows, row)
+}
+
+// A single store entry keeps the previous layout intact if the new snapshot cannot be made.
+views_workspace_save :: proc(vs: ^Views, name: string) -> bool {
+	key := workspace_key(name)
+	if key == "" do return false
+	views_ready(vs)
+	rows := json.array_make(1 + vs.spaces.count + vs.records.count, context.temp_allocator)
+	_     = json.array_append(&rows, "workspace1")
+
+	for entry in vs.spaces.entries {
+		if entry.state != .Occupied do continue
+		sp := entry.value
+		workspace_row(&rows, {sp.name, views_space_format(sp.mem)})
+	}
+
+	for r in collections.to_slice(&vs.records) {
+		m := r.machine
+		if m.state == .Closed || m.as == .Dialog do continue
+		if m.state == .Dragged do return false
+		mem    := View_Memory {as = m.as}
+		space  := ""
+		active := false
+		switch m.as {
+		case .Dialog:
+		case .Panel:
+			place := m.place
+			space, place.space = place.space, ""
+			mem.dock = View_Dock_Memory {.place}
+			active   = view_panel_active(r)
+		case .Internal:
+			scale := max(r.owner.scale, 0.01)
+			size  := r.irect.max - r.irect.min
+			if size.x > 0 && size.y > 0 {
+				mem.internal = {i32(math.round(r.irect.min.x / scale)), i32(math.round(r.irect.min.y / scale)),
+					i32(math.round(size.x / scale)), i32(math.round(size.y / scale))}
+			}
+		case .External:
+			if win := r.w_win; win != nil {
+				if views_positions(vs, win) {
+					mem.at = win.outer_position
+					if win.offscreen { mem.at = [2]int { win.off_place[0], win.off_place[1] } }
+				}
+				scale     := max(win.dpi_scale, 0.01)
+				mem.window = {i32(math.round(f32(win.size.x) / scale)), i32(math.round(f32(win.size.y) / scale))}
+			}
+		}
+		workspace_row(&rows, {r.kind.id, r.instance, space, views_format(mem), i64(r.dock_order), active})
+	}
+
+	text, err := json.marshal_string(rows, {}, context.temp_allocator)
+	if err != .None do return false
+	ctx := context
+	ctx.allocator = vs.allocator
+	context       = ctx
+	return view_storage_set(&vs.memory, key, text, vs.allocator)
+}
+
+@(private = "file")
+Workspace_View :: struct {
+	record: ^View_Record,
+	space:  string,
+	mem:    View_Memory,
+	order:  u64,
+	active: bool,
+}
+
+@(private = "file")
+Workspace_Space :: struct {
+	name: string,
+	mem:  View_Space_Memory,
+}
+
+// Resolve all records before applying the first move. A closed document must never be recreated.
+views_workspace_apply :: proc(vs: ^Views, name: string) -> bool {
+	text       := view_storage_get(&vs.memory, workspace_key(name)) or { return false }
+	value, err := json.parse_string(text, {}, context.temp_allocator)
+	if err.kind != .None do return false
+	rows := json.as_array(value) or { return false }
+	if len(rows) == 0 || (json.as_string(rows[0]) or_else "") != "workspace1" { return false }
+	spaces := collections.array_make(Workspace_Space, 0, context.temp_allocator)
+	items  := collections.array_make(Workspace_View, 0, context.temp_allocator)
+
+	for row in rows[1:] {
+		fields := json.as_array(row) or { return false }
+		if len(fields) != 2 && len(fields) != 6 do return false
+		id     := json.as_string(fields[0]) or { return false }
+		second := json.as_string(fields[1]) or { return false }
+		if len(fields) == 2 {
+			mem := views_space_parse(second) or { return false }
+			_    = collections.append(&spaces, Workspace_Space {name = id, .mem})
+			continue
+		}
+		space  := json.as_string(fields[2]) or { return false }
+		line   := json.as_string(fields[3]) or { return false }
+		order  := json.as_i64(fields[4]) or { return false }
+		active := json.as_bool(fields[5]) or { return false }
+		mem    := views_parse(line) or { return false }
+		p      := mem.as.? or { return false }
+		if order < 0 || p == .Dialog || (p == .Panel && mem.dock == nil) do return false
+		r := view_record_find(vs, id, second)
+		if r == nil || r.machine.state == .Closed do continue
+		if r.machine.state == .Dragged do return false
+		_ = collections.append(&items, Workspace_View {r, space, mem, u64(order), active})
+	}
+
+	for saved in collections.to_slice(&spaces) {
+		sp := view_space_of(vs, saved.name)
+		sp.mem, sp.max_seen = saved.mem, false
+		view_space_remember(vs, sp)
+		if sp.state != nil { sp.state.anim_busy = true }
+	}
+
+	for item in collections.to_slice(&items) {
+		r, mem := item.record, item.mem
+		p      := mem.as.? or_else View_Presentation.Panel
+		place  := r.machine.home_place
+		if d, ok := mem.dock.?; ok {
+			place       = d.place
+			place.space = view_space_of(vs, item.space).name
+		}
+		view_apply(vs, r, {kind = .Present, as = p, .place})
+		switch p {
+		case .Dialog:
+		case .Panel:
+			r.workspace_tab = r.machine.state == .Opening || r.machine.state == .Moving
+			r.dock_order    = item.order
+			vs.dock_next    = max(vs.dock_next, item.order)
+			if item.active {
+				sp  := view_space_of(vs, place.space)
+				tab := &sp.active[place.edge][place.stack]
+				memory.free(tab^, vs.allocator)
+				tab^ = strings.clone(r.modal_name, vs.allocator) or_else ""
+			}
+		case .Internal:
+			g := mem.internal
+			if g[2] > 0 && g[3] > 0 {
+				sc     := r.owner.scale
+				r.irect = {{f32(g[0]) * sc, f32(g[1]) * sc}, {(f32(g[0]) + f32(g[2])) * sc, (f32(g[1]) + f32(g[3])) * sc}}
+				r.irect_kept = r.irect
+			}
+		case .External:
+			r.workspace_size = {int(mem.window.x), int(mem.window.y)}
+			if views_positions(vs, r.owner.window) {
+				if r.w_win != nil { r.w_move_to = mem.at } else { r.w_at = mem.at }
+			}
+		}
+	}
+
+	vs.version += 1
+	return true
+}

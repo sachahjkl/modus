@@ -4,7 +4,7 @@
 #import "std:testing"
 fmt :: #import "std:format"
 
-@(private = "file") BROWSER_SCHEMES := [2]string{"sample-http", "sample-https"}
+@(private = "file") BROWSER_SCHEMES := ["sample-http", "sample-https"]
 
 // A browser's identity: the categories and words of one.
 @(private = "file")
@@ -17,7 +17,7 @@ browser_identity :: proc() -> Identity {
 
 @(test)
 desktop_entry_exact_text :: proc(t: ^testing.T) {
-	o := Integration_Options{identity = browser_identity(), exe = "/home/u/bin/sample", register_browser = true, file_types = {".html", ".htm", "svg", ".webp"}}
+	o := Integration_Options {identity = browser_identity(), exe = "/home/u/bin/sample", register_browser = true, file_types = {".html", ".htm", "svg", ".webp"}}
 	want := `[Desktop Entry]
 Type=Application
 Version=1.0
@@ -43,7 +43,7 @@ X-Sample-Integration=sample
 desktop_entry_of_a_program :: proc(t: ^testing.T) {
 	id := test_identity()
 	id.url_schemes, id.generic_name, id.keywords = nil, "", ""
-	o := Integration_Options{identity = id, exe = "/opt/sample/sample"}
+	o := Integration_Options {identity = id, exe = "/opt/sample/sample"}
 	want := `[Desktop Entry]
 Type=Application
 Version=1.0
@@ -61,7 +61,7 @@ X-Sample-Integration=sample
 	testing.expect_value(t, desktop_entry_text(&o), want)
 }
 
-@(private = "file") PDF_TYPES := [3]Document_Type{{".pdf", "application/pdf", "PDF Document"}, {".fdf", "application/vnd.fdf", ""}, {".xfdf", "application/vnd.fdf", ""}}
+@(private = "file") PDF_TYPES := [3]Document_Type {{".pdf", "application/pdf", "PDF Document"}, {".fdf", "application/vnd.fdf", ""}, {".xfdf", "application/vnd.fdf", ""}}
 
 // A handler of documents: its types in MimeType (each once), one file as %f, and hidden from the menu without the
 // launcher; a browser's %U and a file manager's %F come first.
@@ -69,8 +69,8 @@ X-Sample-Integration=sample
 desktop_entry_of_a_document_handler :: proc(t: ^testing.T) {
 	id := test_identity()
 	id.url_schemes = nil
-	o := Integration_Options{identity = id, exe = "/opt/sample/sample", document_types = PDF_TYPES[:], open_documents = true}
-	text := desktop_entry_text(&o)
+	o       := Integration_Options {identity = id, exe = "/opt/sample/sample", document_types = PDF_TYPES[:], open_documents = true}
+	text    := desktop_entry_text(&o)
 	mime, _ := entry_value(text, "MimeType")
 	testing.expect_value(t, mime, "application/pdf;application/vnd.fdf;")
 	exec, _ := entry_value(text, "Exec")
@@ -96,15 +96,16 @@ desktop_entry_of_a_document_handler :: proc(t: ^testing.T) {
 // A document type reaches a ProgID and the lines of MimeType= and mimeapps.list: a malformed one is refused.
 @(test)
 document_types_are_validated :: proc(t: ^testing.T) {
-	o := Integration_Options{identity = test_identity(), exe = "x", document_types = PDF_TYPES[:]}
+	o := Integration_Options {identity = test_identity(), exe = "x", document_types = PDF_TYPES[:]}
 	testing.expect_value(t, validate(&o, false).error, Error.None)
-	bad := [9]Document_Type{
+	bad := [9]Document_Type {
 		{"pdf", "application/pdf", ""}, {".PDF", "application/pdf", ""}, {".p-f", "application/pdf", ""}, {".", "application/pdf", ""},
 		{".pdf", "application", ""}, {".pdf", "application/pdf;x", ""}, {".pdf", "a/b/c", ""}, {".pdf", "/pdf", ""},
 		{".pdf", "application/pdf", "two\nlines"},
 	}
+
 	for b in bad {
-		one := [1]Document_Type{b}
+		one := [b]
 		o.document_types = one[:]
 		testing.expectf(t, validate(&o, false).error == .Bad_Options, "refused: {}", fmt.to_string("{{extension={}, mime={}, description={}}}", b.extension, b.mime, b.description))
 	}
@@ -112,7 +113,7 @@ document_types_are_validated :: proc(t: ^testing.T) {
 
 @(test)
 desktop_entry_without_browser_registration :: proc(t: ^testing.T) {
-	o := Integration_Options{identity = browser_identity(), exe = "/opt/sample/sample", register_browser = false}
+	o    := Integration_Options {identity = browser_identity(), exe = "/opt/sample/sample", register_browser = false}
 	text := desktop_entry_text(&o)
 	testing.expect(t, !strings.contains(text, "MimeType"), "no MimeType when the program is not registered as a browser")
 	testing.expect(t, strings.contains(text, "Categories=Network;WebBrowser;\n"), "it is still in the browsers' category")
@@ -132,8 +133,8 @@ exec_quoting_follows_the_specification :: proc(t: ^testing.T) {
 	testing.expect_value(t, quote_exec_argument("100%"), "100%%")
 
 	// the file's string escape comes after: every backslash doubles again
-	o := Integration_Options{identity = test_identity(), exe = `/h/a b/q"r`}
-	text := desktop_entry_text(&o)
+	o       := Integration_Options {identity = test_identity(), exe = `/h/a b/q"r`}
+	text    := desktop_entry_text(&o)
 	exec, _ := entry_value(text, "Exec")
 	testing.expect_value(t, exec, `"/h/a b/q\\"r" %U`)
 	// ... and reading it back gives the path
@@ -151,7 +152,7 @@ exec_program_reads_both_forms :: proc(t: ^testing.T) {
 
 @(test)
 entry_value_reads_the_main_group_only :: proc(t: ^testing.T) {
-	text := "# comment\r\n[Desktop Entry]\r\nName=Sample\r\nName[fr]=Moineau\r\nExec = /x/sample %U\r\n\r\n[Desktop Action new]\r\nName=Other\r\nExec=/not/this\r\n"
+	text  := "# comment\r\n[Desktop Entry]\r\nName=Sample\r\nName[fr]=Moineau\r\nExec = /x/sample %U\r\n\r\n[Desktop Action new]\r\nName=Other\r\nExec=/not/this\r\n"
 	v, ok := entry_value(text, "Name")
 	testing.expect(t, ok && v == "Sample", "the unlocalized key of the main group")
 	v, ok = entry_value(text, "Exec")
@@ -160,7 +161,7 @@ entry_value_reads_the_main_group_only :: proc(t: ^testing.T) {
 	testing.expect(t, !ok, "absent key")
 	// the action's group is not read as the main one
 	text2 := "[Desktop Action new]\nExec=/not/this\n[Desktop Entry]\nExec=/this\n"
-	v, _ = entry_value(text2, "Exec")
+	v, _   = entry_value(text2, "Exec")
 	testing.expect_value(t, v, "/this")
 }
 
@@ -185,13 +186,13 @@ mime_types_of_file_types :: proc(t: ^testing.T) {
 
 @(test)
 classify_states :: proc(t: ^testing.T) {
-	both := Parts{.Launcher, .Registration}
+	both := Parts {.Launcher, .Registration}
 	s: Status
 	classify(&s, both)
 	testing.expect_value(t, s.state, State.Absent)
 
 	s = {}
-	s.parts[.Launcher] = {present = true}
+	s.parts[.Launcher]     = {present = true}
 	s.parts[.Registration] = {present = true}
 	classify(&s, both)
 	testing.expect_value(t, s.state, State.Installed)
@@ -203,19 +204,19 @@ classify_states :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.state, State.Repair)
 	testing.expect(t, s.incomplete, "incomplete")
 	// ... but not when that part is not wanted
-	classify(&s, Parts{.Launcher})
+	classify(&s, Parts {.Launcher})
 	testing.expect_value(t, s.state, State.Installed)
 
 	// a part with a missing piece
 	s = {}
-	s.parts[.Launcher] = {present = true}
+	s.parts[.Launcher]     = {present = true}
 	s.parts[.Registration] = {present = true, partial = true}
 	classify(&s, both)
 	testing.expect_value(t, s.state, State.Repair)
 
 	// pointing elsewhere
 	s = {}
-	s.parts[.Launcher] = {present = true, stale = true, target = (strings.clone("C:\\old\\sample.exe", context.allocator) or_else "")}
+	s.parts[.Launcher]     = {present = true, stale = true, target = (strings.clone("C:\\old\\sample.exe", context.allocator) or_else "")}
 	s.parts[.Registration] = {present = true}
 	classify(&s, both)
 	testing.expect_value(t, s.state, State.Repair)
@@ -230,9 +231,9 @@ classify_states :: proc(t: ^testing.T) {
 desktop_entry_actions :: proc(t: ^testing.T) {
 	id := test_identity()
 	id.url_schemes, id.generic_name, id.keywords = nil, "", ""
-	actions := []Desktop_Action{{id = "services", name = "Services", arguments = "--section services"}, {id = "new", name = "New window"}}
+	actions   := []Desktop_Action {{id = "services", name = "Services", arguments = "--section services"}, {id = "new", name = "New window"}}
 	id.actions = actions
-	o := Integration_Options{identity = id, exe = "/opt/sample/sample"}
+	o         := Integration_Options {identity = id, exe = "/opt/sample/sample"}
 	want := `[Desktop Entry]
 Type=Application
 Version=1.0
@@ -259,5 +260,5 @@ Exec=/opt/sample/sample
 	text := desktop_entry_text(&o)
 	testing.expect_value(t, text, want)
 	exec, _ := entry_value(text, "Exec")
-	testing.expect_value(t, exec, "/opt/sample/sample")   // (the main group's, not an action's)
+	testing.expect_value(t, exec, "/opt/sample/sample") // (the main group's, not an action's)
 }

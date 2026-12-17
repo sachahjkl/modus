@@ -1,5 +1,7 @@
 #module desktop
 
+#import "base:target"
+
 #import "std:memory"
 
 // Watching the places an integration lives: the system tells the program when one of them changes, so that what shows
@@ -16,7 +18,7 @@ Watch_Proc :: proc(user: rawptr)
 Watcher :: struct {
 	user: rawptr,
 	wake: Watch_Proc,
-	impl: rawptr,   // the platform's own state
+	impl: rawptr, // the platform's own state
 }
 
 // Starts watching what `o` names. Nil when nothing could be watched (the platform has no watcher, a place could not be
@@ -26,14 +28,16 @@ watch_start :: proc(o: ^Integration_Options, wake: Watch_Proc, user: rawptr) -> 
 }
 
 watch_stop :: proc(w: ^Watcher) {
-	if w == nil { return }
+	if w == nil do return
 	watch_system_stop(w)
 	memory.free(w, context.allocator)
 }
 
-// The watcher thread's name, nil when the identity gives none.
-@(private)
-thread_name :: proc(o: ^Integration_Options) -> Maybe(string) {
-	if o.identity.watch_thread_name == "" { return nil }
-	return o.identity.watch_thread_name
+#if target.OS != .Modus {
+	// The watcher thread's name, nil when the identity gives none.
+	@(private)
+	thread_name :: proc(o: ^Integration_Options) -> Maybe(string) {
+		if o.identity.watch_thread_name == "" do return nil
+		return o.identity.watch_thread_name
+	}
 }

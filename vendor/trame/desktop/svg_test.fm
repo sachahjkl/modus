@@ -1,0 +1,32 @@
+#module desktop
+
+#import "std:testing"
+
+@(private)
+SVG_TEST_LOGO :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 16">
+  <defs>
+    <clipPath id="clip"><rect x="4" width="24" height="16"/></clipPath>
+    <linearGradient id="gradient"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>
+  </defs>
+  <rect width="32" height="16" clip-path="url(#clip)" fill="url(#gradient)" fill-opacity="0.5"/>
+</svg>`
+
+@(test)
+svg_render_rejects_bad_input :: proc(t: ^testing.T) {
+	data  := transmute([]u8) string(SVG_TEST_LOGO)
+	sizes := [5]int {-1, 0, int(max(i32)) / 4 + 1, int(max(u32)) + 2, max(int)}
+
+	for size in sizes {
+		icon, ok := svg_render(data, size, context.allocator)
+		testing.expect(t, !ok && icon.rgba == nil && icon.size == [2]int {})
+		if ok { file_icon_destroy(&icon) }
+	}
+
+	invalid_documents := [2][]u8 {nil, transmute([]u8) string(`<svg xmlns="http://www.w3.org/2000/svg"><rect`)}
+
+	for invalid in invalid_documents {
+		icon, ok := svg_render(invalid, 32, context.allocator)
+		testing.expect(t, !ok && icon.rgba == nil && icon.size == [2]int {})
+		if ok { file_icon_destroy(&icon) }
+	}
+}

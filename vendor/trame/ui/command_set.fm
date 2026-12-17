@@ -1,0 +1,217 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "std:collections"
+#import "std:memory"
+#import "../i18n"
+
+// A reason disables the action. Hidden actions do not claim their shortcuts.
+Command_State :: struct {
+	hidden:   bool,
+	disabled: bool,
+	reason:   string,
+	detail:   string,
+	checked:  bool,
+}
+
+// The table is borrowed. Only synchronous callbacks use positions in the current table.
+Command_Set :: struct ($App: typeid) {
+	app:     ^App,
+	state:   proc(app: ^App, index: int) -> Command_State,
+	run:     proc(app: ^App, index: int),
+	submit:  proc(app: ^App, index: int, values: []string),
+	choices: proc(app: ^App, index: int, argument: string) -> (labels, values: []string),
+	initial: proc(app: ^App, index: int, argument: string, allocator: Allocator) -> (value: string, ok: bool),
+	table:   []Command,
+	index:   collections.Map(string, int),
+	version: u64,
+}
+
+// Validate the replacement before dropping the working set. Plugins can add or remove commands between builds.
+command_set_table :: proc(set: ^Command_Set($App), table: []Command) -> []string {
+	errors := command_ids_check(table)
+	if len(errors) != 0 { return errors }
+	collections.clear(&set.index)
+
+	for c, i in table { _ = collections.set(&set.index, c.id, i) }
+
+	set.table    = table
+	set.version += 1
+	return nil
+}
+
+command_set_destroy :: proc(set: ^Command_Set($App)) {
+	collections.destroy(&set.index)
+	set^ = {}
+}
+
+// Hidden commands still belong to the table. The caller decides how to present them.
+command_by_id :: proc(set: ^Command_Set($App), id: string) -> (command: Command, state: Command_State, ok: bool) {
+	i := collections.get(&set.index, id) or_return
+	return set.table[i], set.state(set.app, i), true
+}
+
+@(private = "file")
+command_blocked :: proc(state: Command_State) -> bool {
+	return state.hidden || state.disabled || state.reason != ""
+}
+
+// A delayed result can refer to an action that moved, disappeared or lost its selection.
+command_run :: proc(set: ^Command_Set($App), id: string) -> bool {
+	i := collections.get(&set.index, id) or_return
+	if command_blocked(set.state(set.app, i)) { return false }
+	set.run(set.app, i)
+	return true
+}
+
+// A submitted form must not fall through to the action that opens a dialog.
+command_choice :: proc(set: ^Command_Set($App), p: ^Command_Palette, choice: Palette_Choice) -> bool {
+	if choice.source != &p.commands.source || p.commands.user != set { return false }
+	if choice.arguments == nil { return command_run(set, choice.id) }
+	i := collections.get(&set.index, choice.id) or_return
+	if set.submit == nil || len(choice.arguments) != len(set.table[i].arguments) { return false }
+	if command_blocked(set.state(set.app, i)) { return false }
+	set.submit(set.app, i, choice.arguments)
+	return true
+}
+
+command_key :: proc(set: ^Command_Set($App), id: string) -> bool {
+	i := collections.get(&set.index, id) or_return
+	if !command_pressed(set.table[i], command_blocked(set.state(set.app, i))) { return false }
+	set.run(set.app, i)
+	return true
+}
+
+menu_command :: proc(set: ^Command_Set($App), id: string, label: string = "") -> bool {
+	c, state := command_by_id(set, id) or_return
+	return command_menu_item(c, state, label) && command_run(set, id)
+}
+
+@(private)
+command_menu_item :: proc(c: Command, state: Command_State, label: string = "") -> bool {
+	if state.hidden do return false
+	text := fmt.temp("{}###{}", label != "" ?label: i18n.tr(c.label), c.id)
+	return menu_item_ex(text, command_shortcut(c), state.checked, c.icon, command_blocked(state), reason = state.reason).clicked
+}
+
+toolbar_command :: proc(set: ^Command_Set($App), id: string, presentation: Toolbar_Tool = Toolbar_Tool {}, widget_id: string = "") -> bool {
+	c, state := command_by_id(set, id) or_return
+	return command_tool(c, state, presentation, widget_id != "" ?widget_id: id) && command_run(set, id)
+}
+
+command_button :: proc(set: ^Command_Set($App), id: string, o: Button_Options = Button_Options {}, widget_id: string = "", icon_only: bool = false, label: string = "", icon: string = "") -> bool {
+	return command_button_signal(set, id, o, widget_id, icon_only, label, icon).clicked && command_run(set, id)
+}
+
+// Display the effective shortcut without taking its input. The caller owns dispatch.
+command_button_signal :: proc(set: ^Command_Set($App), id: string, o: Button_Options = Button_Options {}, widget_id: string = "", icon_only: bool = false, label: string = "", icon: string = "") -> Signal {
+	c, state, ok := command_by_id(set, id)
+	if !ok || state.hidden do return {}
+
+	name    := label != "" ?label: i18n.tr(c.label)
+	glyph   := icon != "" ?icon: c.icon
+	words   := !icon_only || glyph == ""
+	options := o
+	options.disabled = o.disabled || command_blocked(state)
+	options.shortcut = command_shortcut(c)
+	if options.tip == "" { options.tip = name }
+	if state.reason != "" { options.tip = state.reason }
+	if state.checked { options.face = .Toggled }
+
+	sig := button(widget_id != "" ?widget_id: id, words ?name: "", glyph, options)
+	if sig.box != nil && sig.box.a11y != nil {
+		if !words { a11y_set(sig.box, { name = name, description = options.tip }) }
+		if sig.box.a11y.description == name { sig.box.a11y.description = "" }
+	}
+	act_command(sig.box, id)
+	return sig
+}
+
+@(private = "file")
+command_tool :: proc(c: Command, state: Command_State, presentation: Toolbar_Tool, widget_id: string) -> bool {
+	if state.hidden do return false
+	tool         := presentation
+	tool.command  = c
+	tool.on       = state.checked
+	tool.disabled = command_blocked(state)
+	tool.shortcut = ""
+	tool.menu     = ""
+	if state.reason != "" { tool.tip = state.reason }
+	return toolbar_tool(widget_id, tool)
+}
+
+Command_Bar_Item :: struct {
+	id:       string,
+	priority: int,
+}
+
+Command_Bar_Event :: struct { id: string }
+
+// Keep dispatch outside the toolbar scope. A handler can replace the table or remove the selection.
+command_bar :: proc(set: ^Command_Set($App), id: string, items: []Command_Bar_Item, active: bool = true, labels: Toolbar_Labels = {}) -> Command_Bar_Event {
+	event: Command_Bar_Event
+	if toolbar(id, { overflow = .Fold, labels = labels }) {
+		if toolbar_group("actions") {
+			for item in items {
+				c, state, ok := command_by_id(set, item.id)
+				if !ok { continue }
+				clicked := command_tool(c, state, {words = true, priority = item.priority}, item.id)
+				if event.id == "" && (clicked || (active && command_pressed(c, command_blocked(state)))) {
+					event.id = item.id
+				}
+			}
+		}
+	}
+	return event
+}
+
+// Only the set outlives a table replacement. A row index belongs to the current build.
+command_sheet :: proc(set: ^Command_Set($App), sheet: ^Shortcuts_Sheet, title: string = "", extra: []Sheet_Line = nil, hidden: []bool = nil) {
+	shortcuts_sheet_open(sheet, nil, title, extra = extra, hidden = hidden)
+	sheet.kept  = {}
+	sheet.owner = set
+	sheet.table = proc(user: rawptr) -> ([]Command, u64) {
+		owner := (^Command_Set(App))(user)
+		return owner.table, owner.version
+	}
+	sheet.reason = proc(user: rawptr, i: int) -> string {
+		owner := (^Command_Set(App))(user)
+		return owner.state(owner.app, i).reason
+	}
+}
+
+// The palette copies the columns on a version change. Checked marks stay live.
+command_palette :: proc(set: ^Command_Set($App), p: ^Command_Palette) {
+	c := &p.commands
+	if c.made && c.user == set && c.version == set.version && c.keymap == state_keymap() &&
+	(c.keymap == nil || c.keymap_version == c.keymap.version) {return}
+	disabled := memory.make_slice(bool, len(set.table), context.temp_allocator) or { return }
+	hidden   := memory.make_slice(bool, len(set.table), context.temp_allocator) or { return }
+	details  := memory.make_slice(string, len(set.table), context.temp_allocator) or { return }
+	if c.user != set { c.made = false }
+
+	for _, i in set.table {
+		state      := set.state(set.app, i)
+		disabled[i] = command_blocked(state)
+		hidden[i]   = state.hidden
+		details[i]  = state.reason != "" ?state.reason: state.detail
+	}
+
+	palette_commands(p, set.table, disabled, {
+			user = set, version = set.version, hidden = hidden, details = details,
+			choices = proc(user: rawptr, index: int, argument: string) -> (labels, values: []string) {
+				owner := (^Command_Set(App))(user)
+				if owner.choices == nil || index < 0 || index >= len(owner.table) { return nil, nil }
+				return owner.choices(owner.app, index, argument)
+			},
+			initial = proc(user: rawptr, index: int, argument: string, allocator: Allocator) -> (string, bool) {
+				owner := (^Command_Set(App))(user)
+				if owner.initial == nil || index < 0 || index >= len(owner.table) { return "", false }
+				return owner.initial(owner.app, index, argument, allocator)
+			},
+			checked = proc(user: rawptr, index: int) -> bool {
+				owner := (^Command_Set(App))(user)
+				return index >= 0 && index < len(owner.table) && owner.state(owner.app, index).checked
+			},
+		})
+}

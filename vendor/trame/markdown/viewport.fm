@@ -1,0 +1,184 @@
+#module markdown
+
+fmt :: #import "std:format"
+#import "std:collections"
+#import "std:math"
+#import "std:memory"
+#import "std:strings"
+#import "../font"
+#import "../ui"
+
+@(private)
+Viewport_Row :: struct {
+	fence, digits: int,
+	key: ui.Key,
+}
+
+@(private)
+Viewport :: struct {
+	index:       ui.Virtual_List,
+	rows:        collections.Array(Viewport_Row),
+	revision:    int,
+	first, last: int,
+	held:        [2]int,
+	marker_face: font.Font_Id,
+	marker_size, digit_width, suffix_width: f32,
+	unit: f32,
+}
+
+// Called on the parsing worker. The source stays alive with the document.
+viewport_prepare :: proc(d: ^Doc, src: string) {
+	read(d, src)
+	if d.viewport == nil {
+		d.viewport = memory.new(Viewport, d.alloc) or_else nil
+		d.viewport.rows.allocator = d.alloc
+	}
+	v := d.viewport
+	if v.revision == d.parses do return
+	v.revision, v.first, v.last, v.unit = d.parses, 0, 0, 0
+	v.held  = {-1, -1}
+	blocks := collections.to_slice(&d.blocks)
+	_       = collections.resize(&v.rows, len(blocks))
+	ui.vlist_index_reset(&v.index, len(blocks), 2, d.alloc)
+	fence := 0
+	item :: proc(k: Block_Kind) -> bool { return k == .Number || k == .Bullet }
+	widths := collections.map_make(int, int, 0, context.temp_allocator)
+
+	for i := 0; i < len(blocks); {
+		if !item(blocks[i].kind) {
+			v.rows.data[i] = {.fence}
+			if blocks[i].kind == .Code { fence += 1 }
+			i += 1
+			continue
+		}
+		start := i
+		collections.clear(&widths)
+
+		for i < len(blocks) && item(blocks[i].kind) {
+			b := &blocks[i]
+			if b.kind == .Number {
+				width := max(len(b.marker) - 1, collections.get(&widths, b.level) or_else 0)
+				_      = collections.set(&widths, b.level, width)
+			}
+			i += 1
+		}
+
+		for j in start..<i {
+			v.rows.data[j] = {.fence, digits = collections.get(&widths, blocks[j].level) or_else 0}
+		}
+	}
+}
+
+@(private)
+viewport_marker :: proc(v: ^Viewport, n: int, face: font.Font_Id, size, least, gap: f32) -> f32 {
+	digits := v.rows.data[n].digits
+	if digits == 0 do return least
+	if v.marker_face != face || v.marker_size != size {
+		v.marker_face, v.marker_size, v.digit_width = face, size, 0
+
+		for i in 0..<10 { v.digit_width = max(v.digit_width, ui.text_width(face, size, "0123456789" [i:i + 1])) }
+
+		v.suffix_width = max(ui.text_width(face, size, "."), ui.text_width(face, size, ")"))
+	}
+	return max(least, math.ceiling(v.digit_width * f32(digits) + v.suffix_width + gap))
+}
+
+@(private)
+viewport_text :: proc(user: rawptr, n: int, allocator: Allocator, _: bool) -> (string, bool) {
+	d := (^Doc)(user)
+	if n < 0 || n >= d.blocks.count do return "", false
+	bl := &d.blocks.data[n]
+	if bl.custom { return strings.clone(bl.custom_block.text, allocator) or_else "", true }
+	#partial switch bl.kind {
+	case .Rule: return "", false
+	case .Code: return strings.clone(block_text(d, n), allocator) or_else "", true
+	case .Table:
+		t := table_of(d, n, {}, {})
+		if t == nil do return "", false
+		b := strings.builder_make(0, allocator)
+
+		for i in 0..<t.rows * t.cols {
+			if i != 0 { _ = strings.builder_write_byte(&b, '\n') }
+
+			for run in table_cell(t, i / t.cols, i % t.cols) { _, _ = strings.builder_write_string(&b, run.text) }
+		}
+
+		return strings.to_string(&b), true
+	}
+	return ui.rich_text(block_runs(d, n, {}), allocator), true
+}
+
+// The half-open range excludes up to two extra rows that keep selection endpoints alive.
+viewport :: proc(d: ^Doc, id: string, scroll: ^ui.Box, o: View_Options, size: f32 = 0, overscan: f32 = 0) -> (first, last: int) {
+	v := d.viewport
+	assert(v != nil && v.revision == d.parses && d.matcher_read == d.match_block,
+		"markdown.viewport: prepare the document after changing its source or matcher")
+	if d.blocks.count == 0 do return
+	unit   := max(1, size > 0 ?size: ui.font_size())
+	height := scroll.size.y > 0 ?scroll.size.y: ui.current_state().window_size.y
+	old    := v.unit > 0 ?v.unit: unit
+	index  := &v.index
+	y      := scroll.view_off.y
+	anchor := ui.vlist_row_at(index, y / old)
+	top    := ui.vlist_row_top(index, anchor) * old
+	total  := ui.vlist_total(index) * old
+	at_end := y > 0 && y + height >= total - 1
+	measure :: proc(v: ^Viewport, n: int, old: f32) {
+		if box := ui.box_from_key(v.rows.data[n].key); box != nil && box.size.y > 0 {
+			ui.vlist_place(&v.index, n, box.size.y / old)
+		}
+	}
+
+	for n in v.first..<v.last { measure(v, n, old) }
+
+	for n in v.held { if n >= 0 { measure(v, n, old) } }
+
+	total  = ui.vlist_total(index) * unit
+	limit := max(total - height, 0)
+	if y > 0 && !ui.scrollbar_thumb_held(ui.current_state(), scroll) {
+		shift := at_end ?limit - y: ui.vlist_row_top(index, anchor) * unit - top
+		if abs(shift) > 0.01 { ui.view_shift(scroll, shift, limit) }
+	}
+	margin := overscan > 0 ?overscan: height * 0.5
+	y       = clamp(scroll.view_off.y, 0, limit)
+	first   = ui.vlist_row_at(index, max(0, y - margin) / unit)
+	last    = ui.vlist_row_at(index, (y + height + margin) / unit) + 1
+	v.first, v.last, v.unit = first, last, unit
+	ui.selection_rows_begin({count = d.blocks.count, text = viewport_text, user = d, gap = "\n\n", version = u64(d.parses)})
+	defer ui.selection_rows_end()
+	held := ui.selection_held_rows()
+	if held[0] > held[1] { held[0], held[1] = held[1], held[0] }
+	if held[0] == held[1] { held[0] = -1 }
+
+	for &n in held { if n >= d.blocks.count || (n >= first && n < last) { n = -1 } }
+
+	v.held = held
+	spans := [3][2]int {{first, last}, {}, {}}
+	count := 1
+
+	for n in held {
+		if n < 0 do continue
+		i := count
+		if n < first { i -= 1; spans[count] = spans[i] }
+		spans[i] = {n, n + 1}
+		count   += 1
+	}
+
+	at := 0
+
+	for span in spans[:count] {
+		if span[0] > at { ui.spacer(ui.px((ui.vlist_row_top(index, span[0]) - ui.vlist_row_top(index, at)) * unit), exact = true) }
+		at = span[1]
+
+		for n in span[0]..<span[1] {
+			ui.selection_row(n)
+			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
+			row := ui.build_box({}, fmt.temp("###{}_block_{}", id, n))
+			v.rows.data[n].key = row.key
+			if ui.parent(row) { view_range(d, id, o, size, n, n + 1, v) }
+		}
+	}
+
+	if at < d.blocks.count { ui.spacer(ui.px(total - ui.vlist_row_top(index, at) * unit), exact = true) }
+	return
+}

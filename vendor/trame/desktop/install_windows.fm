@@ -26,12 +26,16 @@ full_path_refusal :: proc(d, name: string) -> string {
 @(private)
 same_path_part :: proc(a, b: string) -> bool { return strings.equal_fold(a, b) }
 
-// The system's own folders, where nothing is installed.
-@(private)
-system_folders :: proc() -> []string {
+// Reads system folders where a user-selected install cannot go. The list belongs to the temporary allocator.
+protected_install_folders :: proc() -> []string {
 	out := collections.array_make(string, 0, context.temp_allocator)
-	for name in ([]string{"SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "CommonProgramFiles"}) {
-		if v, ok := os.lookup_env(name, context.temp_allocator); ok && v != "" { collections.append(&out, v) }
+
+	for name in ([]string { "SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "CommonProgramFiles" }) {
+		if v, ok := os.lookup_env(name, context.temp_allocator); ok && v != "" { _ = collections.append(&out, v) }
 	}
+
 	return collections.to_slice(&out)
 }
+
+@(private)
+is_ascii_letter :: proc(c: u8) -> bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }

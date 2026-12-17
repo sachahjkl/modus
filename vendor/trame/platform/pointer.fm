@@ -10,7 +10,7 @@
 
 // A device's raw pressure, on 0..full, as 0..1 (Windows: 0..1024; Wayland's tablet: 0..65535).
 pressure_of :: proc(raw, full: u32) -> f32 {
-	if full == 0 { return 0 }
+	if full == 0 do return 0
 	return clamp(f32(raw) / f32(full), 0, 1)
 }
 
@@ -18,7 +18,7 @@ pressure_of :: proc(raw, full: u32) -> f32 {
 // button, 32 = the eraser (which replaces bit 1).
 pointer_buttons :: proc(info: Pointer_Info, in_contact: bool) -> u16 {
 	b: u16
-	if in_contact { b |= info.eraser ? 32 : 1 }
+	if in_contact { b |= info.eraser ?32: 1 }
 	if info.kind == .Pen && info.barrel { b |= 2 }
 	return b
 }
@@ -26,7 +26,7 @@ pointer_buttons :: proc(info: Pointer_Info, in_contact: bool) -> u16 {
 // The pressure a page sees: the device's (0..1) when it measures one, else 0.5 in contact and 0 otherwise (Pointer
 // Events: "for hardware that does not support pressure").
 pointer_pressure :: proc(measured: Maybe(f32), in_contact: bool) -> f32 {
-	if !in_contact { return 0 }
+	if !in_contact do return 0
 	if m, ok := measured.?; ok { return clamp(m, 0, 1) }
 	return 0.5
 }
@@ -37,8 +37,9 @@ Pointer_State :: struct {
 }
 
 pointer_state_down :: proc(s: ^Pointer_State, id: u32) {
-	for d in collections.to_slice(&s.down) { if d == id { return } }
-	collections.append(&s.down, id)
+	for d in collections.to_slice(&s.down) { if d == id do return }
+
+	_ = collections.append(&s.down, id)
 }
 
 // Whether `id` was down (and no longer is).
@@ -46,6 +47,7 @@ pointer_state_up :: proc(s: ^Pointer_State, id: u32) -> bool {
 	for d, i in collections.to_slice(&s.down) {
 		if d == id { collections.unordered_remove(&s.down, i); return true }
 	}
+
 	return false
 }
 

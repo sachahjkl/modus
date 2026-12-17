@@ -28,14 +28,16 @@ find_name :: proc(c: ^Client, name: string) -> []Box {
 
 @(private)
 boxes :: proc(c: ^Client, query: string) -> []Box {
-	r := call(c, "Toolkit.find", query) or { return nil }
-	o, _ := r.(json.Object)
+	r        := call(c, "Toolkit.find", query) or { return nil }
+	o, _     := r.(json.Object)
 	nodes, _ := (json.object_get(&o, "nodes") or_else nil).(json.Array)
-	out := (memory.make_slice(Box, json.array_len(&nodes), context.temp_allocator) or_else nil)
+	out      := (memory.make_slice(Box, json.array_len(&nodes), context.temp_allocator) or_else nil)
+
 	for n, i in json.array_slice(&nodes) {
-		b, _ := n.(json.Object)
+		b, _  := n.(json.Object)
 		out[i] = {str((json.object_get(&b, "name") or_else nil)), str((json.object_get(&b, "text") or_else nil)), number((json.object_get(&b, "x") or_else nil)), number((json.object_get(&b, "y") or_else nil)), number((json.object_get(&b, "w") or_else nil)), number((json.object_get(&b, "h") or_else nil))}
 	}
+
 	return out
 }
 
@@ -56,10 +58,10 @@ wait_name :: proc(c: ^Client, name: string, limit: time.Duration, gone: bool = f
 
 // Until three builds in a row had nothing moving. !idle: still moving at the limit (the call itself went through).
 wait_idle :: proc(c: ^Client, limit: time.Duration) -> (idle, ok: bool) {
-	r := call(c, "Toolkit.waitIdle", fmt.temp(`{{"timeout":{}}}`, int(time.duration_milliseconds(limit)))) or { return false, false }
-	o, _ := r.(json.Object)
+	r        := call(c, "Toolkit.waitIdle", fmt.temp(`{{"timeout":{}}}`, int(time.duration_milliseconds(limit)))) or { return false, false }
+	o, _     := r.(json.Object)
 	still, _ := (json.object_get(&o, "idle") or_else nil).(json.Boolean)
-	return bool(still), true
+	return still, true
 }
 
 // Until the window's picture has not changed for `still`, at most `limit`: for what the box tree does not show and the
@@ -70,6 +72,7 @@ wait_still :: proc(c: ^Client, still, limit: time.Duration) -> (is_still, ok: bo
 	last: []byte
 	defer memory.free(last, context.allocator)
 	since := start
+
 	for {
 		png := screenshot(c) or { return false, false }
 		now := time.monotonic_now()
@@ -78,9 +81,9 @@ wait_still :: proc(c: ^Client, still, limit: time.Duration) -> (is_still, ok: bo
 			last, since = png, now
 		} else {
 			memory.free(png, context.allocator)
-			if time.monotonic_diff(since, now) >= still { return true, true }
+			if time.monotonic_diff(since, now) >= still do return true, true
 		}
-		if time.monotonic_diff(start, now) >= limit { return false, true }
+		if time.monotonic_diff(start, now) >= limit do return false, true
 	}
 }
 
@@ -104,11 +107,13 @@ demo_state :: proc(c: ^Client, name: string) -> bool {
 
 // The names of the program's demo states (Toolkit.demoStates), in the temporary allocator. !ok: the call failed.
 demo_states :: proc(c: ^Client) -> (names: []string, ok: bool) {
-	r := call(c, "Toolkit.demoStates") or { return nil, false }
-	o, _ := r.(json.Object)
+	r       := call(c, "Toolkit.demoStates") or { return nil, false }
+	o, _    := r.(json.Object)
 	list, _ := (json.object_get(&o, "names") or_else nil).(json.Array)
-	out := (memory.make_slice(string, json.array_len(&list), context.temp_allocator) or_else nil)
+	out     := (memory.make_slice(string, json.array_len(&list), context.temp_allocator) or_else nil)
+
 	for n, i in json.array_slice(&list) { out[i] = str(n) }
+
 	return out, true
 }
 
@@ -137,13 +142,13 @@ type_text :: proc(c: ^Client, text: string) -> bool {
 }
 
 // The modifiers of Input.dispatchKeyEvent.
-KEY_ALT   :: 1
-KEY_CTRL  :: 2
-KEY_META  :: 4
+KEY_ALT :: 1
+KEY_CTRL :: 2
+KEY_META :: 4
 KEY_SHIFT :: 8
 
 // Names a script may give a key by, and the key they are.
-@(private) KEY_NAMES :: [15][2]string{
+@(private) KEY_NAMES :: [15][2]string {
 	{"enter", "Enter"}, {"tab", "Tab"}, {"escape", "Escape"}, {"esc", "Escape"}, {"backspace", "Backspace"}, {"delete", "Delete"},
 	{"up", "ArrowUp"}, {"down", "ArrowDown"}, {"left", "ArrowLeft"}, {"right", "ArrowRight"}, {"home", "Home"}, {"end", "End"},
 	{"pageup", "PageUp"}, {"pagedown", "PageDown"}, {"space", " "},
@@ -152,20 +157,24 @@ KEY_SHIFT :: 8
 // "ctrl+shift+t": the key, its modifiers, the text it types (none with Ctrl).
 key_parts :: proc(name: string) -> (key: string, mods: int, text: string) {
 	parts := (strings.split(name, "+", context.temp_allocator) or_else nil)
+
 	for p in parts[:len(parts) - 1] {
 		switch (ascii.lower(p, context.temp_allocator) or_else "") {
-		case "alt":             mods |= KEY_ALT
+		case "alt": mods |= KEY_ALT
 		case "ctrl", "control": mods |= KEY_CTRL
-		case "meta":            mods |= KEY_META
-		case "shift":           mods |= KEY_SHIFT
+		case "meta": mods |= KEY_META
+		case "shift": mods |= KEY_SHIFT
 		}
 	}
-	key = parts[len(parts) - 1]
+
+	key    = parts[len(parts) - 1]
 	lower := (ascii.lower(key, context.temp_allocator) or_else "")
 	names := KEY_NAMES
+
 	for n in names {
 		if n[0] == lower { key = n[1]; break }
 	}
+
 	if len(key) == 1 && mods & KEY_CTRL == 0 { text = key }
 	return
 }
@@ -173,8 +182,8 @@ key_parts :: proc(name: string) -> (key: string, mods: int, text: string) {
 // A key by its name ("Enter", "ctrl+f", "shift+Tab"): down and up.
 key :: proc(c: ^Client, name: string) -> bool {
 	k, mods, text := key_parts(name)
-	_, down := call(c, "Input.dispatchKeyEvent", fmt.temp(`{{"type":"keyDown","key":{},"text":{},"modifiers":{}}}`, (json.quote(k, context.temp_allocator) or_else `""`), (json.quote(text, context.temp_allocator) or_else `""`), mods))
-	_, up := call(c, "Input.dispatchKeyEvent", fmt.temp(`{{"type":"keyUp","key":{},"modifiers":{}}}`, (json.quote(k, context.temp_allocator) or_else `""`), mods))
+	_, down       := call(c, "Input.dispatchKeyEvent", fmt.temp(`{{"type":"keyDown","key":{},"text":{},"modifiers":{}}}`, (json.quote(k, context.temp_allocator) or_else `""`), (json.quote(text, context.temp_allocator) or_else `""`), mods))
+	_, up         := call(c, "Input.dispatchKeyEvent", fmt.temp(`{{"type":"keyUp","key":{},"modifiers":{}}}`, (json.quote(k, context.temp_allocator) or_else `""`), mods))
 	return down && up
 }
 
@@ -188,8 +197,8 @@ screenshot :: proc(c: ^Client, clip: Maybe(Clip) = nil, allocator: Allocator = c
 	if r, has := clip.?; has {
 		params = fmt.temp(`{{"format":"png","clip":{{"x":{},"y":{},"width":{},"height":{},"scale":1}}}}`, r.x, r.y, r.w, r.h)
 	}
-	result := call(c, "Page.captureScreenshot", params) or { return nil, false }
-	o, _ := result.(json.Object)
+	result    := call(c, "Page.captureScreenshot", params) or { return nil, false }
+	o, _      := result.(json.Object)
 	data, err := base64.base64_decode(str((json.object_get(&o, "data") or_else nil)), true, allocator)
 	return data, err == .None
 }
@@ -203,6 +212,6 @@ shot :: proc(c: ^Client, path: string, clip: Maybe(Clip) = nil) -> bool {
 // The size of the window, in CSS pixels (Toolkit.state).
 window_size :: proc(c: ^Client) -> (w, h: f64, ok: bool) {
 	r, called := call(c, "Toolkit.state")
-	o, _ := r.(json.Object)
+	o, _      := r.(json.Object)
 	return number((json.object_get(&o, "width") or_else nil)), number((json.object_get(&o, "height") or_else nil)), called
 }

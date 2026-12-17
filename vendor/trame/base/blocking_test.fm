@@ -11,17 +11,17 @@ a_blocking_call_is_counted_on_the_interfaces_thread_only :: proc(t: ^testing.T) 
 	#if !BLOCKING_CHECK { return }
 	before := blocking_count()
 	th := thread.create_and_start(proc() {
-		// (a worker: not marked)
-		blocking("worker read")
-	})
+			// (a worker: not marked)
+			blocking("worker read")
+		})
 	thread.join(th)
 	thread.destroy(th)
 	testing.expect_value(t, blocking_count(), before)
 	th = thread.create_and_start(proc() {
-		interface_thread_mark()
-		blocking("interface read")
-		blocking("interface read")
-	})
+			interface_thread_mark()
+			blocking("interface read")
+			blocking("interface read")
+		})
 	thread.join(th)
 	thread.destroy(th)
 	testing.expect_value(t, blocking_count(), before + 2)
@@ -43,13 +43,13 @@ alloc_probe_proc :: proc(
 	old_size: int,
 	location: Source_Place,
 ) -> (res: []u8, err: memory.Allocator_Error) {
-	p := (^Alloc_Probe)(data)
-	cb := transmute(memory.Allocator_Proc)p.backing.procedure
+	p  := (^Alloc_Probe)(data)
+	cb := transmute(memory.Allocator_Proc) p.backing.procedure
 	switch mode {
 	case .Allocate, .Allocate_Non_Zeroed:
 		res, err = cb(p.backing.data, mode, size, alignment, old_memory, old_size, location)
 		if err == .None && raw_data(res) != nil {
-			p.allocs += 1
+			p.allocs     += 1
 			p.live_bytes += size
 		}
 		return res, err
@@ -59,7 +59,7 @@ alloc_probe_proc :: proc(
 	case .Resize, .Resize_Non_Zeroed:
 		res, err = cb(p.backing.data, mode, size, alignment, old_memory, old_size, location)
 		if err == .None && raw_data(res) != nil {
-			p.allocs += 1
+			p.allocs     += 1
 			p.live_bytes += size - old_size
 		}
 		return res, err
@@ -80,18 +80,18 @@ blocking_warning_does_not_leak_on_tracked_allocator :: proc(t: ^testing.T) {
 		heap: Alloc_Probe,
 		temp: Alloc_Probe,
 	}
-	r := Result{
+	r := Result {
 		heap = {backing = os.heap_allocator()},
 		temp = {backing = os.heap_allocator()},
 	}
 	th := thread.create_and_start_with_poly_data(&r, proc(r: ^Result) {
-		ctx := context
-		ctx.allocator = Allocator{procedure = transmute(rawptr)alloc_probe_proc, data = &r.heap}
-		ctx.temp_allocator = Allocator{procedure = transmute(rawptr)alloc_probe_proc, data = &r.temp}
-		context = ctx
-		interface_thread_mark()
-		blocking("tracked leak check")
-	})
+			ctx := context
+			ctx.allocator      = Allocator {procedure = transmute(rawptr) alloc_probe_proc, data = &r.heap}
+			ctx.temp_allocator = Allocator {procedure = transmute(rawptr) alloc_probe_proc, data = &r.temp}
+			context = ctx
+			interface_thread_mark()
+			blocking("tracked leak check")
+		})
 	thread.join(th)
 	thread.destroy(th)
 	testing.expect_value(t, r.heap.allocs, 0)

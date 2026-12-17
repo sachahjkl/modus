@@ -4,7 +4,6 @@
 win :: #import "std:sys/windows"
 base :: #import "../base"
 #import "std:memory"
-#import "std:os"
 
 shell32_args :: #foreign "system:Shell32.lib"
 
@@ -19,12 +18,14 @@ shell32_args :: #foreign "system:Shell32.lib"
 command_line_args :: proc(allocator: Allocator = context.temp_allocator) -> []string {
 	argc: win.c_int
 	argv := CommandLineToArgvW(win.GetCommandLineW(), &argc)
-	if argv == nil || argc < 1 { return nil }
+	if argv == nil || argc < 1 do return nil
 	defer win.LocalFree(rawptr(argv))
 	out, _ := memory.make_slice(string, int(argc) - 1, allocator)
-	for i in 1 ..< int(argc) {
-		s, err := base.wstring_to_utf8(win.wstring(argv[i]), -1, allocator)
-		out[i - 1] = err == nil ? s : ""
+
+	for i in 1..<int(argc) {
+		s, err    := base.wstring_to_utf8(win.wstring(argv[i]), -1, allocator)
+		out[i - 1] = err == nil ?s: ""
 	}
+
 	return out
 }

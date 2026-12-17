@@ -17,13 +17,15 @@
 // True when it did. Call it before the field is built.
 type_to_field :: proc(field: Key) -> bool {
 	s := gs()
-	if field == 0 || s.focus_key == field { return false }
+	if field == 0 || s.focus_key == field do return false
 	printable := false
+
 	for r in collections.to_slice(&s.typed) { if r >= ' ' && r != 0x7f { printable = true; break } }
-	if !printable { return false }
+
+	if !printable do return false
 	// (a key with Alt or Ctrl is a shortcut: Alt+P still gives the text "p", which is not typing. Only this frame's
 	// presses count: an input method's text comes with none, whatever was held before)
-	if .Alt in s.typed_mods || .Ctrl in s.typed_mods { return false }
+	if .Alt in s.typed_mods || .Ctrl in s.typed_mods do return false
 	if b := (collections.get(&s.boxes, s.focus_key) or_else {}); s.focus_key != 0 && b != nil && is_text_field(b) { return false }
 	s.focus_key = field
 	return true
@@ -35,7 +37,7 @@ type_to_field :: proc(field: Key) -> bool {
 // space). True when it took it. Call it before the field is built.
 typed_take :: proc(r: rune) -> bool {
 	s := gs()
-	if s.typed.count == 0 || s.typed.data[0] != r { return false }
+	if s.typed.count == 0 || s.typed.data[0] != r do return false
 	collections.ordered_remove(&s.typed, 0)
 	return true
 }

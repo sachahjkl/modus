@@ -8,19 +8,18 @@
 
 win :: #import "std:sys/windows"
 base :: #import "../base"
-#import "std:os"
 
 GUID :: win.GUID
 
-CLSID_ShellLink     := GUID{0x00021401, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
-IID_IShellLinkW     := GUID{0x000214F9, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
-IID_IPersistFile    := GUID{0x0000010B, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
-IID_IPropertyStore  := GUID{0x886D8EEB, 0x8CF2, 0x4446, {0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99}}
+CLSID_ShellLink    := GUID {0x00021401, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
+IID_IShellLinkW    := GUID {0x000214F9, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
+IID_IPersistFile   := GUID {0x0000010B, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
+IID_IPropertyStore := GUID {0x886D8EEB, 0x8CF2, 0x4446, {0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99}}
 
 Property_Key :: struct { fmtid: GUID, pid: u32 }
 
 // PKEY_AppUserModel_ID: {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5
-PKEY_AppUserModel_ID := Property_Key{{0x9F4C2855, 0x9F79, 0x4B39, {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}}, 5}
+PKEY_AppUserModel_ID := Property_Key {{0x9F4C2855, 0x9F79, 0x4B39, {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}}, 5}
 
 VT_LPWSTR :: u16(31)
 
@@ -34,31 +33,31 @@ Prop_Variant :: struct {
 #assert(size_of(Prop_Variant) == 24)
 
 SLGP_RAWPATH :: 0x4
-STGM_READ    :: 0x0
+STGM_READ :: 0x0
 
 IShellLinkW :: struct { using vtbl: ^IShellLinkW_Vtbl }
 IShellLinkW_Vtbl :: struct {
-	QueryInterface:      proc "system" (this: ^IShellLinkW, riid: ^GUID, out: ^rawptr) -> win.HRESULT,
-	AddRef:              proc "system" (this: ^IShellLinkW) -> u32,
-	Release:             proc "system" (this: ^IShellLinkW) -> u32,
-	GetPath:             proc "system" (this: ^IShellLinkW, file: [^]u16, cch: i32, find_data: rawptr, flags: u32) -> win.HRESULT,
-	GetIDList:           rawptr,
-	SetIDList:           rawptr,
-	GetDescription:      proc "system" (this: ^IShellLinkW, name: [^]u16, cch: i32) -> win.HRESULT,
-	SetDescription:      proc "system" (this: ^IShellLinkW, name: win.wstring) -> win.HRESULT,
+	QueryInterface: proc "system" (this: ^IShellLinkW, riid: ^GUID, out: ^rawptr) -> win.HRESULT,
+	AddRef:         proc "system" (this: ^IShellLinkW) -> u32,
+	Release:        proc "system" (this: ^IShellLinkW) -> u32,
+	GetPath:        proc "system" (this: ^IShellLinkW, file: [^]u16, cch: i32, find_data: rawptr, flags: u32) -> win.HRESULT,
+	GetIDList:      rawptr,
+	SetIDList:      rawptr,
+	GetDescription: proc "system" (this: ^IShellLinkW, name: [^]u16, cch: i32) -> win.HRESULT,
+	SetDescription: proc "system" (this: ^IShellLinkW, name: win.wstring) -> win.HRESULT,
 	GetWorkingDirectory: proc "system" (this: ^IShellLinkW, dir: [^]u16, cch: i32) -> win.HRESULT,
 	SetWorkingDirectory: proc "system" (this: ^IShellLinkW, dir: win.wstring) -> win.HRESULT,
 	GetArguments:        proc "system" (this: ^IShellLinkW, args: [^]u16, cch: i32) -> win.HRESULT,
 	SetArguments:        proc "system" (this: ^IShellLinkW, args: win.wstring) -> win.HRESULT,
-	GetHotkey:           rawptr,
-	SetHotkey:           rawptr,
-	GetShowCmd:          rawptr,
-	SetShowCmd:          proc "system" (this: ^IShellLinkW, show: i32) -> win.HRESULT,
-	GetIconLocation:     proc "system" (this: ^IShellLinkW, path: [^]u16, cch: i32, index: ^i32) -> win.HRESULT,
-	SetIconLocation:     proc "system" (this: ^IShellLinkW, path: win.wstring, index: i32) -> win.HRESULT,
-	SetRelativePath:     rawptr,
-	Resolve:             rawptr,
-	SetPath:             proc "system" (this: ^IShellLinkW, path: win.wstring) -> win.HRESULT,
+	GetHotkey:       rawptr,
+	SetHotkey:       rawptr,
+	GetShowCmd:      rawptr,
+	SetShowCmd:      proc "system" (this: ^IShellLinkW, show: i32) -> win.HRESULT,
+	GetIconLocation: proc "system" (this: ^IShellLinkW, path: [^]u16, cch: i32, index: ^i32) -> win.HRESULT,
+	SetIconLocation: proc "system" (this: ^IShellLinkW, path: win.wstring, index: i32) -> win.HRESULT,
+	SetRelativePath: rawptr,
+	Resolve:         rawptr,
+	SetPath:         proc "system" (this: ^IShellLinkW, path: win.wstring) -> win.HRESULT,
 }
 
 IPersistFile :: struct { using vtbl: ^IPersistFile_Vtbl }
@@ -68,10 +67,10 @@ IPersistFile_Vtbl :: struct {
 	Release:        proc "system" (this: ^IPersistFile) -> u32,
 	GetClassID:     rawptr,
 	IsDirty:        rawptr,
-	Load:           proc "system" (this: ^IPersistFile, file: win.wstring, mode: u32) -> win.HRESULT,
-	Save:           proc "system" (this: ^IPersistFile, file: win.wstring, remember: win.BOOL) -> win.HRESULT,
-	SaveCompleted:  rawptr,
-	GetCurFile:     rawptr,
+	Load: proc "system" (this: ^IPersistFile, file: win.wstring, mode: u32) -> win.HRESULT,
+	Save: proc "system" (this: ^IPersistFile, file: win.wstring, remember: win.BOOL) -> win.HRESULT,
+	SaveCompleted: rawptr,
+	GetCurFile:    rawptr,
 }
 
 IPropertyStore :: struct { using vtbl: ^IPropertyStore_Vtbl }
@@ -80,10 +79,10 @@ IPropertyStore_Vtbl :: struct {
 	AddRef:         proc "system" (this: ^IPropertyStore) -> u32,
 	Release:        proc "system" (this: ^IPropertyStore) -> u32,
 	GetCount:       rawptr,
-	GetAt:          rawptr,
-	GetValue:       proc "system" (this: ^IPropertyStore, key: ^Property_Key, value: ^Prop_Variant) -> win.HRESULT,
-	SetValue:       proc "system" (this: ^IPropertyStore, key: ^Property_Key, value: ^Prop_Variant) -> win.HRESULT,
-	Commit:         proc "system" (this: ^IPropertyStore) -> win.HRESULT,
+	GetAt:    rawptr,
+	GetValue: proc "system" (this: ^IPropertyStore, key: ^Property_Key, value: ^Prop_Variant) -> win.HRESULT,
+	SetValue: proc "system" (this: ^IPropertyStore, key: ^Property_Key, value: ^Prop_Variant) -> win.HRESULT,
+	Commit:   proc "system" (this: ^IPropertyStore) -> win.HRESULT,
 }
 
 ole32_ :: #foreign "system:Ole32.lib"
@@ -98,13 +97,13 @@ advapi32_ :: #foreign "system:Advapi32.lib"
 @(default_calling_convention = "system", private)
 #foreign shell32_ {
 	SetCurrentProcessExplicitAppUserModelID :: proc(app_id: win.wstring) -> win.HRESULT ---
-	GetCurrentProcessExplicitAppUserModelID :: proc(app_id: ^win.wstring) -> win.HRESULT ---   // (the string is CoTaskMem's)
+	GetCurrentProcessExplicitAppUserModelID :: proc(app_id: ^win.wstring) -> win.HRESULT --- // (the string is CoTaskMem's)
 }
 
 @(default_calling_convention = "system", private)
 #foreign advapi32_ {
-	RegDeleteTreeW  :: proc(key: win.HKEY, sub_key: win.wstring) -> win.LSTATUS ---
-	RegDeleteKeyW   :: proc(key: win.HKEY, sub_key: win.wstring) -> win.LSTATUS ---
+	RegDeleteTreeW :: proc(key: win.HKEY, sub_key: win.wstring) -> win.LSTATUS ---
+	RegDeleteKeyW :: proc(key: win.HKEY, sub_key: win.wstring) -> win.LSTATUS ---
 	RegDeleteValueW :: proc(key: win.HKEY, name: win.wstring) -> win.LSTATUS ---
 }
 
@@ -116,7 +115,7 @@ Com :: struct { uninit: bool }
 @(private)
 com_enter :: proc() -> Com {
 	hr := win.CoInitializeEx(nil, .APARTMENTTHREADED)
-	return Com{uninit = hr >= 0}   // S_OK and S_FALSE are both balanced by CoUninitialize
+	return Com {uninit = hr >= 0} // S_OK and S_FALSE are both balanced by CoUninitialize
 }
 
 @(private)
@@ -129,7 +128,9 @@ wide :: proc(s: string, allocator: Allocator = context.temp_allocator) -> win.ws
 @(private)
 narrow :: proc(buf: []u16, allocator: Allocator = context.temp_allocator) -> string {
 	n := 0
+
 	for n < len(buf) && buf[n] != 0 { n += 1 }
+
 	s, err := base.utf16_to_utf8(buf[:n], allocator)
-	return err == nil ? s : ""
+	return err == nil ?s: ""
 }

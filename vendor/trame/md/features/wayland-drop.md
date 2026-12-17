@@ -6,6 +6,8 @@ ends its connection. This file records them and how the toolkit keeps them.
 
 ## The life of an offer
 
+- GTK advertises `DELETE` as a control target. Discard it when collecting the offer.
+  Otherwise Trame can accept it as the first type or wait for data after reading the file list.
 - Each `enter` names a new offer. The offer is destroyed at `leave`, after `drop`, or at once when `enter` names no
   window of ours. A window destroyed during the drag drops its reference; the offer still goes at `leave` or `drop`.
 - At `enter` and at each `motion`, the app's answer (`dnd_answer`) gives `accept` (the first type, or NULL) and
@@ -13,7 +15,21 @@ ends its connection. This file records them and how the toolkit keeps them.
   the actions sent: `set_actions` raises `invalid_action` otherwise.
 - The source's actions (`source_actions`) are kept for the offer that named them. A new offer starts with none: an old
   value made `set_actions` prefer an action the new source does not offer.
-- The toolkit keeps the compositor's `wl_data_offer.action` and whether the last `accept` named a type.
+- Hyprland can send its only `wl_data_offer.action` before `enter`, even before the MIME types.
+  Keep the choice with the pending offer. Only a matching `enter` transfers it to the drag.
+  A later action replaces it, including zero. A new offer starts with no choice.
+- The toolkit also tracks whether the last `accept` named a type.
+- A queued enter reaches the application after the first negotiation. Send a changed answer from
+  `drop_set_effect` to the active offer immediately. A pointer can stop inside the target and
+  release without a second motion. Do not renegotiate after leave, during drop, or for another window.
+- Use the client's latest keyboard modifiers for enter, motion and drop. A local file move needs
+  the Ctrl state at release, even if it changed after the last motion.
+- Escape during a local drag cancels the source before release. Some compositors deliver the key
+  to the source and still send a drop. Refuse that drag even if the drop is already queued.
+  Once the drop has occurred, let the transfer finish.
+  The offer does not name its source. A private MIME tag identifies the connection and gesture,
+  so a delayed offer cannot move files from a cancelled gesture or consume the next drag's data.
+  If a toplevel is attached, keep its protocol objects until the compositor ends the gesture.
 
 ## The drop
 

@@ -1,11 +1,11 @@
 #module config
 
 #import "std:testing"
+#import "std:memory"
 #import "std:collections"
-#import "std:os"
 
 @(private = "file")
-SEARCH_DEFS := [4]Def{
+SEARCH_DEFS := [4]Def {
 	{name = "appearance.font_size", description = "Size of the interface's text.", kind = .Int, default = {i = 14}},
 	{name = "appearance.glow", description = "Halos around lit buttons.", kind = .Bool, default = {b = true}},
 	{name = "update.auto", description = "Look for a new version at start.", kind = .Bool, default = {b = true}},
@@ -17,20 +17,23 @@ SEARCH_DEFS := [4]Def{
 shown :: proc(p: ^Prefs, query: string) -> (rows: collections.Array(string), headings: collections.Array(string), found: int) {
 	s: Search
 	search_begin(&s, query)
-	rows = collections.array_make(string, 0, context.temp_allocator)
+	rows     = collections.array_make(string, 0, context.temp_allocator)
 	headings = collections.array_make(string, 0, context.temp_allocator)
-	pages := [2]struct { title: string, names: []string }{
+	pages := [2]struct { title: string, names: []string } {
 		{"Appearance", {"appearance.font_size", "appearance.glow"}},
 		{"Updates", {"update.auto", "update.channel"}},
 	}
+
 	for page in pages {
 		search_page(&s, page.title)
+
 		for name in page.names {
 			show, heading := search_shows(&s, p, name)
-			if heading != "" { collections.append(&headings, heading) }
-			if show { collections.append(&rows, name) }
+			if heading != "" { _ = collections.append(&headings, heading) }
+			if show { _ = collections.append(&rows, name) }
 		}
 	}
+
 	return rows, headings, s.found
 }
 
@@ -38,21 +41,21 @@ shown :: proc(p: ^Prefs, query: string) -> (rows: collections.Array(string), hea
 a_search_shows_what_matches_under_its_page :: proc(t: ^testing.T) {
 	p := prefs_make()
 	defer prefs_destroy(&p)
-	register(&p, SEARCH_DEFS[:])
+	register(&p, SEARCH_DEFS)
 
 	rows, headings, found := shown(&p, "")
-	testing.expect_value(t, rows.count, 4)    // no search: everything, and no headings (the page says its title)
+	testing.expect_value(t, rows.count, 4) // no search: everything, and no headings (the page says its title)
 	testing.expect_value(t, headings.count, 0)
 	testing.expect_value(t, found, 0)
 
-	rows, headings, found = shown(&p, "  VERSION start ")   // words in any case and order, in the description
+	rows, headings, found = shown(&p, "  VERSION start ") // words in any case and order, in the description
 	testing.expect_value(t, rows.count, 1)
 	testing.expect_value(t, rows.data[0], "update.auto")
 	testing.expect_value(t, headings.count, 1)
 	testing.expect_value(t, headings.data[0], "Updates")
 	testing.expect_value(t, found, 1)
 
-	rows, headings, _ = shown(&p, "appearance")   // a page's title: all of it, its heading once
+	rows, headings, _ = shown(&p, "appearance") // a page's title: all of it, its heading once
 	testing.expect_value(t, rows.count, 2)
 	testing.expect_value(t, headings.count, 1)
 
@@ -66,6 +69,27 @@ a_search_shows_what_matches_under_its_page :: proc(t: ^testing.T) {
 	search_page(&s, "Appearance")
 	show, _ := search_shows(&s, &p, "no.such.preference")
 	testing.expect(t, !show, "a name that is not registered never shows")
+}
+
+@(test)
+prepared_search_reuses_phrases :: proc(t: ^testing.T) {
+	words := search_words(`ÉTÉ "Deux mots"`)
+	testing.expect(t, words_match_fields(words, "Deux MOTS", "été"))
+	testing.expect(t, words_match_lower(words, "été", "deux mots"))
+	testing.expect(t, !words_match_lower(words, "été deux", "mots"))
+}
+
+@(test)
+empty_search_skips_fields :: proc(t: ^testing.T) {
+	storage: [4096]u8
+	arena := memory.arena_make(storage)
+	ctx   := context
+	ctx.temp_allocator = memory.arena_allocator(&arena)
+	context = ctx
+	ok     := words_match("", "Titre", "ID", "/some/project")
+	used   := arena.used
+	testing.expect(t, ok)
+	testing.expect_value(t, used, 0)
 }
 
 // Each word of a query in any of the fields, in any case; a word in none of them, no match.

@@ -8,6 +8,7 @@ trace :: #import "../base"
 #import "../draw"
 #import "../font"
 #import "../platform"
+#import "../render"
 #import "std:collections"
 
 // Paints the box tree built by the last build. Parents first, then children (later siblings on top);
@@ -23,8 +24,8 @@ DISABLED_KEEP_LIGHT :: 0.65
 @(private = "file") LUMA_G :: 0.7152
 @(private = "file") LUMA_B :: 0.0722
 // A box lit by set_inspected.
-@(private = "file") INSPECTED_FILL_COLOR :: Color{0.24, 0.55, 1, 0.28}
-@(private = "file") INSPECTED_EDGE_COLOR :: Color{0.24, 0.55, 1, 0.9}
+@(private = "file") INSPECTED_FILL_COLOR :: Color {0.24, 0.55, 1, 0.28}
+@(private = "file") INSPECTED_EDGE_COLOR :: Color {0.24, 0.55, 1, 0.9}
 
 // The UI's translucent colors (hover tints, glows, sheens, scrollbars, theme entries with an alpha) are tuned for
 // blending in linear light. Drawn into an sRGB target (render.Blend_Space.Srgb, a web browser's choice), `tuned`
@@ -32,8 +33,8 @@ DISABLED_KEEP_LIGHT :: 0.65
 // interpolated in linear light in both spaces. The tree therefore looks the same in both spaces, except for
 // antialiased edges and text, which follow the space.
 tuned :: proc(c: Color, over: Maybe(Color) = nil) -> Color {
-	if current == nil || current.space == .Linear { return c }
-	o := c
+	if current == nil || current.space == .Linear do return c
+	o  := c
 	o.a = draw.alpha_like_linear(gs().space, c, c.a, over.? or_else gs().backdrop)
 	return o
 }
@@ -42,6 +43,7 @@ tuned :: proc(c: Color, over: Maybe(Color) = nil) -> Color {
 // box changed, came or went is drawn again (draw.damage_auto: a box is a span keyed by its key). Custom draws are compared by
 // what they draw too. On a renderer that supports it; off by default. host turns it on with Host.partial_redraw.
 set_partial_redraw :: proc(s: ^State, on: bool) { s.partial_redraw = on }
+
 partial_redraw :: proc(s: ^State) -> bool { return s.partial_redraw }
 
 // What the last frame's partial redraw found: the parts of boxes that drew, those damaged, why a frame was whole, and the
@@ -67,10 +69,10 @@ draw_tree_setup :: proc(s: ^State, dc: ^draw.Context, use_partial: bool) -> draw
 			draw.damage_memory_reset(&s.damage)
 		}
 	}
-	bg := color_from_tags(s, 0, "background")
-	s.space = draw.blend_space(dc)
+	bg        := color_from_tags(s, 0, "background")
+	s.space    = draw.blend_space(dc)
 	s.backdrop = {bg.r, bg.g, bg.b, 1}
-	lum := clamp(LUMA_R * bg.r + LUMA_G * bg.g + LUMA_B * bg.b, 0, 1)
+	lum       := clamp(LUMA_R * bg.r + LUMA_G * bg.g + LUMA_B * bg.b, 0, 1)
 	s.disabled_keep = math.lerp(f32(DISABLED_KEEP_DARK), f32(DISABLED_KEEP_LIGHT), lum)
 	if s.space != .Linear {
 		s.disabled_keep = tuned(color_from_tags(s, 0, "text") * {1, 1, 1, 0} + {0, 0, 0, s.disabled_keep}).a
@@ -81,7 +83,7 @@ draw_tree_setup :: proc(s: ^State, dc: ^draw.Context, use_partial: bool) -> draw
 @(private = "file")
 draw_tree_decorations :: proc(s: ^State, dc: ^draw.Context) {
 	draw.damage_span_begin(dc, SPAN_AUTOSCROLL)
-	autoscroll_draw(s, dc)   // the autoscroll anchor marker, over everything
+	autoscroll_draw(s, dc) // the autoscroll anchor marker, over everything
 	draw.damage_span_end(dc)
 	if b := (collections.get(&s.boxes, s.inspected) or_else {}); s.inspected != 0 && box_current(s, b) {
 		draw.damage_span_begin(dc, SPAN_INSPECTED)
@@ -99,9 +101,10 @@ draw_tree_decorations :: proc(s: ^State, dc: ^draw.Context) {
 
 draw_tree :: proc(s: ^State, dc: ^draw.Context) {
 	trace.trace_zone(s.tracer, "ui.draw_tree", "ui")
-	_ = trace.trace_begin(s.tracer, "ui.draw_tree.setup", "ui")
+	overlay_text_collect_draw(s)
+	_       = trace.trace_begin(s.tracer, "ui.draw_tree.setup", "ui")
 	interp := draw_tree_setup(s, dc, true)
-	_ = trace.trace_end(s.tracer, "ui.draw_tree.setup", "ui")
+	_       = trace.trace_end(s.tracer, "ui.draw_tree.setup", "ui")
 	if exploded_shown(s) {
 		// (instead of the page: the author's view of its layers)
 		exploded_draw(s, dc)
@@ -130,12 +133,15 @@ draw_tree_base :: proc(s: ^State, dc: ^draw.Context) {
 		draw_tree(s, dc)
 		return
 	}
+	overlay_text_collect_draw(s)
 	interp := draw_tree_setup(s, dc, true)
 	draw_box(s, dc, s.root, s.scale, children = false)
+
 	for c := s.root.first; c != nil; c = c.next {
 		draw_box(s, dc, c, s.scale)
-		if c == s.native_split { break }
+		if c == s.native_split do break
 	}
+
 	if s.window != nil && platform.needs_frame_outline(s.window) {
 		draw.damage_span_begin(dc, SPAN_FRAME_OUTLINE)
 		draw.rect(dc, s.root.rect, color_from_tags(s, 0, "border"), 0, max(1, math.round(s.scale)))
@@ -148,12 +154,22 @@ draw_tree_base :: proc(s: ^State, dc: ^draw.Context) {
 // onto a transparent above-children surface. Does not touch partial-redraw damage memory.
 draw_tree_overlay :: proc(s: ^State, dc: ^draw.Context) {
 	if !s.native_has_overlay || s.native_split == nil || s.root == nil || exploded_shown(s) { return }
+	overlay_text_collect_draw(s)
 	interp := draw_tree_setup(s, dc, false)
+
 	for c := s.native_split.next; c != nil; c = c.next {
 		draw_box(s, dc, c, s.scale)
 	}
+
 	draw_tree_decorations(s, dc)
 	draw.set_interpolation(dc, interp)
+}
+
+@(private = "file")
+overlay_text_collect_draw :: proc(s: ^State) #expand {
+	previous := s.overlay_text_widths.drawing
+	s.overlay_text_widths.drawing = true
+	defer s.overlay_text_widths.drawing = previous
 }
 
 // What a .Clip box cuts what is in it to: its rect, wider along X by its overhang while all its content shows along X
@@ -184,7 +200,7 @@ box_clip :: proc(b: ^Box) -> Rect {
 // finish), square under ROUND_LEAST_PX, unless it is part of its shape (Fixed_Radius). What a box's custom draw rounds takes it too: its corners then
 // meet the box's own and its parents'.
 box_drawn_radius :: proc(s: ^State, b: ^Box) -> f32 {
-	if .Fixed_Radius in b.flags { return b.radius }
+	if .Fixed_Radius in b.flags do return b.radius
 	return radius_drawn(s, b.radius)
 }
 
@@ -193,7 +209,7 @@ box_drawn_radius :: proc(s: ^State, b: ^Box) -> f32 {
 // What a widget's custom draw rounds a corner with goes through it (`rad`), its box's own included (box_drawn_radius).
 radius_drawn :: proc(s: ^State, radius: f32) -> f32 {
 	r := radius * rounding(s)
-	return r < ROUND_LEAST_PX * max(1, scale()) ? 0 : r
+	return r < ROUND_LEAST_PX * max(1, scale()) ?0: r
 }
 
 // The radii a box is drawn with: its own, and at a corner where it fills the corner of a box around it that is rounded
@@ -205,25 +221,28 @@ box_drawn_radii :: proc(s: ^State, b: ^Box) -> (radii: [4]f32) {
 	radii = box_radii(box_drawn_radius(s, b), b.square_corners)
 	CORNER_MEET_PX :: 0.5
 	r := b.rect
+
 	for c in Corner {
 		left, top := c == .Top_Left || c == .Bottom_Left, c == .Top_Left || c == .Top_Right
-		filled := false
+		filled    := false
+
 		for a := b.parent; a != nil; a = a.parent {
 			q := a.rect
-			x := left ? abs(r.min.x - q.min.x) : abs(r.max.x - q.max.x)
-			y := top ? abs(r.min.y - q.min.y) : abs(r.max.y - q.max.y)
+			x := left ?abs(r.min.x - q.min.x): abs(r.max.x - q.max.x)
+			y := top ?abs(r.min.y - q.min.y): abs(r.max.y - q.max.y)
 			// (its border's width: what is laid inside a bordered box starts there)
-			edge: f32 = .Draw_Border in a.flags ? max(1, math.round(s.scale)) : 0
-			if x > edge + CORNER_MEET_PX || y > edge + CORNER_MEET_PX { break }
+			edge: f32 = .Draw_Border in a.flags ?max(1, math.round(s.scale)): 0
+			if x > edge + CORNER_MEET_PX || y > edge + CORNER_MEET_PX do break
 			// (a row's corner is not drawn: its face is inset in it, a cell at its corner stays square)
-			if c in a.square_corners || .Row in a.flags { continue }
+			if c in a.square_corners || .Row in a.flags do continue
 			ar := concentric_radius(box_drawn_radius(s, a), max(x, y))
-			if ar <= 0 { continue }
+			if ar <= 0 do continue
 			// (the corner it fills decides it: its own rounding there drew a second corner)
 			if !filled || ar > radii[int(c)] { radii[int(c)] = ar }
 			filled = true
 		}
 	}
+
 	return
 }
 
@@ -235,7 +254,7 @@ concentric_radius :: proc(outer, inset: f32) -> f32 { return max(outer - inset, 
 // a quarter circle leaves r * (1 - pi/4) of the width out on average over the height, scaled by r / half_height so that
 // a small corner takes almost nothing (spacing.md, "Rounded ends"). Added to the padding on the text's side.
 round_end_edge :: proc(radius, half_height: f32) -> f32 {
-	if half_height <= 0 || radius <= 0 { return 0 }
+	if half_height <= 0 || radius <= 0 do return 0
 	r := min(radius, half_height)
 	return r * QUARTER_DISC_LEFT * r / half_height
 }
@@ -251,7 +270,7 @@ concentric_end_inset :: proc(height, item: f32) -> f32 { return max(0, (height -
 // there: the same margin from the side and from the top or bottom. `radius`: its corner there, concentric with `outer`'s.
 corner_place :: proc(outer: Rect, outer_radius: f32, c: Corner, size: Vec2, inset: f32) -> (r: Rect, radius: f32) {
 	left, top := c == .Top_Left || c == .Bottom_Left, c == .Top_Left || c == .Top_Right
-	at := Vec2{left ? outer.min.x + inset : outer.max.x - inset - size.x, top ? outer.min.y + inset : outer.max.y - inset - size.y}
+	at        := Vec2 {left ?outer.min.x + inset: outer.max.x - inset - size.x, top ?outer.min.y + inset: outer.max.y - inset - size.y}
 	return {at, at + size}, concentric_radius(outer_radius, inset)
 }
 
@@ -263,13 +282,13 @@ ROUND_LEAST_PX :: 3
 draw_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, scale: f32, children: bool = true) {
 	// (wholly transparent, it and what is in it show nothing: not drawn, it has no part for the partial redraw. Drawn at
 	// alpha 0, a dialog's scrim still unseen was a part the size of the window, and redrew all of it: views.md 3.4)
-	if b.transparency >= 1 { return }
+	if b.transparency >= 1 do return
 	// (a swap draws its faces crossing, then itself through here again: swap)
 	if b.swap != nil && !b.swap.drawing && children { swap_draw(s, dc, b, scale); return }
 	// what the box draws, its children apart, is compared with its last frame's (set_partial_redraw)
 	draw.damage_span_begin(dc, u64(b.key))
 	defer draw.damage_span_end(dc)
-	r := b.rect
+	r     := b.rect
 	radii := box_drawn_radii(s, b)
 	flags := b.flags
 	if b.transparency != 0 { draw.push_alpha(dc, 1 - b.transparency) }
@@ -280,7 +299,7 @@ draw_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, scale: f32, children: bo
 	if squished { draw.push_scale(dc, draw.rect_center(r), 1 - b.squish) }
 	// (a swap's face drawn as content only: its shape is the swap's morph)
 	bare := box_bare(b)
-	if bare { flags -= {.Draw_Shadow, .Draw_Focus_Ring, .Draw_Border, .Draw_Side_Top, .Draw_Side_Bottom, .Draw_Side_Left, .Draw_Side_Right, .Row} }
+	if bare { flags -= { .Draw_Shadow, .Draw_Focus_Ring, .Draw_Border, .Draw_Side_Top, .Draw_Side_Bottom, .Draw_Side_Left, .Draw_Side_Right, .Row } }
 	// (its ground is its custom draw's: the background is read as its face, never painted here)
 	ground := !bare && .Custom_Ground not_in flags
 
@@ -289,7 +308,7 @@ draw_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, scale: f32, children: bo
 		draw.rect_corners(dc, draw.rect_shift(draw.rect_pad(r, DROP_SHADOW_SPREAD_PX * scale), {DROP_SHADOW_OFFSET_PX * scale, DROP_SHADOW_OFFSET_PX * scale}), colors4(sc), radii, 0, DROP_SHADOW_SOFT_PX * scale)
 	}
 	keyboard_focus := !bare && !b.focus_own && s.focus_visible && b.key == s.focus_key
-	focus_ring := (.Draw_Focus_Ring in flags && b.focus_t > FOCUS_T_EPS) || keyboard_focus
+	focus_ring     := (.Draw_Focus_Ring in flags && b.focus_t > FOCUS_T_EPS) || keyboard_focus
 	// the machined finish draws its reliefs itself: the face, and for a well or a bevel its edge and focus
 	machined_face, machined_whole: bool
 	if ground { machined_face, machined_whole = machined_box(s, dc, b, r, radii, keyboard_focus) }
@@ -298,13 +317,13 @@ draw_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, scale: f32, children: bo
 	ring, ring_radii := r, radii
 	if focus_ring && .Row in flags { ring, ring_radii, _, _, _ = row_face_of(s, b) }
 	if focus_ring && b.ring_at != nil { ring, ring_radii = b.ring_at(b) }
-	focus_look := s.theme != nil ? s.theme.look.focus : Theme_Focus{}
+	focus_look := s.theme != nil ?s.theme.look.focus: Theme_Focus {}
 	if focus_ring && s.theme != nil && s.theme.relief.sheen && focus_look.style == .Ring_Glow {
 		// glow around the focused widget, under its background
-		c := color_from_tags(s, b.tags_key, "focus border")
-		c.a *= (keyboard_focus ? 1 : b.focus_t) * FOCUS_GLOW_ALPHA
+		c    := color_from_tags(s, b.tags_key, "focus border")
+		c.a  *= (keyboard_focus ?1: b.focus_t) * FOCUS_GLOW_ALPHA
 		glow := FOCUS_GLOW_PX * scale
-		draw.rect_corners(dc, draw.rect_pad(ring, glow), colors4(tuned(c)), radii_grown(ring_radii, glow), 0, glow)
+		draw.box_shadow(dc, ring, ring_radii, glow / render.GAUSSIAN_REACH_SIGMAS, tuned(c), ring, ring_radii)
 	}
 	// the face in its state: lifted, sunk or appeared, on the box's own rect and radii; a row's inset and
 	// rounded inside it, over its square ground
@@ -319,7 +338,7 @@ draw_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, scale: f32, children: bo
 		if s.find.needle != "" { find_draw(s, dc, b) }
 	}
 	if .Draw_Text in flags && b.text != "" {
-		paint := .Text_Wrap in flags ? draw_wrapped_text : draw_box_text
+		paint := .Text_Wrap in flags ?draw_wrapped_text: draw_box_text
 		paint(s, dc, b)
 		if .Selectable in flags && b.custom != rich_draw { paint_selected(s, dc, b, paint) }
 	}
@@ -330,10 +349,18 @@ draw_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, scale: f32, children: bo
 		draw.push_clip(dc, clip_r)
 	}
 	faded := .Clip in flags && (b.edge_fade != {} || b.edge_hold != {})
-	if faded { draw.push_mask(dc, r) }   // (no cache_id: it always asks for the content)
-	if b.custom != nil { b.custom(b, b.custom_user, dc) }
+	if faded { draw.push_mask(dc, r) } // (no cache_id: it always asks for the content)
+	has_custom := b.custom != nil
+	edges: Caption_Edges = ---
+	if has_custom {
+		edges = {parent = s.caption_edges}
+		s.caption_edges = &edges
+		b.custom(b, b.custom_user, dc)
+		if edges.top == {} && edges.bottom == {} { s.caption_edges = edges.parent }
+	}
 	if children {
 		cull_scroll := .Clip in flags && (.View_Scroll_Y in flags || .View_Scroll_X in flags)
+
 		for c := b.first; c != nil; c = c.next {
 			if cull_scroll && c.swap == nil && .Floating_X not_in c.flags && .Floating_Y not_in c.flags && c.rect.max.x > c.rect.min.x && c.rect.max.y > c.rect.min.y {
 				pad := 24 * scale + c.clip_overhang
@@ -344,6 +371,7 @@ draw_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, scale: f32, children: bo
 			draw_box(s, dc, c, scale)
 		}
 	}
+	if has_custom { s.caption_edges = edges.parent }
 	if faded {
 		draw.mask_edge_fade(dc, r, b.edge_fade, b.edge_hold)
 		draw.pop_mask(dc)
@@ -362,12 +390,12 @@ draw_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, scale: f32, children: bo
 		}
 		draw.rect_corners(dc, r, colors4(border), radii, max(1, math.round(scale)), backdrop = box_under(b))
 	}
-	if flags & {.Draw_Side_Top, .Draw_Side_Bottom, .Draw_Side_Left, .Draw_Side_Right} != {} {
+	if flags & { .Draw_Side_Top, .Draw_Side_Bottom, .Draw_Side_Left, .Draw_Side_Right } != {} {
 		t := max(1, math.round(scale))
-		if .Draw_Side_Top in flags    { draw.rect(dc, {r.min, {r.max.x, r.min.y + t}}, b.border) }
-		if .Draw_Side_Bottom in flags { draw.rect(dc, {{r.min.x, r.max.y - t}, r.max}, b.border) }
-		if .Draw_Side_Left in flags   { draw.rect(dc, {r.min, {r.min.x + t, r.max.y}}, b.border) }
-		if .Draw_Side_Right in flags  { draw.rect(dc, {{r.max.x - t, r.min.y}, r.max}, b.border) }
+		if .Draw_Side_Top in flags { draw.rect(dc, { r.min, { r.max.x, r.min.y + t } }, b.border) }
+		if .Draw_Side_Bottom in flags { draw.rect(dc, { { r.min.x, r.max.y - t }, r.max }, b.border) }
+		if .Draw_Side_Left in flags { draw.rect(dc, { r.min, { r.min.x + t, r.max.y } }, b.border) }
+		if .Draw_Side_Right in flags { draw.rect(dc, { { r.max.x - t, r.min.y }, r.max }, b.border) }
 	}
 	if .Window_Caption in flags && s.window != nil && r.min.y <= 0 && platform.needs_top_border(s.window) {
 		// Windows 10 draws no top edge over an integrated title bar
@@ -385,7 +413,7 @@ draw_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, scale: f32, children: bo
 // does not have the keyboard or the focus is not shown.
 focus_ring_draw :: proc(dc: ^draw.Context, b: ^Box, ring: Rect, radii: [4]f32) {
 	s := gs()
-	if !s.focus_visible || b.key != s.focus_key || box_bare(b) { return }
+	if !s.focus_visible || b.key != s.focus_key || box_bare(b) do return
 	focus_mark(s, dc, b, ring, radii, true, s.scale)
 }
 
@@ -393,23 +421,23 @@ focus_ring_draw :: proc(dc: ^draw.Context, b: ^Box, ring: Rect, radii: [4]f32) {
 // false: its focus fading (focus_t). Draw_box draws it over the box; a relief of rings over a key's rings (machined_box).
 @(private)
 focus_mark :: proc(s: ^State, dc: ^draw.Context, b: ^Box, ring: Rect, ring_radii: [4]f32, keyboard_focus: bool, scale: f32) {
-	focus_look := s.theme != nil ? s.theme.look.focus : Theme_Focus{}
-	c := focus_look.color != 0 ? draw.hex(focus_look.color) : color_from_tags(s, b.tags_key, "focus border")
+	focus_look := s.theme != nil ?s.theme.look.focus: Theme_Focus {}
+	c := focus_look.color != 0 ?draw.hex(focus_look.color): color_from_tags(s, b.tags_key, "focus border")
 	if !keyboard_focus { c.a *= b.focus_t }
 	if focus_look.style == .Dotted {
 		// (inside a box; a row's on its face, which is what the user sees of it. On a selected row the dots take its
 		// ink: what reads on the selection, as Windows' dots in XOR did)
-		if b.ink.a > 0 { c = Color{b.ink.r, b.ink.g, b.ink.b, c.a} }
-		p := max(1, math.round((focus_look.width > 0 ? focus_look.width : 1) * scale))
-		inset: f32 = .Row in b.flags ? 0 : math.round(focus_look.inset * scale)
+		if b.ink.a > 0 { c = Color { b.ink.r, b.ink.g, b.ink.b, c.a } }
+		p         := max(1, math.round((focus_look.width > 0 ?focus_look.width: 1) * scale))
+		inset: f32 = .Row in b.flags ?0: math.round(focus_look.inset * scale)
 		focus_dots(dc, draw.rect_pad(ring, -inset), p, c)
 	} else {
-		draw.rect_corners(dc, ring, colors4(c), ring_radii, (focus_look.width > 0 ? focus_look.width : FOCUS_RING_PX) * scale)
+		draw.rect_corners(dc, ring, colors4(c), ring_radii, (focus_look.width > 0 ?focus_look.width: FOCUS_RING_PX) * scale)
 	}
 }
 
 // How much a box is drawn as under the pointer: all of it while .Lit (its menu is open).
-box_hot :: proc(b: ^Box) -> f32 { return .Lit in b.flags ? 1 : b.hot_t }
+box_hot :: proc(b: ^Box) -> f32 { return .Lit in b.flags ?1: b.hot_t }
 
 // How much a box is drawn pressed in: all of it while .Held (toggled), else while the button is held on it and the
 // pointer is still there (face_state).
@@ -420,7 +448,8 @@ box_held :: proc(b: ^Box) -> f32 {
 
 // The radii of a box's corners (draw.rect_corners' order): `radius`, or 0 for its square corners.
 box_radii :: proc(radius: f32, square: Corners) -> (radii: [4]f32) {
-	for c in Corner { radii[int(c)] = c in square ? 0 : radius }
+	for c in Corner { radii[int(c)] = c in square ?0: radius }
+
 	return
 }
 
@@ -432,30 +461,31 @@ focus_glow :: proc(dc: ^draw.Context, r: Rect, radii: [4]f32, c: Color, focus: f
 	s := gs()
 	if s.theme == nil || focus <= DRAW_INVISIBLE_EPS || s.theme.look.focus.style != .Ring_Glow { return }
 	if machined() { machined_focus_glow(dc, r, radii, c, focus); return }
-	if !s.theme.relief.sheen { return }
-	k := c
-	k.a *= focus * FOCUS_GLOW_ALPHA
+	if !s.theme.relief.sheen do return
+	k    := c
+	k.a  *= focus * FOCUS_GLOW_ALPHA
 	glow := FOCUS_GLOW_PX * s.scale
-	draw.rect_corners(dc, draw.rect_pad(r, glow), colors4(tuned(k)), radii_grown(radii, glow), 0, glow)
+	draw.box_shadow(dc, r, radii, glow / render.GAUSSIAN_REACH_SIGMAS, tuned(k), r, radii)
 }
 
 radii_grown :: proc(radii: [4]f32, d: f32) -> (out: [4]f32) {
-	for r, i in radii { out[i] = r > 0 ? max(r + d, 0) : 0 }
+	for r, i in radii { out[i] = r > 0 ?max(r + d, 0): 0 }
+
 	return
 }
 
 @(private)
-colors4 :: proc(c: Color) -> [4]Color { return {c, c, c, c} }
+colors4 :: proc(c: Color) -> [4]Color { return { c, c, c, c } }
 
 // Baseline origin for a block of text of `dim` inside `r`.
 text_origin :: proc(s: ^State, b: ^Box, dim: Vec2) -> Vec2 {
-	m := font.metrics(s.fonts, b.font, b.font_size)
+	m  := font.metrics(s.fonts, b.font, b.font_size)
 	cy := (b.rect.min.y + b.rect.max.y) * 0.5
 	x: f32
 	switch b.text_align {
-	case .Left:   x = b.rect.min.x + b.text_pad
+	case .Left: x = b.rect.min.x + b.text_pad
 	case .Center: x = (b.rect.min.x + b.rect.max.x) * 0.5 - dim.x * 0.5
-	case .Right:  x = b.rect.max.x - b.text_pad - dim.x
+	case .Right: x = b.rect.max.x - b.text_pad - dim.x
 	}
 	return {math.round(x), math.round(cy + (m.ascent - m.descent) * 0.5)}
 }
@@ -464,14 +494,15 @@ text_origin :: proc(s: ^State, b: ^Box, dim: Vec2) -> Vec2 {
 @(private)
 backdrop_under :: proc(s: ^State, b: ^Box) -> Color {
 	for a := b; a != nil; a = a.parent {
-		if .Draw_Background in a.flags && a.bg.a >= 0.5 { return a.bg }
+		if .Draw_Background in a.flags && a.bg.a >= 0.5 do return a.bg
 	}
+
 	return color_from_tags(s, b.tags_key, "background")
 }
 
 // The engraving of text on a raised surface: a dark shadow over light text, a light edge under dark text.
 @(private = "file") ENGRAVE_SHADOW_ALPHA :: 0.35
-@(private = "file") ENGRAVE_LIGHT_ALPHA :: 0.20   // (more blurred dark text on a light face)
+@(private = "file") ENGRAVE_LIGHT_ALPHA :: 0.20 // (more blurred dark text on a light face)
 
 @(private)
 @(private)
@@ -487,11 +518,13 @@ text_cache_evict :: proc(s: ^State, key: Key) {
 @(private)
 text_cache_destroy :: proc(s: ^State) {
 	h := os.heap_allocator()
+
 	for _me in s.text_cache.entries {
-		if _me.state != .Occupied { continue }
+		if _me.state != .Occupied do continue
 		memory.free(_me.value.text, h)
 		memory.free(_me.value.glyphs, h)
 	}
+
 	collections.destroy(&s.text_cache)
 }
 
@@ -500,7 +533,7 @@ box_shaped_glyphs :: proc(s: ^State, b: ^Box, text: string) -> []font.Glyph_Pos 
 	if tc, ok := collections.get(&s.text_cache, b.key); ok && tc.font == b.font && tc.font_size == b.font_size && tc.epoch == s.font_epoch && tc.text == text {
 		return tc.glyphs
 	}
-	h := os.heap_allocator()
+	h  := os.heap_allocator()
 	sh := font.shape(s.fonts, b.font, b.font_size, text, {}, h)
 	memory.free(sh.clusters, h)
 	if old, ok := collections.get(&s.text_cache, b.key); ok {
@@ -508,34 +541,35 @@ box_shaped_glyphs :: proc(s: ^State, b: ^Box, text: string) -> []font.Glyph_Pos 
 		memory.free(old.glyphs, h)
 	}
 	owned := (strings.clone(text, h) or_else "")
-	collections.set(&s.text_cache, b.key, Box_Text_Cache{
-		text = owned,
-		font = b.font,
-		font_size = b.font_size,
-		epoch = s.font_epoch,
-		width = sh.width,
-		line_height = b.text_dim.y,
-		glyphs = sh.glyphs,
-	})
+	_ = collections.set(&s.text_cache, b.key, Box_Text_Cache {
+			text        = owned,
+			font        = b.font,
+			font_size   = b.font_size,
+			epoch       = s.font_epoch,
+			width       = sh.width,
+			line_height = b.text_dim.y,
+			glyphs      = sh.glyphs,
+		})
 	return sh.glyphs
 }
 
 draw_box_text :: proc(s: ^State, dc: ^draw.Context, b: ^Box) {
-	text := b.text
+	text  := b.text
 	width := b.text_dim.x
 	avail := (b.rect.max.x - b.rect.min.x) - 2 * b.text_pad
-	cut := false
+	cut   := false
 	if width > avail && .No_Text_Trunc not_in b.flags {
 		text, width, cut = truncate(s, b, avail)
 	}
-	pos := text_origin(s, b, {width, b.text_dim.y})
+	pos       := text_origin(s, b, {width, b.text_dim.y})
 	b.ellipsis = {}
 	if cut {
 		// (the ellipsis, as tall as the box and a little wider than its dots: a target the pointer can find)
-		ell_w := font.text_width(s.fonts, b.font, b.font_size, TRUNC_ELLIPSIS)
-		x1 := pos.x + width
-		pad := math.round(b.font_size * REVEAL_PAD_EM)
+		ell_w     := font.text_width(s.fonts, b.font, b.font_size, TRUNC_ELLIPSIS)
+		x1        := pos.x + width
+		pad       := math.round(b.font_size * REVEAL_PAD_EM)
 		b.ellipsis = {{x1 - ell_w - pad, b.rect.min.y}, {min(x1 + pad, b.rect.max.x), b.rect.max.y}}
+		b.ellipsis_build = s.build_index
 		if s.hot_key == reveal_key(b) {
 			// (lit under the pointer: it is a target)
 			kept := text[:len(text) - len(TRUNC_ELLIPSIS)]
@@ -558,8 +592,8 @@ draw_box_text :: proc(s: ^State, dc: ^draw.Context, b: ^Box) {
 			tc := b.text_color
 			lum :: proc(c: Color) -> f32 { return LUMA_R * c.r + LUMA_G * c.g + LUMA_B * c.b }
 			light := lum(tc) > lum(backdrop_under(s, b))
-			sc := tuned(light ? Color{0, 0, 0, ENGRAVE_SHADOW_ALPHA * k * tc.a} : Color{1, 1, 1, ENGRAVE_LIGHT_ALPHA * k * tc.a}, Color{b.bg.r, b.bg.g, b.bg.b, 1})
-			draw.glyph_run(dc, b.font_size, pos + {0, light ? -1 : 1}, sc, glyphs)
+			sc    := tuned(light ?Color {0, 0, 0, ENGRAVE_SHADOW_ALPHA * k * tc.a}: Color {1, 1, 1, ENGRAVE_LIGHT_ALPHA * k * tc.a}, Color {b.bg.r, b.bg.g, b.bg.b, 1})
+			draw.glyph_run(dc, b.font_size, pos + {0, light ? - 1: 1}, sc, glyphs)
 		}
 	}
 	draw.glyph_run(dc, b.font_size, pos, b.text_color, glyphs)
@@ -569,8 +603,8 @@ draw_box_text :: proc(s: ^State, dc: ^draw.Context, b: ^Box) {
 // its width; whole when it fits after all (the box's measure and the shaped one can differ by a fraction of a pixel).
 @(private)
 truncate :: proc(s: ^State, b: ^Box, avail: f32) -> (text: string, width: f32, cut: bool) {
-	e := elide_cut(s, b.font, b.font_size, b.text, avail, .End, TRUNC_ELLIPSIS)
-	if e.head < 0 { return "", 0, false }
+	e := elide_cut(s, b.font, b.font_size, b.text, avail, .End, TRUNC_ELLIPSIS, false)
+	if e.head < 0 do return "", 0, false
 	return elide_text(b.text, e, TRUNC_ELLIPSIS, frame_allocator()), e.width, e.head < len(b.text)
 }
 
@@ -601,16 +635,16 @@ paint_rect :: proc(dc: ^draw.Context, r: Rect, c: Color, radius: f32, k: f32 = 1
 // (a box that declares its sides, a bar: box_rimmed). `sunk` (0..1): pressed in: a lit face inverts (its top shaded, its
 // bottom lit, no rim).
 paint_rect_corners :: proc(dc: ^draw.Context, r: Rect, c: Color, radii: [4]f32, k: f32 = 1, rim: bool = true, sunk: f32 = 0) {
-	s := gs()
-	paint := s.theme != nil ? s.theme.relief.face : .Plain
+	s     := gs()
+	paint := s.theme != nil ?s.theme.relief.face: .Plain
 	if paint == .Plain || k <= DRAW_INVISIBLE_EPS || c.a <= DRAW_INVISIBLE_EPS || r.max.y - r.min.y < 2 {
 		draw.rect_corners(dc, r, colors4(c), radii)
 		return
 	}
-	rk: f32 = rim ? k : 0
+	rk: f32 = rim ?k: 0
 	switch paint {
 	case .Plain:
-	case .Strong:   // (the machined and edged reliefs are machined_box's; a surface painted here, an accent fill, is a lit face)
+	case .Strong: // (the machined and edged reliefs are machined_box's; a surface painted here, an accent fill, is a lit face)
 		lit_face(dc, r, c, radii, MACHINED_TOP_WHITE * k, MACHINED_BOTTOM_BLACK * k, MACHINED_RIM_ALPHA * rk, sunk)
 	case .Lit:
 		lit_face(dc, r, c, radii, GRADIENT_TOP_WHITE * k, GRADIENT_BOTTOM_BLACK * k, GRADIENT_RIM_ALPHA * rk, sunk)
@@ -629,8 +663,8 @@ lit_face :: proc(dc: ^draw.Context, r: Rect, c: Color, radii: [4]f32, up, down, 
 	}
 	draw.rect_corners(dc, r, {top, bot, top, bot}, radii)
 	shine := rim * (1 - sunk)
-	if shine <= DRAW_INVISIBLE_EPS || r.max.y - r.min.y < 4 { return }
-	p := max(1, math.round(gs().scale))
+	if shine <= DRAW_INVISIBLE_EPS || r.max.y - r.min.y < 4 do return
+	p   := max(1, math.round(gs().scale))
 	lit := tuned({1, 1, 1, shine * c.a}, top)
 	draw.rect_corners(dc, draw.rect_pad(r, -p), {lit, {1, 1, 1, 0}, lit, {1, 1, 1, 0}}, radii_grown(radii, -p), p)
 }
@@ -643,21 +677,23 @@ lit_face :: proc(dc: ^draw.Context, r: Rect, c: Color, radii: [4]f32, up, down, 
 // top edge or runs across its inner width (a header, a row, a stripe): the face's edge is the line there, and a rim drew
 // a second one just under it (a table's header under its frame's border).
 box_rimmed :: proc(s: ^State, b: ^Box) -> bool {
-	if b.flags & {.Draw_Side_Top, .Draw_Side_Bottom, .Draw_Side_Left, .Draw_Side_Right} != {} { return false }
-	if s.root == nil { return true }
+	if b.flags & { .Draw_Side_Top, .Draw_Side_Bottom, .Draw_Side_Left, .Draw_Side_Right } != {} { return false }
+	if s.root == nil do return true
 	FLUSH_PX :: 0.5
 	r, w := b.rect, s.root.rect
 	if abs(r.min.x - w.min.x) <= FLUSH_PX || abs(r.min.y - w.min.y) <= FLUSH_PX ||
-		abs(r.max.x - w.max.x) <= FLUSH_PX || abs(r.max.y - w.max.y) <= FLUSH_PX {
+	abs(r.max.x - w.max.x) <= FLUSH_PX || abs(r.max.y - w.max.y) <= FLUSH_PX {
 		return false
 	}
 	// (the boxes between that draw nothing, rows and columns of the layout, are looked through: a button in a row of a
 	// bar is measured against the bar)
 	face := b.parent
+
 	for face != nil && face != s.root && !box_draws_face(face) { face = face.parent }
-	if face == nil || face == s.root { return true }
+
+	if face == nil || face == s.root do return true
 	q := draw.rect_pad(face.rect, -border_inset(face))
-	if abs(r.min.y - q.min.y) <= FLUSH_PX { return false }
+	if abs(r.min.y - q.min.y) <= FLUSH_PX do return false
 	return abs(r.min.x - q.min.x) > FLUSH_PX || abs(r.max.x - q.max.x) > FLUSH_PX
 }
 
@@ -670,6 +706,6 @@ box_draws_face :: proc(b: ^Box) -> bool {
 // Sheen of the box's tags (0 when the theme is flat).
 @(private)
 box_sheen :: proc(s: ^State, b: ^Box) -> f32 {
-	if s.theme == nil || !s.theme.relief.sheen { return 0 }
+	if s.theme == nil || !s.theme.relief.sheen do return 0
 	return color_from_tags(s, b.tags_key, "sheen").a
 }

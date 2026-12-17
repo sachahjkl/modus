@@ -2,14 +2,11 @@
 
 // Any Formula value by reflection (debug-panel.md, "Values"), and a value written as Formula source.
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:reflect"
 #import "std:text/strconv"
 #import "std:strings"
 #import "../ui"
-#import "std:collections"
-#import "std:os"
 
 // The items of an array or a slice shown at most; the levels of pointers and structs followed at most.
 ITEMS_MAX :: 64
@@ -23,11 +20,12 @@ DEPTH_MAX :: 6
 value :: proc(label: string, v: any) -> (changed: bool) {
 	#if ENABLED {
 		if v.data == nil { watch_text(label, "nil"); return }
-		ti := reflect.type_info_of(v.id)
-		if ptr, ok := reflect.type_info_base(ti).variant.(reflect.Type_Info_Pointer); ok && ptr.elem != nil {
+		ti   := type_info(v.id)
+		base := storage_type(ti)
+		if base != nil && base.kind == .Pointer {
 			target := (^rawptr)(v.data)^
 			if target == nil { watch_text(label, "nil"); return }
-			return reflect_node(label, target, ptr.elem, {}, 0)
+			return reflect_node(label, target, type_info(base.element), {}, 0)
 		}
 		return reflect_node(label, v.data, ti, {read_only = true}, 0)
 	} else {
@@ -35,22 +33,34 @@ value :: proc(label: string, v: any) -> (changed: bool) {
 	}
 }
 
+@(private)
+storage_type :: proc(info: ^Type_Info) -> ^Type_Info {
+	base := info
+
+	for base != nil && base.kind == .Distinct {
+		base = type_info(base.element)
+	}
+
+	return base
+}
+
 // What a field's tag says of it.
 @(private)
 Field_Tag :: struct {
 	hidden, read_only: bool,
-	lo, hi:            Maybe(f64),
-	step:              f64,
+	lo, hi: Maybe(f64),
+	step:   f64,
 }
 
 @(private)
-tag_of :: proc(tag: reflect.Struct_Tag, inherited: Field_Tag) -> (t: Field_Tag) {
+tag_of :: proc(tag: string, inherited: Field_Tag) -> (t: Field_Tag) {
 	t.read_only = inherited.read_only
-	text := reflect.struct_tag_lookup(tag, "debug") or { return }
+	text       := reflect.struct_tag_lookup(tag, "debug") or { return }
+
 	for part in (strings.split(text, ",", context.temp_allocator) or_else nil) {
 		w := strings.trim_space(part)
 		switch {
-		case w == "-":  t.hidden = true
+		case w == "-": t.hidden = true
 		case w == "ro": t.read_only = true
 		case strings.has_prefix(w, "step="):
 			t.step, _ = strconv.parse_f64(w[len("step="):])
@@ -60,73 +70,73 @@ tag_of :: proc(tag: reflect.Struct_Tag, inherited: Field_Tag) -> (t: Field_Tag) 
 			if h, hok := strconv.parse_f64(w[at + 2:]); hok { t.hi = h }
 		}
 	}
+
 	return
 }
 
 @(private)
-reflect_node :: proc(label: string, data: rawptr, ti: ^reflect.Type_Info, tag: Field_Tag, depth: int) -> (changed: bool) {
-	if tag.hidden { return }
+reflect_node :: proc(label: string, data: rawptr, ti: ^Type_Info, tag: Field_Tag, depth: int) -> (changed: bool) {
+	if ti == nil || tag.hidden do return
 	if ti.id == typeid_of(ui.Color) { return color_any(label, (^ui.Color)(data), tag.read_only) }
 	// (a curve, or a few as a vector's channels: the curve editor)
 	if ti.id == typeid_of(Curve) { return curves_any(label, ([^]Curve)(data)[:1], nil, "x") }
 	if ti.id == typeid_of(ui.Cubic_Bezier) { return easing_any(label, (^ui.Cubic_Bezier)(data)) }
-	b := reflect.type_info_base(ti)
-	if a, ok := b.variant.(reflect.Type_Info_Array); ok && a.elem.id == typeid_of(Curve) && a.count >= 1 && a.count <= CURVE_CHANNELS_MAX {
-		return curves_any(label, ([^]Curve)(data)[:a.count], nil, "xyzw")
+	base := storage_type(ti)
+	if base.kind == .Array && base.element == typeid_of(Curve) && base.count >= 1 && base.count <= CURVE_CHANNELS_MAX {
+		return curves_any(label, ([^]Curve)(data)[:base.count], nil, "xyzw")
 	}
-	#partial switch v in b.variant {
-	case reflect.Type_Info_Integer, reflect.Type_Info_Float:
+	#partial switch base.kind {
+	case .Int, .Float:
 		return number_any(label, data, ti, tag.lo, tag.hi, tag.step, tag.read_only)
-	case reflect.Type_Info_Boolean:
+	case .Bool:
 		return bool_any(label, data, ti, tag.read_only)
-	case reflect.Type_Info_Enum:
+	case .Enum:
 		return enum_any(label, data, ti, tag.read_only)
-	case reflect.Type_Info_String:
-		if v.is_cstring { watch_text(label, string((^cstring)(data)^)); return }
+	case .Cstring:
+		watch_text(label, string((^cstring)(data)^))
+		return
+	case .String:
 		return string_any(label, (^string)(data), tag.read_only)
-	case reflect.Type_Info_Array:
-		if v.count >= 2 && v.count <= 4 && scalar_numeric(v.elem) {
-			return vector_any(label, data, v.elem, v.count, tag.lo, tag.hi, tag.step, tag.read_only)
+	case .Array:
+		element := type_info(base.element)
+		if base.count >= 2 && base.count <= 4 && scalar_numeric(element) {
+			return vector_any(label, data, element, base.count, tag.lo, tag.hi, tag.step, tag.read_only)
 		}
-		return items_node(label, data, v.elem, v.elem_size, v.count, tag, depth)
-	case reflect.Type_Info_Slice:
+		return items_node(label, data, element, base.count, tag, depth)
+	case .Slice:
 		s := (^_Raw_Slice)(data)
-		return items_node(label, s.data, v.elem, v.elem_size, s.len, tag, depth)
-	case reflect.Type_Info_Dynamic_Array:
-		s := (^collections.Array(u8))(data)
-		return items_node(label, s.data, v.elem, v.elem_size, s.count, tag, depth)
-	case reflect.Type_Info_Struct:
+		return items_node(label, s.data, type_info(base.element), s.len, tag, depth)
+	case .Struct:
 		if depth >= DEPTH_MAX { watch_text(label, "…"); return }
 		if section(label) {
-			for i in 0 ..< int(v.field_count) {
-				f := reflect.struct_field_at(ti.id, i)
-				ft := tag_of(f.tag, tag)
-				if reflect_node(f.name, rawptr(uintptr(data) + f.offset), f.type, ft, depth + 1) { changed = true }
+			for f in base.fields {
+				ft := tag_of(f.struct_tag, tag)
+				if reflect_node(f.name, rawptr(uintptr(data) + uintptr(f.offset)), type_info(f.type), ft, depth + 1) { changed = true }
 			}
 		}
 		return
-	case reflect.Type_Info_Pointer:
+	case .Pointer, .Rawptr:
 		target := (^rawptr)(data)^
-		if target == nil || v.elem == nil { watch_text(label, target == nil ? "nil" : fmt.temp("{:p}", target)); return }
+		if target == nil || base.kind == .Rawptr { watch_text(label, target == nil ?"nil": fmt.temp("{:p}", target)); return }
 		if depth >= DEPTH_MAX { watch_text(label, fmt.temp("{:p}", target)); return }
-		return reflect_node(label, target, v.elem, tag, depth + 1)
+		return reflect_node(label, target, type_info(base.element), tag, depth + 1)
 	}
-	watch_text(label, watch_any_text(any{data, ti.id}))
+	watch_text(label, watch_any_text(any {data, ti.id}))
 	return
 }
 
 // Human-readable text for a reflected value (temp allocator): unquoted strings, plain numbers, enum names, pointers.
 @(private)
 watch_any_text :: proc(v: any) -> string {
-	if v.data == nil { return "nil" }
-	ti := reflect.type_info_of(v.id)
-	if ti == nil { return fmt.temp("{:p}", v.data) }
-	base := reflect.type_info_base(ti)
-	#partial switch kind in base.variant {
-	case reflect.Type_Info_String:
-		return kind.is_cstring ? string((^cstring)(v.data)^) : (^string)(v.data)^
-	case reflect.Type_Info_Integer:
-		if kind.signed {
+	if v.data == nil do return "nil"
+	ti := type_info(v.id)
+	if ti == nil do return fmt.temp("{:p}", v.data)
+	base := storage_type(ti)
+	#partial switch base.kind {
+	case .String, .Cstring:
+		return base.kind == .Cstring ?string((^cstring)(v.data)^): (^string)(v.data)^
+	case .Int:
+		if base.signed {
 			iv: i64
 			switch base.size {
 			case 1: iv = i64((^i8)(v.data)^)
@@ -144,23 +154,25 @@ watch_any_text :: proc(v: any) -> string {
 		case 8: uv = (^u64)(v.data)^
 		}
 		return fmt.temp("{}", uv)
-	case reflect.Type_Info_Float:
+	case .Float:
 		switch base.size {
 		case 2: return fmt.temp("{}", f32(scalar_get(v.data, base)))
 		case 4: return fmt.temp("{}", (^f32)(v.data)^)
 		case 8: return fmt.temp("{}", (^f64)(v.data)^)
 		}
-	case reflect.Type_Info_Boolean:
-		return scalar_bool(v.data, base) ? "true" : "false"
-	case reflect.Type_Info_Enum:
-		x := i64(scalar_get(v.data, kind.base))
-		for e, i in kind.values {
-			if i64(e) == x { return kind.names[i] }
+	case .Bool:
+		return scalar_bool(v.data, base) ?"true": "false"
+	case .Enum:
+		x := i64(scalar_get(v.data, base))
+
+		for variant in base.variants {
+			if variant.value == x do return variant.name
 		}
+
 		return fmt.temp("{}", x)
-	case reflect.Type_Info_Pointer:
+	case .Pointer, .Rawptr:
 		target := (^rawptr)(v.data)^
-		if target == nil { return "nil" }
+		if target == nil do return "nil"
 		return fmt.temp("{:p}", target)
 	}
 	b := strings.builder_make(0, context.temp_allocator)
@@ -169,21 +181,20 @@ watch_any_text :: proc(v: any) -> string {
 }
 
 @(private)
-scalar_numeric :: proc(ti: ^reflect.Type_Info) -> bool {
-	#partial switch _ in reflect.type_info_base(ti).variant {
-	case reflect.Type_Info_Integer, reflect.Type_Info_Float: return true
-	}
-	return false
+scalar_numeric :: proc(ti: ^Type_Info) -> bool {
+	base := storage_type(ti)
+	return base.kind == .Int || base.kind == .Float
 }
 
 // An array's or a slice's items, in a section titled with their count; ITEMS_MAX of them, then how many more.
 @(private)
-items_node :: proc(label: string, data: rawptr, elem: ^reflect.Type_Info, elem_size, count: int, tag: Field_Tag, depth: int) -> (changed: bool) {
+items_node :: proc(label: string, data: rawptr, elem: ^Type_Info, count: int, tag: Field_Tag, depth: int) -> (changed: bool) {
 	if depth >= DEPTH_MAX { watch_text(label, fmt.temp("{} items", count)); return }
 	if section(fmt.temp("{} [{}]", label, count), count <= 8) {
-		for i in 0 ..< min(count, ITEMS_MAX) {
-			if reflect_node(fmt.temp("[{}]", i), rawptr(uintptr(data) + uintptr(i * elem_size)), elem, tag, depth + 1) { changed = true }
+		for i in 0..<min(count, ITEMS_MAX) {
+			if reflect_node(fmt.temp("[{}]", i), rawptr(uintptr(data) + uintptr(i * elem.size)), elem, tag, depth + 1) { changed = true }
 		}
+
 		if count > ITEMS_MAX { note(fmt.temp("{} more", count - ITEMS_MAX)) }
 	}
 	return
@@ -197,19 +208,19 @@ items_node :: proc(label: string, data: rawptr, elem: ^reflect.Type_Info, elem_s
 // pointer, a map, a procedure as a comment. Works in a release build too.
 formula_text :: proc(v: any) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
-	formula_write(&b, v.data, reflect.type_info_of(v.id), true, 0)
+	formula_write(&b, v.data, type_info(v.id), true, 0)
 	return strings.to_string(&b)
 }
 
 @(private)
-formula_write :: proc(b: ^strings.Builder, data: rawptr, ti: ^reflect.Type_Info, named: bool, depth: int) {
-	if data == nil { strings.builder_write_string(b, "nil"); return }
+formula_write :: proc(b: ^strings.Builder, data: rawptr, ti: ^Type_Info, named: bool, depth: int) {
+	if data == nil || ti == nil { _, _ = strings.builder_write_string(b, "nil"); return }
 	// (a curve's keys past its count are not written: Formula takes them by index)
-	if ti.id == typeid_of(Curve) { curve_write(b, (^Curve)(data)^, named ? "Curve" : ""); return }
-	base := reflect.type_info_base(ti)
-	#partial switch v in base.variant {
-	case reflect.Type_Info_Integer:
-		if v.signed {
+	if ti.id == typeid_of(Curve) { curve_write(b, (^Curve)(data)^, named ?"Curve": ""); return }
+	base := storage_type(ti)
+	#partial switch base.kind {
+	case .Int:
+		if base.signed {
 			iv: i64
 			switch base.size {
 			case 1: iv = i64((^i8)(data)^)
@@ -217,7 +228,7 @@ formula_write :: proc(b: ^strings.Builder, data: rawptr, ti: ^reflect.Type_Info,
 			case 4: iv = i64((^i32)(data)^)
 			case 8: iv = (^i64)(data)^
 			}
-			fmt.write(b, "{}", iv)
+			_, _ = fmt.write(b, "{}", iv)
 		} else {
 			uv: u64
 			switch base.size {
@@ -226,48 +237,53 @@ formula_write :: proc(b: ^strings.Builder, data: rawptr, ti: ^reflect.Type_Info,
 			case 4: uv = u64((^u32)(data)^)
 			case 8: uv = (^u64)(data)^
 			}
-			fmt.write(b, "{}", uv)
+			_, _ = fmt.write(b, "{}", uv)
 		}
-	case reflect.Type_Info_Float:
+	case .Float:
 		if base.size == 4 {
-			strings.builder_write_string(b, number_formula((^f32)(data)^))
+			_, _ = strings.builder_write_string(b, number_formula((^f32)(data)^))
 		} else {
-			fmt.write(b, "{}", (^f64)(data)^)
+			_, _ = fmt.write(b, "{}", (^f64)(data)^)
 		}
-	case reflect.Type_Info_Boolean:
-		strings.builder_write_string(b, (^bool)(data)^ ? "true" : "false")
-	case reflect.Type_Info_Enum:
-		x := i64(scalar_get(data, v.base))
-		for e, i in v.values {
-			if i64(e) == x { strings.builder_write_byte(b, '.'); strings.builder_write_string(b, v.names[i]); return }
+	case .Bool:
+		_, _ = strings.builder_write_string(b, (^bool)(data)^?"true": "false")
+	case .Enum:
+		x := i64(scalar_get(data, base))
+
+		for variant in base.variants {
+			if variant.value == x { _ = strings.builder_write_byte(b, '.'); _, _ = strings.builder_write_string(b, variant.name); return }
 		}
-		fmt.write(b, "{}", x)
-	case reflect.Type_Info_String:
-		s := v.is_cstring ? string((^cstring)(data)^) : (^string)(data)^
-		fmt.write(b, "{:q}", s)
-	case reflect.Type_Info_Array:
-		strings.builder_write_byte(b, '{')
-		for i in 0 ..< v.count {
-			if i > 0 { strings.builder_write_string(b, ", ") }
-			formula_write(b, rawptr(uintptr(data) + uintptr(i * v.elem_size)), v.elem, false, depth + 1)
+
+		_, _ = fmt.write(b, "{}", x)
+	case .String, .Cstring:
+		s   := base.kind == .Cstring ?string((^cstring)(data)^): (^string)(data)^
+		_, _ = fmt.write(b, "{:q}", s)
+	case .Array:
+		_        = strings.builder_write_byte(b, '{')
+		element := type_info(base.element)
+
+		for i in 0..<base.count {
+			if i > 0 { _, _ = strings.builder_write_string(b, ", ") }
+			formula_write(b, rawptr(uintptr(data) + uintptr(i * element.size)), element, false, depth + 1)
 		}
-		strings.builder_write_byte(b, '}')
-	case reflect.Type_Info_Struct:
-		if depth >= DEPTH_MAX { strings.builder_write_string(b, "{}"); return }
-		if named { if n, ok := ti.variant.(reflect.Type_Info_Named); ok { strings.builder_write_string(b, n.name) } }
-		strings.builder_write_byte(b, '{')
-		for i in 0 ..< int(v.field_count) {
-			f := reflect.struct_field_at(ti.id, i)
-			if i > 0 { strings.builder_write_string(b, ", ") }
-			fmt.write(b, "{} = ", f.name)
-			formula_write(b, rawptr(uintptr(data) + f.offset), f.type, false, depth + 1)
+
+		_ = strings.builder_write_byte(b, '}')
+	case .Struct:
+		if depth >= DEPTH_MAX { _, _ = strings.builder_write_string(b, "{}"); return }
+		if named { _, _ = strings.builder_write_string(b, ti.name) }
+		_ = strings.builder_write_byte(b, '{')
+
+		for f, i in base.fields {
+			if i > 0 { _, _ = strings.builder_write_string(b, ", ") }
+			_, _ = fmt.write(b, "{} = ", f.name)
+			formula_write(b, rawptr(uintptr(data) + uintptr(f.offset)), type_info(f.type), false, depth + 1)
 		}
-		strings.builder_write_byte(b, '}')
+
+		_ = strings.builder_write_byte(b, '}')
 	case:
-		fmt.write(b, "{{}} /* {} */", transmute(u64)(ti.id))
+		_, _ = fmt.write(b, "{{}} /* {} */", transmute(u64)(ti.id))
 	}
 }
-
 
 @(private = "file")
 _Raw_Slice :: struct {

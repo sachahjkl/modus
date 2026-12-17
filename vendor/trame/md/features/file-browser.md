@@ -12,6 +12,25 @@ modal loop) or depend on the desktop (portal, zenity, kdialog). They stay one se
 
 ## Decisions
 
+- **Use the same request body for a folder and a search.** The source owns its `remote.Remote` ticket.
+  The widget owns only the delayed indication, accessible status and action index. Keep previous results
+  during a refresh. An idle search waits for the query to settle. An idle initial folder is already
+  resolving, so start its indication from the time the picker opened.
+- **Retry the query, not the folder.** Clear the failed find's ticket and retain the filter text.
+  A successful empty result offers Clear. The same action after an error retries the current query.
+- **Distinguish hidden entries from a genuinely empty folder.** Count skipped hidden entries when building
+  the rows. If every entry is hidden, offer to show them. A filter that hides every row offers Clear first.
+  Keep the current folder and its cached entries for both actions.
+- **Showing other types does not add them to the selection.** The active type determines which files can be
+  selected or accepted by path. Folders stay available. The picker retains the type and the visibility option
+  when its source changes. The hidden-files control remains independent.
+- **The table uses the same eligibility in every view.** The picker computes it when it builds data rows.
+  The table updates the selection and its selectable rows when it applies changes. A quiet frame does not
+  scan the rows. The path field applies the same type rule even when the file is absent from the table.
+- **Save validates the target before it enables the button.** The button and the action share the path and extension
+  rules. An exact child folder name enters that folder, even if its name looks like an excluded file.
+  Index those names when the listing arrives, so checking the field never scans the listing.
+
 - **A picker the program owns; the dialog is one of them, in a view** ([file-picker.md](file-picker.md) gives the
   layers). A program builds a `ui.File_Picker` in its own layout, or calls `ui.file_dialog` once and nothing per
   frame. One dialog at a time per State: a second call cancels the first, so `done` is called exactly once per call.
@@ -34,6 +53,11 @@ modal loop) or depend on the desktop (portal, zenity, kdialog). They stay one se
   free its rows; a navigation clears the entries. The rows built in a build stay valid until its end.
 - **Another folder starts empty.** Old entries under a new path let a press act on the wrong folder. A reading of the
   same folder again (F5, a new folder made, a change its source told) keeps its entries until the answer.
+- **Offline is explicit.** Only a source that reports a lost connection can keep a folder snapshot after failure.
+  Show the age of the last successful listing and a reconnect action alongside the rows. A retry keeps the rows.
+  A denial, a deletion or a different folder discards them. An obsolete reply cannot choose which rows survive.
+  Reconnect and Retry disappear after activation. Give the keyboard back to the picker so the next arrow
+  key moves through the list. A refresh with F5 keeps the current focus.
 - **The folder shown is followed** when the source can (`File_Source.watch`): a file added or removed shows with no F5,
   the selection kept ([folder-watch.md](folder-watch.md)).
 - **A missing folder goes up** (`file_reply_failed(missing = true)`). A remembered folder that was deleted must not
@@ -55,6 +79,13 @@ modal loop) or depend on the desktop (portal, zenity, kdialog). They stay one se
 - **The computer's places are read once per State, on the chores** (`File_Local`). `known_folder_path` and the drives
   are system calls. Refused: a process global (the rule: what is one app's lives in its State). `local_places` reads
   the thread's State for this reason.
+- **The source belongs with Places.** Keep the source dropdown above the scrollable shortcuts. Its box key stays
+  stable when the request changes, so the keyboard can stay on the dropdown. The shortcuts and list use request keys
+  to prevent input or scroll state from crossing sources. When the rail leaves too little room for the list, place
+  the navigation above the list and move the shortcuts into a Places menu. Wrap the toolbar in this layout.
+  If the dialog is too short for the wrapped controls and one file row, scroll its body.
+- **An explicit remote start folder wins on the first visit in each dialog.** When the user returns to that source
+  in the same dialog, use the last folder left on it. Load the remote shortcuts through `File_Source.places`.
 - **The local time's offset is the toolkit's, not the picker's** (`timefmt.local_offset_minutes`). It is the
   machine's, one per process: a global of class `process`, read by one thread `ui.init` starts, again each minute (a
   zone or a daylight saving change during a run). The picker, the scroll marks and every program read the same value.
@@ -145,12 +176,15 @@ modal loop) or depend on the desktop (portal, zenity, kdialog). They stay one se
   several files. The preview pane is the same in every view. The person can close it (its button, Alt+P, as
   Windows Explorer's preview pane); it stays closed for that `remember_id`, and a closed preview reads no file.
 - **A thumbnail is a call of the source, kept in the picker's `Thumb_Cache`** ([thumbnails.md](thumbnails.md)). Its
-  answer is the only one not dropped by the request's serial (only by the picker's id): a file's picture is good for the
-  next request too.
+  answer can reach a later request in a single-source picker. In a switchable dialog, the request's serial protects
+  the thumbnail lookup and the reply. Clear outstanding requests when the picker stops.
 - **A picture's texture is made at the first draw.** The build has no renderer; the draw callback has it.
 - **`dialog_test_hook` still answers for the computer's files.** The end-to-end tests of programs set it.
 - **The memory is in memory for the run; a file only when the program gives one** (`file_dialog_memory`). The toolkit
   does not know where a program keeps its state.
+- Closing a dialog copies its changed entry to the save worker. The worker keeps the file's other entries and applies
+  changes in order before it formats the file. This also preserves entries from disk if a dialog closes before its
+  initial read arrives.
 
 ## Refused
 

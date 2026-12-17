@@ -88,6 +88,10 @@ command were refused: no program asked for it, and the recorder then needs a lis
 
 ### Sequences of two chords
 
+A menu that opens over a pending page sequence owns the next key, including Escape.
+Cancel the prefix on a change of owner. Otherwise the page can swallow the menu's first key.
+For a second Space chord, consume only a leading space. Backspace produces no text.
+
 - The first chord is read by `command_pressed` of the command that has the sequence, with its scope. Pressed, it sets
   the window's `pending` chord and its deadline, `KEYMAP_SEQUENCE_MS` (1500) after.
 - **`pending` is in `ui.State`, one per window.** A first chord in one window is not completed in another.

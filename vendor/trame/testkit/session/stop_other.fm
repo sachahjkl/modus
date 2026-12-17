@@ -1,7 +1,6 @@
 #+build !windows
 #module session
 
-#import "base:runtime"
 #import "std:testing"
 
 // Ends the test here: the runner reports it failed, with its message at the place given, and goes on with the next test

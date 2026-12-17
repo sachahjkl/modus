@@ -21,7 +21,10 @@ pick_folder_dialog :: proc(d: File_Dialog, allocator: Allocator = context.alloca
 	return {status = .Unsupported}
 }
 
-known_folder_path :: proc(k: Known_Folder, allocator: Allocator = context.allocator, loc := #caller_location) -> string { return "" }
-open_url :: proc(url: string) -> bool { return false }
-open_path :: proc(path: string) -> bool { return false }
-reveal_in_folder :: proc(path: string) -> bool { return false }
+known_folder_path :: proc(k: Known_Folder, allocator: Allocator = context.allocator, loc := #caller_location) -> string { _ = k; _ = allocator; _ = loc; return "" }
+
+open_url :: proc(url: string) -> bool { _ = url; return false }
+
+open_path :: proc(path: string) -> bool { _ = path; return false }
+
+reveal_in_folder :: proc(path: string) -> bool { _ = path; return false }

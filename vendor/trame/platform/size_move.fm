@@ -12,18 +12,18 @@
 // DefWindowProc; the size change it accompanies arrives as WM_SIZE and is drawn by the app's own loop like any other.
 
 Size_Move_Edge :: enum u8 {
-	Enter,   // WM_ENTERSIZEMOVE
-	Exit,    // WM_EXITSIZEMOVE
+	Enter, // WM_ENTERSIZEMOVE
+	Exit, // WM_EXITSIZEMOVE
 }
 
 // `open`: the loops of the system open now. `in_def_proc`: the window procedure is inside DefWindowProc (a call that may
 // run the system's loop). Returns the loops open after the message and whether the message counted (false: it came from
 // outside a loop of the system, or closes a loop that was never opened: ignored).
 size_move_step :: proc(open: int, edge: Size_Move_Edge, in_def_proc: bool) -> (after: int, counted: bool) {
-	if !in_def_proc { return open, false }
+	if !in_def_proc do return open, false
 	switch edge {
 	case .Enter: return open + 1, true
-	case .Exit:  return open > 0 ? open - 1 : 0, open > 0
+	case .Exit: return open > 0 ?open - 1: 0, open > 0
 	}
 	return open, false
 }

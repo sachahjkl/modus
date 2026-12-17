@@ -13,7 +13,6 @@
 // what runs as this user can still reach it and drive the window, so it is opt-in.
 #module devtools
 
-#import "base:runtime"
 base64 :: #import "std:encoding/base"
 #import "std:crypto"
 hex :: #import "std:encoding/base"
@@ -69,41 +68,42 @@ WHEEL_NOTCH_PX :: 100
 FUNCTION_KEYS :: 12
 
 Server :: struct {
-	port:     int,
-	win:      ^platform.Window,
-	title:    string,
-	id:       string,
-	listener: socket.Socket_Handle,
-	accepter: ^thread.Thread,
-	lock:     sync.Mutex,
-	inbox:    collections.Array(Message),   // commands from the connections (under lock)
-	conns:    collections.Array(^Conn),     // (under lock)
-	stopping: Atomic(bool),
-	ticking:  ^thread.Thread,
-	waiting:  Atomic(int),        // len(waits), for the ticker (atomic)
-	asked:    Atomic(bool),       // a command in the inbox wants a frame (under lock; the ticker reads it, atomic)
-	ended:    Atomic(bool),       // a connection ended since the last frame (atomic)
-	cast_dirty: Atomic(bool),     // the window changed since the last frame of the screencast (atomic)
-	cast_session: Atomic(u64),    // the screencast running, by number; 0: none (atomic)
-	cast_hash: Atomic(u64),       // the last picture of the screencast (atomic: the encoders')
-	cast_same: Atomic(u64),       // an encoder found the picture of this screencast unchanged: nothing goes out, no ack comes (atomic)
-	encoding: Atomic(int),        // pictures being encoded on their own threads (atomic)
+	port:       int,
+	win:        ^platform.Window,
+	title:      string,
+	id:         string,
+	listener:   socket.Socket_Handle,
+	accepter:   ^thread.Thread,
+	lock:       sync.Mutex,
+	inbox:      collections.Array(Message), // commands from the connections (under lock)
+	conns:      collections.Array(^Conn), // (under lock)
+	stopping:   Atomic(bool),
+	ticking:    ^thread.Thread,
+	waiting:    Atomic(int), // len(waits), for the ticker (atomic)
+	asked:      Atomic(bool), // a command in the inbox wants a frame (under lock; the ticker reads it, atomic)
+	ended:      Atomic(bool), // a connection ended since the last frame (atomic)
+	cast_dirty: Atomic(bool), // the window changed since the last frame of the screencast (atomic)
+	cast_session: Atomic(u64), // the screencast running, by number; 0: none (atomic)
+	cast_hash:    Atomic(u64), // the last picture of the screencast (atomic: the encoders')
+	cast_same:    Atomic(u64), // an encoder found the picture of this screencast unchanged: nothing goes out, no ack comes (atomic)
+	encoding:     Atomic(int), // pictures being encoded on their own threads (atomic)
 	// the UI thread's own
-	captures: collections.Array(Capture_Ask),   // screenshots asked for, answered when a capture of their part is ready
-	later:    collections.Array(platform.Event),   // events for the next frame (a click's release)
-	waits:    collections.Array(Wait),      // Toolkit.waitFor, waitIdle
-	rec:      Recorder,           // Toolkit.startRecording
-	screencast: Cast,               // Page.startScreencast
-	casts:    u64,                // how many there have been: each one's number
-	dom:      Dom,                // the box tree as Chrome's DevTools sees it
-	demos:    collections.Array(Demo_State),   // the program's demo states
-	samples:  [METRIC_RING]Metric_Sample,   // the last frames (Toolkit.metrics)
-	sampled:  int,
+	captures:   collections.Array(Capture_Ask), // screenshots asked for, answered when a capture of their part is ready
+	later:      collections.Array(platform.Event), // events for the next frame (a click's release)
+	waits:      collections.Array(Wait), // Toolkit.waitFor, waitIdle
+	rec:        Recorder, // Toolkit.startRecording
+	layout:     Frozen_Layout,
+	screencast: Cast, // Page.startScreencast
+	casts:      u64, // how many there have been: each one's number
+	dom:        Dom, // the box tree as Chrome's DevTools sees it
+	demos:      collections.Array(Demo_State), // the program's demo states
+	samples:    [METRIC_RING]Metric_Sample, // the last frames (Toolkit.metrics)
+	sampled:    int,
 	sample_build: u64,
-	sample_at: time.Monotonic_Instant,
-	shots:    int,
-	sessions: int,
-	captured: ^ui.State,          // the ui the accessibility tree is asked of (ui.a11y_capture); only compared
+	sample_at:    time.Monotonic_Instant,
+	shots:        int,
+	sessions:     int,
+	captured:     ^ui.State, // the ui the accessibility tree is asked of (ui.a11y_capture); only compared
 }
 
 // Where an answer goes: the connection, the command's id, its session (a client attached with Target.attachToTarget).
@@ -117,7 +117,7 @@ Capture_Ask :: struct { to: Reply_To, rect: [4]int }
 // To keep it past the command (a capture, a wait): the session is the command's text until then.
 @(private)
 hold :: proc(to: Reply_To) -> Reply_To {
-	t := to
+	t        := to
 	t.session = (strings.clone(to.session, os.heap_allocator()) or_else "")
 	return t
 }
@@ -139,16 +139,16 @@ conn_gone :: proc(c: ^Conn) -> bool { return c.done.load(.Acquire) }
 
 // Listens on 127.0.0.1:port. nil when the port cannot be had.
 start :: proc(win: ^platform.Window, port: int, title: string = "") -> ^Server {
-	listener := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = u16(port)}, 128) or err { _ = os.write_standard_error(fmt.to_string("devtools: cannot listen on 127.0.0.1:{} ({})\n", port, int(err))); return nil }
-	srv := (memory.new(Server, context.allocator) or_else nil)
+	listener := socket.tcp_listen(net.Socket_Address { address = net.IP4_LOOPBACK, port = u16(port) }, 128) or err { _ = os.write_standard_error(fmt.to_string("devtools: cannot listen on 127.0.0.1:{} ({})\n", port, int(err))); return nil }
+	srv      := (memory.new(Server, context.allocator) or_else nil)
 	srv.port, srv.win, srv.listener = port, win, listener.handle
-	srv.title = (strings.clone(title != "" ? title : "Trame window", context.allocator) or_else "")
+	srv.title = (strings.clone(title != "" ?title: "Trame window", context.allocator) or_else "")
 	// (not to be guessed: the WebSocket's path needs it, and what serves it to a browser's page is refused)
 	raw: [TARGET_ID_BYTES]u8
-	crypto.rand_bytes(raw[:])
-	srv.id = devtools_hex_encode(raw[:], context.allocator)
+	crypto.rand_bytes(raw)
+	srv.id       = devtools_hex_encode(raw, context.allocator)
 	srv.accepter = thread.create_and_start_with_poly_data(srv, accept_loop)
-	srv.ticking = thread.create_and_start_with_poly_data(srv, ticker)
+	srv.ticking  = thread.create_and_start_with_poly_data(srv, ticker)
 	_ = os.write_standard_error(fmt.to_string("devtools: listening on ws://127.0.0.1:{}/devtools/page/{} (http://127.0.0.1:{}/json/list)\n", port, srv.id, port))
 	return srv
 }
@@ -158,10 +158,10 @@ start :: proc(win: ^platform.Window, port: int, title: string = "") -> ^Server {
 start_from_env :: proc(win: ^platform.Window, title: string = "") -> ^Server {
 	// (the port takes commands from any program of the user, and TRAME_DEVTOOLS is the user's to set: never in a
 	// process with an administrator's rights; base.restricted)
-	if base.restricted() { return nil }
+	if base.restricted() do return nil
 	#if TRAME_DEVTOOLS {
 		port := env_port()
-		return port > 0 ? start(win, port, title) : nil
+		return port > 0 ?start(win, port, title): nil
 	} else {
 		return nil
 	}
@@ -171,21 +171,21 @@ start_from_env :: proc(win: ^platform.Window, title: string = "") -> ^Server {
 @(private)
 env_port :: proc() -> int {
 	v := os.get_env("TRAME_DEVTOOLS", context.temp_allocator)
-	if v == "" { return 0 }
+	if v == "" do return 0
 	port, ok := strconv.parse_int(v)
-	return ok && port > 0 && port <= MAX_PORT ? port : DEFAULT_PORT
+	return ok && port > 0 && port <= MAX_PORT ?port: DEFAULT_PORT
 }
 
 // `s`: for a program that goes on after this, the ui it served: the edits of DOM and CSS, the highlight and the accessibility
 // tree asked of it end too. nil, the usual end of a program, leaves it alone, and it may be gone by now.
 stop :: proc(srv: ^Server, s: ^ui.State = nil) {
 	#if TRAME_DEVTOOLS {
-		if srv == nil { return }
+		if srv == nil do return
 		srv.stopping.store(true, .Release)
-		if srv.accepter != nil {   // (start_local has neither)
+		if srv.accepter != nil { // (start_local has neither)
 			devtools_close_handle(srv.listener)
 			// (accept may not return on a closed socket everywhere: a connection to ourselves unblocks it)
-			if wake_sock, err := socket.tcp_connect(net.Socket_Address{address = net.IP4_LOOPBACK, port = u16(srv.port)}); err == .None {
+			if wake_sock, err := socket.tcp_connect(net.Socket_Address { address = net.IP4_LOOPBACK, port = u16(srv.port) }); err == .None {
 				socket.tcp_close(&wake_sock)
 			}
 			thread.join(srv.accepter)
@@ -196,32 +196,43 @@ stop :: proc(srv: ^Server, s: ^ui.State = nil) {
 		sync.mutex_lock(&srv.lock)
 		conns := collections.to_slice(&srv.conns)
 		sync.mutex_unlock(&srv.lock)
-		for srv.encoding.load(.Acquire) > 0 { thread.sleep(time.Millisecond) }   // (they answer on the connections)
+
+		for srv.encoding.load(.Acquire) > 0 { thread.sleep(time.Millisecond) } // (they answer on the connections)
+
 		// (shut down, not closed: the thread reading it closes it, and a closed socket's number can be another's by now)
 		for c in conns {
-			if c.local { continue }
+			if c.local do continue
 			sync.mutex_lock(&c.write)
-			if !c.closed { socket.shutdown(socket.Tcp_Stream{handle = c.sock}, .Both) }
+			if !c.closed { _ = socket.shutdown(socket.Tcp_Stream { handle = c.sock }, .Both) }
 			sync.mutex_unlock(&c.write)
 		}
+
 		for c in conns {
 			input_release(srv, c)
 			conn_free(c)
 		}
+
 		collections.destroy(&srv.conns)
 		if s != nil {
 			dom_reset(srv, s, gone = true)
 			if srv.captured == s { ui.a11y_capture(s, false) }
 		}
+
 		for m in collections.to_slice(&srv.inbox) { memory.free(m.text, os.heap_allocator()) }
+
 		collections.destroy(&srv.inbox)
+
 		for w in collections.to_slice(&srv.captures) { release(w.to) }
+
 		collections.destroy(&srv.captures)
+
 		for w in collections.to_slice(&srv.waits) { wait_free(w) }
+
 		collections.destroy(&srv.waits)
 		cast_stop(srv)
 		collections.destroy(&srv.later)
 		rec_destroy(&srv.rec)
+		layout_clear(&srv.layout)
 		dom_destroy(srv)
 		demos_destroy(srv)
 		memory.free(srv.title, context.allocator)
@@ -234,12 +245,14 @@ stop :: proc(srv: ^Server, s: ^ui.State = nil) {
 // commands that came in are carried out, input injected into the window's queue for this frame.
 service :: proc(srv: ^Server, s: ^ui.State, r: ^render.Renderer) {
 	#if TRAME_DEVTOOLS {
-		if srv == nil { return }
-		ended := srv.ended.exchange(false, .Acq_Rel)   // (before anything looks at the connections: one that ends after this is seen next time)
+		if srv == nil do return
+		ended := srv.ended.exchange(false, .Acq_Rel) // (before anything looks at the connections: one that ends after this is seen next time)
 		// (first: the time between frames is the program's rhythm, and a frame that reads a capture back is not late for it)
 		if s != nil { metrics_sample(srv, s) }
 		if srv.later.count > 0 { cast_touch(srv) }
+
 		for e in collections.to_slice(&srv.later) { platform.inject_event(srv.win, e) }
+
 		collections.clear(&srv.later)
 		screenshots_poll(srv, s, r)
 		if s != nil {
@@ -250,20 +263,22 @@ service :: proc(srv: ^Server, s: ^ui.State, r: ^render.Renderer) {
 			dom_sync(srv, s)
 		}
 		sync.mutex_lock(&srv.lock)
-		msgs := srv.inbox
+		msgs     := srv.inbox
 		srv.inbox = {}
 		srv.asked.store(false, .Release)
 		sync.mutex_unlock(&srv.lock)
 		defer collections.destroy(&msgs)
+
 		for m in collections.to_slice(&msgs) {
 			handle(srv, s, r, m)
 			memory.free(m.text, os.heap_allocator())
 		}
+
 		// (after its last commands: they may press)
 		if ended { conns_release(srv) }
 		// What needs another frame. Through the ticker: a wake sent from here is taken by the poll_events of the frame about to be
 		// built, and the window would then sleep until its next timer (a real window's; an offscreen one keeps it).
-		srv.waiting.store(srv.waits.count + srv.later.count + srv.captures.count + (srv.screencast.owed || srv.screencast.phase == .Capturing ? 1 : 0), .Release)
+		srv.waiting.store(srv.waits.count + srv.later.count + srv.captures.count + (srv.screencast.owed || srv.screencast.phase == .Capturing ?1: 0), .Release)
 		srv.cast_dirty.store(s != nil && srv.screencast.phase != .Off && s.build_index + 1 != srv.screencast.last_build, .Release)
 		conns_reap(srv)
 	}
@@ -274,17 +289,21 @@ service :: proc(srv: ^Server, s: ^ui.State, r: ^render.Renderer) {
 conns_release :: proc(srv: ^Server) {
 	sync.mutex_lock(&srv.lock)
 	defer sync.mutex_unlock(&srv.lock)
+
 	for c in collections.to_slice(&srv.conns) { if conn_gone(c) { input_release(srv, c) } }
 }
 
 @(private)
 input_release :: proc(srv: ^Server, c: ^Conn) {
 	if c.buttons != {} || c.keys.count > 0 { cast_touch(srv) }
+
 	for b in c.buttons {
 		c.buttons -= {b}
-		platform.inject_event(srv.win, platform.Event{kind = .Mouse_Release, button = b, pos = c.pointer, buttons = c.buttons})
+		platform.inject_event(srv.win, platform.Event {kind = .Mouse_Release, button = b, pos = c.pointer, buttons = c.buttons})
 	}
-	for k in collections.to_slice(&c.keys) { platform.inject_event(srv.win, platform.Event{kind = .Key_Release, key = k}) }
+
+	for k in collections.to_slice(&c.keys) { platform.inject_event(srv.win, platform.Event { kind = .Key_Release, key = k }) }
+
 	collections.clear(&c.keys)
 }
 
@@ -292,17 +311,22 @@ input_release :: proc(srv: ^Server, c: ^Conn) {
 // as the program lives.)
 @(private)
 conns_reap :: proc(srv: ^Server) {
-	if srv.encoding.load(.Acquire) > 0 { return }   // (a picture on its way answers on one of them)
+	if srv.encoding.load(.Acquire) > 0 do return // (a picture on its way answers on one of them)
 	sync.mutex_lock(&srv.lock)
 	defer sync.mutex_unlock(&srv.lock)
+
 	outer: #reverse for c, i in collections.to_slice(&srv.conns) {
-		if !conn_gone(c) { continue }
-		for m in collections.to_slice(&srv.inbox) { if m.conn == c { continue outer } }
-		for w in collections.to_slice(&srv.captures) { if w.to.conn == c { continue outer } }
-		for w in collections.to_slice(&srv.waits) { if w.to.conn == c { continue outer } }
-		if srv.screencast.phase != .Off && srv.screencast.to.conn == c { continue }
-		if srv.rec.on && srv.rec.owner == c { continue }   // (rec_poll sees it gone, and ends the recording)
-		if srv.dom.to.conn == c || srv.dom.lit == c { continue }   // (dom_sync sees it gone, and takes its edits back)
+		if !conn_gone(c) do continue
+
+		for m in collections.to_slice(&srv.inbox) { if m.conn == c do continue outer }
+
+		for w in collections.to_slice(&srv.captures) { if w.to.conn == c do continue outer }
+
+		for w in collections.to_slice(&srv.waits) { if w.to.conn == c do continue outer }
+
+		if srv.screencast.phase != .Off && srv.screencast.to.conn == c do continue
+		if srv.rec.on && srv.rec.owner == c do continue // (rec_poll sees it gone, and ends the recording)
+		if srv.dom.to.conn == c || srv.dom.lit == c do continue // (dom_sync sees it gone, and takes its edits back)
 		conn_free(c)
 		collections.unordered_remove(&srv.conns, i)
 	}
@@ -315,44 +339,44 @@ conns_reap :: proc(srv: ^Server) {
 @(private)
 Cmd :: struct {
 	srv:    ^Server,
-	s:      ^ui.State,          // (nil: a program that serves no tree)
-	r:      ^render.Renderer,   // (nil: none)
+	s:      ^ui.State, // (nil: a program that serves no tree)
+	r:      ^render.Renderer, // (nil: none)
 	to:     Reply_To,
 	method: string,
 	p:      json.Object,
-	sb:     strings.Builder,    // the result
+	sb:     strings.Builder, // the result
 }
 
 @(private)
 Answer :: enum {
-	Unknown,   // not a command of this domain
-	Reply,     // the result is in sb: it goes now
-	Sent,      // answered, refused, or to be answered later
+	Unknown, // not a command of this domain
+	Reply, // the result is in sb: it goes now
+	Sent, // answered, refused, or to be answered later
 }
 
 @(private)
 handle :: proc(srv: ^Server, s: ^ui.State, r: ^render.Renderer, m: Message) {
 	v, err := json.parse(transmute([]u8)(m.text), {}, context.temp_allocator)
-	if err.kind != .None { return }
-	o, _ := v.(json.Object)
-	c := Cmd{srv = srv, s = s, r = r, method = str((json.object_get(&o, "method") or_else nil)), sb = strings.builder_make(0, context.temp_allocator)}
-	c.to = Reply_To{conn = m.conn, id = i64(num((json.object_get(&o, "id") or_else nil))), session = str((json.object_get(&o, "sessionId") or_else nil))}
-	c.p, _ = (json.object_get(&o, "params") or_else nil).(json.Object)
-	dot := strings.index_byte(c.method, '.')
+	if err.kind != .None do return
+	o, _   := v.(json.Object)
+	c      := Cmd {.srv, .s, .r, method = str((json.object_get(&o, "method") or_else nil)), sb = strings.builder_make(0, context.temp_allocator)}
+	c.to    = Reply_To {conn = m.conn, id = i64(num((json.object_get(&o, "id") or_else nil))), session = str((json.object_get(&o, "sessionId") or_else nil))}
+	c.p, _  = (json.object_get(&o, "params") or_else nil).(json.Object)
+	dot    := strings.index_byte(c.method, '.')
 	answer := Answer.Unknown
-	switch dot >= 0 ? c.method[:dot] : "" {
-	case "Browser":       answer = cmd_browser(&c)
-	case "Target":        answer = cmd_target(&c)
-	case "Page":          answer = cmd_page(&c)
-	case "Runtime":       answer = cmd_runtime(&c)
-	case "Input":         answer = cmd_input(&c)
+	switch dot >= 0 ?c.method[:dot]: "" {
+	case "Browser": answer = cmd_browser(&c)
+	case "Target": answer = cmd_target(&c)
+	case "Page": answer = cmd_page(&c)
+	case "Runtime": answer = cmd_runtime(&c)
+	case "Input": answer = cmd_input(&c)
 	case "Log", "Network": answer = cmd_stubs(&c)
-	case "Storage":       answer = cmd_storage(&c)
-	case "DOM":           if s != nil { answer = cmd_dom(&c) }
-	case "CSS":           if s != nil { answer = cmd_css(&c) }
-	case "Overlay":       if s != nil { answer = cmd_overlay(&c) }
+	case "Storage": answer = cmd_storage(&c)
+	case "DOM": if s != nil { answer = cmd_dom(&c) }
+	case "CSS": if s != nil { answer = cmd_css(&c) }
+	case "Overlay": if s != nil { answer = cmd_overlay(&c) }
 	case "Accessibility": if s != nil { answer = cmd_accessibility(&c) }
-	case "Toolkit":       if s != nil { answer = cmd_toolkit(&c) }
+	case "Toolkit": if s != nil { answer = cmd_toolkit(&c) }
 	}
 	switch answer {
 	case .Sent:
@@ -362,7 +386,7 @@ handle :: proc(srv: ^Server, s: ^ui.State, r: ^render.Renderer, m: Message) {
 		// an edit that cannot be done says so: the client would show it as done
 		if edit_refused(c.method) { error_reply(c.to, CDP_ERROR_SERVER, fmt.temp("'{}': a toolkit window cannot do this", c.method)); return }
 		// what a client turns on before it starts (Page.enable, Emulation.setFocusEmulationEnabled...): nothing to do
-		name := dot >= 0 ? c.method[dot + 1:] : c.method
+		name := dot >= 0 ?c.method[dot + 1:]: c.method
 		if strings.has_prefix(name, "enable") || strings.has_prefix(name, "disable") || strings.has_prefix(name, "set") {
 			reply(c.to, "{}")
 		} else {
@@ -375,12 +399,12 @@ handle :: proc(srv: ^Server, s: ^ui.State, r: ^render.Renderer, m: Message) {
 cmd_browser :: proc(c: ^Cmd) -> Answer {
 	switch c.method {
 	case "Browser.getVersion":
-		fmt.write(&c.sb, `{{"protocolVersion":"1.3","product":"trame/{}","revision":"","userAgent":"trame","jsVersion":""}}`, VERSION)
+		_, _ = fmt.write(&c.sb, `{{"protocolVersion":"1.3","product":"trame/{}","revision":"","userAgent":"trame","jsVersion":""}}`, VERSION)
 	case "Browser.getWindowForTarget":
-		fmt.write(&c.sb, `{{"windowId":1,"bounds":{{"left":0,"top":0,"width":{},"height":{},"windowState":"normal"}}}}`, c.srv.win.size.x, c.srv.win.size.y)
+		_, _ = fmt.write(&c.sb, `{{"windowId":1,"bounds":{{"left":0,"top":0,"width":{},"height":{},"windowState":"normal"}}}}`, c.srv.win.size.x, c.srv.win.size.y)
 	case "Browser.close":
-		platform.inject_event(c.srv.win, platform.Event{kind = .Close})
-		strings.builder_write_string(&c.sb, "{}")
+		platform.inject_event(c.srv.win, platform.Event {kind = .Close})
+		_, _ = strings.builder_write_string(&c.sb, "{}")
 	case:
 		return .Unknown
 	}
@@ -392,9 +416,9 @@ cmd_target :: proc(c: ^Cmd) -> Answer {
 	srv, to := c.srv, c.to
 	switch c.method {
 	case "Target.getTargets":
-		fmt.write(&c.sb, `{{"targetInfos":[{}]}}`, target_info(srv))
+		_, _ = fmt.write(&c.sb, `{{"targetInfos":[{}]}}`, target_info(srv))
 	case "Target.getTargetInfo":
-		fmt.write(&c.sb, `{{"targetInfo":{}}}`, target_info(srv))
+		_, _ = fmt.write(&c.sb, `{{"targetInfo":{}}}`, target_info(srv))
 	case "Target.setDiscoverTargets":
 		reply(to, "{}")
 		if bool_of((json.object_get(&c.p, "discover") or_else nil)) { event(to.conn, "", "Target.targetCreated", fmt.temp(`{{"targetInfo":{}}}`, target_info(srv))) }
@@ -406,14 +430,14 @@ cmd_target :: proc(c: ^Cmd) -> Answer {
 		return .Sent
 	case "Target.attachToTarget":
 		session := new_session(srv)
-		attached(srv, to, session)   // (before the answer, as Chrome: a client makes the session on the event)
-		fmt.write(&c.sb, `{{"sessionId":"{}"}}`, session)
+		attached(srv, to, session) // (before the answer, as Chrome: a client makes the session on the event)
+		_, _ = fmt.write(&c.sb, `{{"sessionId":"{}"}}`, session)
 	case "Target.attachToBrowserTarget":
-		fmt.write(&c.sb, `{{"sessionId":"{}"}}`, new_session(srv))
+		_, _ = fmt.write(&c.sb, `{{"sessionId":"{}"}}`, new_session(srv))
 	case "Target.getBrowserContexts":
-		strings.builder_write_string(&c.sb, `{"browserContextIds":[]}`)
+		_, _ = strings.builder_write_string(&c.sb, `{"browserContextIds":[]}`)
 	case "Target.detachFromTarget", "Target.activateTarget", "Target.closeTarget":
-		strings.builder_write_string(&c.sb, "{}")
+		_, _ = strings.builder_write_string(&c.sb, "{}")
 	case:
 		return .Unknown
 	}
@@ -425,19 +449,19 @@ cmd_page :: proc(c: ^Cmd) -> Answer {
 	srv, s, r, to, p := c.srv, c.s, c.r, c.to, c.p
 	switch c.method {
 	case "Page.getNavigationHistory":
-		strings.builder_write_string(&c.sb, `{"currentIndex":0,"entries":[{"id":1,"url":"toolkit://window","userTypedURL":"toolkit://window","title":"","transitionType":"other"}]}`)
+		_, _ = strings.builder_write_string(&c.sb, `{"currentIndex":0,"entries":[{"id":1,"url":"toolkit://window","userTypedURL":"toolkit://window","title":"","transitionType":"other"}]}`)
 	case "Page.addScriptToEvaluateOnNewDocument":
-		strings.builder_write_string(&c.sb, `{"identifier":"1"}`)   // (there is no document: it never runs)
+		_, _ = strings.builder_write_string(&c.sb, `{"identifier":"1"}`) // (there is no document: it never runs)
 	case "Page.createIsolatedWorld":
-		strings.builder_write_string(&c.sb, `{"executionContextId":2}`)
+		_, _ = strings.builder_write_string(&c.sb, `{"executionContextId":2}`)
 	case "Page.captureScreenshot":
-		if screenshot_ask(srv, r, to, p) { return .Sent }   // answered when the capture is ready
+		if screenshot_ask(srv, r, to, p) do return .Sent // answered when the capture is ready
 		error_reply(to, CDP_ERROR_SERVER, "the renderer cannot capture now")
 		return .Sent
 	case "Page.getLayoutMetrics":
-		d := dpi(srv)
+		d    := dpi(srv)
 		w, h := f64(srv.win.size.x) / d, f64(srv.win.size.y) / d
-		fmt.write(&c.sb, `{{"layoutViewport":{{"pageX":0,"pageY":0,"clientWidth":{:.0f},"clientHeight":{:.0f}}},"visualViewport":{{"offsetX":0,"offsetY":0,"pageX":0,"pageY":0,"clientWidth":{:.0f},"clientHeight":{:.0f},"scale":1,"zoom":{:g}}},"contentSize":{{"x":0,"y":0,"width":{:.0f},"height":{:.0f}}},"cssLayoutViewport":{{"pageX":0,"pageY":0,"clientWidth":{:.0f},"clientHeight":{:.0f}}},"cssVisualViewport":{{"offsetX":0,"offsetY":0,"pageX":0,"pageY":0,"clientWidth":{:.0f},"clientHeight":{:.0f},"scale":1,"zoom":1}},"cssContentSize":{{"x":0,"y":0,"width":{:.0f},"height":{:.0f}}}}}`, w, h, w, h, d, w, h, w, h, w, h, w, h)
+		_, _  = fmt.write(&c.sb, `{{"layoutViewport":{{"pageX":0,"pageY":0,"clientWidth":{:.0f},"clientHeight":{:.0f}}},"visualViewport":{{"offsetX":0,"offsetY":0,"pageX":0,"pageY":0,"clientWidth":{:.0f},"clientHeight":{:.0f},"scale":1,"zoom":{:g}}},"contentSize":{{"x":0,"y":0,"width":{:.0f},"height":{:.0f}}},"cssLayoutViewport":{{"pageX":0,"pageY":0,"clientWidth":{:.0f},"clientHeight":{:.0f}}},"cssVisualViewport":{{"offsetX":0,"offsetY":0,"pageX":0,"pageY":0,"clientWidth":{:.0f},"clientHeight":{:.0f},"scale":1,"zoom":1}},"cssContentSize":{{"x":0,"y":0,"width":{:.0f},"height":{:.0f}}}}}`, w, h, w, h, d, w, h, w, h, w, h, w, h)
 	case "Page.startScreencast":
 		// (a window with no interface, `service(srv, nil, r)`: nothing would ever say a frame changed)
 		if s == nil {
@@ -449,18 +473,18 @@ cmd_page :: proc(c: ^Cmd) -> Answer {
 			return .Sent
 		}
 		cast_start(srv, r, to, p)
-		strings.builder_write_string(&c.sb, "{}")
+		_, _ = strings.builder_write_string(&c.sb, "{}")
 	case "Page.stopScreencast":
 		if !cast_taken(srv, to) { cast_stop(srv, r) }
-		strings.builder_write_string(&c.sb, "{}")
+		_, _ = strings.builder_write_string(&c.sb, "{}")
 	case "Page.screencastFrameAck":
 		cast_ack(srv, s, to, p)
-		strings.builder_write_string(&c.sb, "{}")
-	// (what Chrome's DevTools asks on attaching and cannot do without; there is nothing behind them)
+		_, _ = strings.builder_write_string(&c.sb, "{}")
+		// (what Chrome's DevTools asks on attaching and cannot do without; there is nothing behind them)
 	case "Page.getResourceTree":
-		fmt.write(&c.sb, `{{"frameTree":{{"frame":{{"id":"{}","loaderId":"","url":"toolkit://window","securityOrigin":"toolkit://window","mimeType":"text/html"}},"resources":[]}}}}`, srv.id)
+		_, _ = fmt.write(&c.sb, `{{"frameTree":{{"frame":{{"id":"{}","loaderId":"","url":"toolkit://window","securityOrigin":"toolkit://window","mimeType":"text/html"}},"resources":[]}}}}`, srv.id)
 	case "Page.getFrameTree":
-		fmt.write(&c.sb, `{{"frameTree":{{"frame":{{"id":"{}","loaderId":"","url":"toolkit://window","securityOrigin":"","mimeType":"text/html"}}}}}}`, srv.id)
+		_, _ = fmt.write(&c.sb, `{{"frameTree":{{"frame":{{"id":"{}","loaderId":"","url":"toolkit://window","securityOrigin":"","mimeType":"text/html"}}}}}}`, srv.id)
 	case:
 		return .Unknown
 	}
@@ -479,13 +503,13 @@ cmd_runtime :: proc(c: ^Cmd) -> Answer {
 		event(to.conn, to.session, "Runtime.executionContextCreated", fmt.temp(`{{"context":{{"id":1,"origin":"toolkit://window","name":"","auxData":{{"isDefault":true,"type":"default","frameId":"{}"}}}}}}`, c.srv.id))
 		return .Sent
 	case "Runtime.getIsolateId":
-		strings.builder_write_string(&c.sb, `{"id":"toolkit"}`)
+		_, _ = strings.builder_write_string(&c.sb, `{"id":"toolkit"}`)
 	case "Runtime.addBinding", "Runtime.releaseObject", "Runtime.releaseObjectGroup", "Runtime.runIfWaitingForDebugger":
-		strings.builder_write_string(&c.sb, "{}")
+		_, _ = strings.builder_write_string(&c.sb, "{}")
 	case "Runtime.callFunctionOn":
 		// (Chrome's Elements asks it of each node it selects: a box is no custom element. Anything else is JavaScript.)
 		if !strings.contains(str((json.object_get(&c.p, "functionDeclaration") or_else nil)), "formAssociated") { error_reply(to, CDP_ERROR_SERVER, NO_JAVASCRIPT); return .Sent }
-		strings.builder_write_string(&c.sb, `{"result":{"type":"boolean","value":false}}`)
+		_, _ = strings.builder_write_string(&c.sb, `{"result":{"type":"boolean","value":false}}`)
 	case "Runtime.evaluate":
 		error_reply(to, CDP_ERROR_SERVER, NO_JAVASCRIPT)
 		return .Sent
@@ -499,7 +523,7 @@ cmd_runtime :: proc(c: ^Cmd) -> Answer {
 cmd_input :: proc(c: ^Cmd) -> Answer {
 	srv, p := c.srv, c.p
 	switch c.method {
-	case "Input.dispatchMouseEvent", "Input.emulateTouchFromMouseEvent":   // (the second: DevTools' picture of the window, clicked)
+	case "Input.dispatchMouseEvent", "Input.emulateTouchFromMouseEvent": // (the second: DevTools' picture of the window, clicked)
 		cast_touch(srv)
 		mouse_event(srv, c.to.conn, p)
 	case "Input.dispatchKeyEvent":
@@ -511,7 +535,7 @@ cmd_input :: proc(c: ^Cmd) -> Answer {
 	case:
 		return .Unknown
 	}
-	strings.builder_write_string(&c.sb, "{}")
+	_, _ = strings.builder_write_string(&c.sb, "{}")
 	return .Reply
 }
 
@@ -520,9 +544,9 @@ cmd_input :: proc(c: ^Cmd) -> Answer {
 cmd_stubs :: proc(c: ^Cmd) -> Answer {
 	switch c.method {
 	case "Log.startViolationsReport", "Network.configureDurableMessages", "Network.overrideNetworkState":
-		strings.builder_write_string(&c.sb, "{}")
+		_, _ = strings.builder_write_string(&c.sb, "{}")
 	case "Network.emulateNetworkConditionsByRule":
-		strings.builder_write_string(&c.sb, `{"ruleIds":[]}`)
+		_, _ = strings.builder_write_string(&c.sb, `{"ruleIds":[]}`)
 	case:
 		return .Unknown
 	}
@@ -532,8 +556,8 @@ cmd_stubs :: proc(c: ^Cmd) -> Answer {
 // The frontend asks each frame's key to list what is stored there: a window stores nothing, under the one key it has.
 @(private)
 cmd_storage :: proc(c: ^Cmd) -> Answer {
-	if c.method != "Storage.getStorageKey" { return .Unknown }
-	strings.builder_write_string(&c.sb, `{"storageKey":"toolkit://window/"}`)
+	if c.method != "Storage.getStorageKey" do return .Unknown
+	_, _ = strings.builder_write_string(&c.sb, `{"storageKey":"toolkit://window/"}`)
 	return .Reply
 }
 
@@ -557,12 +581,14 @@ cmd_toolkit :: proc(c: ^Cmd) -> Answer {
 	case "Toolkit.metrics":
 		metrics_write(sb, srv, s, r, p)
 	case "Toolkit.warnings":
-		strings.builder_write_string(sb, `{"layout":[`)
+		_, _ = strings.builder_write_string(sb, `{"layout":[`)
+
 		for w, i in ui.layout_warnings() {
-			if i > 0 { strings.builder_write_byte(sb, ',') }
-			strings.builder_write_string(sb, (json.quote(w, context.temp_allocator) or_else `""`))
+			if i > 0 { _ = strings.builder_write_byte(sb, ',') }
+			_, _ = strings.builder_write_string(sb, (json.quote(w, context.temp_allocator) or_else `""`))
 		}
-		strings.builder_write_string(sb, "]}")
+
+		_, _ = strings.builder_write_string(sb, "]}")
 	case "Toolkit.frames":
 		frames_write(sb, srv, p)
 	case "Toolkit.startRecording", "Toolkit.pollRecording", "Toolkit.stopRecording":
@@ -570,16 +596,50 @@ cmd_toolkit :: proc(c: ^Cmd) -> Answer {
 		switch c.method {
 		case "Toolkit.startRecording":
 			rec_start(srv, s, to, p)
-			fmt.write(sb, `{{"now":{:.3f}}}`, ui.now_ms())
+			_, _ = fmt.write(sb, `{{"now":{:.3f}}}`, ui.now_ms())
 		case "Toolkit.pollRecording":
 			rec_take(srv, sb)
 		case:
 			rec_stop(srv, sb)
 		}
 	case "Toolkit.getTree":
-		strings.builder_write_string(sb, `{"root":`)
+		_, _ = strings.builder_write_string(sb, `{"root":`)
 		write_node(sb, srv, s, s.root, bool_of((json.object_get(&p, "all") or_else nil)), true)
-		strings.builder_write_string(sb, "}")
+		_, _ = strings.builder_write_string(sb, "}")
+	case "Toolkit.frozenLayout":
+		key, valid := strconv.parse_u64(str(json.object_get(&p, "key") or_else nil), 16)
+		build      := num(json.object_get(&p, "build") or_else nil, -1)
+		if !valid || !layout_read(sb, &srv.layout, build, ui.Key(key)) {
+			error_reply(to, CDP_ERROR_INVALID_PARAMS, "key or build absent from frozen layout")
+			return .Sent
+		}
+	case "Toolkit.explainLayout", "Toolkit.selectFinding", "Toolkit.freezeLayout":
+		key, valid := strconv.parse_u64(str(json.object_get(&p, "key") or_else nil), 16)
+		if !valid || s == nil { error_reply(to, CDP_ERROR_INVALID_PARAMS, "expected a widget key"); return .Sent }
+		box := collections.get(&s.boxes, ui.Key(key)) or_else nil
+		if box == nil || !ui.box_current(s, box) { error_reply(to, CDP_ERROR_INVALID_PARAMS, "widget is not in this frame"); return .Sent }
+		if c.method == "Toolkit.freezeLayout" {
+			raw_build, has_build := json.object_get(&p, "build")
+			raw_rule, has_rule   := json.object_get(&p, "rule")
+			rule  := str(raw_rule)
+			build := has_build ?num(raw_build, -1): f64(s.build_index)
+			if (has_rule && (!has_build || rule == "")) || !layout_freeze(srv, s, box, build, rule) {
+				error_reply(to, CDP_ERROR_INVALID_PARAMS, "stale layout, missing finding or layout limit exceeded")
+				return .Sent
+			}
+			_, _ = strings.builder_write_string(sb, srv.layout.data)
+			return .Reply
+		}
+		items := ui.findings(s, box.key)
+		if c.method == "Toolkit.selectFinding" {
+			build := num(json.object_get(&p, "build") or_else nil, -1)
+			rule  := str(json.object_get(&p, "rule") or_else nil)
+			if !select_finding(s, items, build, rule) {
+				error_reply(to, CDP_ERROR_INVALID_PARAMS, "finding is not in this build")
+				return .Sent
+			}
+		}
+		explain_layout(sb, srv, s, box, items)
 	case "Toolkit.find":
 		find(sb, srv, s, p)
 	case "Toolkit.click":
@@ -591,15 +651,15 @@ cmd_toolkit :: proc(c: ^Cmd) -> Answer {
 		demo_list(sb, srv)
 	case "Toolkit.demoState":
 		if e := demo_enter(srv, str((json.object_get(&p, "name") or_else nil))); e != "" { error_reply(to, CDP_ERROR_INVALID_PARAMS, e); return .Sent }
-		cast_touch(srv)   // (the screencast's next frame shows the state)
-		strings.builder_write_string(sb, "{}")
+		cast_touch(srv) // (the screencast's next frame shows the state)
+		_, _ = strings.builder_write_string(sb, "{}")
 	case "Toolkit.debugPanels", "Toolkit.debugSet", "Toolkit.debugPress":
 		if s == nil { error_reply(to, CDP_ERROR_SERVER, "this program serves no interface"); return .Sent }
 		if e := debug_command(sb, s, c.method, p); e != "" { error_reply(to, CDP_ERROR_INVALID_PARAMS, e); return .Sent }
-		cast_touch(srv)   // (the screencast's next frame shows the change)
+		cast_touch(srv) // (the screencast's next frame shows the change)
 	case "Toolkit.state":
-		d := dpi(srv)
-		fmt.write(sb, `{{"build":{},"focus":"{:x}","hot":"{:x}","width":{:.0f},"height":{:.0f},"dpi":{:g},"encoding":{}}}`, s.build_index, u64(ui.focus_key_of(s)), u64(ui.hot_key_of(s)), f64(srv.win.size.x) / d, f64(srv.win.size.y) / d, d, srv.encoding.load(.Acquire))
+		d   := dpi(srv)
+		_, _ = fmt.write(sb, `{{"build":{},"focus":"{:x}","hot":"{:x}","width":{:.0f},"height":{:.0f},"dpi":{:g},"encoding":{}}}`, s.build_index, u64(ui.focus_key_of(s)), u64(ui.hot_key_of(s)), f64(srv.win.size.x) / d, f64(srv.win.size.y) / d, d, srv.encoding.load(.Acquire))
 	case:
 		return .Unknown
 	}
@@ -660,7 +720,7 @@ error_reply :: proc(to: Reply_To, code: int, msg: string) {
 }
 
 @(private)
-dpi :: proc(srv: ^Server) -> f64 { return srv.win.dpi_scale > 0 ? f64(srv.win.dpi_scale) : 1 }
+dpi :: proc(srv: ^Server) -> f64 { return srv.win.dpi_scale > 0 ?f64(srv.win.dpi_scale): 1 }
 
 ////////////////////////////////
 // input
@@ -669,19 +729,19 @@ dpi :: proc(srv: ^Server) -> f64 { return srv.win.dpi_scale > 0 ? f64(srv.win.dp
 @(private)
 mods_of :: proc(p: json.Object) -> (m: platform.Modifiers) {
 	bits := int(num((json.object_get(&p, "modifiers") or_else nil)))
-	if bits & 1 != 0 { m += {.Alt} }
-	if bits & 2 != 0 { m += {.Ctrl} }
-	if bits & 8 != 0 { m += {.Shift} }
+	if bits & 1 != 0 { m += { .Alt } }
+	if bits & 2 != 0 { m += { .Ctrl } }
+	if bits & 8 != 0 { m += { .Shift } }
 	return
 }
 
 @(private)
 button_of :: proc(name: string) -> (platform.Mouse_Button, bool) {
 	switch name {
-	case "left":   return .Left, true
-	case "right":  return .Right, true
+	case "left": return .Left, true
+	case "right": return .Right, true
 	case "middle": return .Middle, true
-	case "back":    return .Back, true
+	case "back": return .Back, true
 	case "forward": return .Forward, true
 	}
 	return .Left, false
@@ -689,32 +749,32 @@ button_of :: proc(name: string) -> (platform.Mouse_Button, bool) {
 
 @(private)
 mouse_event :: proc(srv: ^Server, c: ^Conn, p: json.Object) {
-	d := f32(dpi(srv))
-	e := platform.Event{pos = {f32(num((json.object_get(&p, "x") or_else nil))) * d, f32(num((json.object_get(&p, "y") or_else nil))) * d}, mods = mods_of(p)}
+	d    := f32(dpi(srv))
+	e    := platform.Event {pos = {f32(num((json.object_get(&p, "x") or_else nil))) * d, f32(num((json.object_get(&p, "y") or_else nil))) * d}, mods = mods_of(p)}
 	bits := int(num((json.object_get(&p, "buttons") or_else nil)))
-	if bits & 1 != 0 { e.buttons += {.Left} }
-	if bits & 2 != 0 { e.buttons += {.Right} }
-	if bits & 4 != 0 { e.buttons += {.Middle} }
+	if bits & 1 != 0 { e.buttons += { .Left } }
+	if bits & 2 != 0 { e.buttons += { .Right } }
+	if bits & 4 != 0 { e.buttons += { .Middle } }
 	b, has := button_of(str((json.object_get(&p, "button") or_else nil)))
 	switch str((json.object_get(&p, "type") or_else nil)) {
 	case "mouseMoved":
 		e.kind = .Mouse_Move
 	case "mousePressed":
-		if !has { return }
+		if !has do return
 		e.kind, e.button = .Mouse_Press, b
-		e.buttons += {b}
-		c.buttons += {b}
-		platform.inject_event(srv.win, platform.Event{kind = .Mouse_Move, pos = e.pos, mods = e.mods, buttons = e.buttons - {b}})
+		e.buttons       += {b}
+		c.buttons       += {b}
+		platform.inject_event(srv.win, platform.Event {kind = .Mouse_Move, pos = e.pos, mods = e.mods, buttons = e.buttons - {b}})
 	case "mouseReleased":
-		if !has { return }
+		if !has do return
 		e.kind, e.button = .Mouse_Release, b
-		e.buttons -= {b}
-		c.buttons -= {b}
+		e.buttons       -= {b}
+		c.buttons       -= {b}
 	case "mouseWheel":
 		// positive y scrolls the content down, as Event.delta
-		e.kind = .Scroll
+		e.kind  = .Scroll
 		e.delta = {f32(num((json.object_get(&p, "deltaX") or_else nil))) / WHEEL_NOTCH_PX, f32(num((json.object_get(&p, "deltaY") or_else nil))) / WHEEL_NOTCH_PX}
-		platform.inject_event(srv.win, platform.Event{kind = .Mouse_Move, pos = e.pos, mods = e.mods})
+		platform.inject_event(srv.win, platform.Event {kind = .Mouse_Move, pos = e.pos, mods = e.mods})
 	case:
 		return
 	}
@@ -724,20 +784,20 @@ mouse_event :: proc(srv: ^Server, c: ^Conn, p: json.Object) {
 
 @(private)
 key_event :: proc(srv: ^Server, c: ^Conn, p: json.Object) {
-	k := key_of(str((json.object_get(&p, "key") or_else nil)), str((json.object_get(&p, "code") or_else nil)))
-	m := mods_of(p)
+	k    := key_of(str((json.object_get(&p, "key") or_else nil)), str((json.object_get(&p, "code") or_else nil)))
+	m    := mods_of(p)
 	text := str((json.object_get(&p, "text") or_else nil))
 	switch str((json.object_get(&p, "type") or_else nil)) {
 	case "keyDown", "rawKeyDown":
 		if k != .None {
-			if !slice.contains(collections.to_slice(&c.keys), k) { collections.append(&c.keys, k) }
-			platform.inject_event(srv.win, platform.Event{kind = .Key_Press, key = k, mods = m, repeat = bool_of((json.object_get(&p, "autoRepeat") or_else nil))})
+			if !slice.contains(collections.to_slice(&c.keys), k) { _ = collections.append(&c.keys, k) }
+			platform.inject_event(srv.win, platform.Event {kind = .Key_Press, key = k, mods = m, repeat = bool_of((json.object_get(&p, "autoRepeat") or_else nil))})
 		}
 		if str((json.object_get(&p, "type") or_else nil)) == "keyDown" && .Ctrl not_in m { insert_text(srv, text) }
 	case "keyUp":
 		if k != .None {
 			if i, found := slice.linear_search(collections.to_slice(&c.keys), k); found { collections.unordered_remove(&c.keys, i) }
-			platform.inject_event(srv.win, platform.Event{kind = .Key_Release, key = k, mods = m})
+			platform.inject_event(srv.win, platform.Event {kind = .Key_Release, key = k, mods = m})
 		}
 	case "char":
 		insert_text(srv, text)
@@ -747,8 +807,8 @@ key_event :: proc(srv: ^Server, c: ^Conn, p: json.Object) {
 @(private)
 insert_text :: proc(srv: ^Server, text: string) {
 	for r in text {
-		if r < 0x20 || r == 0x7f { continue }   // (Enter, Tab, Backspace are keys)
-		platform.inject_event(srv.win, platform.Event{kind = .Text, text = r})
+		if r < 0x20 || r == 0x7f do continue // (Enter, Tab, Backspace are keys)
+		platform.inject_event(srv.win, platform.Event {kind = .Text, text = r})
 	}
 }
 
@@ -758,9 +818,9 @@ key_of :: proc(key, code: string) -> platform.Key {
 	if utf8.rune_count_in_string(key) == 1 {
 		r, _ := utf8.decode_rune_in_string(key)
 		switch r {
-		case 'a' ..= 'z': return platform.Key(int(platform.Key.A) + int(r - 'a'))
-		case 'A' ..= 'Z': return platform.Key(int(platform.Key.A) + int(r - 'A'))
-		case '0' ..= '9': return platform.Key(int(platform.Key.N0) + int(r - '0'))
+		case 'a'..='z': return platform.Key(int(platform.Key.A) + int(r - 'a'))
+		case 'A'..='Z': return platform.Key(int(platform.Key.A) + int(r - 'A'))
+		case '0'..='9': return platform.Key(int(platform.Key.N0) + int(r - '0'))
 		case ' ': return .Space
 		case ',': return .Comma
 		case '.': return .Period
@@ -803,20 +863,22 @@ key_of :: proc(key, code: string) -> platform.Key {
 // hand's would be). `count` 2: a double click. After a click of the same batch, all of it goes behind that one's release.
 @(private)
 click :: proc(srv: ^Server, b: ^ui.Box, p: json.Object) -> (x, y: f64) {
-	pos := [2]f32{math.round((b.rect.min.x + b.rect.max.x) * 0.5), math.round((b.rect.min.y + b.rect.max.y) * 0.5)}
+	pos      := [2]f32 {math.round((b.rect.min.x + b.rect.max.x) * 0.5), math.round((b.rect.min.y + b.rect.max.y) * 0.5)}
 	btn, has := button_of(str((json.object_get(&p, "button") or_else nil)))
 	if !has { btn = .Left }
-	count := max(int(num((json.object_get(&p, "count") or_else nil), 1)), 1)
-	mods := mods_of(p)   // (a Ctrl or Shift click: CDP's modifiers)
+	count  := max(int(num((json.object_get(&p, "count") or_else nil), 1)), 1)
+	mods   := mods_of(p) // (a Ctrl or Shift click: CDP's modifiers)
 	behind := srv.later.count > 0
-	move := platform.Event{kind = .Mouse_Move, pos = pos, mods = mods}
-	if behind { collections.append(&srv.later, move) } else { platform.inject_event(srv.win, move) }
-	for i in 0 ..< count {
-		ev := platform.Event{kind = .Mouse_Press, button = btn, pos = pos, buttons = {btn}, mods = mods}
-		up := platform.Event{kind = .Mouse_Release, button = btn, pos = pos, mods = mods}
-		if i == 0 && !behind { platform.inject_event(srv.win, ev) } else { collections.append(&srv.later, ev) }
-		collections.append(&srv.later, up)
+	move   := platform.Event {kind = .Mouse_Move, .pos, .mods}
+	if behind { _ = collections.append(&srv.later, move) } else { platform.inject_event(srv.win, move) }
+
+	for i in 0..<count {
+		ev := platform.Event {kind = .Mouse_Press, button = btn, .pos, buttons = {btn}, .mods}
+		up := platform.Event {kind = .Mouse_Release, button = btn, .pos, .mods}
+		if i == 0 && !behind { platform.inject_event(srv.win, ev) } else { _ = collections.append(&srv.later, ev) }
+		_ = collections.append(&srv.later, up)
 	}
+
 	d := dpi(srv)
 	return f64(pos.x) / d, f64(pos.y) / d
 }
@@ -826,7 +888,7 @@ click :: proc(srv: ^Server, b: ^ui.Box, p: json.Object) -> (x, y: f64) {
 
 // The flags a tree shows of a box.
 @(private)
-SHOWN_FLAGS :: [7]ui.Box_Flag{.Clickable, .Focusable, .Text_Input, .View_Scroll_Y, .View_Scroll_X, .Disabled, .Selectable}
+SHOWN_FLAGS :: [7]ui.Box_Flag {.Clickable, .Focusable, .Text_Input, .View_Scroll_Y, .View_Scroll_X, .Disabled, .Selectable}
 
 // A box's rect in CSS pixels, as the Toolkit domain writes it.
 @(private)
@@ -836,41 +898,47 @@ rect_json :: proc(b: ^ui.Box, d: f32) -> string {
 
 @(private)
 write_node :: proc(sb: ^strings.Builder, srv: ^Server, s: ^ui.State, b: ^ui.Box, all: bool, top: bool = false) -> bool {
-	if b == nil || !ui.box_current(s, b) { if top { strings.builder_write_string(sb, "null") }; return false }
+	if b == nil || !ui.box_current(s, b) { if top { _, _ = strings.builder_write_string(sb, "null") }; return false }
 	text := ui.box_text(b)
-	d := f32(dpi(srv))
-	fmt.write(sb, `{{"key":"{:x}","name":{},"text":{},{}`, u64(b.key), (json.quote(b.name, context.temp_allocator) or_else `""`), (json.quote(text, context.temp_allocator) or_else `""`), rect_json(b, d))
-	if b.a11y != nil && b.a11y.role != .Unknown { fmt.write(sb, `,"role":"{}"`, a11y_role_name(b.a11y.role)) }
-	if b.a11y != nil && b.a11y.name != "" { fmt.write(sb, `,"label":{}`, (json.quote(b.a11y.name, context.temp_allocator) or_else `""`)) }
-	if b.key == ui.focus_key_of(s) { strings.builder_write_string(sb, `,"focused":true`) }
-	if b.key == ui.hot_key_of(s) { strings.builder_write_string(sb, `,"hot":true`) }
+	d    := f32(dpi(srv))
+	_, _  = fmt.write(sb, `{{"key":"{:x}","name":{},"text":{},{}`, u64(b.key), (json.quote(b.name, context.temp_allocator) or_else `""`), (json.quote(text, context.temp_allocator) or_else `""`), rect_json(b, d))
+	if b.a11y != nil && b.a11y.role != .Unknown { _, _ = fmt.write(sb, `,"role":"{}"`, a11y_role_name(b.a11y.role)) }
+	if b.a11y != nil && b.a11y.name != "" { _, _ = fmt.write(sb, `,"label":{}`, (json.quote(b.a11y.name, context.temp_allocator) or_else `""`)) }
+	if b.key == ui.focus_key_of(s) { _, _ = strings.builder_write_string(sb, `,"focused":true`) }
+	if b.key == ui.hot_key_of(s) { _, _ = strings.builder_write_string(sb, `,"hot":true`) }
 	n := 0
+
 	for f in SHOWN_FLAGS {
-		if f not_in b.flags { continue }
-		strings.builder_write_string(sb, n == 0 ? `,"flags":["` : `","`)
-		fmt.write(sb, "{}", box_flag_name(f))
-		n += 1
+		if f not_in b.flags do continue
+		_, _ = strings.builder_write_string(sb, n == 0 ?`,"flags":["`: `","`)
+		_, _ = fmt.write(sb, "{}", box_flag_name(f))
+		n   += 1
 	}
-	if n > 0 { strings.builder_write_string(sb, `"]`) }
-	if .View_Scroll_Y in b.flags { fmt.write(sb, `,"scroll":{:.1f},"scrollMax":{:.1f}`, b.view_off.y / d, ui.view_limit(b) / d) }
+
+	if n > 0 { _, _ = strings.builder_write_string(sb, `"]`) }
+	if .View_Scroll_Y in b.flags { _, _ = fmt.write(sb, `,"scroll":{:.1f},"scrollMax":{:.1f}`, b.view_off.y / d, ui.view_limit(b) / d) }
 	first := true
+
 	for c := b.first; c != nil; c = c.next {
-		if !all && !worth(s, c) { continue }
-		strings.builder_write_string(sb, first ? `,"children":[` : ",")
+		if !all && !worth(s, c) do continue
+		_, _  = strings.builder_write_string(sb, first ?`,"children":[`: ",")
 		first = false
 		write_node(sb, srv, s, c, all)
 	}
-	if !first { strings.builder_write_string(sb, "]") }
-	strings.builder_write_string(sb, "}")
+
+	if !first { _, _ = strings.builder_write_string(sb, "]") }
+	_, _ = strings.builder_write_string(sb, "}")
 	return true
 }
 
 // A box worth showing in the tree (all = false): named, with text, or holding such a box.
 @(private)
 worth :: proc(s: ^ui.State, b: ^ui.Box) -> bool {
-	if !ui.box_current(s, b) { return false }
-	if b.name != "" || ui.box_text(b) != "" || b.flags & {.Clickable, .Text_Input, .View_Scroll_Y} != {} { return true }
-	for c := b.first; c != nil; c = c.next { if worth(s, c) { return true } }
+	if !ui.box_current(s, b) do return false
+	if b.name != "" || ui.box_text(b) != "" || b.flags & { .Clickable, .Text_Input, .View_Scroll_Y } != {} { return true }
+
+	for c := b.first; c != nil; c = c.next { if worth(s, c) do return true }
+
 	return false
 }
 
@@ -881,13 +949,14 @@ matches :: proc(s: ^ui.State, p: json.Object) -> collections.Array(^ui.Box) { re
 @(private)
 matches_of :: proc(s: ^ui.State, name, text: string) -> collections.Array(^ui.Box) {
 	out := collections.array_make(^ui.Box, 0, context.temp_allocator)
-	if name == "" && text == "" { return out }
+	if name == "" && text == "" do return out
 	ltext := (strings.to_lower(text, context.temp_allocator) or_else "")
 	walk :: proc(s: ^ui.State, b: ^ui.Box, name, ltext: string, out: ^collections.Array(^ui.Box)) {
-		if !ui.box_current(s, b) { return }
+		if !ui.box_current(s, b) do return
 		ok := name == "" || b.name == name
 		if ok && ltext != "" { ok = strings.contains((strings.to_lower(ui.box_text(b), context.temp_allocator) or_else ""), ltext) }
-		if ok && b.rect.max.x > b.rect.min.x { collections.append(out, b) }
+		if ok && b.rect.max.x > b.rect.min.x { _ = collections.append(out, b) }
+
 		for c := b.first; c != nil; c = c.next { walk(s, c, name, ltext, out) }
 	}
 	walk(s, s.root, name, ltext, &out)
@@ -897,31 +966,104 @@ matches_of :: proc(s: ^ui.State, name, text: string) -> collections.Array(^ui.Bo
 // The box to act on: the deepest clickable box around the first match (a label's button), else the match.
 @(private)
 find_one :: proc(s: ^ui.State, p: json.Object) -> ^ui.Box {
-	ms := matches(s, p)
+	ms  := matches(s, p)
 	idx := int(num((json.object_get(&p, "index") or_else nil)))
-	if idx < 0 || idx >= ms.count { return nil }
-	return act_on(ms.data[idx])
-}
-
-// The box a match stands for: the deepest clickable box around it (a label's button), else itself.
-@(private)
-act_on :: proc(b: ^ui.Box) -> ^ui.Box {
-	for a := b; a != nil; a = a.parent { if .Clickable in a.flags || .Text_Input in a.flags { return a } }
-	return b
+	if idx < 0 || idx >= ms.count do return nil
+	return ui.acts_on(ms.data[idx])
 }
 
 @(private)
 find :: proc(sb: ^strings.Builder, srv: ^Server, s: ^ui.State, p: json.Object) { write_matches(sb, srv, matches(s, p)) }
 
 @(private)
-write_matches :: proc(sb: ^strings.Builder, srv: ^Server, ms: collections.Array(^ui.Box)) {
-	strings.builder_write_string(sb, `{"nodes":[`)
-	for b, i in collections.to_slice(&ms) {
-		if i > 0 { strings.builder_write_byte(sb, ',') }
-		d := f32(dpi(srv))
-		fmt.write(sb, `{{"key":"{:x}","name":{},"text":{},{}}}`, u64(b.key), (json.quote(b.name, context.temp_allocator) or_else `""`), (json.quote(ui.box_text(b), context.temp_allocator) or_else `""`), rect_json(b, d))
+select_finding :: proc(s: ^ui.State, items: []ui.Finding, build: f64, rule: string) -> bool {
+	if f64(s.build_index) != build do return false
+
+	for item in items {
+		if item.rule != rule || item.build != s.build_index do continue
+		ui.set_inspected(s, item.key_path[0])
+		return true
 	}
-	strings.builder_write_string(sb, "]}")
+
+	return false
+}
+
+@(private)
+explain_layout :: proc(sb: ^strings.Builder, srv: ^Server, s: ^ui.State, box: ^ui.Box, items: []ui.Finding) {
+	layout_findings(sb, s, items)
+	_, _ = strings.builder_write_string(sb, `],"path":[`)
+
+	for b := box; b != nil; b = b.parent {
+		if b != box { _ = strings.builder_write_byte(sb, ',') }
+		layout_box(sb, srv, s, b)
+		_ = strings.builder_write_byte(sb, '}')
+	}
+
+	_, _ = strings.builder_write_string(sb, "]}")
+}
+
+@(private)
+layout_findings :: proc(sb: ^strings.Builder, s: ^ui.State, items: []ui.Finding) {
+	_, _ = fmt.write(sb, `{{"build":{},"findings":[`, s.build_index)
+
+	for item, i in items {
+		if i > 0 { _ = strings.builder_write_byte(sb, ',') }
+		_, _ = fmt.write(sb, `{{"rule":"{}","severity":"{}","observed":{},"expected":{},"evidence":{}`,
+			item.rule, item.severity, json.quote(item.observed, context.temp_allocator) or_else `""`,
+			json.quote(item.expected, context.temp_allocator) or_else `""`, json.quote(item.evidence, context.temp_allocator) or_else `""`)
+		if item.related_source.file != "" {
+			_, _ = fmt.write(sb, `,"relatedSource":{{"file":{},"line":{}}}`, json.quote(item.related_source.file, context.temp_allocator) or_else `""`, item.related_source.line)
+		}
+		_ = strings.builder_write_byte(sb, '}')
+	}
+}
+
+@(private)
+layout_box :: proc(sb: ^strings.Builder, srv: ^Server, s: ^ui.State, b: ^ui.Box) {
+	d := f32(dpi(srv))
+	_, _ = fmt.write(sb, `{{"key":"{:x}","name":{},{},"flow":"{}","focused":{},"hot":{},"ellipsized":{}`,
+		u64(b.key), json.quote(b.name, context.temp_allocator) or_else `""`, rect_json(b, d),
+		b.layout_axis == .X ?"row": "column", b.key == ui.focus_key_of(s), b.key == ui.hot_key_of(s), b.ellipsis_build == s.build_index && b.ellipsis.max.x > b.ellipsis.min.x)
+	if b.key_origin != nil {
+		_, _ = fmt.write(sb, `,"file":{},"line":{}`, json.quote(b.key_origin.file, context.temp_allocator) or_else `""`, b.key_origin.line)
+	}
+	if b.a11y != nil && b.a11y.role != .Unknown { _, _ = fmt.write(sb, `,"role":"{}"`, a11y_role_name(b.a11y.role)) }
+	_, _ = strings.builder_write_string(sb, `,"style":[`)
+	dom_write_props(sb, dom_style_editable(srv, b))
+	_ = strings.builder_write_byte(sb, ']')
+
+	for axis in ui.Axis {
+		i    := int(axis)
+		size := b.pref[axis]
+		kind := ""
+		switch size.kind {
+		case .None: kind = "none"
+		case .Pixels: kind = "pixels"
+		case .Text: kind = "text"
+		case .Percent: kind = "percent"
+		case .Children_Sum: kind = "children"
+		}
+		_, _ = fmt.write(sb, `,"{}":{{"kind":"{}","value":{:g},"requested":{:.2f},"resolved":{:.2f},"minimum":{:.2f},"strictness":{:g},"gap":{:.2f}`,
+			axis == .X ?"width": "height", kind, size.kind == .Percent ?size.value: size.value / d,
+			b.requested[i] / d, b.size[i] / d, size.least / d, size.strictness, b.gap[i] / d)
+		if b.parent != nil && b.requested[i] > b.size[i] {
+			_, _ = fmt.write(sb, `,"constrainedBy":"{:x}"`, u64(b.parent.key))
+		}
+		_ = strings.builder_write_byte(sb, '}')
+	}
+}
+
+@(private)
+write_matches :: proc(sb: ^strings.Builder, srv: ^Server, ms: collections.Array(^ui.Box)) {
+	_, _ = strings.builder_write_string(sb, `{"nodes":[`)
+
+	for b, i in collections.to_slice(&ms) {
+		if i > 0 { _ = strings.builder_write_byte(sb, ',') }
+		d   := f32(dpi(srv))
+		_, _ = fmt.write(sb, `{{"key":"{:x}","name":{},"text":{},{}}}`, u64(b.key), (json.quote(b.name, context.temp_allocator) or_else `""`), (json.quote(ui.box_text(b), context.temp_allocator) or_else `""`), rect_json(b, d))
+	}
+
+	_, _ = strings.builder_write_string(sb, "]}")
 }
 
 ////////////////////////////////
@@ -931,16 +1073,16 @@ write_matches :: proc(sb: ^strings.Builder, srv: ^Server, ms: collections.Array(
 screenshot_ask :: proc(srv: ^Server, r: ^render.Renderer, to: Reply_To, p: json.Object) -> bool {
 	rect: [4]int
 	if clip, ok := (json.object_get(&p, "clip") or_else nil).(json.Object); ok {
-		d := dpi(srv)
+		d   := dpi(srv)
 		rect = {int(num((json.object_get(&clip, "x") or_else nil)) * d), int(num((json.object_get(&clip, "y") or_else nil)) * d), int(num((json.object_get(&clip, "width") or_else nil)) * d), int(num((json.object_get(&clip, "height") or_else nil)) * d)}
 	}
-	if r == nil { return false }
+	if r == nil do return false
 	if srv.captures.count == 0 {
 		// (a frame of the screencast on its way gives way: it asks again; this one may want a part of the window)
 		if srv.screencast.phase == .Capturing { render.capture_cancel(r); srv.screencast.phase = .Ready }
-		if !render.capture_request(r, rect) { return false }
+		if !render.capture_request(r, rect) do return false
 	}
-	collections.append(&srv.captures, Capture_Ask{hold(to), rect})
+	_ = collections.append(&srv.captures, Capture_Ask {hold(to), rect})
 	return true
 }
 
@@ -954,7 +1096,7 @@ screenshots_poll :: proc(srv: ^Server, s: ^ui.State, r: ^render.Renderer) {
 		}
 		return
 	}
-	if srv.captures.count == 0 { return }
+	if srv.captures.count == 0 do return
 	raw, status := render.capture_poll_raw(r, os.heap_allocator())
 	switch status {
 	case .Pending:
@@ -962,23 +1104,27 @@ screenshots_poll :: proc(srv: ^Server, s: ^ui.State, r: ^render.Renderer) {
 	case .Ready:
 		srv.shots += 1
 		// those who asked for this part of the window; the others get their own capture next
-		done := srv.captures.data[0].rect
+		done    := srv.captures.data[0].rect
 		replies := collections.array_make(Reply_To, 0, context.temp_allocator)
-		left := 0
+		left    := 0
+
 		for w in collections.to_slice(&srv.captures) {
-			if w.rect == done { collections.append(&replies, w.to); continue }
+			if w.rect == done { _ = collections.append(&replies, w.to); continue }
 			srv.captures.data[left] = w
 			left += 1
 		}
+
 		_ = collections.resize(&srv.captures, left)
-		encode_start(Encode_Job{srv = srv, raw = raw, replies = (slice.clone(collections.to_slice(&replies), os.heap_allocator()) or_else nil)})
-		if left == 0 || render.capture_request(r, srv.captures.data[0].rect) { return }
+		encode_start(Encode_Job {.srv, .raw, replies = (slice.clone(collections.to_slice(&replies), os.heap_allocator()) or_else nil)})
+		if left == 0 || render.capture_request(r, srv.captures.data[0].rect) do return
 	case .None, .Failed:
 	}
+
 	for w in collections.to_slice(&srv.captures) {
 		error_reply(w.to, CDP_ERROR_SERVER, "the capture failed")
 		release(w.to)
 	}
+
 	collections.clear(&srv.captures)
 }
 
@@ -989,7 +1135,7 @@ screenshots_poll :: proc(srv: ^Server, s: ^ui.State, r: ^render.Renderer) {
 num :: proc(v: json.Value, def: f64 = 0) -> f64 {
 	#partial switch x in v {
 	case json.Integer: return f64(x)
-	case json.Float:   return f64(x)
+	case json.Float: return x
 	}
 	return def
 }
@@ -1011,13 +1157,13 @@ bool_of :: proc(v: json.Value) -> bool {
 @(private)
 Encode_Job :: struct {
 	srv:     ^Server,
-	raw:     render.Capture_Raw,   // (the heap's: the job's now; made a picture on the job's thread)
-	replies: []Reply_To,   // (held: the job's now)
-	frame:   bool,         // a frame of the screencast: an event to `to`, with this text after its data
-	first:   bool,         // the screencast's first: it goes out, whatever the picture
-	session: u64,          // the screencast's number: when it is over, the frame is nobody's
-	to:      Reply_To,     // (held)
-	meta:    string,       // (the heap's)
+	raw:     render.Capture_Raw, // (the heap's: the job's now; made a picture on the job's thread)
+	replies: []Reply_To, // (held: the job's now)
+	frame:   bool, // a frame of the screencast: an event to `to`, with this text after its data
+	first:   bool, // the screencast's first: it goes out, whatever the picture
+	session: u64, // the screencast's number: when it is over, the frame is nobody's
+	to:      Reply_To, // (held)
+	meta:    string, // (the heap's)
 }
 
 @(private)
@@ -1036,7 +1182,7 @@ encode_start :: proc(j: Encode_Job) {
 
 @(private)
 encode_run :: proc(j: ^Encode_Job) {
-	h := os.heap_allocator()
+	h   := os.heap_allocator()
 	srv := j.srv
 	same, stale := false, false
 	if j.frame {
@@ -1063,10 +1209,12 @@ encode_run :: proc(j: ^Encode_Job) {
 			release(j.to)
 			memory.free(j.meta, h)
 		}
+
 		for w in j.replies {
 			reply(w, fmt.temp(`{{"data":"{}"}}`, data))
 			release(w)
 		}
+
 		memory.free(data, h)
 		memory.free(file, h)
 	}
@@ -1082,7 +1230,7 @@ encode_rune :: proc(r: rune) -> ([4]u8, int) { return utf8.encode_rune(r) }
 
 @(private = "file")
 devtools_close_handle :: proc(h: socket.Socket_Handle) {
-	s := socket.Tcp_Stream{handle = h}
+	s := socket.Tcp_Stream {handle = h}
 	socket.tcp_close(&s)
 }
 

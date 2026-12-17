@@ -17,10 +17,10 @@ a_raw_pressure_is_scaled_to_one :: proc(t: ^testing.T) {
 // `measured`; the eraser end and a puck are told apart.
 @(test)
 a_tool_s_info_follows_its_contact :: proc(t: ^testing.T) {
-	tool := Tablet_Tool{id = 2, tool_type = 0x140, measures = true, pressure = TABLET_PRESSURE_FULL / 4}
-	testing.expect_value(t, tablet_tool_info(tool).pressure, 0)   // (above the tablet)
+	tool := Tablet_Tool {id = 2, tool_type = 0x140, measures = true, pressure = TABLET_PRESSURE_FULL / 4}
+	testing.expect_value(t, tablet_tool_info(tool).pressure, 0) // (above the tablet)
 	tool.contact = true
-	info := tablet_tool_info(tool)
+	info        := tablet_tool_info(tool)
 	testing.expect(t, abs(info.pressure - 0.25) < 0.001, "a quarter of the scale")
 	testing.expect(t, info.measured && info.kind == .Pen && !info.eraser && info.id == 2, "a pen that measures")
 	tool.measures = false
@@ -39,6 +39,7 @@ a_tool_s_frames_make_the_steps_in_order :: proc(t: ^testing.T) {
 	expect_steps :: proc(t: ^testing.T, tool: ^Tablet_Tool, want: []Tablet_Step, loc := #caller_location) {
 		steps, n := tablet_tool_frame(tool)
 		testing.expect_value(t, n, len(want), loc = loc)
+
 		for s, i in want { if i < n { testing.expect_value(t, steps[i], s, loc = loc) } }
 	}
 	tool: Tablet_Tool
@@ -56,7 +57,7 @@ a_tool_s_frames_make_the_steps_in_order :: proc(t: ^testing.T) {
 	testing.expect(t, !tool.near && !tool.contact, "gone")
 
 	tool.went_down = true
-	expect_steps(t, &tool, {})   // (not near one of our surfaces)
+	expect_steps(t, &tool, {}) // (not near one of our surfaces)
 
 	tool.came, tool.went_down, tool.went_up = true, true, true
 	expect_steps(t, &tool, {.Move, .Down, .Up})

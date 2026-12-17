@@ -44,8 +44,10 @@ widget of its own, `ui.path_bar`, that knows nothing of files: a path is a text 
   trailing separator says "this folder" to a program that tells a folder from a file (the browser).
 - **The "/" glyph is the separator shown, whatever the source's.** One look for every path; the root shows as itself
   ("/", "C:"), and the part after a root that ends with a separator has no glyph before it.
-- **The leading parts collapse into "…"**, by the bar's width at the last layout, the last part always shown. Its
-  menu is the toolkit's `menu`, the hidden parts deepest first.
+- **The breadcrumb belongs to navigation.** The path bar supplies full paths as IDs and reserves space for editing.
+  Designer supplies explicit IDs. Labels can repeat or change. A position names a test selector, never the focused box.
+  Keep the current segment first in the width budget, then the root, then the nearest ancestors.
+  The menu lists hidden segments deepest first and returns the same IDs as the buttons.
 
 ## Refused
 

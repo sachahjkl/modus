@@ -1,0 +1,302 @@
+#module ui
+
+#import "../font"
+#import "std:sync"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+@(private) TEXT_WIDTH_REQUESTS_PER_BUILD :: 16
+@(private) TEXT_WIDTH_CACHE_TARGET :: 512
+@(private) TEXT_WIDTH_CACHE_RETAIN_BUILDS :: 2
+
+@(private)
+Overlay_Text_Kind :: enum { Width, Shape, Breaks }
+
+@(private)
+Overlay_Text_Key :: struct {
+	face: font.Font_Id,
+	size: f32,
+	text: string,
+	kind: Overlay_Text_Kind,
+}
+
+@(private)
+Overlay_Text_Request :: struct {
+	key:   Overlay_Text_Key,
+	width: f32,
+	fonts: ^font.State,
+	epoch: u32,
+}
+
+@(private)
+Overlay_Text_Widths :: struct {
+	cache: collections.Map(Overlay_Text_Key, ^Overlay_Text_Job),
+	oldest, newest: ^Overlay_Text_Job,
+	requests:       [TEXT_WIDTH_REQUESTS_PER_BUILD]Overlay_Text_Request,
+	count:   int,
+	retry:   bool,
+	drawing: bool,
+}
+
+@(private)
+Overlay_Text_Job :: struct {
+	state:        ^State,
+	fonts:        ^font.State,
+	epoch:        u32,
+	request:      Overlay_Text_Request,
+	result:       f32,
+	shaped:       font.Shaped,
+	breaks:       []font.Break_Opportunity,
+	delivered:    bool, // the build owns publication of the worker's result
+	last_build:   u64,
+	older, newer: ^Overlay_Text_Job,
+	rejected:     Atomic(bool),
+	references:   Atomic(int),
+}
+
+@(private)
+overlay_text_width :: proc(s: ^State, face: font.Font_Id, size: f32, text: string) -> f32 {
+	width, _ := overlay_text_width_status(s, face, size, text)
+	return width
+}
+
+// Measures text in the current window. Pending means that a worker will resolve a missing face.
+text_width_ready :: proc(face: font.Font_Id, size: f32, text: string) -> (width: f32, pending: bool) {
+	return overlay_text_width_status(gs(), face, size, text)
+}
+
+@(private)
+overlay_text_width_status :: proc(s: ^State, face: font.Font_Id, size: f32, text: string) -> (f32, bool) {
+	if s.fonts == nil || len(text) == 0 || size <= 0 do return 0, false
+	widths := &s.overlay_text_widths
+	key    := Overlay_Text_Key {.face, .size, .text}
+	if job := overlay_text_job_find(s, key); job != nil do return job.request.width, !job.delivered
+	epoch := font.word_source_epoch(s.fonts)
+
+	for request in widths.requests[:widths.count] {
+		if request.fonts == s.fonts && request.epoch == epoch && collections.equal_any_key(request.key, key) {
+			return request.width, true
+		}
+	}
+
+	width, pending := font.measure_ready(s.fonts, face, size, text)
+	if pending { overlay_text_request(s, key, width) }
+	return width, pending
+}
+
+// The caller reads the clusters in the current build or drawing pass, before submission can evict them.
+@(private)
+overlay_text_shape :: proc(s: ^State, face: font.Font_Id, size: f32, text: string) -> font.Shaped {
+	if s.fonts == nil || len(text) == 0 || size <= 0 do return {}
+	key := Overlay_Text_Key {.face, .size, .text, kind = .Shape}
+	job := overlay_text_job_find(s, key)
+	if job != nil && job.delivered do return job.shaped
+	shaped, pending := font.shape_ready(s.fonts, face, size, text, allocator = context.temp_allocator)
+	if pending && job == nil { overlay_text_request(s, key, 0) }
+	return shaped
+}
+
+@(private)
+overlay_text_breaks :: proc(s: ^State, text: string) -> ([]font.Break_Opportunity, bool) {
+	if s.fonts == nil || len(text) == 0 do return nil, false
+	key := Overlay_Text_Key {.text, kind = .Breaks}
+	job := overlay_text_job_find(s, key)
+	if job != nil && job.delivered do return job.breaks, false
+	breaks, pending := font.line_breaks_ready(s.fonts, text, context.temp_allocator)
+	if pending && job == nil { overlay_text_request(s, key, 0) }
+	return breaks, pending
+}
+
+@(private)
+overlay_text_job_find :: proc(s: ^State, key: Overlay_Text_Key) -> ^Overlay_Text_Job {
+	widths := &s.overlay_text_widths
+	job    := collections.get(&widths.cache, key) or { return nil }
+	if job.fonts != s.fonts || job.epoch != font.word_source_epoch(s.fonts) || job.rejected.load(.Acquire) do return nil
+	if job.last_build != s.build_index {
+		job.last_build = s.build_index
+		if job != widths.newest {
+			overlay_text_job_unlink(widths, job)
+			overlay_text_job_append(widths, job)
+		}
+	}
+	return job
+}
+
+@(private)
+overlay_text_job_unlink :: proc(widths: ^Overlay_Text_Widths, job: ^Overlay_Text_Job) {
+	if job.older != nil { job.older.newer = job.newer } else { widths.oldest = job.newer }
+	if job.newer != nil { job.newer.older = job.older } else { widths.newest = job.older }
+}
+
+@(private)
+overlay_text_job_append :: proc(widths: ^Overlay_Text_Widths, job: ^Overlay_Text_Job) {
+	job.older = widths.newest
+	job.newer = nil
+	if widths.newest != nil { widths.newest.newer = job } else { widths.oldest = job }
+	widths.newest = job
+}
+
+@(private)
+overlay_text_width_trim :: proc(s: ^State, epoch: u32) {
+	widths := &s.overlay_text_widths
+
+	// Keep every recent result, even if the build needs more than the target. An uncached result can force a rewrap.
+	for _ in 0..<TEXT_WIDTH_REQUESTS_PER_BUILD {
+		job := widths.oldest
+		if job == nil do break
+		if job.epoch == epoch && job.fonts == s.fonts {
+			if widths.cache.count <= TEXT_WIDTH_CACHE_TARGET ||
+			s.build_index - job.last_build < TEXT_WIDTH_CACHE_RETAIN_BUILDS do break
+		}
+		collections.remove(&widths.cache, job.request.key)
+		overlay_text_job_unlink(widths, job)
+		overlay_text_job_release(job)
+	}
+}
+
+@(private)
+overlay_text_request :: proc(s: ^State, key: Overlay_Text_Key, width: f32) {
+	widths := &s.overlay_text_widths
+	if current_state() != s && !widths.drawing do return
+	// Requests found while drawing are sent at the end of the next build, within its quota.
+	if widths.drawing { s.anim_busy = true }
+	epoch := font.word_source_epoch(s.fonts)
+
+	for request in widths.requests[:widths.count] {
+		if request.fonts == s.fonts && request.epoch == epoch && collections.equal_any_key(request.key, key) do return
+	}
+
+	if widths.count == len(widths.requests) {
+		widths.retry = true
+		return
+	}
+	// A drawing request can survive the frame arena reset. The queued job takes ownership of this copy.
+	kept     := key
+	kept.text = strings.clone(key.text, os.heap_allocator()) or { widths.retry = true; return }
+	widths.requests[widths.count] = {key = kept, .width, fonts = s.fonts, .epoch}
+	widths.count += 1
+}
+
+@(private)
+overlay_text_width_submit :: proc(s: ^State) {
+	widths := &s.overlay_text_widths
+	epoch  := font.word_source_epoch(s.fonts)
+	overlay_text_width_trim(s, epoch)
+	defer {
+		widths.count = 0
+		if widths.retry && s.fonts != nil {
+			// A layout can already retain the provisional width of a request that did not fit.
+			font.word_resolution_changed(s.fonts)
+			s.anim_busy = true
+		}
+		widths.retry = false
+	}
+	if widths.count == 0 do return
+	allocator := os.heap_allocator()
+	if widths.cache.allocator.procedure == nil { widths.cache.allocator = allocator }
+
+	for request in widths.requests[:widths.count] {
+		if request.fonts != s.fonts || request.epoch != epoch {
+			memory.free(request.key.text, allocator)
+			continue
+		}
+		_, previous, found := collections.remove_kv(&widths.cache, request.key)
+		if found {
+			overlay_text_job_unlink(widths, previous)
+			overlay_text_job_release(previous)
+		}
+		job := memory.new(Overlay_Text_Job, allocator) or {
+			memory.free(request.key.text, allocator)
+			widths.retry = true
+			continue
+		}
+		job^ = {state = s, fonts = s.fonts, .epoch, .request, last_build = s.build_index}
+		job.references.store(1, .Relaxed)
+		if collections.set(&widths.cache, job.request.key, job) != .None {
+			overlay_text_job_release(job)
+			widths.retry = true
+			continue
+		}
+		overlay_text_job_append(widths, job)
+		_ = job.references.add(1, .Relaxed)
+		sync.wait_group_add(&s.font_jobs, 1)
+		if !task(s, overlay_text_width_work, overlay_text_width_done, job, overlay_text_width_lost) { widths.retry = true }
+	}
+}
+
+@(private)
+overlay_text_width_work :: proc(data: rawptr) {
+	job := (^Overlay_Text_Job)(data)
+	if job.epoch != font.word_source_epoch(job.fonts) do return
+	key := job.request.key
+	switch key.kind {
+	case .Shape:
+		job.shaped = font.shape(job.fonts, key.face, key.size, key.text, allocator = os.heap_allocator())
+	case .Breaks:
+		job.breaks = font.line_breaks(job.fonts, key.text, os.heap_allocator())
+	case .Width:
+		job.result = font.text_width(job.fonts, key.face, key.size, key.text)
+	}
+}
+
+@(private)
+overlay_text_width_done :: proc(data: rawptr, _: u64) {
+	job := (^Overlay_Text_Job)(data)
+	s   := job.state
+	defer {
+		sync.wait_group_done(&s.font_jobs)
+		overlay_text_job_release(job)
+	}
+	if s.fonts != job.fonts || font.word_source_epoch(job.fonts) != job.epoch do return
+	current, found := collections.get(&s.overlay_text_widths.cache, job.request.key)
+	if !found || current != job do return
+	job.delivered = true
+	if job.request.key.kind != .Width || job.request.width != job.result {
+		job.request.width = job.result
+		font.word_resolution_changed(job.fonts)
+		s.anim_busy = true
+	}
+}
+
+@(private)
+overlay_text_width_lost :: proc(data: rawptr) {
+	job := (^Overlay_Text_Job)(data)
+	job.rejected.store(true, .Release)
+	font.word_resolution_changed(job.fonts)
+	sync.wait_group_done(&job.state.font_jobs)
+	overlay_text_job_release(job)
+}
+
+@(private)
+overlay_text_job_release :: proc(job: ^Overlay_Text_Job) {
+	if job.references.sub(1, .Acq_Rel) == 1 {
+		allocator := os.heap_allocator()
+		switch job.request.key.kind {
+		case .Shape: font.shaped_destroy(&job.shaped, allocator)
+		case .Breaks: memory.free(job.breaks, allocator)
+		case .Width:
+		}
+		memory.free(job.request.key.text, allocator)
+		memory.free(job, allocator)
+	}
+}
+
+@(private)
+overlay_text_width_destroy :: proc(s: ^State) {
+	widths := &s.overlay_text_widths
+
+	for request in widths.requests[:widths.count] { memory.free(request.key.text, os.heap_allocator()) }
+
+	widths.count = 0
+
+	for job := widths.oldest; job != nil; {
+		next := job.newer
+		overlay_text_job_release(job)
+		job = next
+	}
+
+	collections.destroy(&widths.cache)
+	widths.oldest, widths.newest = nil, nil
+}

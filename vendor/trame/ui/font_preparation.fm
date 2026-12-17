@@ -1,0 +1,201 @@
+#module ui
+
+#import "base:target"
+#import "std:sync"
+#import "../base"
+#import "../font"
+#import "../lucide"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+@(private)
+Toast_Face :: struct {
+	fonts:   ^font.State,
+	regular: font.Font_Id,
+	bold:    font.Font_Id,
+}
+
+@(private)
+Style_Face_Key :: struct {
+	fonts:   ^font.State,
+	regular: font.Font_Id,
+}
+
+@(private = "file")
+Font_Preparation :: struct {
+	state:        ^State,
+	fonts:        ^font.State,
+	regular:      font.Font_Id, // zero prepares the embedded faces
+	variants:     [4]font.Font_Id,
+	widgets:      font.Font_Id,
+	lucide:       font.Font_Id,
+	mono:         font.Font_Id,
+	mono_default: font.Font_Id,
+}
+
+@(private)
+prepare_style_faces :: proc(fonts: ^font.State, regular: font.Font_Id) -> [4]font.Font_Id {
+	return {
+		regular,
+		font.styled_face(fonts, regular, true, false),
+		font.styled_face(fonts, regular, false, true),
+		font.styled_face(fonts, regular, true, true),
+	}
+}
+
+// Startup callers can ask for Lucide immediately after init. Later windows prepare it on a worker.
+@(private)
+icon_faces_prepare :: proc(s, previous: ^State) {
+	if s.fonts == nil do return
+	if previous != nil && previous != s && previous.fonts == s.fonts {
+		s.widget_icon_font, s.lucide_font  = previous.widget_icon_font, previous.lucide_font
+		s.paper_mono, s.paper_mono_default = previous.paper_mono, previous.paper_mono_default
+		if owner := style_root(previous); owner.fonts == s.fonts {
+			if s.widget_icon_font == 0 { s.widget_icon_font = owner.widget_icon_font }
+			if s.lucide_font == 0 { s.lucide_font = owner.lucide_font }
+			if s.paper_mono == 0 { s.paper_mono, s.paper_mono_default = owner.paper_mono, owner.paper_mono_default }
+		}
+		if s.widget_icon_font != 0 && s.lucide_font != 0 && (s.paper_mono != 0 || len(font.FALLBACK_MONO_DATA) == 0) do return
+	}
+	if target.OS == .Modus || !base.on_interface_thread() {
+		job := Font_Preparation {
+			fonts = s.fonts, widgets = s.widget_icon_font, lucide = s.lucide_font,
+			mono = s.paper_mono, mono_default = s.paper_mono_default,
+		}
+		embedded_faces_load(&job)
+		s.widget_icon_font, s.lucide_font  = job.widgets, job.lucide
+		s.paper_mono, s.paper_mono_default = job.mono, job.mono_default
+	}
+}
+
+@(private = "file")
+embedded_faces_load :: proc(job: ^Font_Preparation) {
+	if job.widgets == 0 { job.widgets, _ = font.load_embedded(job.fonts, ICON_FONT_DATA) }
+	if job.lucide == 0 { job.lucide, _ = font.load_embedded(job.fonts, lucide.DATA) }
+	if job.mono == 0 && len(font.FALLBACK_MONO_DATA) != 0 {
+		job.mono, _ = font.load_embedded(job.fonts, font.FALLBACK_MONO_DATA)
+		if job.mono != 0 {
+			job.mono_default = font.with_features(job.fonts, job.mono, font.default_features(job.fonts, job.mono))
+		}
+	}
+}
+
+// Prepare the resolved interface face before the overlays need it, even when there is no toast yet.
+@(private, nonblocking)
+font_faces_follow :: proc(s: ^State, regular: font.Font_Id) {
+	root := style_root(s)
+	#if target.OS != .Modus {
+		if s.fonts != nil && (widget_icons() == 0 || lucide_icons() == 0 ||
+			(len(font.FALLBACK_MONO_DATA) != 0 && root.paper_mono == 0 && root == s)) {
+			font_preparation_submit(s, 0, &s.icon_faces_pending)
+		}
+	}
+	_ = state_text_face(s, .Mono)
+	_ = state_text_face(s, .Prose)
+	if s.toast_face.fonts != s.fonts { s.toast_face = { fonts = s.fonts } }
+	if regular == 0 || s.fonts == nil || regular == s.toast_face.regular do return
+	if explicit_bold_face(s, regular) != 0 do return
+	if variants := style_faces(s, regular); variants[1] != 0 {
+		s.toast_face = {fonts = s.fonts, .regular, bold = variants[1]}
+	}
+}
+
+@(private)
+style_faces :: proc(s: ^State, regular: font.Font_Id) -> [4]font.Font_Id {
+	if s.fonts == nil || regular == 0 do return {}
+	key := Style_Face_Key {s.fonts, regular}
+	if variants, found := collections.get(&s.style_faces_cache, key); found do return variants
+	root := style_root(s)
+	if root.fonts == s.fonts {
+		for &featured in root.text_features {
+			if featured.face == regular && featured.variants[1] != 0 do return featured.variants
+		}
+
+		for &chosen in root.text_chosen {
+			if chosen.face == regular do return chosen.variants
+		}
+
+		if root.text_themed.face == regular do return root.text_themed.variants
+	}
+	#if target.OS != .Modus {
+		font_preparation_submit(s, regular, &s.style_faces_pending)
+		return {}
+	} else {
+		return {regular, regular, regular, regular}
+	}
+}
+
+@(private = "file")
+explicit_bold_face :: proc(s: ^State, regular: font.Font_Id) -> font.Font_Id {
+	if family, found := collections.get(state_families(s), regular); found { return family[1] }
+	return 0
+}
+
+// Keep the last ready title face until the next one is published.
+@(private, nonblocking)
+toast_title_face :: proc(s: ^State, regular: font.Font_Id) -> font.Font_Id {
+	if regular == 0 do return 0
+	if explicit := explicit_bold_face(s, regular); explicit != 0 { return explicit }
+	if s.toast_face.fonts == s.fonts && s.toast_face.bold != 0 { return s.toast_face.bold }
+	return regular
+}
+
+@(private = "file")
+font_preparation_submit :: proc(s: ^State, regular: font.Font_Id, pending: ^Atomic(bool)) {
+	if pending.load(.Acquire) do return
+	job := memory.new(Font_Preparation, os.heap_allocator()) or_else nil
+	if job == nil do return
+	job^ = {state = s, fonts = s.fonts, .regular}
+	if regular == 0 {
+		job.widgets, job.lucide    = widget_icons(), lucide_icons()
+		job.mono, job.mono_default = s.paper_mono, s.paper_mono_default
+	}
+	pending.store(true, .Release)
+	sync.wait_group_add(&s.font_jobs, 1)
+	if !task_submit(s, font_preparation_work, font_preparation_done, job, font_preparation_lost, nil, false) {
+		s.anim_busy = true
+	}
+}
+
+@(private = "file")
+font_preparation_work :: proc(data: rawptr) {
+	job := (^Font_Preparation)(data)
+	if job.regular == 0 {
+		embedded_faces_load(job)
+	} else {
+		job.variants = prepare_style_faces(job.fonts, job.regular)
+	}
+}
+
+@(private = "file")
+font_preparation_done :: proc(data: rawptr, _: u64) {
+	job := (^Font_Preparation)(data)
+	defer font_preparation_lost(data)
+	s := job.state
+	if s.fonts != job.fonts do return
+	if job.regular == 0 {
+		s.widget_icon_font, s.lucide_font = job.widgets, job.lucide
+		if s.paper_mono != job.mono { s.text_serial += 1 }
+		s.paper_mono, s.paper_mono_default = job.mono, job.mono_default
+	} else {
+		if s.style_faces_cache.allocator.procedure == nil { s.style_faces_cache.allocator = os.heap_allocator() }
+		_ = collections.set(&s.style_faces_cache, Style_Face_Key {job.fonts, job.regular}, job.variants)
+		s.style_faces_serial += 1
+	}
+	s.anim_busy = true
+}
+
+@(private = "file")
+font_preparation_lost :: proc(data: rawptr) {
+	job := (^Font_Preparation)(data)
+	s   := job.state
+	if job.regular == 0 {
+		s.icon_faces_pending.store(false, .Release)
+	} else {
+		s.style_faces_pending.store(false, .Release)
+	}
+	// The owner cannot release its fonts or pending flags while this job can still use them.
+	sync.wait_group_done(&s.font_jobs)
+	memory.free(job, os.heap_allocator())
+}

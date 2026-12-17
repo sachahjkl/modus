@@ -1,0 +1,50 @@
+#module ui
+
+#import "base:intrinsics"
+#import "base:target"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "std:threads"
+#import "../fsx"
+
+#if target.OS == .Linux || target.OS == .Windows {
+	@(test)
+	folder_watch_stops_when_idle_and_with_a_queued_report :: proc(t: ^testing.T) {
+		path := fmt.temp("{}/trame_watch_close_{}", fsx.temp_dir(context.temp_allocator), os.pid())
+		if !testing.expect(t, fsx.make_dirs(path)) do return
+		defer fsx.remove_tree(path)
+		_ = chores()
+
+		for queued in ([2]bool { false, true }) {
+			state: State
+			post_init(&state)
+			delivered := 0
+			watch := folder_watch_start(&state, proc(user: rawptr, _: collections.Map(string, bool)) {
+					(^int)(user)^ += 1
+				}, &delivered)
+			if !testing.expect(t, watch != nil) { post_destroy(&state); return }
+			intrinsics.atomic_add(&watch.refs, 1)
+			folder_watch_replace(watch, {path})
+			start := time.monotonic_now()
+
+			for !posts_pending(&state) && time.monotonic_since(start) < 5 * time.Second { threads.sleep(time.Millisecond) }
+
+			testing.expect(t, posts_pending(&state), "the first report proves the folder was watched")
+			if !queued { _ = drain_posts(&state) }
+
+			folder_watch_end(watch)
+			task_box_shut(&state)
+			post_destroy(&state)
+			start = time.monotonic_now()
+
+			for intrinsics.atomic_load(&watch.refs) != 1 && time.monotonic_since(start) < 5 * time.Second { threads.sleep(time.Millisecond) }
+
+			testing.expect_value(t, intrinsics.atomic_load(&watch.refs), 1)
+			testing.expect_value(t, delivered, queued ?0: 1)
+			folder_watch_release(watch)
+		}
+	}
+}

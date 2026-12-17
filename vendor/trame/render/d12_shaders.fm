@@ -26,7 +26,7 @@ D12_Shader :: enum u8 {
 
 // The Bento entry point of each.
 @(private, rodata)
-D12_ENTRY := [D12_Shader]Shader_Entry{
+D12_ENTRY := [D12_Shader]Shader_Entry {
 	.Rect_VS = .Vs_Main, .Rect_PS = .Ps_Main, .Rect_Dual_PS = .Ps_Main_Dual, .Slug_VS = .Vs_Slug, .Slug_PS = .Ps_Slug,
 	.Filter_VS = .Vs_Fx, .Filter_PS = .Ps_Fx, .Video_VS = .Vs_Video, .Video_PS = .Ps_Video,
 	.Mip_VS = .Vs_Mip, .Mip_PS = .Ps_Mip, .Copy_PS = .Ps_Copy,

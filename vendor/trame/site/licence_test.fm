@@ -2,7 +2,6 @@
 
 #import "std:strings"
 #import "std:testing"
-#import "std:os"
 
 @(private = "file")
 shop_sample :: proc() -> Shop {
@@ -62,14 +61,14 @@ licence_buy_block_waits_for_its_settings :: proc(t: ^testing.T) {
 	closed = s
 	closed.price_id = ""
 	testing.expect(t, !shop_open(closed), "a price not made yet")
-	closed = s
+	closed        = s
 	closed.thanks = ""
 	testing.expect(t, !shop_open(closed), "nowhere to go after the checkout")
 }
 
 @(test)
 licence_thanks_block_escapes :: proc(t: ^testing.T) {
-	s := shop_sample()
+	s     := shop_sample()
 	block := licence_thanks_block(s)
 	testing.expect(t, strings.contains(block, `data-help="https://example.org/help?a=1&amp;b=2"`))
 	testing.expect(t, strings.contains(block, "Sample &lt;&amp;&gt; checks it"))
@@ -85,7 +84,7 @@ licence_thanks_block_escapes :: proc(t: ^testing.T) {
 	testing.expect_value(t, strings.count(block, `<i class="shop-spark" aria-hidden="true"></i>`), 6)
 	testing.expect(t, strings.contains(block, `<span class="shop-copy-ready">`) && strings.contains(block, `<span class="shop-copy-done" aria-hidden="true">`), "Copy holds both labels")
 	testing.expect(t, strings.contains(block, `searchParams.set("order", txn)`), "the order number goes in the help link")
-	testing.expect_value(t, strings.count(block, "searchParams.set("), 1)   // the order alone, never the key
+	testing.expect_value(t, strings.count(block, "searchParams.set("), 1) // the order alone, never the key
 	testing.expect(t, !strings.contains(block, `id="edition"`), "one licence: no edition shown")
 }
 
@@ -101,17 +100,17 @@ licence_thanks_page_is_the_programs :: proc(t: ^testing.T) {
 	testing.expect(t, !strings.contains(thanks, "#4cc2ff") && !strings.contains(thanks, "#4CC2FF"), "the accent is the program's, never Wren's blue")
 	testing.expect(t, !strings.contains(thanks, "rgba(76, 194, 255"), "nor Wren's blue in another spelling")
 
-	bare := shop_sample()
+	bare     := shop_sample()
 	bare.icon = ""
-	thanks = licence_pages(bare)[1].text
+	thanks    = licence_pages(bare)[1].text
 	testing.expect(t, !strings.contains(thanks, `class="shop-stage"`), "no icon, no stage")
 }
 
 @(test)
 licence_marks_are_replaced :: proc(t: ^testing.T) {
-	s := shop_sample()
+	s    := shop_sample()
 	page := "<main>\n<!-- licence-buy -->\n</main>"
-	out := with_licence(page, s)
+	out  := with_licence(page, s)
 	testing.expect(t, !strings.contains(out, LICENCE_BUY_MARK))
 	testing.expect(t, strings.contains(out, `id="buy"`))
 	testing.expect_value(t, with_licence("<p>nothing</p>", s), "<p>nothing</p>")
@@ -119,7 +118,7 @@ licence_marks_are_replaced :: proc(t: ^testing.T) {
 
 @(test)
 placeholders_in_one_pass :: proc(t: ^testing.T) {
-	values := [][2]string{{"name", "{{price}}"}, {"price", "9"}}
+	values := [][2]string {{"name", "{{price}}"}, {"price", "9"}}
 	testing.expect_value(t, fill_placeholders("a {{name}} b {{price}} {{other}} {{", values), "a {{price}} b 9 {{other}} {{")
 }
 
@@ -127,17 +126,20 @@ placeholders_in_one_pass :: proc(t: ^testing.T) {
 licence_pages_are_whole :: proc(t: ^testing.T) {
 	pages := licence_pages(shop_sample())
 	testing.expect_value(t, len(pages), 6)
+
 	for p in pages {
 		testing.expectf(t, !strings.contains(p.text, "{{"), "{} keeps a placeholder", p.path)
 		testing.expectf(t, !strings.contains(p.text, "<!-- licence-"), "{} keeps a mark", p.path)
 		testing.expectf(t, strings.contains(p.text, "Sample &lt;&amp;&gt;"), "{} names the program", p.path)
 		testing.expectf(t, strings.has_suffix(p.path, "/index.html"), "{}", p.path)
 	}
+
 	for p in pages {
 		testing.expectf(t, strings.contains(p.text, ".shop-offer {"), "{} carries the shop's style", p.path)
 		testing.expectf(t, strings.contains(p.text, `<body class="shop-page">`), "{}", p.path)
 		testing.expectf(t, strings.contains(p.text, `<img src="../img/logo.png" alt="" width="26" height="26">`), "{} shows the icon in its bar", p.path)
 	}
+
 	testing.expect(t, strings.contains(pages[0].text, `id="buy"`))
 	testing.expect(t, strings.contains(pages[0].text, `<h1 class="shop-name">Sample &lt;&amp;&gt;</h1>`), "the name as it is, the heading")
 	testing.expect(t, strings.contains(pages[0].text, `<img class="shop-icon" src="../img/logo.png"`))
@@ -145,9 +147,11 @@ licence_pages_are_whole :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(pages[0].text, "<title>Pricing · Sample &lt;&amp;&gt;</title>"), "the nav's word, in the title")
 	testing.expect(t, strings.contains(pages[2].text, `<a href="../terms/" aria-current="page">Terms</a>`), "each page marks its own")
 	testing.expect(t, !strings.contains(pages[1].text, `aria-current="page"`), "the thank-you page is in no list")
+
 	for p in pages {
 		testing.expectf(t, strings.contains(p.text, `<a href="../imprint/"`) && strings.contains(p.text, `<a href="https://example.org/repo">GitHub</a>`) && strings.contains(p.text, `<a href="https://example.org">Example Software</a>`), "{}: the footer of every site", p.path)
 	}
+
 	testing.expect(t, strings.contains(pages[0].text, "every version released in the 2 years after your purchase"))
 	testing.expect(t, strings.contains(pages[1].text, `id="licence-thanks"`))
 	testing.expect(t, strings.contains(pages[1].text, `name="robots" content="noindex"`))
@@ -169,9 +173,9 @@ licence_imprint_names_the_seller :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(imprint, `source code is published under the MIT License on <a href="https://example.org/repo">GitHub</a>.`))
 	testing.expect(t, strings.contains(imprint, "<title>Imprint · Sample &lt;&amp;&gt;</title>"))
 
-	company := shop_sample()
+	company       := shop_sample()
 	company.seller = {name = "Some Ltd", email = "a@b.org", url = "https://b.org"}
-	imprint = licence_pages(company)[5].text
+	imprint        = licence_pages(company)[5].text
 	testing.expect(t, strings.contains(imprint, "is published by <strong>Some Ltd</strong>.<br>"), "no owner, no status")
 	testing.expect(t, !strings.contains(imprint, "SIREN") && !strings.contains(imprint, "VAT:"), "no numbers, no paragraph")
 	testing.expect(t, strings.contains(imprint, "<p>Some Ltd, at the address above.</p>"))
@@ -194,6 +198,7 @@ licence_pages_say_what_wren_says :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(refunds, "The Sample User License is sold through"))
 	testing.expect(t, strings.contains(privacy, "<p>It asks <em>example.org</em> for updates.</p>"), "the program's network is HTML")
 	testing.expect(t, strings.contains(privacy, "your e-mail address 90 days after"), "the Worker's default retention")
+
 	for p in pages[2:] {
 		body := p.text[strings.index_string(p.text, "<main"):strings.index_string(p.text, "</main>")]
 		// (the key's file extension is the program's name for it, not the page's words)

@@ -121,6 +121,10 @@ Refused from the same study: a height of `2 py + 1 line` and an icon of one line
 control of a row as tall as the others, and the glyph's cell is the toolkit's. The badge is a count: one digit is a
 circle, its ends are its whole shape.
 
+The rounded ends scenario also runs as a standalone optimized test on Linux and Windows. An optimizer regression
+gave the Save button zero width while the debug scenario passed. Use the same scenario in both builds so they check
+the same layout. Read the box width from the tree because session lookups skip zero-width boxes.
+
 ## Subtle points
 
 - The steps are rounded to whole pixels where they are used (`space`), never in the constants: a scale multiplied

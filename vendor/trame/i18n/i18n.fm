@@ -23,21 +23,19 @@
 // own needs the two names to differ, because Formula module names are unique within a build.
 #module i18n
 
-#import "base:runtime"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
-tr :: proc{tr_text, tr_context, tr_count}
+tr :: proc { tr_text, tr_context, tr_count }
 
 // The text to show for `text`, an English sentence or label. `loc` (the caller's file) picks the catalogue looked in
 // first: the toolkit's for the toolkit's code, the program's for a program's.
 @(require_results)
 tr_text :: proc "contextless" (text: string, loc := #caller_location) -> string {
 	gen, l := in_use_now()
-	if l == nil { return text }
+	if l == nil do return text
 	e := lookup(l, gen, domain_of(loc.file), "", text)
-	return e != nil && e.forms[0] != "" ? e.forms[0] : text
+	return e != nil && e.forms[0] != "" ?e.forms[0]: text
 }
 
 // The text to show for `text` in the place named by `context_`, to tell apart two meanings of the same English word ("Close"
@@ -45,9 +43,9 @@ tr_text :: proc "contextless" (text: string, loc := #caller_location) -> string 
 @(require_results)
 tr_context :: proc "contextless" (context_: string, text: string, loc := #caller_location) -> string {
 	gen, l := in_use_now()
-	if l == nil { return text }
+	if l == nil do return text
 	e := lookup(l, gen, domain_of(loc.file), context_, text)
-	return e != nil && e.forms[0] != "" ? e.forms[0] : text
+	return e != nil && e.forms[0] != "" ?e.forms[0]: text
 }
 
 // The form for `count` of a text with a singular and a plural. Languages have more forms than two (Polish, Russian and
@@ -56,11 +54,11 @@ tr_context :: proc "contextless" (context_: string, text: string, loc := #caller
 @(require_results)
 tr_count :: proc "contextless" (count: int, one: string, other: string, loc := #caller_location) -> string {
 	gen, l := in_use_now()
-	if l == nil { return one if count == 1 else other }
+	if l == nil do return one if count == 1 else other
 	e := lookup(l, gen, domain_of(loc.file), "", one)
-	if e == nil { return one if count == 1 else other }
-	form := l.rule(count)
-	if form < e.form_count && e.forms[form] != "" { return e.forms[form] }
+	if e == nil do return one if count == 1 else other
+	form := plural_form(l.rule, count)
+	if form < e.form_count && e.forms[form] != "" do return e.forms[form]
 	return one if count == 1 else other
 }
 
@@ -82,22 +80,27 @@ Domain :: enum u8 { Program, Toolkit }
 // The toolkit's src folder, as the compiler names its files (no separator at its end).
 toolkit_root :: proc "contextless" () -> string {
 	d := I18N_DIRECTORY
+
 	for len(d) > 0 && is_separator(d[len(d) - 1]) { d = d[:len(d) - 1] }
+
 	for i := len(d) - 1; i >= 0; i -= 1 {
-		if is_separator(d[i]) { return d[:i] }
+		if is_separator(d[i]) do return d[:i]
 	}
+
 	return d
 }
 
 // The domain of the code in `file` (a #caller_location's file_path): the toolkit's when it is under the toolkit's src/.
 domain_of :: proc "contextless" (file: string) -> Domain {
 	root := toolkit_root()
-	if len(file) <= len(root) || !is_separator(file[len(root)]) { return .Program }
+	if len(file) <= len(root) || !is_separator(file[len(root)]) do return .Program
+
 	// (from the end: two paths share their long start; the separators may be written either way on Windows)
 	for i := len(root) - 1; i >= 0; i -= 1 {
 		a, b := file[i], root[i]
-		if a != b && !(is_separator(a) && is_separator(b)) { return .Program }
+		if a != b && !(is_separator(a) && is_separator(b)) do return .Program
 	}
+
 	return .Toolkit
 }
 
@@ -119,7 +122,7 @@ is_separator :: #force_inline proc "contextless" (c: u8) -> bool { return c == '
 // A language passed here lives until the end of the program (or until a test's last tr of it): the threads' caches and
 // the texts tr gave point into it. Using the language already in use changes nothing (the version does not move).
 use :: proc(l: ^Language) {
-	if in_use.load(.Acquire) == l { return }
+	if in_use.load(.Acquire) == l do return
 	// (the language first, then the generation: a thread that reads the new generation reads the new language, see
 	// in_use_now)
 	in_use.store(l, .Release)
@@ -140,21 +143,21 @@ version :: proc "contextless" () -> u32 { return generation.load(.Acquire) }
 @(private = "file")
 in_use_now :: #force_inline proc "contextless" () -> (gen: u32, l: ^Language) {
 	gen = generation.load(.Acquire)
-	l = in_use.load(.Acquire)
+	l   = in_use.load(.Acquire)
 	return
 }
 
 ////////////////////////////////
 // The thread's cache: the address of a literal to its entry
 
-@(private = "file") CACHE_SLOTS :: 512   // a power of two: what one window shows, with room
+@(private = "file") CACHE_SLOTS :: 512 // a power of two: what one window shows, with room
 
 @(private = "file")
 Slot :: struct {
-	text, ctx:  rawptr,   // the addresses the caller passed
+	text, ctx:  rawptr, // the addresses the caller passed
 	entry:      ^Entry,
 	generation: u32,
-	domain:     Domain,   // (one literal may serve both: the linker merges equal literals of the toolkit and a program)
+	domain:     Domain, // (one literal may serve both: the linker merges equal literals of the toolkit and a program)
 }
 
 @(private = "file", thread_local) cache: [CACHE_SLOTS]Slot
@@ -167,55 +170,57 @@ lookup :: proc "contextless" (l: ^Language, gen: u32, domain: Domain, ctx, text:
 	s := &cache[h & (CACHE_SLOTS - 1)]
 	// (the address alone is not enough: a text made at run time may sit where another was; the characters decide)
 	if s.generation == gen && s.text == raw_data(text) && s.ctx == raw_data(ctx) && s.domain == domain && s.entry != nil &&
-	   s.entry.english == text && s.entry.ctx == ctx {
+	s.entry.english == text && s.entry.ctx == ctx {
 		return s.entry
 	}
 	e := find(l, domain, ctx, text)
-	if e != nil { s^ = {raw_data(text), raw_data(ctx), e, gen, domain} }
+	if e != nil { s^ = { raw_data(text), raw_data(ctx), e, gen, domain } }
 	return e
 }
 
 ////////////////////////////////
 // A language
 
-MAX_FORMS :: 4   // the forms of a text by count a language may have (French 2, Polish 3, Arabic 6 is cut to the first 4)
+MAX_FORMS :: 4 // the forms of a text by count a language may have (French 2, Polish 3, Arabic 6 is cut to the first 4)
 
 // One text of a catalogue: its English (the key), its context, its translated forms (one for a plain text; by count, as
 // many as the language's rule says).
+@(retained)
 Entry :: struct {
 	ctx, english: string,
 	forms:        [MAX_FORMS]string,
 	form_count:   int,
-	domain:       Domain,   // whose catalogue it comes from
+	domain:       Domain, // whose catalogue it comes from
 }
 
 // The texts of one language, from the catalogues given to load. Made once; read by every thread.
 Language :: struct {
-	tag:          string,                    // "fr", "fr-CA": the tag it was loaded for
-	rule:         proc "contextless" (count: int) -> int,   // the form for a count
-	entries:      collections.Array(Entry),
-	tables:       [Domain][]i32,             // by domain, open addressing: the index of an entry + 1, 0 empty
-	arena:        memory.Growing_Arena,         // the texts, unescaped
-	decimal_mark: u8,                        // '.' or ',' (decimal, percent)
-	percent_gap:  bool,                      // "34 %" (a no-break space before the sign) rather than "34%"
+	tag:     string, // "fr", "fr-CA": the tag it was loaded for
+	rule:    Plural_Rule,
+	entries: collections.Array(Entry),
+	tables:  [Domain][]i32, // by domain, open addressing: the index of an entry + 1, 0 empty
+	arena:   memory.Growing_Arena, // the texts, unescaped
+	decimal_mark: u8, // '.' or ',' (decimal, percent)
+	percent_gap:  bool, // "34 %" (a no-break space before the sign) rather than "34%"
 }
 
 // The entry of `text` in `ctx`, by its characters (nil: none): in the catalogue of `domain`, else in the other.
 @(private)
 find :: proc "contextless" (l: ^Language, domain: Domain, ctx, text: string) -> ^Entry {
 	if e := find_in(l, l.tables[domain], ctx, text); e != nil { return e }
-	return find_in(l, l.tables[domain == .Toolkit ? .Program : .Toolkit], ctx, text)
+	return find_in(l, l.tables[domain == .Toolkit ? .Program: .Toolkit], ctx, text)
 }
 
 @(private = "file")
 find_in :: proc "contextless" (l: ^Language, table: []i32, ctx, text: string) -> ^Entry {
-	if len(table) == 0 { return nil }
+	if len(table) == 0 do return nil
 	mask := u64(len(table) - 1)
-	for i := key_hash(ctx, text) & mask; ; i = (i + 1) & mask {
+
+	for i := key_hash(ctx, text) & mask;; i = (i + 1) & mask {
 		at := table[i]
-		if at == 0 { return nil }
+		if at == 0 do return nil
 		e := &l.entries.data[at - 1]
-		if e.english == text && e.ctx == ctx { return e }
+		if e.english == text && e.ctx == ctx do return e
 	}
 }
 
@@ -223,39 +228,47 @@ find_in :: proc "contextless" (l: ^Language, table: []i32, ctx, text: string) ->
 @(private)
 key_hash :: proc "contextless" (ctx, text: string) -> u64 {
 	h: u64 = 0xcbf29ce484222325
-	for c in transmute([]u8)ctx { h = (h ~ u64(c)) * 0x100000001b3 }
+
+	for c in transmute([]u8) ctx { h = (h ~ u64(c)) * 0x100000001b3 }
+
 	h = (h ~ 4) * 0x100000001b3
-	for c in transmute([]u8)text { h = (h ~ u64(c)) * 0x100000001b3 }
+
+	for c in transmute([]u8) text { h = (h ~ u64(c)) * 0x100000001b3 }
+
 	return h
 }
 
-// The form for a count, by language (CLDR's cardinal rules, for whole numbers): 0 the first form ("one"), then the next.
-plural_rule :: proc(primary: string) -> proc "contextless" (count: int) -> int {
+// The cardinal rule for a language (CLDR, whole numbers).
+Plural_Rule :: enum u8 { Singular_One, Singular_Zero_One, Invariant, Polish, East_Slavic }
+
+plural_rule :: proc(primary: string) -> Plural_Rule {
 	switch primary {
-	case "fr", "pt":                       // 0 and 1 are singular
-		return proc "contextless" (n: int) -> int { return n == 0 || n == 1 ? 0 : 1 }
-	case "ja", "zh", "ko", "vi", "th", "id":   // one form
-		return proc "contextless" (n: int) -> int { return 0 }
-	case "pl":                             // one, few, many
-		return proc "contextless" (n: int) -> int {
-			if n == 1 { return 0 }
-			if n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) { return 1 }
-			return 2
-		}
-	case "ru", "uk":                       // one, few, many
-		return proc "contextless" (n: int) -> int {
-			if n % 10 == 1 && n % 100 != 11 { return 0 }
-			if n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) { return 1 }
-			return 2
-		}
+	case "fr", "pt": return .Singular_Zero_One
+	case "ja", "zh", "ko", "vi", "th", "id": return .Invariant
+	case "pl": return .Polish
+	case "ru", "uk": return .East_Slavic
+	case: return .Singular_One
 	}
-	return proc "contextless" (n: int) -> int { return n == 1 ? 0 : 1 }   // English, German, Spanish, Italian...
+}
+
+// The form for a whole number: zero is the first form.
+plural_form :: proc "contextless" (rule: Plural_Rule, count: int) -> int {
+	switch rule {
+	case .Singular_One: return count == 1 ?0: 1
+	case .Singular_Zero_One: return count == 0 || count == 1 ?0: 1
+	case .Invariant: return 0
+	case .Polish: if count == 1 do return 0
+	case .East_Slavic: if count % 10 == 1 && count % 100 != 11 do return 0
+	}
+	if count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 12 || count % 100 > 14) do return 1
+	return 2
 }
 
 // The primary subtag of a language tag: "fr" of "fr-CA" or "fr_CA.UTF-8".
 primary_of :: proc(tag: string) -> string {
 	for c, i in tag {
-		if c == '-' || c == '_' || c == '.' || c == '@' { return tag[:i] }
+		if c == '-' || c == '_' || c == '.' || c == '@' do return tag[:i]
 	}
+
 	return tag
 }

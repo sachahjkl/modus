@@ -1,0 +1,79 @@
+#module devtools
+
+#import "std:collections"
+#import "std:encoding/json"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "../platform"
+#import "../ui"
+
+@(test)
+layout_survives_removal_and_failed_refresh :: proc(t: ^testing.T) {
+	srv    := memory.new(Server, context.temp_allocator) or_else nil
+	srv.win = memory.new(platform.Window, context.temp_allocator) or_else nil
+	defer layout_clear(&srv.layout)
+	s := memory.new(ui.State, context.temp_allocator) or_else nil
+	s.build_index = 42
+	root         := ui.Box {key = 1, last_build = 42}
+	source       := ui.Key_Origin {"view.fm", 3}
+	name         := [3]u8 {'a', 'b', 'c'}
+	box       := ui.Box {key = 2, name = string(name[:]), last_build = 42, parent = &root, key_origin = &source, duplicate_origin = &source}
+	child     := ui.Box {key = 3, last_build = 42, parent = &box}
+	root.first = &box
+	box.first  = &child
+	s.root     = &root
+	_ = collections.set(&s.boxes, box.key, &box)
+	defer collections.destroy(&s.boxes)
+	testing.expect(t, !layout_freeze(srv, s, &box, 41, "id.duplicate"))
+	testing.expect(t, !layout_freeze(srv, s, &box, 42, "layout.gap"))
+	params, _ := json.parse(transmute([]u8)(`{"key":"2","build":42,"rule":"id.duplicate"}`), {}, context.temp_allocator)
+	cmd       := Cmd {.srv, .s, method = "Toolkit.freezeLayout", p = params.(json.Object), sb = strings.builder_make(0, context.temp_allocator)}
+	testing.expect(t, cmd_toolkit(&cmd) == .Reply)
+	testing.expect(t, strings.to_string(&cmd.sb) == srv.layout.data)
+	name[0]    = 'z'
+	source     = {}
+	root.first = nil
+	box        = {}
+	child      = {}
+	s.build_index += 1
+	testing.expect(t, !layout_freeze(srv, s, &box, 43, ""))
+	sb := strings.builder_make(0, context.temp_allocator)
+	testing.expect(t, !layout_read(&sb, &srv.layout, 43, 2))
+	testing.expect(t, !layout_read(&sb, &srv.layout, 42, 4))
+	query, _ := json.parse(transmute([]u8)(`{"key":"3","build":42}`), {}, context.temp_allocator)
+	cmd       = {.srv, .s, method = "Toolkit.frozenLayout", p = query.(json.Object), .sb}
+	testing.expect(t, cmd_toolkit(&cmd) == .Reply)
+	text   := strings.to_string(&cmd.sb)
+	_, err := json.parse(transmute([]u8)(text), {}, context.temp_allocator)
+	testing.expectf(t, err.kind == .None, "invalid response: {}", text)
+
+	for part in ([9]string { `"index":2`, `"name":"abc"`, `"file":"view.fm"`, `"rule":"id.duplicate"`, `"parent":1`, `"parent":-1`, `"parent":0`, `"accessibilityPeer":null`, `"exclusiveDrawUs":null` }) {
+		testing.expectf(t, strings.contains(text, part), "missing {} in {}", part, text)
+	}
+}
+
+@(test)
+layout_reserves_path_before_siblings :: proc(t: ^testing.T) {
+	srv    := memory.new(Server, context.temp_allocator) or_else nil
+	srv.win = memory.new(platform.Window, context.temp_allocator) or_else nil
+	defer layout_clear(&srv.layout)
+	s := memory.new(ui.State, context.temp_allocator) or_else nil
+	s.build_index = 1
+	root         := ui.Box {key = 1, last_build = 1}
+	s.root        = &root
+	children: [LAYOUT_LIMIT]ui.Box
+
+	for i in 0..<LAYOUT_LIMIT {
+		children[i] = {key = ui.Key(i + 2), last_build = 1, parent = &root, next = root.first}
+		root.first  = &children[i]
+	}
+
+	_ = collections.set(&s.boxes, children[0].key, &children[0])
+	defer collections.destroy(&s.boxes)
+	testing.expect(t, layout_freeze(srv, s, &children[0], 1, ""))
+	testing.expect_value(t, srv.layout.count, LAYOUT_LIMIT)
+	testing.expect(t, strings.contains(srv.layout.data, `"childrenTruncated":true`))
+	testing.expect_value(t, srv.layout.keys[0], children[0].key)
+	testing.expect_value(t, srv.layout.keys[1], root.key)
+}

@@ -67,12 +67,12 @@ SAMPLE_HOME :: `<!doctype html>
 <script src="gallery.js" defer></script>
 `
 
-SAMPLE_LD :: [1][2]string{{"license", "https://opensource.org/license/mit"}}
+SAMPLE_LD :: [1][2]string {{"license", "https://opensource.org/license/mit"}}
 
 @(private = "file")
 sample_meta :: proc() -> Meta {
 	ld, _ := memory.new([1][2]string, context.temp_allocator)
-	ld^ = SAMPLE_LD
+	ld^    = SAMPLE_LD
 	return {
 		url = "https://example.org/thing/", name = "Thing", repository = "https://example.org/repo", tagline = "A \"thing\" & more",
 		card = "img/card.png", logo = "img/logo.png", theme = "#111111", accent = "#6f9cf0", author = "Someone", author_url = "https://example.org",
@@ -82,8 +82,9 @@ sample_meta :: proc() -> Meta {
 
 page_text :: proc(pages: []Page, path: string) -> string {
 	for p in pages {
-		if p.path == path { return p.text }
+		if p.path == path do return p.text
 	}
+
 	return ""
 }
 
@@ -195,8 +196,8 @@ a_changelog_is_read :: proc(t: ^testing.T) {
 @(test)
 crlf_is_the_same_changelog :: proc(t: ^testing.T) {
 	crlf, _ := strings.replace_all(SAMPLE_CHANGES, "\n", "\r\n", context.temp_allocator)
-	a := release_html(parse_changelog(SAMPLE_CHANGES)[0], true)
-	b := release_html(parse_changelog(crlf)[0], true)
+	a       := release_html(parse_changelog(SAMPLE_CHANGES)[0], true)
+	b       := release_html(parse_changelog(crlf)[0], true)
 	testing.expect_value(t, a, b)
 }
 
@@ -214,7 +215,7 @@ the_feed_keeps_dated_versions :: proc(t: ^testing.T) {
 @(test)
 a_version_shows_its_day_and_its_time :: proc(t: ^testing.T) {
 	rs := parse_changelog("# Changelog\n\n## [1.1.0] - 2026-11-15 14:07\n\n### Added\n\n- **New.** It is.\n\n## [1.0.0] - 2026-11-01\n\n### Added\n\n- **Old.** It was.\n")
-	if !testing.expect_value(t, len(rs), 2) { return }
+	if !testing.expect_value(t, len(rs), 2) do return
 	testing.expect_value(t, rs[0].date, "2026-11-15 14:07 UTC")
 	testing.expect_value(t, iso_stamp(rs[0].date), "2026-11-15T14:07Z")
 	testing.expect_value(t, rs[1].date, "2026-11-01")
@@ -251,7 +252,7 @@ the_pages_of_a_small_site :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(road, `<a href="../changelog/">changelog</a>`) && strings.contains(road, `class="brand" href="../"`), "its links from its folder")
 	// its own anchors stay on it, a file of the repository goes to the repository's page of it
 	linked, _ := make_pages(SAMPLE_HOME, parse_changelog(SAMPLE_CHANGES), repository = "https://example.org/thing", roadmap = "# Roadmap\n\n## Now\n\n- **A thing.** See [later](#later) and [its intent](src/md/a.md).\n\n## Next\n\n## Later\n")
-	lroad := page_text(linked, ROADMAP_PAGE)
+	lroad     := page_text(linked, ROADMAP_PAGE)
 	testing.expectf(t, strings.contains(lroad, `href="./#later"`), "an anchor of the page stays on it: {}", lroad)
 	testing.expect(t, strings.contains(lroad, `href="https://example.org/thing/blob/master/src/md/a.md"`), "a file of the repository: the repository's page")
 	classic := page_text(pages, "classic/index.html")
@@ -265,26 +266,27 @@ the_pages_of_a_small_site :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(features, `<a href="../changelog/">changelog</a>`), "the classic changelog")
 	testing.expect(t, strings.contains(page_text(pages, "classic/screenshots/index.html"), `<script src="../../gallery.js" defer></script>`), "the viewer's script")
 	testing.expect(t, strings.contains(page_text(pages, "classic/changelog/index.html"), `<a href="../../changelog/">Modern version</a>`), "the modern changelog")
+
 	for p in pages { testing.expectf(t, !strings.contains(p.text, `href="index.html`), "{} names no index.html", p.path) }
 }
 
 @(test)
 a_home_page_without_its_parts_is_refused :: proc(t: ^testing.T) {
-	releases := parse_changelog(SAMPLE_CHANGES)
+	releases   := parse_changelog(SAMPLE_CHANGES)
 	no_mark, _ := strings.replace_all(SAMPLE_HOME, WHATS_NEW, "", context.temp_allocator)
-	_, why := make_pages(no_mark, releases)
+	_, why     := make_pages(no_mark, releases)
 	testing.expect(t, why != "", "no mark for the news")
 	no_link, _ := strings.replace_all(SAMPLE_HOME, CLASSIC_LINK, "", context.temp_allocator)
-	_, why = make_pages(no_link, releases)
+	_, why      = make_pages(no_link, releases)
 	testing.expect(t, why != "", "no link to the classic pages")
 	no_gallery, _ := strings.replace_all(SAMPLE_HOME, `class="gallery"`, "", context.temp_allocator)
-	_, why = make_pages(no_gallery, releases)
+	_, why         = make_pages(no_gallery, releases)
 	testing.expect(t, why != "", "no gallery")
 }
 
 @(test)
 what_a_page_says_when_shared :: proc(t: ^testing.T) {
-	m := sample_meta()
+	m    := sample_meta()
 	html := `<title>A &amp; b</title><meta name="description" content="c"></head>`
 	tags := page_tags(m, html, cat(m.url, "a.html"), false, {1200, 630})
 	testing.expect(t, strings.contains(tags, `<meta property="og:title" content="A &amp; b">`), "its own title, already escaped")
@@ -305,14 +307,16 @@ what_a_page_says_when_shared :: proc(t: ^testing.T) {
 @(test)
 the_json_files_are_json :: proc(t: ^testing.T) {
 	m := sample_meta()
-	for text in ([]string{structured_data(m), web_manifest(m, "1x1")}) {
-		value, err := json.parse(transmute([]byte)text, allocator = context.temp_allocator)
-		testing.expect_value(t, err, json.Parse_Error{})
+
+	for text in ([]string { structured_data(m), web_manifest(m, "1x1") }) {
+		value, err := json.parse(transmute([]byte) text, allocator = context.temp_allocator)
+		testing.expect_value(t, err, json.Parse_Error {})
 		_, is_object := value.(json.Object)
 		testing.expect(t, is_object)
 	}
-	value, _ := json.parse(transmute([]byte)structured_data(m), allocator = context.temp_allocator)
-	o, _ := value.(json.Object)
+
+	value, _ := json.parse(transmute([]byte) structured_data(m), allocator = context.temp_allocator)
+	o, _     := value.(json.Object)
 	testing.expect_value(t, (json.object_get(&o, "description") or_else nil).(json.String), `A "thing" & more`)
 	testing.expect_value(t, (json.object_get(&o, "license") or_else nil).(json.String), "https://opensource.org/license/mit")
 }
@@ -320,7 +324,7 @@ the_json_files_are_json :: proc(t: ^testing.T) {
 @(test)
 the_address_leads_every_file :: proc(t: ^testing.T) {
 	m := sample_meta()
-	testing.expect(t, strings.contains(sitemap_xml([]string{cat(m.url, "b"), m.url}), cat("<loc>", m.url, "</loc></url>\n  <url><loc>", m.url, "b</loc>")), "the sitemap is sorted")
+	testing.expect(t, strings.contains(sitemap_xml([]string {cat(m.url, "b"), m.url}), cat("<loc>", m.url, "</loc></url>\n  <url><loc>", m.url, "b</loc>")), "the sitemap is sorted")
 	testing.expect(t, strings.contains(robots_txt(m), cat(m.url, "sitemap.xml")))
 	testing.expect(t, strings.has_suffix(card_html(m, "x"), "</p></main>"))
 }
@@ -352,19 +356,21 @@ a_small_site_is_made :: proc(t: ^testing.T) {
 	site, out, changes := cat(root, "/site"), cat(root, "/out"), cat(root, "/CHANGELOG.md")
 	testing.expect(t, os.make_directory_all(cat(site, "/img")) == .None)
 	// (a PNG's signature and IHDR: what is read of the logo is its size)
-	png := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 2, 0, 0, 0, 1, 0}
+	png := []byte {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 2, 0, 0, 0, 1, 0}
 	testing.expect(t, os.write_entire_file(cat(site, "/img/logo.png"), png) == .None)
 	testing.expect(t, os.write_entire_file(cat(site, "/img/card.png"), png) == .None)
 	testing.expect(t, os.write_entire_file(cat(site, "/index.html"), transmute([]u8)(SAMPLE_HOME)) == .None)
 	testing.expect(t, os.write_entire_file(changes, transmute([]u8)(SAMPLE_CHANGES)) == .None)
 
-	testing.expect(t, build_changelog(site, out, {changes = changes}), "the changelog's pages")
-	m := sample_meta()
+	testing.expect(t, build_changelog(site, out, {.changes}), "the changelog's pages")
+	m        := sample_meta()
 	m.changes = changes
 	testing.expect(t, build_meta(m, out, out), "what they say when shared")
-	for file in ([]string{"index.html", "changelog/index.html", "classic/index.html", "classic/features/index.html", "classic/screenshots/index.html", "classic/changelog/index.html", "feed.xml", "sitemap.xml", "site.webmanifest", "llms.txt", "404.html"}) {
+
+	for file in ([]string { "index.html", "changelog/index.html", "classic/index.html", "classic/features/index.html", "classic/screenshots/index.html", "classic/changelog/index.html", "feed.xml", "sitemap.xml", "site.webmanifest", "llms.txt", "404.html" }) {
 		testing.expectf(t, os.exists(cat(out, "/", file)), "{} is made", file)
 	}
+
 	testing.expect(t, !os.exists(cat(out, "/robots.txt")), "no robots.txt off a domain of its own")
 	manifest, _ := read_utf8(cat(out, "/site.webmanifest"))
 	testing.expect(t, strings.contains(manifest, `"sizes": "512x256"`), manifest)
@@ -383,7 +389,7 @@ a_small_site_is_made :: proc(t: ^testing.T) {
 // A site whose changelog is a folder and whose anchors have no dots (Wren's): the feed points there.
 @(test)
 a_version_is_told_where_the_site_says :: proc(t: ^testing.T) {
-	m := Meta{url = "https://example.org/"}
+	m := Meta {url = "https://example.org/"}
 	testing.expect_value(t, version_address(m, "1.2.3"), "https://example.org/changelog/#v1.2.3")
 	m.changelog_page = "changelog/"
 	m.version_anchor = proc(v: string) -> string { s, _ := strings.replace_all(v, ".", "-", context.temp_allocator); return cat("v", s) }
@@ -394,7 +400,7 @@ a_version_is_told_where_the_site_says :: proc(t: ^testing.T) {
 @(test)
 a_download_for_each_system :: proc(t: ^testing.T) {
 	page := "<div class=\"actions\"><!-- download --></div><p><!-- download-others --> · MIT</p></body>"
-	downloads := []Download{
+	downloads := []Download {
 		{os = "windows", label = "Windows", href = "w.zip", detail = "x64 · .zip"},
 		{os = "linux", label = "Linux", href = "l.tar.gz", detail = "x64 · .tar.gz"},
 	}
@@ -427,16 +433,16 @@ the_site_command_builds_the_project_site :: proc(t: ^testing.T) {
 	defer _ = os.remove_all(root)
 	site, out, changes := cat(root, "/site"), cat(root, "/out"), cat(root, "/CHANGELOG.md")
 	testing.expect(t, os.make_directory_all(cat(site, "/img")) == .None)
-	png := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 2, 0, 0, 0, 1, 0}
+	png := []byte {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 2, 0, 0, 0, 1, 0}
 	testing.expect(t, os.write_entire_file(cat(site, "/img/logo.png"), png) == .None)
 	testing.expect(t, os.write_entire_file(cat(site, "/img/card.png"), png) == .None)
 	testing.expect(t, os.write_entire_file(cat(site, "/index.html"), transmute([]u8)(SAMPLE_HOME)) == .None)
 	testing.expect(t, os.write_entire_file(changes, transmute([]u8)(SAMPLE_CHANGES)) == .None)
-	m := sample_meta()
+	m        := sample_meta()
 	m.changes = changes
-	c := command({meta = m, dir = site})
+	c        := command({meta = m, dir = site})
 	defer memory.free((^Project_Site)(c.user), context.allocator)
-	cs := []toolbox.Command{c}
+	cs := []toolbox.Command {c}
 	testing.expect_value(t, toolbox.dispatch("sampletool", cs, {"site", "build", site, out}), cli.Exit.Done)
 	testing.expect(t, os.exists(cat(out, "/changelog/index.html")) && os.exists(cat(out, "/feed.xml")), "the pages and the feed")
 	testing.expect_value(t, toolbox.dispatch("sampletool", cs, {"site", "build", site}), cli.Exit.Usage)
@@ -447,29 +453,31 @@ the_site_command_builds_the_project_site :: proc(t: ^testing.T) {
 @(test)
 the_nav_and_the_footer_are_the_metas :: proc(t: ^testing.T) {
 	page := "<header class=\"bar\"><a class=\"brand\" href=\"#\">x</a> <!-- site-nav --></header>\n<!-- site-footer -->"
-	m := sample_meta()
+	m    := sample_meta()
 	m.publisher_logo, m.licence, m.footer_note = "img/maker.png", "MIT", "Not <a href=\"https://a.org\">theirs</a>"
 	plain, why := with_frame(page, m)
 	testing.expect_value(t, why, "")
 	testing.expect(t, strings.contains(plain, `<a href="changelog/">Changelog</a>`) && !strings.contains(plain, "Pricing") && !strings.contains(plain, BUY_LABEL), "no shop, no pricing")
 	testing.expect(t, !strings.contains(plain, ">Docs<"), "no Docs section, no Docs link")
-	m.docs = true
+	m.docs         = true
 	documented, _ := with_frame(page, m)
-	docs_nav := between(documented, `<nav id="nav">`, "</nav>")
+	docs_nav      := between(documented, `<nav id="nav">`, "</nav>")
 	features, docs, download := strings.index_string(docs_nav, ">Features<"), strings.index_string(docs_nav, `<a href="docs/">Docs</a>`), strings.index_string(docs_nav, ">Download<")
 	testing.expect(t, features < docs && docs < download, "Docs, after Features, before Download")
-	testing.expect_value(t, classic_link("docs/"), "/docs/")   // (the classic pages link the same Docs)
-	m.docs = false
-	m.shop = Shop{name = "Thing", home = "../"}
+	testing.expect_value(t, classic_link("docs/"), "/docs/") // (the classic pages link the same Docs)
+	m.docs     = false
+	m.shop     = Shop {name = "Thing", home = "../"}
 	framed, _ := with_frame(page, m)
-	nav := between(framed, `<nav id="nav">`, "</nav>")
-	order := [5]string{`href="#features">Features`, `href="#download">Download`, `href="changelog/">Changelog`, `href="https://example.org/repo">GitHub`, `<a href="pricing/" class="btn accent nav-buy">Buy license</a>`}
-	at := -1
+	nav       := between(framed, `<nav id="nav">`, "</nav>")
+	order     := [`href="#features">Features`, `href="#download">Download`, `href="changelog/">Changelog`, `href="https://example.org/repo">GitHub`, `<a href="pricing/" class="btn accent nav-buy">Buy license</a>`]
+	at        := -1
+
 	for o in order {
 		i := strings.index_string(nav, o)
 		testing.expectf(t, i > at, "{}, after the one before", o)
 		at = i
 	}
+
 	footer := between(framed, "<footer>", "</footer>")
 	testing.expect(t, strings.contains(footer, `<img src="img/maker.png" alt="" width="16" height="16"><a href="https://example.org">Some Co</a>`), "the maker")
 	testing.expect(t, strings.contains(footer, `<a href="pricing/">Pricing</a> · <a href="privacy/">Privacy</a> · <a href="terms/">Terms</a> · <a href="refunds/">Refunds</a> · <a href="imprint/">Imprint</a> · <a href="https://example.org/repo">GitHub</a>`), "the shop's pages, in Wren's order, and the source")
@@ -480,10 +488,10 @@ the_nav_and_the_footer_are_the_metas :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(llms_txt(m), cat("[Pricing](", m.url, "pricing/)")), "llms.txt names the pricing page")
 	read := nav_links(nav)
 	testing.expect_value(t, len(read), 5)
-	testing.expect_value(t, read[4], Link{"pricing/", BUY_LABEL})   // (the classic nav keeps the shop: its class comes after the href)
+	testing.expect_value(t, read[4], Link {"pricing/", BUY_LABEL}) // (the classic nav keeps the shop: its class comes after the href)
 
-	_, why = with_frame(page, Meta{})
+	_, why = with_frame(page, Meta {})
 	testing.expect(t, why != "", "a mark and no Meta")
-	same, _ := with_frame("<footer></footer>", Meta{})
+	same, _ := with_frame("<footer></footer>", Meta {})
 	testing.expect_value(t, same, "<footer></footer>")
 }

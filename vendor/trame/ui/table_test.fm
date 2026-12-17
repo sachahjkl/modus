@@ -1,0 +1,30 @@
+#module ui
+
+#import "std:strings"
+#import "std:testing"
+
+@(test)
+text_shown_preserves_literal_hashes_before_a_box_id :: proc(t: ^testing.T) {
+	examples := [][2]string {
+		{"", ""},
+		{"café.txt", "café.txt"},
+		{"café#東京", "café#東京"},
+		{"café##東京", "café#\u200b#東京"},
+		{"café###東京", "café#\u200b#\u200b#東京"},
+		{"####図#####.txt", "#\u200b#\u200b#\u200b#図#\u200b#\u200b#\u200b#\u200b#.txt"},
+		{"résumé#", "résumé#\u200b"},
+		{"résumé####", "résumé#\u200b#\u200b#\u200b#\u200b"},
+		{"#", "#\u200b"},
+	}
+
+	for example in examples {
+		name, expected := example[0], example[1]
+		shown := text_shown(name)
+		key   := strings.concatenate({shown, "###clé"}, context.temp_allocator) or_else ""
+		testing.expect_value(t, display_part(shown), expected)
+		testing.expect_value(t, hash_part(shown), expected)
+		testing.expect_value(t, display_part(key), expected)
+		testing.expect_value(t, hash_part(key), "clé")
+		if name == expected { testing.expect(t, raw_data(shown) == raw_data(name), "no allocation for unchanged text") }
+	}
+}

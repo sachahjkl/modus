@@ -22,7 +22,7 @@ trace_on :: proc() -> bool { return render_trace() }
 
 // A trigger: the clock starts.
 trace_start :: proc(what: string) {
-	if !render_trace() { return }
+	if !render_trace() do return
 	now := i64(time.monotonic_now())
 	trace_from.store(now, .Release)
 	trace_last.store(now, .Release)
@@ -31,18 +31,18 @@ trace_start :: proc(what: string) {
 
 // A step of the interface's thread done: its own time, and the time since the trigger.
 trace_mark :: proc(what: string) {
-	if !render_trace() { return }
+	if !render_trace() do return
 	from := trace_from.load(.Acquire)
-	if from == 0 { return }
-	now := i64(time.monotonic_now())
+	if from == 0 do return
+	now  := i64(time.monotonic_now())
 	last := trace_last.exchange(now, .Acq_Rel)
 	fmt.eprint("trace: {:<28} +{:>6.1f} ms  ({:>6.1f} ms)\n", what, f64(now - last) / 1e6, f64(now - from) / 1e6)
 }
 
 // A step of another thread (a worker's): the time since the trigger only (the steps' own clock is the interface's).
 trace_note :: proc(what: string) {
-	if !render_trace() { return }
+	if !render_trace() do return
 	from := trace_from.load(.Acquire)
-	if from == 0 { return }
+	if from == 0 do return
 	fmt.eprint("trace:   (worker) {:<19}          ({:>6.1f} ms)\n", what, f64(i64(time.monotonic_now()) - from) / 1e6)
 }

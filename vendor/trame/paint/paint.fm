@@ -7,7 +7,6 @@
 // only when a file is written.
 #module paint
 
-#import "base:runtime"
 #import "std:math"
 turn :: #import "../turn"
 #import "std:memory"
@@ -15,7 +14,7 @@ turn :: #import "../turn"
 // A colour, not premultiplied: red, green, blue and alpha, from 0 to 1.
 Color :: [4]f32
 
-TRANSPARENT :: Color{}
+TRANSPARENT :: Color {}
 
 // 0xRRGGBB and an alpha of 0 to 255, as a Color.
 hex :: proc(rgb: u32, alpha: int = 255) -> Color {
@@ -27,7 +26,7 @@ Matrix :: struct {
 	xx, yx, xy, yy, x, y: f32,
 }
 
-IDENTITY :: Matrix{xx = 1, yy = 1}
+IDENTITY :: Matrix {xx = 1, yy = 1}
 
 // Where GDI+ puts a shape drawn with antialiasing and its default pixel offset mode, relative to this package: its pixel i
 // covers [i - 0.5, i + 0.5), and its samples sit an eighth of a pixel off the centre (measured against its pictures). A
@@ -52,23 +51,23 @@ multiply :: proc(first, then: Matrix) -> Matrix {
 
 // translate, scale and rotate_at put their step before `m`: points go through the step first, then through `m`. A chain
 // built from IDENTITY therefore reads in the order of GDI+'s Matrix calls (the default MatrixOrder.Prepend).
-translate :: proc(m: Matrix, dx, dy: f32) -> Matrix { return multiply({xx = 1, yy = 1, x = dx, y = dy}, m) }
+translate :: proc(m: Matrix, dx, dy: f32) -> Matrix { return multiply({ xx = 1, yy = 1, x = dx, y = dy }, m) }
 
-scale :: proc(m: Matrix, sx, sy: f32) -> Matrix { return multiply({xx = sx, yy = sy}, m) }
+scale :: proc(m: Matrix, sx, sy: f32) -> Matrix { return multiply({ xx = sx, yy = sy }, m) }
 
 // A rotation by `turns` about (cx, cy); a positive angle turns clockwise on a canvas, whose y axis points down.
 rotate_at :: proc(m: Matrix, turns, cx, cy: f32) -> Matrix {
 	s, c := turn.sincos(turns)
-	r := Matrix{xx = c, yx = s, xy = -s, yy = c}
-	r.x = cx - (c * cx - s * cy)
-	r.y = cy - (s * cx + c * cy)
+	r    := Matrix {xx = c, yx = s, xy = -s, yy = c}
+	r.x   = cx - (c * cx - s * cy)
+	r.y   = cy - (s * cx + c * cy)
 	return multiply(r, m)
 }
 
 invert :: proc(m: Matrix) -> Matrix {
 	det := m.xx * m.yy - m.xy * m.yx
-	if det == 0 { return {} }
-	i := Matrix{xx = m.yy / det, yx = -m.yx / det, xy = -m.xy / det, yy = m.xx / det}
+	if det == 0 do return {}
+	i  := Matrix {xx = m.yy / det, yx = -m.yx / det, xy = -m.xy / det, yy = m.xx / det}
 	i.x = -(i.xx * m.x + i.xy * m.y)
 	i.y = -(i.yx * m.x + i.yy * m.y)
 	return i
@@ -86,14 +85,14 @@ Canvas :: struct {
 	width, height: int,
 	pixels:        [][4]f32,
 	transform:     Matrix,
-	clip:          []f32,
-	allocator:     Allocator,
+	clip:      []f32,
+	allocator: Allocator,
 }
 
 // A transparent canvas.
 canvas_make :: proc(width, height: int, allocator: Allocator = context.allocator) -> Canvas {
 	pixels, _ := memory.make_slice([4]f32, width * height, allocator)
-	return {width = width, height = height, pixels = pixels, transform = IDENTITY, allocator = allocator}
+	return {.width, .height, .pixels, transform = IDENTITY, .allocator}
 }
 
 canvas_destroy :: proc(c: ^Canvas) {
@@ -105,14 +104,15 @@ canvas_destroy :: proc(c: ^Canvas) {
 // Every pixel the clip reaches becomes `color` (the clip's edge in proportion), as GDI+'s Graphics.Clear does.
 clear :: proc(c: ^Canvas, color := TRANSPARENT) {
 	p := premultiply(color)
+
 	for &px, i in c.pixels {
-		k := c.clip == nil ? 1 : c.clip[i]
+		k := c.clip == nil ?1: c.clip[i]
 		px = p * k + px * (1 - k)
 	}
 }
 
 @(private)
-premultiply :: proc(c: Color) -> [4]f32 { return {c.r * c.a, c.g * c.a, c.b * c.a, c.a} }
+premultiply :: proc(c: Color) -> [4]f32 { return { c.r * c.a, c.g * c.a, c.b * c.a, c.a } }
 
 // A figure's points, as the rasterizer and the stroker take them: a closed one returns to its first point.
 @(private)

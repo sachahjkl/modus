@@ -53,10 +53,11 @@ The widget has two more machines of its own:
   then laid over the picture's bytes (source over). A canvas of the whole picture holds 16 bytes a pixel: 130 MB for a
   4K screenshot. Pixelate and Blur read the picture as it came, as the screen shows them: a shape under a blurred box
   is hidden by it, not blurred into it.
-- **Text: outlines taken on the interface's thread, filled on a chore.** The font state is the interface thread's (as
-  `licence_card_engrave.fm` knows). At Done, the widget shapes each text and takes its glyphs' outlines into paths in
-  the picture's pixels: a few dozen glyphs, once. The chore fills them. The measure of a text (its box, its hit test)
-  is a procedure that the program's font answers (`Measure`), so the model knows no font.
+- **Text: the preview uses prepared faces and widths.** A first frame can precede the bold face.
+  Look it up again on each build. At Done, the flattening worker takes the outlines from the copied shapes.
+  It holds the window's font state until the paths are complete. It never reads the live editor.
+  The editor and the task each own a reference. A dropped reply can run on a worker during window teardown.
+  It releases the task reference without looking at the editor.
 - **The pen is `trame:ink`.** A pen shape keeps its samples (position, time, pressure, tilt). The model keeps its ink
   outline as a polygon and as triangles, made again only when its samples or its width change; a move shifts them.
   The screen draws the triangles (`draw.triangle`: a long stroke passes the points that `trame:draw` takes in one fill);

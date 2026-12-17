@@ -1,0 +1,29 @@
+#module mermaid
+
+#import "std:strings"
+svg :: #import "../svg"
+
+@(default_calling_convention = "c")
+#foreign _ {
+	@(private) trame_math_render :: proc(src: [^]u8, src_len: uint, display: u8, out: ^[^]u8, out_len: ^uint) -> i32 ---
+}
+
+// Lay out LaTeX math on a worker. `display` selects display style; false selects inline style.
+// The drawing and ascent are in em. Ascent is the distance from the top of the view to the baseline.
+// The caller destroys the drawing with svg.destroy. On failure, `why` is in temporary memory.
+math_layout :: proc(text: string, display: bool) -> (doc: svg.Document, ascent: f32, why: string) {
+	p: [^]u8
+	n: uint
+	code := trame_math_render(raw_data(text), uint(len(text)), display ?u8(1): u8(0), &p, &n)
+	if p == nil do return {}, 0, "the math renderer failed"
+	defer trame_mermaid_free(p, n)
+	if code != TRAME_MERMAID_OK {
+		return {}, 0, strings.clone(string(p[:n]), context.temp_allocator) or_else "the math renderer failed"
+	}
+	d := svg.parse(string(p[:n])) or { return {}, 0, "the math renderer gave no drawing" }
+	if d.items.count == 0 || d.view[2] <= 0 || d.view[3] <= 0 {
+		svg.destroy(&d)
+		return {}, 0, "the math renderer gave no drawing"
+	}
+	return d, -d.view[1], ""
+}

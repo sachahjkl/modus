@@ -18,9 +18,9 @@ WEBP_QUALITY :: 90
 webp_encode :: proc(encoder, src, dst: string, width: int = 0, quality := WEBP_QUALITY) -> bool {
 	// (-preset first: cwebp reads it before the options it sets)
 	command := collections.array_make(string, 0, context.temp_allocator)
-	collections.append_slice(&command, []string{encoder, "-preset", "text", "-q", fmt.temp("{}", quality), "-metadata", "none", "-quiet"})
-	if width > 0 { collections.append_slice(&command, []string{"-resize", fmt.temp("{}", width), "0"}) }
-	collections.append_slice(&command, []string{src, "-o", dst})
+	_        = collections.append_slice(&command, []string {encoder, "-preset", "text", "-q", fmt.temp("{}", quality), "-metadata", "none", "-quiet"})
+	if width > 0 { _ = collections.append_slice(&command, []string { "-resize", fmt.temp("{}", width), "0" }) }
+	_  = collections.append_slice(&command, []string {src, "-o", dst})
 	r := tk_process.run(collections.to_slice(&command), {}, context.temp_allocator)
 	if !r.started {
 		_ = os.write_standard_error(fmt.temp("webp: {} did not start (libwebp's encoder: nix libwebp, Debian webp)\n", encoder))
@@ -40,11 +40,11 @@ image_width :: proc(data: []u8) -> (width: int, ok: bool) {
 	}
 	if len(data) < 30 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" { return }
 	switch string(data[12:16]) {
-	case "VP8 ":   // lossy: after the frame tag and the start code, 14 bits of width
+	case "VP8 ": // lossy: after the frame tag and the start code, 14 bits of width
 		return (int(data[26]) | int(data[27]) << 8) & 0x3fff, true
-	case "VP8L":   // lossless: after the signature byte, 14 bits of width less one
+	case "VP8L": // lossless: after the signature byte, 14 bits of width less one
 		return (int(data[21]) | int(data[22]) << 8) & 0x3fff + 1, true
-	case "VP8X":   // extended: 24 bits of the canvas's width less one
+	case "VP8X": // extended: 24 bits of the canvas's width less one
 		return (int(data[24]) | int(data[25]) << 8 | int(data[26]) << 16) + 1, true
 	}
 	return

@@ -22,7 +22,7 @@ platform_backend :: proc() -> ^Backend { return nil }
 darwin_default_install_dir :: proc(o: ^Integration_Options, allocator: Allocator) -> string {
 	home, found := os.lookup_env("HOME", context.temp_allocator)
 	if !found || !filepath.is_absolute(home) { return "" }
-	return (strings.concatenate([]string{home, "/Applications/", o.identity.name, ".app"}, allocator) or_else "")
+	return (strings.concatenate([]string {home, "/Applications/", o.identity.name, ".app"}, allocator) or_else "")
 }
 
 set_process_identity :: proc(id: Identity) {}

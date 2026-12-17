@@ -9,15 +9,14 @@ fmt :: #import "std:format"
 signing :: #import "../signing"
 licence :: #import "../licence"
 testkit :: #import "../testkit"
-#import "std:collections"
 #import "std:memory"
 
 @(private = "file")
-TOOL_PRODUCT :: licence.Product{
-	name           = "sample",
-	title          = "Sample",
-	version_tag    = "SAMPLE1",
-	sign_context   = "sample-licence-v1\n",
+TOOL_PRODUCT :: licence.Product {
+	name         = "sample",
+	title        = "Sample",
+	version_tag  = "SAMPLE1",
+	sign_context = "sample-licence-v1\n",
 	file_extension = ".samplelicence",
 	dev_public_key = "zHs7wxUEefqH37-vN5cKoTnZOCCFBnmcoQGrw6i3UAk",
 	editions       = {0 = {id = "supporter", title = "Supporter"}, 1 = {id = "patron", title = "Patron"}},
@@ -41,7 +40,7 @@ licence_commands_are_named :: proc(t: ^testing.T) {
 
 @(test)
 licence_keys_and_issue :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "toolbox-licence-keys")
+	dir  := testkit.temp_folder(t, "toolbox-licence-keys")
 	tool := tool_in(fmt.temp("{}/not/made/yet", dir))
 	testing.expect_value(t, licence_keygen(tool, nil), "")
 	key_file := fmt.temp("{}/not/made/yet/private.key", dir)
@@ -55,10 +54,10 @@ licence_keys_and_issue :: proc(t: ^testing.T) {
 	testing.expect_value(t, licence_issue(tool, {"-name:Jeanne Dupont", "-email:jeanne@example.org", "-edition:patron", "-order:SAMPLE-7", "-date:2026-10-22", fmt.temp("-out:{}", out)}), "")
 	file, _ := os.read_entire_file(out, context.temp_allocator)
 	testing.expect(t, strings.has_prefix(string(file), "# Sample licence (Patron) for Jeanne Dupont\n# Order SAMPLE-7, 2026-10-22.\n# Open this file with Sample.\n"), string(file))
-	data, _ := os.read_entire_file(key_file, context.temp_allocator)
+	data, _  := os.read_entire_file(key_file, context.temp_allocator)
 	seed, ok := signing.key_decode(licence.normalize(string(data), context.temp_allocator))
 	testing.expect(t, ok)
-	pub, _ := signing.public_key_of(seed[:], context.temp_allocator)
+	pub, _   := signing.public_key_of(seed, context.temp_allocator)
 	lic, err := licence.verify(TOOL_PRODUCT, string(file), pub, context.temp_allocator)
 	testing.expect_value(t, err, licence.Error.None)
 	testing.expect_value(t, lic.edition, "patron")
@@ -97,31 +96,33 @@ licence_secrets_cannot_be_committed :: proc(t: ^testing.T) {
 
 @(test)
 dotenv_keeps_the_workers_secrets :: proc(t: ^testing.T) {
-	text := "LICENSE_PRIVATE_KEY=abc\nPADDLE_LIVE_SETUP_KEY=wide\n# a comment\nPADDLE_API_KEY=k=v\nnot a line\n"
-	keys := WORKER_SECRETS
-	kept, names := dotenv_keep(text, keys[:])
+	text        := "LICENSE_PRIVATE_KEY=abc\nPADDLE_LIVE_SETUP_KEY=wide\n# a comment\nPADDLE_API_KEY=k=v\nnot a line\n"
+	keys        := WORKER_SECRETS
+	kept, names := dotenv_keep(text, keys)
 	testing.expect_value(t, kept, "LICENSE_PRIVATE_KEY=abc\nPADDLE_API_KEY=k=v\n")
 	testing.expect_value(t, len(names), 2)
 	testing.expect(t, !strings.contains(kept, "SETUP"))
 	// out of a work tree only when git ignores it
-	testing.expect(t, strings.has_prefix(sops_dotenv("none.yaml", "src/toolbox/secrets.env", keys[:]), "refused"))
+	testing.expect(t, strings.has_prefix(sops_dotenv("none.yaml", "src/toolbox/secrets.env", keys), "refused"))
 }
 
 @(test)
 paddle_catalogue_bodies :: proc(t: ^testing.T) {
-	tool := tool_in("")
+	tool        := tool_in("")
 	amounts, ok := paddle_amounts(TOOL_PRODUCT, "supporter=2900, patron=9900")
 	testing.expect(t, ok)
 	testing.expect_value(t, len(amounts), 2)
-	for bad in ([]string{"", "supporter", "supporter=", "supporter=29.00", "founder=100"}) {
+
+	for bad in ([]string { "", "supporter", "supporter=", "supporter=29.00", "founder=100" }) {
 		_, good := paddle_amounts(TOOL_PRODUCT, bad)
 		testing.expectf(t, !good, "{:q}", bad)
 	}
+
 	product := paddle_product_body(tool.paddle)
 	testing.expect_value(t, product, `{"name":"Sample User Licence","tax_category":"standard","description":"A licence of Sample."}`)
-	price := paddle_price_body(TOOL_PRODUCT, tool.paddle, "pro_1", amounts[1])
+	price  := paddle_price_body(TOOL_PRODUCT, tool.paddle, "pro_1", amounts[1])
 	v, err := json.parse(price, {}, context.temp_allocator)
-	testing.expect_value(t, err, json.Parse_Error{})
+	testing.expect_value(t, err, json.Parse_Error {})
 	o := v.(json.Object)
 	testing.expect_value(t, string((json.object_get(&o, "product_id") or_else nil).(json.String)), "pro_1")
 	testing.expect_value(t, string((json.object_get(&o, "name") or_else nil).(json.String)), "Patron")
@@ -135,10 +136,10 @@ paddle_catalogue_bodies :: proc(t: ^testing.T) {
 // The Worker's file of a product: it reads as JSON with comments, and says what the product says.
 @(test)
 the_worker_file_says_the_product :: proc(t: ^testing.T) {
-	text := worker_config(TOOL_PRODUCT, {origin = "https://sample.example.org"}, context.temp_allocator)
+	text   := worker_config(TOOL_PRODUCT, {origin = "https://sample.example.org"}, context.temp_allocator)
 	v, err := json.parse(text, {allow_comments = true, allow_trailing_commas = true}, context.temp_allocator)
 	if !testing.expectf(t, err.kind == .None, "JSON with comments: {}\n{}", int(err.kind), text) { return }
-	top := v.(json.Object)
+	top  := v.(json.Object)
 	vars := (json.object_get(&top, "vars") or_else nil).(json.Object)
 	testing.expect_value(t, (json.object_get(&top, "name") or_else nil).(json.String), "sample-licence")
 	testing.expect_value(t, (json.object_get(&vars, "VERSION_TAG") or_else nil).(json.String), TOOL_PRODUCT.version_tag)
@@ -146,7 +147,7 @@ the_worker_file_says_the_product :: proc(t: ^testing.T) {
 	testing.expect_value(t, (json.object_get(&vars, "FILE_EXTENSION") or_else nil).(json.String), TOOL_PRODUCT.file_extension)
 	editions, eerr := json.parse(string((json.object_get(&vars, "EDITIONS") or_else nil).(json.String)), {}, context.temp_allocator)
 	if !testing.expectf(t, eerr.kind == .None, "the editions: {} in {:q}", int(eerr.kind), "<json.Value>") { return }
-	editions_arr := editions.(json.Array)
+	editions_arr  := editions.(json.Array)
 	first_edition := json.array_slice(&editions_arr)[0].(json.Object)
 	testing.expect_value(t, (json.object_get(&first_edition, "id") or_else nil).(json.String), TOOL_PRODUCT.editions[0].id)
 	sandbox := (json.object_get(&((json.object_get(&((json.object_get(&top, "env") or_else nil).(json.Object)), "sandbox") or_else nil).(json.Object)), "vars") or_else nil).(json.Object)

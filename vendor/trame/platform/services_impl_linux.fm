@@ -5,7 +5,6 @@
 // (Inhibit returns a cookie, UnInhibit takes it) over the session bus — the portal's Inhibit is the sandboxed
 // equivalent, left as a note. Recent files are appended to the freedesktop recently-used.xbel the file managers read.
 
-#import "base:runtime"
 #import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
@@ -27,19 +26,19 @@ Idle_Record :: struct {
 @(private)
 idle_inhibit_linux :: proc(w: ^Window, reason: string) -> Idle_Inhibit {
 	conn := session_bus()
-	if conn == nil { return 0 }
+	if conn == nil do return 0
 	wr := dbus.body_writer()
 	dbus.w_string(&wr, "trame")
 	dbus.w_string(&wr, reason)
 	msg, ok := dbus.call(conn, SCREENSAVER_SERVICE, SCREENSAVER_PATH, SCREENSAVER_SERVICE, "Inhibit", "ss", collections.to_slice(&wr.buf), DBUS_QUICK_CALL_MS)
-	if !ok || msg.type != .Method_Return { return 0 }
-	r := dbus.msg_reader(&msg)
+	if !ok || msg.type != .Method_Return do return 0
+	r      := dbus.msg_reader(&msg)
 	cookie := dbus.r_u32(&r)
 	session.idle_next += 1
 	h := Idle_Inhibit(session.idle_next)
 	// (the thread's list, in the heap as its bus is: session_bus)
 	if (session.idle_records.data == nil) { session.idle_records = collections.array_make(Idle_Record, 0, os.heap_allocator()) }
-	collections.append(&session.idle_records, Idle_Record{handle = h, cookie = cookie, window = w})
+	_ = collections.append(&session.idle_records, Idle_Record {handle = h, .cookie, window = w})
 	return h
 }
 
@@ -53,10 +52,11 @@ idle_release_window :: proc(w: ^Window) {
 
 @(private)
 idle_uninhibit_linux :: proc(h: Idle_Inhibit) {
-	if h == 0 { return }
+	if h == 0 do return
+
 	for rec, i in collections.to_slice(&session.idle_records) {
-		if rec.handle != h { continue }
-		if conn := session_bus(); conn != nil {   // (a bus that went took the inhibition with it)
+		if rec.handle != h do continue
+		if conn := session_bus(); conn != nil { // (a bus that went took the inhibition with it)
 			wr := dbus.body_writer()
 			dbus.w_u32(&wr, rec.cookie)
 			dbus.call_noreply(conn, SCREENSAVER_SERVICE, SCREENSAVER_PATH, SCREENSAVER_SERVICE, "UnInhibit", "u", collections.to_slice(&wr.buf))
@@ -75,51 +75,38 @@ idle_uninhibit_linux :: proc(h: Idle_Inhibit) {
 // application record; this writes the common subset they accept.
 @(private)
 add_recent_file_linux :: proc(path: string, mime: string) {
-	if path == "" { return }
+	if path == "" do return
 	dir := user_dir(.Data, "", context.temp_allocator)
-	if dir == "" { return }
-	file := (strings.concatenate([]string{dir, "/recently-used.xbel"}, context.temp_allocator) or_else "")
-	uri := file_uri(path)
-	m := mime != "" ? mime : guess_mime(path)
-	now := rfc3339_now()
-	entry := (strings.concatenate([]string{
-		"  <bookmark href=\"", uri, "\" added=\"", now, "\" modified=\"", now, "\" visited=\"", now, "\">\n",
-		"    <info><metadata owner=\"http://freedesktop.org\">\n",
-		"      <mime:mime-type type=\"", m, "\"/>\n",
-		"      <bookmark:applications>\n",
-		"        <bookmark:application name=\"trame\" exec=\"&apos;trame %u&apos;\" modified=\"", now, "\" count=\"1\"/>\n",
-		"      </bookmark:applications>\n",
-		"    </metadata></info>\n",
-		"  </bookmark>\n",
-	}, context.temp_allocator) or_else "")
+	if dir == "" do return
+	file := (strings.concatenate([]string {dir, "/recently-used.xbel"}, context.temp_allocator) or_else "")
+	uri  := file_uri(path)
+	m    := mime != "" ?mime: guess_mime(path)
+	now  := rfc3339_now()
+	entry := (strings.concatenate([]string {
+				"  <bookmark href=\"", uri, "\" added=\"", now, "\" modified=\"", now, "\" visited=\"", now, "\">\n",
+				"    <info><metadata owner=\"http://freedesktop.org\">\n",
+				"      <mime:mime-type type=\"", m, "\"/>\n",
+				"      <bookmark:applications>\n",
+				"        <bookmark:application name=\"trame\" exec=\"&apos;trame %u&apos;\" modified=\"", now, "\" count=\"1\"/>\n",
+				"      </bookmark:applications>\n",
+				"    </metadata></info>\n",
+				"  </bookmark>\n",
+			}, context.temp_allocator) or_else "")
 	data := os.read_entire_file(file, context.temp_allocator) or {
 		header := "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xbel version=\"1.0\"\n  xmlns:bookmark=\"http://www.freedesktop.org/standards/desktop-bookmarks\"\n  xmlns:mime=\"http://www.freedesktop.org/standards/shared-mime-info\">\n"
-		out := (strings.concatenate([]string{header, entry, "</xbel>\n"}, context.temp_allocator) or_else "")
-		_ = os.write_entire_file(file, transmute([]u8)out)
+		out    := (strings.concatenate([]string {header, entry, "</xbel>\n"}, context.temp_allocator) or_else "")
+		_       = os.write_entire_file(file, transmute([]u8) out)
 		return
 	}
-	text := string(data)
+	text  := string(data)
 	close := "</xbel>"
-	idx := strings.last_index_string(text, close)
+	idx   := strings.last_index_string(text, close)
 	if idx < 0 {
-		_ = os.write_entire_file(file, transmute([]u8)(strings.concatenate([]string{text, entry}, context.temp_allocator) or_else ""))
+		_ = os.write_entire_file(file, transmute([]u8)(strings.concatenate([]string {text, entry}, context.temp_allocator) or_else ""))
 		return
 	}
-	out := (strings.concatenate([]string{text[:idx], entry, text[idx:]}, context.temp_allocator) or_else "")
-	_ = os.write_entire_file(file, transmute([]u8)out)
-}
-
-@(private)
-posix_getenv :: proc(name: string) -> string {
-	c := (strings.clone_to_cstring(name, context.temp_allocator) or_else nil)
-	v := _getenv(c)
-	return v != nil ? string(v) : ""
-}
-
-libc_svc :: #foreign "system:c"
-@(default_calling_convention = "c", private)
-#foreign libc_svc {
-	@(link_name="getenv") _getenv :: proc(name: cstring) -> cstring ---
+	out := (strings.concatenate([]string {text[:idx], entry, text[idx:]}, context.temp_allocator) or_else "")
+	_    = os.write_entire_file(file, transmute([]u8) out)
 }
 
 @(private)
@@ -140,20 +127,20 @@ guess_mime :: proc(path: string) -> string {
 @(private)
 rfc3339_now :: proc() -> string {
 	// a coarse UTC timestamp good enough for the recent list; the file managers only sort by it
-	t := time.instant_now()
+	t        := time.instant_now()
 	y, mo, d := time.date(t)
 	h, mi, s := time.clock(t)
-	b := strings.builder_make(0, context.temp_allocator)
-	write2 :: proc(b: ^strings.Builder, v: int) { strings.builder_write_byte(b, '0' + u8(v / 10 % 10)); strings.builder_write_byte(b, '0' + u8(v % 10)) }
-	strings.builder_write_byte(&b, '0' + u8(y / 1000 % 10))
-	strings.builder_write_byte(&b, '0' + u8(y / 100 % 10))
-	strings.builder_write_byte(&b, '0' + u8(y / 10 % 10))
-	strings.builder_write_byte(&b, '0' + u8(y % 10))
-	strings.builder_write_byte(&b, '-'); write2(&b, int(mo))
-	strings.builder_write_byte(&b, '-'); write2(&b, d)
-	strings.builder_write_byte(&b, 'T'); write2(&b, h)
-	strings.builder_write_byte(&b, ':'); write2(&b, mi)
-	strings.builder_write_byte(&b, ':'); write2(&b, s)
-	strings.builder_write_byte(&b, 'Z')
+	b        := strings.builder_make(0, context.temp_allocator)
+	write2 :: proc(b: ^strings.Builder, v: int) { _ = strings.builder_write_byte(b, '0' + u8(v / 10 % 10)); _ = strings.builder_write_byte(b, '0' + u8(v % 10)) }
+	_ = strings.builder_write_byte(&b, '0' + u8(y / 1000 % 10))
+	_ = strings.builder_write_byte(&b, '0' + u8(y / 100 % 10))
+	_ = strings.builder_write_byte(&b, '0' + u8(y / 10 % 10))
+	_ = strings.builder_write_byte(&b, '0' + u8(y % 10))
+	_ = strings.builder_write_byte(&b, '-'); write2(&b, int(mo))
+	_ = strings.builder_write_byte(&b, '-'); write2(&b, d)
+	_ = strings.builder_write_byte(&b, 'T'); write2(&b, h)
+	_ = strings.builder_write_byte(&b, ':'); write2(&b, mi)
+	_ = strings.builder_write_byte(&b, ':'); write2(&b, s)
+	_ = strings.builder_write_byte(&b, 'Z')
 	return strings.to_string(&b)
 }

@@ -3,12 +3,13 @@
 // Pure logic and async lifecycle of desktop.Context_Menu: mnemonic stripping, canonical verb filtering, empty submenu
 // and redundant separator pruning, and worker start/query/clear/destroy with zero leaks.
 
-#import "base:runtime"
+#import "base:intrinsics"
 #import "std:sync"
 #import "std:testing"
 time :: #import "std:temporal"
+thread :: #import "std:threads"
+#import "std:memory"
 #import "std:os"
-fmt :: #import "std:format"
 
 @(test)
 context_menu_mnemonic_stripping :: proc(t: ^testing.T) {
@@ -20,12 +21,12 @@ context_menu_mnemonic_stripping :: proc(t: ^testing.T) {
 
 @(test)
 context_menu_prunes_verbs_empty_submenus_and_separators :: proc(t: ^testing.T) {
-	empty_kids := [3]Context_Item{
+	empty_kids := [3]Context_Item {
 		{id = 1, label = "Open", verb = "open"},
 		{separator = true},
 		{id = 2, label = "Delete", verb = "DELETE"},
 	}
-	sub_kids := [6]Context_Item{
+	sub_kids := [6]Context_Item {
 		{separator = true},
 		{id = 10, label = "Extract here", verb = "extract"},
 		{separator = true},
@@ -33,7 +34,7 @@ context_menu_prunes_verbs_empty_submenus_and_separators :: proc(t: ^testing.T) {
 		{id = 11, label = "Add to archive...", verb = "archive"},
 		{separator = true},
 	}
-	raw := [10]Context_Item{
+	raw := [10]Context_Item {
 		{separator = true},
 		{id = 3, label = "Cut", verb = "cut"},
 		{separator = true},
@@ -45,8 +46,8 @@ context_menu_prunes_verbs_empty_submenus_and_separators :: proc(t: ^testing.T) {
 		{id = 20, label = "Open with Code", verb = "VSCode"},
 		{separator = true},
 	}
-	excluded := [3]string{"open", "cut", "delete"}
-	pruned := context_items_prune(raw[:], excluded[:], context.allocator)
+	excluded := ["open", "cut", "delete"]
+	pruned   := context_items_prune(raw, excluded, context.allocator)
 	defer context_items_destroy(pruned, context.allocator)
 
 	// Leading/trailing/duplicate separators, excluded verbs, and the emptied submenu are all gone.
@@ -73,55 +74,90 @@ context_menu_worker_lifecycle :: proc(t: ^testing.T) {
 	State :: struct {
 		lock:   sync.Mutex,
 		done:   sync.Cond,
+		refs:   int,
 		got:    bool,
 		serial: u64,
 		items:  []Context_Item,
 	}
-	st: State
+	st     := memory.new(State, os.heap_allocator()) or_else nil
+	st.refs = 2
 	m: Context_Menu
+	release :: proc(user: rawptr) {
+		state := (^State)(user)
+		if intrinsics.atomic_sub(&state.refs, 1) != 1 do return
+		context_items_destroy(state.items, os.heap_allocator())
+		memory.free(state, os.heap_allocator())
+	}
+	defer release(st)
 
-	serial := context_menu_query(&m, {paths = {"/nonexistent/sample.txt"}}, proc(user: rawptr, serial: u64, items: []Context_Item) {
-		st := (^State)(user)
-		sync.mutex_lock(&st.lock)
-		st.serial = serial
-		st.items = items
-		st.got = true
-		sync.cond_signal(&st.done)
-		sync.mutex_unlock(&st.lock)
-	}, &st)
-	testing.expect(t, serial > 0, "query returns positive serial")
+	submit :: proc(work: proc(data: rawptr), data: rawptr) -> bool {
+		return thread.create_and_start_with_data(data, work, self_cleanup = true) != nil
+	}
+	serial := context_menu_query(&m, { paths = { "/nonexistent/sample.txt" } }, submit, proc(user: rawptr, serial: u64, items: []Context_Item) {
+			st := (^State)(user)
+			sync.mutex_lock(&st.lock)
+			st.serial = serial
+			st.items  = items
+			st.got    = true
+			sync.cond_signal(&st.done)
+			sync.mutex_unlock(&st.lock)
+			release(st)
+		}, st, on_lost = release)
+	if !testing.expect(t, serial > 0, "query returns positive serial") { release(st); return }
 
 	// A barrier, not a latency check: the first query of a process loads the system shell, whose time no code bounds
 	// (it passed 2 s on a loaded CI runner). The bound only ends a run where on_ready never comes.
 	start := time.monotonic_now()
 	sync.mutex_lock(&st.lock)
+
 	for !st.got && time.monotonic_since(start) < CONTEXT_MENU_READY_BOUND {
 		_ = sync.cond_wait_with_timeout(&st.done, &st.lock, CONTEXT_MENU_READY_BOUND - time.monotonic_since(start))
 	}
-	sync.mutex_unlock(&st.lock)
 
-	context_menu_clear(&m)
-	// Join the worker before reading: an on_ready that comes after the bound then writes before the read, and its
-	// items are freed, not leaked.
-	context_menu_destroy(&m)
-	sync.mutex_lock(&st.lock)
-	got, got_serial, items := st.got, st.serial, st.items
+	got, got_serial := st.got, st.serial
 	sync.mutex_unlock(&st.lock)
-	defer context_items_destroy(items, os.heap_allocator())
+	context_menu_clear(&m)
+	context_menu_destroy(&m)
 	testing.expectf(t, got, "worker called on_ready within {}", i64(CONTEXT_MENU_READY_BOUND))
 	testing.expect_value(t, got_serial, serial)
 }
 
 @(test)
+context_menu_releases_superseded_requests_before_the_worker_starts :: proc(t: ^testing.T) {
+	Menu_Results :: struct { received, discarded: int }
+	results: Menu_Results
+	menu: Context_Menu
+	submit :: proc(_: proc(data: rawptr), _: rawptr) -> bool { return true }
+
+	ready :: proc(data: rawptr, _: u64, _: []Context_Item) { (^Menu_Results)(data).received += 1 }
+
+	lost :: proc(data: rawptr) { (^Menu_Results)(data).discarded += 1 }
+	target := Context_Target {paths = {"/nonexistent/sample.txt"}}
+	first  := context_menu_query(&menu, target, submit, ready, &results, on_lost = lost)
+	second := context_menu_query(&menu, target, submit, ready, &results, on_lost = lost)
+	worker := menu.worker
+	defer if worker != nil { context_menu_destroy(&menu); context_menu_start(worker) }
+	if !testing.expect(t, first > 0 && second > first) do return
+	testing.expect_value(t, results.discarded, 1)
+	context_menu_clear(&menu)
+	testing.expect_value(t, results.discarded, 2)
+	third := context_menu_query(&menu, target, submit, ready, &results, on_lost = lost)
+	testing.expect(t, third > second)
+	context_menu_destroy(&menu)
+	testing.expect_value(t, results.discarded, 3)
+	testing.expect_value(t, results.received, 0)
+}
+
+@(test)
 context_menu_bgra_to_rgba_modes :: proc(t: ^testing.T) {
 	// 1. Opaque GDI bitmap (all alpha bytes 0): swaps B/R and sets alpha = 255.
-	opaque := [8]u8{10, 20, 30, 0, 40, 50, 60, 0}
-	context_menu_bgra_to_rgba(opaque[:])
-	testing.expect_value(t, opaque, [8]u8{30, 20, 10, 255, 60, 50, 40, 255})
+	opaque := [8]u8 {10, 20, 30, 0, 40, 50, 60, 0}
+	context_menu_bgra_to_rgba(opaque)
+	testing.expect_value(t, opaque, [8]u8 {30, 20, 10, 255, 60, 50, 40, 255})
 
 	// 2. Premultiplied PARGB bitmap (Vista+ shell menu icon): swaps B/R and un-premultiplies to straight RGBA.
-	pargb := [8]u8{64, 32, 128, 128, 0, 0, 0, 0}
-	context_menu_bgra_to_rgba(pargb[:])
+	pargb := [8]u8 {64, 32, 128, 128, 0, 0, 0, 0}
+	context_menu_bgra_to_rgba(pargb)
 	testing.expect_value(t, pargb[0], u8(255))
 	testing.expect_value(t, pargb[1], u8(64))
 	testing.expect_value(t, pargb[2], u8(128))
@@ -129,32 +165,32 @@ context_menu_bgra_to_rgba_modes :: proc(t: ^testing.T) {
 	testing.expect_value(t, pargb[7], u8(0))
 
 	// 3. Straight ARGB (channel > alpha): swaps B/R and leaves RGB intact.
-	straight := [4]u8{20, 40, 200, 100}
-	context_menu_bgra_to_rgba(straight[:])
-	testing.expect_value(t, straight, [4]u8{200, 40, 20, 100})
+	straight := [4]u8 {20, 40, 200, 100}
+	context_menu_bgra_to_rgba(straight)
+	testing.expect_value(t, straight, [4]u8 {200, 40, 20, 100})
 }
 
 @(test)
 context_items_preserve_and_free_icons :: proc(t: ^testing.T) {
-	px1 := [4]u8{255, 0, 0, 255}
-	px2 := [4]u8{0, 255, 0, 255}
-	kids := [1]Context_Item{
+	px1 := [4]u8 {255, 0, 0, 255}
+	px2 := [4]u8 {0, 255, 0, 255}
+	kids := [1]Context_Item {
 		{id = 2, label = "Child", icon = {rgba = px2[:], size = {1, 1}}},
 	}
-	raw := [2]Context_Item{
+	raw := [2]Context_Item {
 		{id = 1, label = "Leaf", icon = {rgba = px1[:], size = {1, 1}}},
 		{label = "Sub", icon = {rgba = px1[:], size = {1, 1}}, children = kids[:]},
 	}
-	cloned := context_items_clone(raw[:], context.allocator)
+	cloned := context_items_clone(raw, context.allocator)
 	defer context_items_destroy(cloned, context.allocator)
-	testing.expect_value(t, cloned[0].icon.size, [2]int{1, 1})
+	testing.expect_value(t, cloned[0].icon.size, [2]int {1, 1})
 	testing.expect_value(t, cloned[0].icon.rgba[0], u8(255))
-	testing.expect_value(t, cloned[1].icon.size, [2]int{1, 1})
+	testing.expect_value(t, cloned[1].icon.size, [2]int {1, 1})
 	testing.expect_value(t, cloned[1].children[0].icon.rgba[1], u8(255))
 
-	pruned := context_items_prune(raw[:], nil, context.allocator)
+	pruned := context_items_prune(raw, nil, context.allocator)
 	defer context_items_destroy(pruned, context.allocator)
 	testing.expect_value(t, len(pruned), 2)
-	testing.expect_value(t, pruned[0].icon.size, [2]int{1, 1})
+	testing.expect_value(t, pruned[0].icon.size, [2]int {1, 1})
 	testing.expect_value(t, pruned[1].children[0].icon.rgba[1], u8(255))
 }

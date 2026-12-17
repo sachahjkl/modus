@@ -23,6 +23,8 @@ program that draws its own caret (plume's editor, a terminal's cursor) uses the 
   that asks for less motion). Test sessions start so: their pixels never catch a caret on its way.
 - **A draw cannot ask for frames.** `line_edit` and `text_edit` compute the caret when they draw. The build asks for a
   frame when the caret's index changed or when it was still moving at the last draw (`gliding`).
+- **Focus loss ends the motion.** An unfocused editor never draws its caret, so no draw can clear `gliding`.
+  The build cancels the run. On return, the caret starts at its current position.
 - **Solid while it moves.** A caret on its way is drawn even in the off half of its blink.
 
 ## Refused

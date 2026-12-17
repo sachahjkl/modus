@@ -11,15 +11,15 @@ turn :: #import "../turn"
 // One sample of the pointer.
 Sample :: struct {
 	at:       [2]f32, // the position, in the caller's units (the same as Pen.width)
-	time:     f64,    // milliseconds, any origin, not decreasing along the stroke
-	pressure: f32,    // 0..1; 0: unknown (a mouse, a touch pad): the width then follows the speed
+	time:     f64, // milliseconds, any origin, not decreasing along the stroke
+	pressure: f32, // 0..1; 0: unknown (a mouse, a touch pad): the width then follows the speed
 	tilt:     [2]f32, // turns, -0.25..0.25, as platform.Pointer_Info's (x towards the right, y towards the user); {0, 0}: upright or unknown
 }
 
 Nib :: enum u8 {
-	Round,  // a ballpoint or a felt pen: the width follows the speed (or the pressure)
+	Round, // a ballpoint or a felt pen: the width follows the speed (or the pressure)
 	Chisel, // a fountain pen's broad nib: thin along nib_angle, full across it, as calligraphy
-	Brush,  // a brush: the width answers the speed strongly; soft tapers
+	Brush, // a brush: the width answers the speed strongly; soft tapers
 }
 
 // How the ink is laid. Every length is in the caller's units; `scaled` multiplies them together.
@@ -51,7 +51,7 @@ Ink :: struct {
 // (-dy, dx) of the direction of travel. A round end is a half circle on the segment between its two edge points.
 // The slices belong to the caller: `outline_destroy` frees them with the allocator that `outline` was given.
 Outline :: struct {
-	left, right:            [][2]f32,
+	left, right: [][2]f32,
 	round_start, round_end: bool,
 }
 
@@ -69,7 +69,7 @@ PEN_BALLPOINT :: Pen {
 PEN_FOUNTAIN :: Pen {
 	nib = .Chisel, width = 3, thinning = 0.3, smoothing = 0.5, taper_start = 3, taper_end = 8, nib_angle = 1.0 / 12, min_width = 0.08,
 	tilt = 0.7,
-	ink = {opacity = 0.84, pool = 0.5, dwell = 0.3, pressure = 0.3},
+	ink  = {opacity = 0.84, pool = 0.5, dwell = 0.3, pressure = 0.3},
 }
 // A felt pen: a round line of almost constant width, round ends; a translucent ink with a little grain. Leaned, its
 // side lays a broader, lighter line.
@@ -107,10 +107,10 @@ TILT_AZIMUTH_HI :: 0.35
 
 // `pen` with its lengths (width and tapers) multiplied by `k`: the presets at another scale.
 scaled :: proc(pen: Pen, k: f32) -> Pen {
-	p := pen
+	p       := pen
 	p.width *= k
 	p.taper_start *= k
-	p.taper_end *= k
+	p.taper_end   *= k
 	return p
 }
 
@@ -125,9 +125,9 @@ Point :: struct {
 	dir:      [2]f32, // the unit direction of travel: the spline's, where `resample` laid the point
 	// A chisel's nib here, for `lay`'s sweep: its edge (a unit vector), its length and its thickness, each with the
 	// speed or pressure, min_width and the tapers applied as to the outline's width.
-	edge:     [2]f32,
-	span:     f32,
-	thick:    f32,
+	edge:  [2]f32,
+	span:  f32,
+	thick: f32,
 }
 
 // A sample's tilt as the pen's axis projected on the paper, in the frame of `at` (y down, as the tilt's y towards the
@@ -135,16 +135,16 @@ Point :: struct {
 // and smoothed where an angle would wrap. {0, 0} (or not a number) is upright.
 @(private)
 lean_of :: proc(tilt: [2]f32) -> [2]f32 {
-	if tilt == {} || math.is_nan(tilt.x) || math.is_nan(tilt.y) { return {} }
+	if tilt == {} || math.is_nan(tilt.x) || math.is_nan(tilt.y) do return {}
 	x := turn.tan(clamp(tilt.x, -TILT_MAX, TILT_MAX))
 	y := turn.tan(clamp(tilt.y, -TILT_MAX, TILT_MAX))
-	return [2]f32{x, y} / math.sqrt(1 + x * x + y * y)
+	return [2]f32 {x, y} / math.sqrt(1 + x * x + y * y)
 }
 
 // A Round or Brush nib's width at a lean: its side on the paper. Exactly 1 upright.
 @(private)
 tilt_widen :: proc(pen: Pen, lean: [2]f32) -> f32 {
-	if pen.nib == .Chisel { return 1 }
+	if pen.nib == .Chisel do return 1
 	return 1 + TILT_WIDEN * clamp(pen.tilt, 0, 1) * length(lean)
 }
 
@@ -162,14 +162,14 @@ chisel_share :: proc(sin: f32) -> f32 {
 chisel_edge :: proc(nib: [2]f32, lean: [2]f32, tilt: f32) -> [2]f32 {
 	m := length(lean)
 	k := clamp(tilt, 0, 1) * smoothstep(TILT_AZIMUTH_LO, TILT_AZIMUTH_HI, m)
-	if !(k > 0) { return nib }
-	a := lean / m
-	e := [2]f32{a.y, -a.x}
-	d0 := [2]f32{nib.x * nib.x - nib.y * nib.y, 2 * nib.x * nib.y}
-	d1 := [2]f32{e.x * e.x - e.y * e.y, 2 * e.x * e.y}
-	d := d0 + (d1 - d0) * k
+	if !(k > 0) do return nib
+	a  := lean / m
+	e  := [2]f32 {a.y, -a.x}
+	d0 := [2]f32 {nib.x * nib.x - nib.y * nib.y, 2 * nib.x * nib.y}
+	d1 := [2]f32 {e.x * e.x - e.y * e.y, 2 * e.x * e.y}
+	d  := d0 + (d1 - d0) * k
 	// Opposite edges at an even blend cancel: no direction, the fixed nib stays.
-	if length(d) < 1e-4 { return nib }
+	if length(d) < 1e-4 do return nib
 	s, c := turn.sincos(0.5 * turn.atan2(d.y, d.x))
 	return {c, s}
 }
@@ -186,11 +186,12 @@ outline :: proc(samples: []Sample, pen: Pen, allocator: Allocator = context.allo
 // and the pressure (0 unknown). Both are allocated with `allocator`.
 @(private)
 trace :: proc(samples: []Sample, pen: Pen, allocator: Allocator = context.allocator) -> (Outline, []Point) {
-	if len(samples) == 0 || !(pen.width > 0) { return {}, nil }
-	width := pen.width
-	thinning := clamp(pen.thinning, 0, 1)
-	min_width := clamp(pen.min_width, 0, 1) * width
+	if len(samples) == 0 || !(pen.width > 0) do return {}, nil
+	width        := pen.width
+	thinning     := clamp(pen.thinning, 0, 1)
+	min_width    := clamp(pen.min_width, 0, 1) * width
 	has_pressure := false
+
 	for s in samples { if s.pressure > 0 { has_pressure = true; break } }
 
 	// Measured even under a stylus: the width follows the pressure, but the ink's dwell still follows the speed.
@@ -206,25 +207,27 @@ trace :: proc(samples: []Sample, pen: Pen, allocator: Allocator = context.alloca
 	// The streamline: an exponential moving average pulls each point toward its sample, so the hand's tremor and the
 	// pointer's steps are smoothed. The last sample is kept as it is: the ink ends where the pen lifted.
 	follow := 1 - 0.85 * clamp(pen.smoothing, 0, 1)
-	line := collections.array_make(Point, len(samples) + 1, allocator)
+	line   := collections.array_make(Point, len(samples) + 1, allocator)
 	defer collections.destroy(&line)
 	at := samples[0].at
-	collections.append(&line, Point{at = at, pressure = samples[0].pressure, speed = speeds[0], lean = lean_of(samples[0].tilt)})
-	for i in 1 ..< len(samples) {
+	_   = collections.append(&line, Point {.at, pressure = samples[0].pressure, speed = speeds[0], lean = lean_of(samples[0].tilt)})
+
+	for i in 1..<len(samples) {
 		at += (samples[i].at - at) * follow
-		keep(&line, Point{at = at, pressure = samples[i].pressure, speed = speeds[i], lean = lean_of(samples[i].tilt)}, eps)
+		keep(&line, Point {.at, pressure = samples[i].pressure, speed = speeds[i], lean = lean_of(samples[i].tilt)}, eps)
 	}
+
 	last := len(samples) - 1
-	keep(&line, Point{at = samples[last].at, pressure = samples[last].pressure, speed = speeds[last], lean = lean_of(samples[last].tilt)}, eps)
+	keep(&line, Point {at = samples[last].at, pressure = samples[last].pressure, speed = speeds[last], lean = lean_of(samples[last].tilt)}, eps)
 
 	if line.count < 2 {
-		f: f32 = has_pressure ? pressure_factor(line.data[0].pressure, thinning) : 1
-		one := (memory.make_slice(Point, 1, allocator) or_else nil)
+		f: f32 = has_pressure ?pressure_factor(line.data[0].pressure, thinning): 1
+		one   := (memory.make_slice(Point, 1, allocator) or_else nil)
 		one[0] = line.data[0]
 		if pen.nib == .Chisel {
-			sn, cs := turn.sincos(pen.nib_angle)
-			one[0].edge = chisel_edge({cs, -sn}, line.data[0].lean, pen.tilt)
-			one[0].span = max(width * f, min_width)
+			sn, cs      := turn.sincos(pen.nib_angle)
+			one[0].edge  = chisel_edge({cs, -sn}, line.data[0].lean, pen.tilt)
+			one[0].span  = max(width * f, min_width)
 			one[0].thick = max(width * f * CHISEL_EDGE, min_width)
 		}
 		return dot(line.data[0].at, max(width * f * tilt_widen(pen, line.data[0].lean), min_width), allocator), one
@@ -234,7 +237,7 @@ trace :: proc(samples: []Sample, pen: Pen, allocator: Allocator = context.alloca
 	// pointer's rate, and a curve drawn with few samples stays round. Closer in turns, so no edge shows a corner.
 	pts := collections.array_make(Point, 64, allocator)
 	resample(collections.to_slice(&line), pen, &pts)
-	n := pts.count
+	n     := pts.count
 	total := pts.data[n - 1].s
 
 	for &p in collections.to_slice(&pts) {
@@ -243,61 +246,66 @@ trace :: proc(samples: []Sample, pen: Pen, allocator: Allocator = context.alloca
 		case timed:
 			v := max(p.speed, 0) / (width * SPEED_REFERENCE)
 			// A brush reacts to a smaller speed: its hairs spread as soon as it slows.
-			g := pen.nib == .Brush ? v / (0.35 + v) : v / (1 + v)
+			g       := pen.nib == .Brush ?v / (0.35 + v): v / (1 + v)
 			p.factor = 1 - thinning * g
 		case: p.factor = 1
 		}
 	}
+
 	// Smoothed both ways over the arc length: one way would shift the thinning after the speed that caused it; the
 	// length (and not the index) keeps the result the same at any spacing. The lean alike: a stylus's tilt jitters, and
 	// the width and the nib's turn it drives must not flicker.
 	reach := width * 1.5
-	for i in 1 ..< n {
+
+	for i in 1..<n {
 		a := 1 - math.exp(-(pts.data[i].s - pts.data[i - 1].s) / reach)
 		pts.data[i].factor = pts.data[i - 1].factor + (pts.data[i].factor - pts.data[i - 1].factor) * a
-		pts.data[i].lean = pts.data[i - 1].lean + (pts.data[i].lean - pts.data[i - 1].lean) * a
+		pts.data[i].lean   = pts.data[i - 1].lean + (pts.data[i].lean - pts.data[i - 1].lean) * a
 	}
+
 	for i := n - 2; i >= 0; i -= 1 {
 		a := 1 - math.exp(-(pts.data[i + 1].s - pts.data[i].s) / reach)
 		pts.data[i].factor = pts.data[i + 1].factor + (pts.data[i].factor - pts.data[i + 1].factor) * a
-		pts.data[i].lean = pts.data[i + 1].lean + (pts.data[i].lean - pts.data[i + 1].lean) * a
+		pts.data[i].lean   = pts.data[i + 1].lean + (pts.data[i].lean - pts.data[i + 1].lean) * a
 	}
 
 	// A stroke shorter than its two tapers keeps their ratio: a lens, never a taper cut short.
 	taper_start := max(pen.taper_start, 0)
-	taper_end := max(pen.taper_end, 0)
+	taper_end   := max(pen.taper_end, 0)
 	if taper_start + taper_end > total {
 		k := total / (taper_start + taper_end)
 		taper_start *= k
-		taper_end *= k
+		taper_end   *= k
 	}
 	ns, nc := turn.sincos(pen.nib_angle)
-	nib := [2]f32{nc, -ns}
+	nib    := [2]f32 {nc, -ns}
 
 	o := Outline {
-		left        = (memory.make_slice([2]f32, int(n), allocator) or_else nil),
-		right       = (memory.make_slice([2]f32, int(n), allocator) or_else nil),
+		left        = (memory.make_slice([2]f32, n, allocator) or_else nil),
+		right       = (memory.make_slice([2]f32, n, allocator) or_else nil),
 		round_start = taper_start <= 0,
 		round_end   = taper_end <= 0,
 	}
+
 	for p, i in collections.to_slice(&pts) {
-		dir := p.dir
-		w := width * p.factor * tilt_widen(pen, p.lean)
+		dir      := p.dir
+		w        := width * p.factor * tilt_widen(pen, p.lean)
 		ends: f32 = 1
 		if taper_start > 0 { ends *= ease(p.s / taper_start, pen.nib) }
 		if taper_end > 0 { ends *= ease((total - p.s) / taper_end, pen.nib) }
 		if pen.nib == .Chisel {
 			e := chisel_edge(nib, p.lean, pen.tilt)
-			pts.data[i].edge = e
-			pts.data[i].span = max(w, min_width) * ends
+			pts.data[i].edge  = e
+			pts.data[i].span  = max(w, min_width) * ends
 			pts.data[i].thick = max(w * CHISEL_EDGE, min_width) * ends
 			w *= chisel_share(dir.x * e.y - dir.y * e.x)
 		}
-		w = max(w, min_width) * ends
-		side := [2]f32{-dir.y, dir.x} * (w * 0.5)
+		w         = max(w, min_width) * ends
+		side     := [2]f32 {-dir.y, dir.x} * (w * 0.5)
 		o.left[i] = p.at + side
 		o.right[i] = p.at - side
 	}
+
 	return o, collections.to_slice(&pts)
 }
 
@@ -313,14 +321,18 @@ outline_destroy :: proc(o: ^Outline, allocator: Allocator = context.allocator) {
 // The slice belongs to the caller: free it with `delete(points, allocator)`.
 polygon :: proc(o: Outline, allocator: Allocator = context.allocator) -> [][2]f32 {
 	n := len(o.left)
-	if n == 0 || len(o.right) != n { return nil }
-	count := 2 * n + (o.round_start ? CAP_POINTS : 0) + (o.round_end ? CAP_POINTS : 0)
-	out := (memory.make_slice([2]f32, int(count), allocator) or_else nil)
-	k := 0
+	if n == 0 || len(o.right) != n do return nil
+	count := 2 * n + (o.round_start ?CAP_POINTS: 0) + (o.round_end ?CAP_POINTS: 0)
+	out   := (memory.make_slice([2]f32, count, allocator) or_else nil)
+	k     := 0
+
 	for p in o.left { out[k] = p; k += 1 }
+
 	if o.round_end { k += arc(out[k:], o.left[n - 1], o.right[n - 1]) }
+
 	for i := n - 1; i >= 0; i -= 1 { out[k] = o.right[i]; k += 1 }
-	if o.round_start { k += arc(out[k:], o.right[0], o.left[0]) }
+
+	if o.round_start { arc(out[k:], o.right[0], o.left[0]) }
 	return out
 }
 
@@ -329,18 +341,20 @@ polygon :: proc(o: Outline, allocator: Allocator = context.allocator) -> [][2]f3
 // opaque (or into a layer) so a translucent ink is not laid twice. Free with `delete(tris, allocator)`.
 triangles :: proc(o: Outline, allocator: Allocator = context.allocator) -> [][3][2]f32 {
 	n := len(o.left)
-	if n == 0 || len(o.right) != n { return nil }
+	if n == 0 || len(o.right) != n do return nil
 	fan :: CAP_POINTS + 1
-	count := 2 * (n - 1) + (o.round_start ? fan : 0) + (o.round_end ? fan : 0)
-	out := (memory.make_slice([3][2]f32, int(count), allocator) or_else nil)
-	k := 0
-	for i in 0 ..< n - 1 {
-		out[k] = {o.left[i], o.right[i], o.left[i + 1]}
+	count := 2 * (n - 1) + (o.round_start ?fan: 0) + (o.round_end ?fan: 0)
+	out   := (memory.make_slice([3][2]f32, count, allocator) or_else nil)
+	k     := 0
+
+	for i in 0..<n - 1 {
+		out[k]     = {o.left[i], o.right[i], o.left[i + 1]}
 		out[k + 1] = {o.left[i + 1], o.right[i], o.right[i + 1]}
-		k += 2
+		k         += 2
 	}
+
 	if o.round_end { k += cap_fan(out[k:], o.left[n - 1], o.right[n - 1]) }
-	if o.round_start { k += cap_fan(out[k:], o.right[0], o.left[0]) }
+	if o.round_start { cap_fan(out[k:], o.right[0], o.left[0]) }
 	return out
 }
 
@@ -354,13 +368,13 @@ pressure_factor :: proc(pressure: f32, thinning: f32) -> f32 {
 @(private)
 ease :: proc(t: f32, nib: Nib) -> f32 {
 	x := clamp(t, 0, 1)
-	if nib == .Brush { return (1 - turn.cos(x * 0.5)) * 0.5 }
+	if nib == .Brush do return (1 - turn.cos(x * 0.5)) * 0.5
 	return x * (2 - x)
 }
 
 @(private)
 keep :: proc(line: ^collections.Array(Point), p: Point, eps: f32) {
-	if length(p.at - line.data[line.count - 1].at) > eps { collections.append(line, p) }
+	if length(p.at - line.data[line.count - 1].at) > eps { _ = collections.append(line, p) }
 }
 
 @(private)
@@ -371,20 +385,25 @@ length :: proc(v: [2]f32) -> f32 { return math.sqrt(v.x * v.x + v.y * v.y) }
 @(private)
 sample_speeds :: proc(samples: []Sample, speeds: []f32, allocator: Allocator = context.allocator) -> bool {
 	n := len(samples)
-	if n < 2 || !(samples[n - 1].time > samples[0].time) { return false }
-	along := (memory.make_slice(f32, int(n), allocator) or_else nil)
+	if n < 2 || !(samples[n - 1].time > samples[0].time) do return false
+	along := (memory.make_slice(f32, n, allocator) or_else nil)
 	defer memory.free(along, allocator)
-	for i in 1 ..< n { along[i] = along[i - 1] + length(samples[i].at - samples[i - 1].at) }
-	for i in 0 ..< n {
+
+	for i in 1..<n { along[i] = along[i - 1] + length(samples[i].at - samples[i - 1].at) }
+
+	for i in 0..<n {
 		lo, hi := i, i
+
 		for samples[hi].time - samples[lo].time < SPEED_WINDOW_MS && (lo > 0 || hi < n - 1) {
 			if lo > 0 { lo -= 1 }
 			if samples[hi].time - samples[lo].time < SPEED_WINDOW_MS && hi < n - 1 { hi += 1 }
 		}
+
 		// The whole stroke spans a positive time, so the window, at worst the whole stroke, has one.
-		dt := samples[hi].time - samples[lo].time
-		speeds[i] = dt > 0 ? (along[hi] - along[lo]) / f32(dt) : 0
+		dt       := samples[hi].time - samples[lo].time
+		speeds[i] = dt > 0 ? (along[hi] - along[lo]) / f32(dt): 0
 	}
+
 	return true
 }
 
@@ -392,11 +411,11 @@ sample_speeds :: proc(samples: []Sample, speeds: []f32, allocator: Allocator = c
 // where the samples are unevenly spaced. Adjacent points must differ (the streamline drops duplicates).
 @(private)
 catmull_rom :: proc(p0, p1, p2, p3: [2]f32, u: f32) -> [2]f32 {
-	t0: f32 = 0
+	t0: f32
 	t1 := t0 + math.sqrt(length(p1 - p0))
 	t2 := t1 + math.sqrt(length(p2 - p1))
 	t3 := t2 + math.sqrt(length(p3 - p2))
-	t := t1 + (t2 - t1) * u
+	t  := t1 + (t2 - t1) * u
 	a1 := (p0 * (t1 - t) + p1 * (t - t0)) / (t1 - t0)
 	a2 := (p1 * (t2 - t) + p2 * (t - t1)) / (t2 - t1)
 	a3 := (p2 * (t3 - t) + p3 * (t - t2)) / (t3 - t2)
@@ -408,7 +427,7 @@ catmull_rom :: proc(p0, p1, p2, p3: [2]f32, u: f32) -> [2]f32 {
 // The most the outer edge of a turn turns between two resampled points, so a turn reads as a curve and not as a
 // polygon's corners.
 @(private)
-RESAMPLE_TURN :: 8.0 / 360   // (turns)
+RESAMPLE_TURN :: 8.0 / 360 // (turns)
 // The closest two resampled points come in a turn, as a share of the width: a cusp reverses the direction in one
 // step, and without a floor it would add a point at every step of the walk.
 @(private)
@@ -427,17 +446,17 @@ RESAMPLE_SPACING :: 0.3
 // speed, the tapers) change slowly along the stroke and are left out.
 @(private)
 resample :: proc(line: []Point, pen: Pen, out: ^collections.Array(Point)) {
-	k := len(line)
-	first := line[0]
-	first.s = 0
-	collections.append(out, first)
-	spacing := pen.width * RESAMPLE_SPACING
+	k        := len(line)
+	first    := line[0]
+	first.s   = 0
+	_         = collections.append(out, first)
+	spacing  := pen.width * RESAMPLE_SPACING
 	min_step := pen.width * RESAMPLE_MIN_STEP
-	half := pen.width * 0.5
+	half     := pen.width * 0.5
 	nib_sn, nib_cs := turn.sincos(pen.nib_angle)
-	nib := [2]f32{nib_cs, -nib_sn}
-	acc: f32 = 0
-	last: f32 = 0   // the arc length of the last point laid
+	nib := [2]f32 {nib_cs, -nib_sn}
+	acc: f32
+	last: f32 // the arc length of the last point laid
 	cos_turn := turn.cos(f32(RESAMPLE_TURN))
 	// The walk's step: half the closest two points come, so a turn is found within a fraction of RESAMPLE_TURN.
 	walk := min(spacing * 0.25, min_step * 0.5)
@@ -446,80 +465,87 @@ resample :: proc(line: []Point, pen: Pen, out: ^collections.Array(Point)) {
 	edges: [2][2]f32
 	// Each edge's direction where the last point was laid; {0, 0} until the walk has one.
 	heading: [2][2]f32
-	for i in 0 ..< k - 1 {
+
+	for i in 0..<k - 1 {
 		p1, p2 := line[i].at, line[i + 1].at
-		p0 := i > 0 ? line[i - 1].at : 2 * p1 - p2
-		p3 := i + 2 < k ? line[i + 2].at : 2 * p2 - p1
-		steps := clamp(int(math.ceiling(length(p2 - p1) / walk)), 1, 4096)
+		p0     := i > 0 ?line[i - 1].at: 2 * p1 - p2
+		p3     := i + 2 < k ?line[i + 2].at: 2 * p2 - p1
+		steps  := clamp(int(math.ceiling(length(p2 - p1) / walk)), 1, 4096)
 		at_w :: proc(line: []Point, i: int, at, dir: [2]f32, s, w: f32) -> Point {
 			return Point {
-				at       = at,
+				.at,
 				pressure = math.lerp(line[i].pressure, line[i + 1].pressure, w),
 				speed    = math.lerp(line[i].speed, line[i + 1].speed, w),
 				lean     = math.lerp(line[i].lean, line[i + 1].lean, w),
-				s        = s,
-				dir      = dir,
+				.s,
+				.dir,
 			}
 		}
 		prev := p1
-		for j in 1 ..= steps {
+
+		for j in 1..=steps {
 			u := f32(j) / f32(steps)
 			// About p1: far from the origin, f32's rounding would turn the walk's short steps by a degree or more.
-			q := j == steps ? p2 : p1 + catmull_rom(p0 - p1, {}, p2 - p1, p3 - p1, u)
+			q := j == steps ?p2: p1 + catmull_rom(p0 - p1, {}, p2 - p1, p3 - p1, u)
 			d := length(q - prev)
-			if !(d > 0) { continue }
+			if !(d > 0) do continue
 			dir := (q - prev) / d
-			h := half
+			h   := half
 			if pen.nib == .Chisel {
 				lean := math.lerp(line[i].lean, line[i + 1].lean, (f32(j) - 0.5) / f32(steps))
-				e := chisel_edge(nib, lean, pen.tilt)
-				h *= chisel_share(dir.x * e.y - dir.y * e.x)
+				e    := chisel_edge(nib, lean, pen.tilt)
+				h    *= chisel_share(dir.x * e.y - dir.y * e.x)
 			}
-			side := [2]f32{-dir.y, dir.x} * h
+			side := [2]f32 {-dir.y, dir.x} * h
 			if prev_dir == {} {
 				prev_dir = dir
-				edges = {prev + side, prev - side}
+				edges    = {prev + side, prev - side}
 				out.data[0].dir = dir
 			}
 			step_dir: [2][2]f32
-			next_edges := [2][2]f32{q + side, q - side}
-			bent := false
-			for e in 0 ..< 2 {
+			next_edges := [2][2]f32 {q + side, q - side}
+			bent       := false
+
+			for e in 0..<2 {
 				v := next_edges[e] - edges[e]
 				l := length(v)
 				if l > 1e-12 { step_dir[e] = v / l }
 				if heading[e] == {} { heading[e] = step_dir[e] }
 				// An edge that moves less than half the path folds back (the inner edge of a turn tighter than the
 				// half width): its turns are not seen, and following them would lay a point at every minimum step.
-				if l < d * 0.5 { continue }
+				if l < d * 0.5 do continue
 				if step_dir[e].x * heading[e].x + step_dir[e].y * heading[e].y < cos_turn { bent = true }
 			}
+
 			// Bent too far since the last point: one at the start of this step, where the turn was still in bound.
 			// (its direction the one that reached the vertex: the walk's edges there were laid with it)
 			if bent && acc - last >= min_step {
-				collections.append(out, at_w(line, i, prev, prev_dir, acc, f32(j - 1) / f32(steps)))
-				last = acc
+				_       = collections.append(out, at_w(line, i, prev, prev_dir, acc, f32(j - 1) / f32(steps)))
+				last    = acc
 				heading = step_dir
 			}
+
 			for last + spacing <= acc + d {
-				f := (last + spacing - acc) / d
-				collections.append(out, at_w(line, i, prev + (q - prev) * f, dir, last + spacing, (f32(j - 1) + f) / f32(steps)))
-				last += spacing
+				f      := (last + spacing - acc) / d
+				_       = collections.append(out, at_w(line, i, prev + (q - prev) * f, dir, last + spacing, (f32(j - 1) + f) / f32(steps)))
+				last   += spacing
 				heading = step_dir
 			}
-			acc += d
-			prev = q
+
+			acc     += d
+			prev     = q
 			prev_dir = dir
-			edges = next_edges
+			edges    = next_edges
 		}
 	}
-	end := line[k - 1]
-	end.s = acc
+
+	end    := line[k - 1]
+	end.s   = acc
 	end.dir = prev_dir
 	if out.count > 1 && acc - out.data[out.count - 1].s < min(spacing * 0.25, min_step) {
 		out.data[out.count - 1] = end
 	} else {
-		collections.append(out, end)
+		_ = collections.append(out, end)
 	}
 }
 
@@ -531,8 +557,8 @@ dot :: proc(at: [2]f32, w: f32, allocator: Allocator = context.allocator) -> Out
 		round_start = true,
 		round_end   = true,
 	}
-	o.left[0] = at + [2]f32{0, w * 0.5}
-	o.right[0] = at - [2]f32{0, w * 0.5}
+	o.left[0]  = at + [2]f32 {0, w * 0.5}
+	o.right[0] = at - [2]f32 {0, w * 0.5}
 	return o
 }
 
@@ -541,14 +567,16 @@ dot :: proc(at: [2]f32, w: f32, allocator: Allocator = context.allocator) -> Out
 // cap bulges forward and the start cap (from the right edge) backward.
 @(private)
 arc :: proc(out: [][2]f32, from, to: [2]f32) -> int {
-	c := (from + to) * 0.5
-	v := from - c
-	r := length(v)
+	c  := (from + to) * 0.5
+	v  := from - c
+	r  := length(v)
 	a0 := turn.atan2(v.y, v.x)
-	for i in 1 ..= CAP_POINTS {
-		s, k := turn.sincos(a0 - 0.5 * f32(i) / f32(CAP_POINTS + 1))
-		out[i - 1] = c + [2]f32{k, s} * r
+
+	for i in 1..=CAP_POINTS {
+		s, k      := turn.sincos(a0 - 0.5 * f32(i) / f32(CAP_POINTS + 1))
+		out[i - 1] = c + [2]f32 {k, s} * r
 	}
+
 	return CAP_POINTS
 }
 
@@ -559,7 +587,9 @@ cap_fan :: proc(out: [][3][2]f32, from, to: [2]f32) -> int {
 	arc(ring[1:CAP_POINTS + 1], from, to)
 	ring[CAP_POINTS + 1] = to
 	c := (from + to) * 0.5
+
 	// The arc turns clockwise (y up): each triangle is listed backward to stay counter-clockwise as the strip's.
-	for i in 0 ..< CAP_POINTS + 1 { out[i] = {c, ring[i + 1], ring[i]} }
+	for i in 0..<CAP_POINTS + 1 { out[i] = { c, ring[i + 1], ring[i] } }
+
 	return CAP_POINTS + 1
 }

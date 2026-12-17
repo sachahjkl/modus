@@ -1,0 +1,25 @@
+#module shortcuts
+
+#import "std:collections"
+#import "std:strings"
+#import "std:testing"
+
+@(test)
+only_the_latest_shortcut_reply_reaches_the_window :: proc(t: ^testing.T) {
+	s := Service {allocator = context.allocator}
+	defer collections.destroy(&s.statuses)
+	defer statuses_clear(&s)
+	key := strings.clone("capture", s.allocator) or { return }
+	_    = collections.set(&s.statuses, key, Shortcut_Status {current = {state = .Waiting}})
+	set_status(&s, key, .Bound, "Print")
+	set_status(&s, key, .Bound, "Ctrl+Print")
+	first := status(&s, key)
+	testing.expect_value(t, first.trigger, "Ctrl+Print")
+	testing.expect_value(t, status(&s, key).trigger, first.trigger)
+	set_all(&s, .Refused)
+	testing.expect_value(t, status(&s, key).state, State.Refused)
+	testing.expect_value(t, first.trigger, "Ctrl+Print")
+	set_status(&s, key, .Bound, "Print")
+	statuses_clear(&s)
+	testing.expect_value(t, status(&s, "capture").state, State.Unavailable)
+}

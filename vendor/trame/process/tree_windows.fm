@@ -5,9 +5,7 @@
 // of its own that ends every process in it when its last handle closes, then resumed. The job's handle is not
 // inheritable: it is this program's alone, and its end closes it.
 
-#import "base:runtime"
 fmt :: #import "std:format"
-#import "std:io"
 #import "std:os"
 #import "std:sync"
 win :: #import "std:sys/windows"
@@ -33,13 +31,13 @@ kernel32_tree :: #foreign "system:Kernel32.lib"
 JOBOBJECT_BASIC_LIMIT_INFORMATION :: struct {
 	PerProcessUserTimeLimit: win.LARGE_INTEGER,
 	PerJobUserTimeLimit:     win.LARGE_INTEGER,
-	LimitFlags:              win.DWORD,
-	MinimumWorkingSetSize:   win.SIZE_T,
-	MaximumWorkingSetSize:   win.SIZE_T,
-	ActiveProcessLimit:      win.DWORD,
-	Affinity:                win.ULONG_PTR,
-	PriorityClass:           win.DWORD,
-	SchedulingClass:         win.DWORD,
+	LimitFlags: win.DWORD,
+	MinimumWorkingSetSize: win.SIZE_T,
+	MaximumWorkingSetSize: win.SIZE_T,
+	ActiveProcessLimit:    win.DWORD,
+	Affinity:        win.ULONG_PTR,
+	PriorityClass:   win.DWORD,
+	SchedulingClass: win.DWORD,
 }
 
 @(private = "file")
@@ -51,7 +49,7 @@ IO_COUNTERS :: struct {
 @(private = "file")
 JOBOBJECT_EXTENDED_LIMIT_INFORMATION :: struct {
 	BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION,
-	IoInfo:                IO_COUNTERS,
+	IoInfo: IO_COUNTERS,
 	ProcessMemoryLimit:    win.SIZE_T,
 	JobMemoryLimit:        win.SIZE_T,
 	PeakProcessMemoryUsed: win.SIZE_T,
@@ -71,22 +69,22 @@ tree_start :: proc(desc: os.Process_Desc, loc := #caller_location) -> (t: Tree, 
 tree_start_terminal :: proc(desc: os.Process_Desc, terminal: uintptr, loc := #caller_location) -> (t: Tree, err: os.Error) {
 	base.blocking("process.tree_start_terminal", loc)
 	/* temp_guard */
-	if terminal == 0 { return {}, .Invalid_File }
+	if terminal == 0 do return {}, .Invalid_File
 	return tree_start_console(desc, win.HANDLE(terminal), "process.tree_start_terminal")
 }
 
 @(private = "file")
 tree_start_console :: proc(desc: os.Process_Desc, console: win.HANDLE, what: string) -> (t: Tree, err: os.Error) {
-	if len(desc.command) == 0 { return {}, .Invalid_Command }
+	if len(desc.command) == 0 do return {}, .Invalid_Command
 	if !base.may_start(desc.command[0]) {
 		_ = os.write_standard_error(fmt.temp("{}: {} refused: {}\n", what, desc.command[0], base.restricted_reason()))
 		return {}, .Permission_Denied
 	}
 	resolved := resolve(desc.command[0], desc.env) or { return {}, .Not_Found }
-	job := CreateJobObjectW(nil, nil)
+	job      := CreateJobObjectW(nil, nil)
 	if job == nil { return {}, win_error_to_os_error(win.GetLastError()) }
 	// (no breakaway flag: a process of the tree that asks to leave the job is refused)
-	limits := JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	limits := JOBOBJECT_EXTENDED_LIMIT_INFORMATION {}
 	limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 	if !SetInformationJobObject(job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS, &limits, size_of(limits)) {
 		e := win.GetLastError()
@@ -95,7 +93,7 @@ tree_start_console :: proc(desc: os.Process_Desc, console: win.HANDLE, what: str
 	}
 	// (on a console the child inherits nothing: no end to make inheritable)
 	ends: [3]os.File
-	if console == nil { ends = {desc.stdin, desc.stdout, desc.stderr} }
+	if console == nil { ends = { desc.stdin, desc.stdout, desc.stderr } }
 	sync.mutex_lock(&start_lock)
 	before := ends_inherit(ends)
 	process, thread, pid, cerr := create_process(desc, resolved, true, console)
@@ -123,30 +121,30 @@ tree_start_console :: proc(desc: os.Process_Desc, console: win.HANDLE, what: str
 		return {}, win_error_to_os_error(e)
 	}
 	win.CloseHandle(thread)
-	return Tree{process = {pid = i32(int(pid)), handle = rawptr(uintptr(uintptr(process)))}, pid = int(pid), keep = uintptr(job)}, .None
+	return Tree {process = {pid = i32(int(pid)), handle = rawptr(uintptr(uintptr(process)))}, pid = int(pid), keep = uintptr(job)}
 }
 
 // Windows has no signal: Terminate and Kill end the job, the others are not sent.
 tree_signal :: proc(t: ^Tree, sig: Signal) -> bool {
-	if t.keep == TREE_GONE || (sig != .Terminate && sig != .Kill) { return false }
+	if t.keep == TREE_GONE || (sig != .Terminate && sig != .Kill) do return false
 	return bool(TerminateJobObject(win.HANDLE(t.keep), KILLED_EXIT_CODE))
 }
 
 tree_kill :: proc(t: ^Tree) {
-	if t.keep == TREE_GONE { return }
+	if t.keep == TREE_GONE do return
 	TerminateJobObject(win.HANDLE(t.keep), KILLED_EXIT_CODE)
 }
 
 // The child's end; then what it left running in the job is ended (no keeper sees the end before the program does).
 tree_wait :: proc(t: ^Tree, timeout: time.Duration) -> (end: Tree_End, ended: bool) {
-	if t.ended { return t.end, true }
-	if uintptr(t.process.handle) == 0 { return }
+	if t.ended do return t.end, true
+	if uintptr(t.process.handle) == 0 do return
 	ms := win.INFINITE
 	if timeout >= 0 { ms = win.DWORD(min(time.duration_milliseconds(timeout), f64(win.INFINITE - 1))) }
 	if win.WaitForSingleObject(win.HANDLE(uintptr(t.process.handle)), ms) != win.WAIT_OBJECT_0 { return }
 	code: win.DWORD
 	win.GetExitCodeProcess(win.HANDLE(uintptr(t.process.handle)), &code)
-	t.end = {code = int(code)}
+	t.end   = {code = int(code)}
 	t.ended = true
 	tree_kill(t)
 	return t.end, true

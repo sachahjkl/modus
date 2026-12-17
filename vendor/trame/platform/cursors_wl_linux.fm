@@ -4,7 +4,6 @@
 #import "std:text/strconv"
 #import "std:strings"
 #import "std:sys/posix"
-#import "std:os"
 
 // Wayland cursor shapes through wp_cursor_shape_v1: the compositor draws the pointer from a named shape, so the
 // toolkit uploads no pixels and the cursor matches the user's theme and size. The device is made from the seat's
@@ -57,20 +56,19 @@
 @(private = "file") WL_SURFACE_DAMAGE_REQUEST :: 2
 @(private = "file") WL_CURSOR_THEME_BASE_PX :: 24
 @(private = "file") WL_CURSOR_DAMAGE_ALL :: 0x7fffffff
-@(private = "file") WL_CURSOR_SENT_SURFACE :: 1 << 32   // wlc.cursor_sent: an image of ours, plus which
+@(private = "file") WL_CURSOR_SENT_SURFACE :: 1 << 32 // wlc.cursor_sent: an image of ours, plus which
 @(private = "file") WL_CURSOR_SENT_HIDDEN :: 1 << 33
-
 
 @(private = "file") Wl_Cursor_Image :: struct { width, height, hotspot_x, hotspot_y, delay: u32 }
 @(private = "file") Wl_Cursor :: struct { image_count: u32, images: [^]^Wl_Cursor_Image, name: cstring }
 @(private = "file")
 Wl_Cursor_Lib :: struct {
-	loaded: bool,
-	theme_load: proc "c" (name: cstring, size: i32, shm: Wl_Proxy) -> rawptr,
-	get_cursor: proc "c" (theme: rawptr, name: cstring) -> ^Wl_Cursor,
+	loaded:       bool,
+	theme_load:   proc "c" (name: cstring, size: i32, shm: Wl_Proxy) -> rawptr,
+	get_cursor:   proc "c" (theme: rawptr, name: cstring) -> ^Wl_Cursor,
 	image_buffer: proc "c" (image: ^Wl_Cursor_Image) -> Wl_Proxy,
-	theme: rawptr,
-	theme_scale: i32,
+	theme:        rawptr,
+	theme_scale:  i32,
 }
 // libwayland-cursor and the theme loaded on this thread's connection (wlc.shm)
 @(private = "file", thread_local) wlcl: Wl_Cursor_Lib
@@ -78,10 +76,10 @@ Wl_Cursor_Lib :: struct {
 // An image on the pointer: the buffer on our cursor surface, at a whole scale.
 @(private = "file")
 wl_cursor_image :: proc(buffer: Wl_Proxy, hot: [2]int, scale: i32) {
-	if wlc.compositor == nil { return }
+	if wlc.compositor == nil do return
 	if wlc.cursor_surface == nil {
 		wlc.cursor_surface = wl.proxy_marshal_flags(wlc.compositor, WL_COMPOSITOR_CREATE_SURFACE, wl.surface_interface, wl.proxy_get_version(wlc.compositor), 0, nil)
-		if wlc.cursor_surface == nil { return }
+		if wlc.cursor_surface == nil do return
 	}
 	v := wl.proxy_get_version(wlc.cursor_surface)
 	wl.proxy_marshal_flags(wlc.cursor_surface, WL_SURFACE_ATTACH, nil, v, 0, buffer, i32(0), i32(0))
@@ -97,9 +95,9 @@ wl_cursor_image :: proc(buffer: Wl_Proxy, hot: [2]int, scale: i32) {
 wl_theme_cursor :: proc(w: ^Window, c: Cursor) -> bool {
 	if !wlcl.loaded {
 		wlcl.loaded = true
-		if h := lib_open({"libwayland-cursor.so.0", "libwayland-cursor.so"}); h != nil {
-			wlcl.theme_load = transmute(proc "c" (name: cstring, size: i32, shm: Wl_Proxy) -> rawptr)(lib_sym(h, "wl_cursor_theme_load"))
-			wlcl.get_cursor = transmute(proc "c" (theme: rawptr, name: cstring) -> ^Wl_Cursor)(lib_sym(h, "wl_cursor_theme_get_cursor"))
+		if h := lib_open({ "libwayland-cursor.so.0", "libwayland-cursor.so" }); h != nil {
+			wlcl.theme_load   = transmute(proc "c" (name: cstring, size: i32, shm: Wl_Proxy) -> rawptr)(lib_sym(h, "wl_cursor_theme_load"))
+			wlcl.get_cursor   = transmute(proc "c" (theme: rawptr, name: cstring) -> ^Wl_Cursor)(lib_sym(h, "wl_cursor_theme_get_cursor"))
 			wlcl.image_buffer = transmute(proc "c" (image: ^Wl_Cursor_Image) -> Wl_Proxy)(lib_sym(h, "wl_cursor_image_get_buffer"))
 		}
 	}
@@ -111,19 +109,19 @@ wl_theme_cursor :: proc(w: ^Window, c: Cursor) -> bool {
 			if n, ok := strconv.parse_int(string(env)); ok && n > 0 { base = i32(n) }
 		}
 		// (an older theme stays alive: its buffers may still be on the surface; a scale changes rarely)
-		wlcl.theme = wlcl.theme_load(posix.getenv("XCURSOR_THEME"), base * scale, wlc.shm)
+		wlcl.theme       = wlcl.theme_load(posix.getenv("XCURSOR_THEME"), base * scale, wlc.shm)
 		wlcl.theme_scale = scale
-		if wlcl.theme == nil { return false }
+		if wlcl.theme == nil do return false
 	}
 	cursor := wlcl.get_cursor(wlcl.theme, (strings.clone_to_cstring(cursor_css_name(c), context.temp_allocator) or_else nil))
 	if cursor == nil {
 		older, _ := cursor_older_name(c)
-		cursor = wlcl.get_cursor(wlcl.theme, (strings.clone_to_cstring(older, context.temp_allocator) or_else nil))
+		cursor    = wlcl.get_cursor(wlcl.theme, (strings.clone_to_cstring(older, context.temp_allocator) or_else nil))
 	}
-	if cursor == nil || cursor.image_count == 0 { return false }
-	image := cursor.images[0]
+	if cursor == nil || cursor.image_count == 0 do return false
+	image  := cursor.images[0]
 	buffer := wlcl.image_buffer(image)
-	if buffer == nil { return false }
+	if buffer == nil do return false
 	wl_cursor_image(buffer, {int(image.hotspot_x), int(image.hotspot_y)}, scale)
 	wlc.cursor_sent = WL_CURSOR_SENT_SURFACE | u64(c)
 	return true
@@ -142,11 +140,11 @@ wl_custom_cursor :: proc(w: ^Window, e: ^Custom_Entry) -> bool {
 	if e.wl_buffer == nil || e.made_scale != f32(scale) {
 		wl_custom_release(e)
 		px, size, hot := custom_cursor_bgra(e, f32(scale), context.temp_allocator)
-		e.wl_buffer = wl_shm_buffer(size, px)
-		e.wl_hot = hot
-		e.made_scale = f32(scale)
+		e.wl_buffer    = wl_shm_buffer(size, px)
+		e.wl_hot       = hot
+		e.made_scale   = f32(scale)
 	}
-	if e.wl_buffer == nil { return false }
+	if e.wl_buffer == nil do return false
 	wl_cursor_image(e.wl_buffer, e.wl_hot, scale)
 	wlc.cursor_sent = WL_CURSOR_SENT_SURFACE | u64(uintptr(e.wl_buffer))
 	return true
@@ -156,7 +154,7 @@ wl_custom_cursor :: proc(w: ^Window, e: ^Custom_Entry) -> bool {
 wl_apply_cursor :: proc(w: ^Window) {
 	wl_tablet_apply_cursor(w)
 	// (one pointer for the seat: another window's cursor is sent when the pointer enters it, with that enter's serial)
-	if wlc.pointer == nil || wlc.pointer_focus != w { return }
+	if wlc.pointer == nil || wlc.pointer_focus != w do return
 	c, band := cursor_shown(w)
 	if w.custom_cursor != 0 && !band {
 		c = w.custom_fallback
@@ -174,7 +172,7 @@ wl_apply_cursor :: proc(w: ^Window) {
 		wlc.cursor_shape_device = wl.proxy_marshal_flags(wlc.cursor_shape_manager, WP_CURSOR_SHAPE_MANAGER_GET_POINTER,
 			&wp_cursor_shape_device_iface, wl.proxy_get_version(wlc.cursor_shape_manager), 0, nil, wlc.pointer)
 	}
-	if wlc.cursor_shape_device == nil { return }
+	if wlc.cursor_shape_device == nil do return
 	shape := wl_shape_for_cursor(c)
 	wl.proxy_marshal_flags(wlc.cursor_shape_device, WP_CURSOR_SHAPE_DEVICE_SET_SHAPE, nil, wl.proxy_get_version(wlc.cursor_shape_device), 0, wlc.enter_serial, u32(shape))
 	wlc.cursor_sent = u64(shape)
@@ -186,44 +184,44 @@ wl_apply_cursor :: proc(w: ^Window) {
 @(private)
 wl_shape_for_cursor :: proc(c: Cursor) -> int {
 	#partial switch c {
-	case .Arrow:        return WP_SHAPE_DEFAULT
-	case .Hand:         return WP_SHAPE_POINTER
-	case .Text:         return WP_SHAPE_TEXT
-	case .Resize_H:     return WP_SHAPE_EW_RESIZE
-	case .Resize_V:     return WP_SHAPE_NS_RESIZE
-	case .Move:         return WP_SHAPE_MOVE
-	case .Not_Allowed:  return WP_SHAPE_NOT_ALLOWED
+	case .Arrow: return WP_SHAPE_DEFAULT
+	case .Hand: return WP_SHAPE_POINTER
+	case .Text: return WP_SHAPE_TEXT
+	case .Resize_H: return WP_SHAPE_EW_RESIZE
+	case .Resize_V: return WP_SHAPE_NS_RESIZE
+	case .Move: return WP_SHAPE_MOVE
+	case .Not_Allowed: return WP_SHAPE_NOT_ALLOWED
 	}
 	switch cursor_css_name(c) {
-	case "crosshair":    return WP_SHAPE_CROSSHAIR
-	case "wait":         return WP_SHAPE_WAIT
-	case "progress":     return WP_SHAPE_PROGRESS
-	case "help":         return WP_SHAPE_HELP
+	case "crosshair": return WP_SHAPE_CROSSHAIR
+	case "wait": return WP_SHAPE_WAIT
+	case "progress": return WP_SHAPE_PROGRESS
+	case "help": return WP_SHAPE_HELP
 	case "context-menu": return WP_SHAPE_CONTEXT_MENU
-	case "cell":         return WP_SHAPE_CELL
+	case "cell": return WP_SHAPE_CELL
 	case "vertical-text": return WP_SHAPE_VERTICAL_TEXT
-	case "alias":        return WP_SHAPE_ALIAS
-	case "copy":         return WP_SHAPE_COPY
-	case "no-drop":      return WP_SHAPE_NO_DROP
-	case "grab":         return WP_SHAPE_GRAB
-	case "grabbing":     return WP_SHAPE_GRABBING
-	case "all-scroll":   return WP_SHAPE_ALL_SCROLL
-	case "zoom-in":      return WP_SHAPE_ZOOM_IN
-	case "zoom-out":     return WP_SHAPE_ZOOM_OUT
-	case "col-resize":   return WP_SHAPE_COL_RESIZE
-	case "row-resize":   return WP_SHAPE_ROW_RESIZE
-	case "n-resize":     return WP_SHAPE_N_RESIZE
-	case "e-resize":     return WP_SHAPE_E_RESIZE
-	case "s-resize":     return WP_SHAPE_S_RESIZE
-	case "w-resize":     return WP_SHAPE_W_RESIZE
-	case "ne-resize":    return WP_SHAPE_NE_RESIZE
-	case "nw-resize":    return WP_SHAPE_NW_RESIZE
-	case "se-resize":    return WP_SHAPE_SE_RESIZE
-	case "sw-resize":    return WP_SHAPE_SW_RESIZE
-	case "ew-resize":    return WP_SHAPE_EW_RESIZE
-	case "ns-resize":    return WP_SHAPE_NS_RESIZE
-	case "nesw-resize":  return WP_SHAPE_NESW_RESIZE
-	case "nwse-resize":  return WP_SHAPE_NWSE_RESIZE
+	case "alias": return WP_SHAPE_ALIAS
+	case "copy": return WP_SHAPE_COPY
+	case "no-drop": return WP_SHAPE_NO_DROP
+	case "grab": return WP_SHAPE_GRAB
+	case "grabbing": return WP_SHAPE_GRABBING
+	case "all-scroll": return WP_SHAPE_ALL_SCROLL
+	case "zoom-in": return WP_SHAPE_ZOOM_IN
+	case "zoom-out": return WP_SHAPE_ZOOM_OUT
+	case "col-resize": return WP_SHAPE_COL_RESIZE
+	case "row-resize": return WP_SHAPE_ROW_RESIZE
+	case "n-resize": return WP_SHAPE_N_RESIZE
+	case "e-resize": return WP_SHAPE_E_RESIZE
+	case "s-resize": return WP_SHAPE_S_RESIZE
+	case "w-resize": return WP_SHAPE_W_RESIZE
+	case "ne-resize": return WP_SHAPE_NE_RESIZE
+	case "nw-resize": return WP_SHAPE_NW_RESIZE
+	case "se-resize": return WP_SHAPE_SE_RESIZE
+	case "sw-resize": return WP_SHAPE_SW_RESIZE
+	case "ew-resize": return WP_SHAPE_EW_RESIZE
+	case "ns-resize": return WP_SHAPE_NS_RESIZE
+	case "nesw-resize": return WP_SHAPE_NESW_RESIZE
+	case "nwse-resize": return WP_SHAPE_NWSE_RESIZE
 	}
 	return WP_SHAPE_DEFAULT
 }

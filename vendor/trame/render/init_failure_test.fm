@@ -20,7 +20,8 @@ failure_text_says_what_is_missing_and_what_to_do :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(text, graphics_api()), text)
 	testing.expect(t, strings.contains(text, detail), text)
 	testing.expect(t, strings.has_suffix(text, INSTALL_HINT), text)
-	for error in ([]Init_Error{.No_Window, .Failed}) {
+
+	for error in ([]Init_Error { .No_Window, .Failed }) {
 		init_fail(r, error, "")
 		testing.expect(t, strings.contains(init_failure_text(r, context.temp_allocator), "graphics device"))
 	}
@@ -31,8 +32,8 @@ failure_text_says_what_is_missing_and_what_to_do :: proc(t: ^testing.T) {
 failure_detail_is_cut_between_characters :: proc(t: ^testing.T) {
 	r, _ := memory.new(Renderer, context.allocator)
 	defer memory.free(r, context.allocator)
-	rep, _ := strings.repeat("a", INIT_DETAIL_BYTES - 1, context.temp_allocator)
-	long, _ := strings.concatenate([]string{rep, "é and more"}, context.temp_allocator)
+	rep, _  := strings.repeat("a", INIT_DETAIL_BYTES - 1, context.temp_allocator)
+	long, _ := strings.concatenate([]string {rep, "é and more"}, context.temp_allocator)
 	init_fail(r, .Failed, long)
 	_, detail := init_failure(r)
 	testing.expect_value(t, len(detail), INIT_DETAIL_BYTES - 1)

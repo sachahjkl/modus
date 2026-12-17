@@ -11,10 +11,12 @@ AWAIT_LIMIT :: 30 * time.Second
 // (the caller's check then fails).
 await :: proc(data: ^$T, ready: proc(data: ^T) -> bool, limit: time.Duration = AWAIT_LIMIT) -> bool {
 	start := time.monotonic_now()
+
 	for !ready(data) {
 		if time.monotonic_since(start) > limit { return false }
 		give_way()
 	}
+
 	return true
 }
 

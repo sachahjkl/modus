@@ -1,0 +1,88 @@
+#module draw
+
+#import "std:collections"
+#import "../render"
+
+@(private)
+Late_Draw :: struct {
+	paint: proc(c: ^Context, user: rawptr),
+	user:  rawptr,
+	at, first, end: int,
+	span:     u64,
+	clip:     Clip,
+	alpha:    f32,
+	xform:    Transform,
+	target:   int,
+	circular: bool,
+	interp:   Interpolation,
+	filter:   Image_Filter,
+}
+
+// Reserve this paint position. Record balanced primitives at picture_end or end_frame, with user still alive.
+late :: proc(c: ^Context, paint: proc(c: ^Context, user: rawptr), user: rawptr) {
+	close_batch(c)
+	_ = collections.append(&c.late, Late_Draw {
+			.paint, .user, at = c.batches.count,
+			span = c.span_stack.count > 0 ?c.span_stack.data[c.span_stack.count - 1]: 0,
+			clip = c.clips.data[c.clips.count - 1], alpha = c.alphas.data[c.alphas.count - 1],
+			xform = c.xforms.data[c.xforms.count - 1], target = c.target,
+			circular = c.circular, interp = c.interp, filter = c.image_filter,
+		})
+	start_batch(c)
+}
+
+@(private)
+finish_late :: proc(c: ^Context, base: int) {
+	target, circular, interp, filter := c.target, c.circular, c.interp, c.image_filter
+	ordinary := c.batches.count
+	requests := collections.to_slice(&c.late)[base:]
+
+	for &item in requests {
+		c.target, c.circular, c.interp, c.image_filter = item.target, item.circular, item.interp, item.filter
+		_      = collections.append(&c.clips, item.clip)
+		_      = collections.append(&c.alphas, item.alpha)
+		_      = collections.append(&c.xforms, item.xform)
+		_      = collections.append(&c.span_stack, item.span)
+		outer := floor_raise(c)
+		item.first = c.batches.count
+		start_batch(c)
+		item.paint(c, item.user)
+		close_batch(c)
+		item.end = c.batches.count
+		c.floor  = outer
+		_        = collections.pop(&c.span_stack) or_else {}
+		_        = collections.pop(&c.xforms) or_else {}
+		_        = collections.pop(&c.alphas) or_else {}
+		_        = collections.pop(&c.clips) or_else {}
+	}
+
+	c.target, c.circular, c.interp, c.image_filter = target, circular, interp, filter
+
+	// Move backwards so only the appended batches need scratch space. Pictures have no cuts of their own.
+	batches  := collections.to_slice(&c.batches)
+	tail     := collections.array_make(render.Batch, c.batches.count - ordinary, context.temp_allocator)
+	_         = collections.append_slice(&tail, batches[ordinary:])
+	cut      := c.rec == nil ?c.span_cuts.count: 0
+	src, dst := ordinary, c.batches.count
+
+	for i := len(requests) - 1; i >= 0; i -= 1 {
+		item := requests[i]
+
+		for cut > 0 && c.span_cuts.data[cut - 1].batch >= item.at {
+			cut -= 1
+			c.span_cuts.data[cut].batch += dst - src
+		}
+
+		for src > item.at {
+			src         -= 1
+			dst         -= 1
+			batches[dst] = batches[src]
+		}
+
+		dst -= item.end - item.first
+
+		for b, j in collections.to_slice(&tail)[item.first - ordinary:item.end - ordinary] { batches[dst + j] = b }
+	}
+
+	_ = collections.resize(&c.late, base)
+}

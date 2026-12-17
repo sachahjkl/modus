@@ -14,7 +14,6 @@
 #import "std:strings"
 win :: #import "std:sys/windows"
 #import "std:collections"
-#import "std:os"
 
 user32_env :: #foreign "system:User32.lib"
 @(default_calling_convention = "system", private = "file")
@@ -28,7 +27,7 @@ user32_env :: #foreign "system:User32.lib"
 @(private)
 env_key :: proc(o: ^Integration_Options) -> string {
 	if in_machine(o) { return reg_join(machine_hive(o), "SYSTEM", "CurrentControlSet", "Control", "Session Manager", "Environment") }
-	return o.environment_root != "" ? o.environment_root : "Environment"
+	return o.environment_root != "" ?o.environment_root: "Environment"
 }
 
 @(private = "file")
@@ -46,7 +45,7 @@ entry_folder :: proc(entry: string) -> string {
 		w := wide(e)
 		buf: [4096]u16
 		n := win.ExpandEnvironmentStringsW(w, win.wstring(raw_data(buf[:])), win.DWORD(len(buf)))
-		if n > 0 && int(n) <= len(buf) { e = narrow(buf[:]) }
+		if n > 0 && int(n) <= len(buf) { e = narrow(buf) }
 	}
 	return strings.trim_right(e, "\\/")
 }
@@ -54,18 +53,21 @@ entry_folder :: proc(entry: string) -> string {
 @(private = "file")
 entries_of :: proc(value: string) -> []string {
 	parts := (strings.split(value, ";", context.temp_allocator) or_else nil)
-	out := collections.array_make(string, 0, context.temp_allocator)
-	for p in parts { if strings.trim_space(p) != "" { collections.append(&out, p) } }
+	out   := collections.array_make(string, 0, context.temp_allocator)
+
+	for p in parts { if strings.trim_space(p) != "" { _ = collections.append(&out, p) } }
+
 	return collections.to_slice(&out)
 }
 
 // Is `dir` one of the entries of the user's PATH?
 @(private)
 path_contains :: proc(o: ^Integration_Options, dir: string) -> bool {
-	value, _, ok := reg_get_any(env_key(o), "Path")
-	if !ok { return false }
-	want := strings.trim_right(dir, "\\/")
-	for e in entries_of(value) { if same_path(entry_folder(e), want) { return true } }
+	value, _ := reg_get_any(env_key(o), "Path") or_return
+	want     := strings.trim_right(dir, "\\/")
+
+	for e in entries_of(value) { if same_path(entry_folder(e), want) do return true }
+
 	return false
 }
 
@@ -74,16 +76,18 @@ path_contains :: proc(o: ^Integration_Options, dir: string) -> bool {
 path_add :: proc(o: ^Integration_Options, dir: string) -> Result {
 	key := env_key(o)
 	value, _, ok := reg_get_any(key, "Path")
-	want := strings.trim_right(dir, "\\/")
+	want         := strings.trim_right(dir, "\\/")
 	if !ok { value = "" }
 	already := false
+
 	for e in entries_of(value) { if same_path(entry_folder(e), want) { already = true; break } }
+
 	if !already {
 		next := strings.trim_right(value, "; \t")
-		next = next == "" ? want : (strings.concatenate([]string{next, ";", want}, context.temp_allocator) or_else "")
-		if !reg_set_kind(key, "Path", next, true) { return {.System, "cannot write HKCU\\Environment\\Path"} }
+		next  = next == "" ?want: (strings.concatenate([]string {next, ";", want}, context.temp_allocator) or_else "")
+		if !reg_set_kind(key, "Path", next, true) { return { .System, "cannot write HKCU\\Environment\\Path" } }
 		_ = reg_set(mark_key(o), MARK_PATH, want)
-	}   // else it was there before us: not ours to take out (no mark)
+	} // else it was there before us: not ours to take out (no mark)
 	return {}
 }
 
@@ -93,17 +97,19 @@ path_take_out :: proc(o: ^Integration_Options, dir: string, force: bool) -> Resu
 	want := strings.trim_right(dir, "\\/")
 	marked, has_mark := reg_get(mark_key(o), MARK_PATH)
 	ours := has_mark && same_path(marked, want)
-	if !force && !ours { return {} }
+	if !force && !ours do return {}
 	key := env_key(o)
 	if value, _, ok := reg_get_any(key, "Path"); ok {
-		kept := collections.array_make(string, 0, context.temp_allocator)
+		kept    := collections.array_make(string, 0, context.temp_allocator)
 		changed := false
+
 		for e in entries_of(value) {
-			if same_path(entry_folder(e), want) { changed = true } else { collections.append(&kept, e) }
+			if same_path(entry_folder(e), want) { changed = true } else { _ = collections.append(&kept, e) }
 		}
+
 		if changed {
 			if kept.count == 0 {
-				if !reg_delete_value(key, "Path") { return {.System, "cannot delete HKCU\\Environment\\Path"} }
+				if !reg_delete_value(key, "Path") { return { .System, "cannot delete HKCU\\Environment\\Path" } }
 			} else if !reg_set_kind(key, "Path", (strings.join(collections.to_slice(&kept), ";", context.temp_allocator) or_else ""), true) {
 				return {.System, "cannot write HKCU\\Environment\\Path"}
 			}

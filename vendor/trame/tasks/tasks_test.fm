@@ -10,6 +10,58 @@ time :: #import "std:temporal"
 #import "base:target"
 #import "base:intrinsics"
 #import "std:sys/linux"
+#import "../base"
+
+@(test)
+startup_joins_a_worker_with_its_own_allocators :: proc(t: ^testing.T) {
+	Result :: struct {
+		caller_temp: Allocator,
+		worker_temp_is_separate: bool,
+		worker_heap_is_durable:  bool,
+		value: ^int,
+	}
+	initialize :: proc(data: rawptr) {
+		r    := (^Result)(data)
+		heap := os.heap_allocator()
+		r.worker_heap_is_durable  = context.allocator.procedure == heap.procedure && context.allocator.data == heap.data
+		r.worker_temp_is_separate = context.temp_allocator.data != nil && context.temp_allocator.data != r.caller_temp.data
+		r.value = memory.new(int) or_else nil
+		if r.value != nil { r.value^ = 42 }
+	}
+
+	caller_arena := memory.growing_arena_make(os.page_allocator())
+	defer memory.growing_arena_destroy(&caller_arena)
+	caller_allocator := memory.growing_arena_allocator(&caller_arena)
+	result := Result {caller_temp = caller_allocator}
+	started: bool
+	push_context (allocator = caller_allocator, temp_allocator = caller_allocator) {
+		started = run_startup(initialize, &result)
+	}
+	testing.expect(t, started)
+	testing.expect(t, result.worker_temp_is_separate)
+	if testing.expect(t, result.worker_heap_is_durable) && testing.expect(t, result.value != nil) {
+		defer memory.free(result.value, os.heap_allocator())
+		testing.expect_value(t, result.value^, 42)
+	}
+}
+
+@(test)
+startup_refuses_a_marked_interface_thread :: proc(t: ^testing.T) {
+	Result :: struct { started, callback_ran, still_marked: bool }
+	check_marked_thread :: proc(data: rawptr) {
+		r := (^Result)(data)
+		record_call :: proc(data: rawptr) { (^bool)(data)^ = true }
+		base.interface_thread_mark()
+		r.started      = run_startup(record_call, &r.callback_ran)
+		r.still_marked = base.on_interface_thread()
+	}
+	result: Result
+	testing.expect(t, run_startup(check_marked_thread, &result))
+	testing.expect(t, !result.started)
+	testing.expect(t, !result.callback_ran)
+	testing.expect(t, result.still_marked)
+	testing.expect(t, !base.on_interface_thread())
+}
 
 // What should come is waited for at most this; what should not come is given this long to show up.
 @(private = "file") WAIT :: 5 * time.Second
@@ -19,8 +71,8 @@ time :: #import "std:temporal"
 Log :: struct {
 	lock:  sync.Mutex,
 	order: collections.Array(int),
-	gate:  sync.Sema,    // a gated work waits for one post
-	began: sync.Sema,    // posted when a gated work begins
+	gate:  sync.Sema, // a gated work waits for one post
+	began: sync.Sema, // posted when a gated work begins
 }
 
 @(private = "file")
@@ -30,7 +82,7 @@ Entry :: struct { log: ^Log, n: int }
 note :: proc(data: rawptr) {
 	e := (^Entry)(data)
 	sync.mutex_lock(&e.log.lock)
-	collections.append(&e.log.order, e.n)
+	_ = collections.append(&e.log.order, e.n)
 	sync.mutex_unlock(&e.log.lock)
 }
 
@@ -42,6 +94,80 @@ gated :: proc(data: rawptr) {
 	note(data)
 }
 
+@(test)
+submissions_are_bounded_and_wait_rest_drains_them :: proc(t: ^testing.T) {
+	log: Log
+	defer collections.destroy(&log.order)
+	pool: Pool
+	start(&pool, {threads = 1, submission_capacity = 2})
+	first  := Entry {&log, 1}
+	second := Entry {&log, 2}
+
+	// Hold the pool lock so the worker cannot make room in the ring before the third submission.
+	sync.mutex_lock(&pool.lock)
+	first_ok  := submit(&pool, note, &first)
+	second_ok := submit(&pool, note, &second)
+	full      := !submit(&pool, note, &first)
+	sync.mutex_unlock(&pool.lock)
+	testing.expect(t, first_ok && second_ok && full)
+	testing.expect(t, wait_rest(&pool, WAIT))
+	if testing.expect_value(t, log.order.count, 2) {
+		testing.expect_value(t, log.order.data[0], 1)
+		testing.expect_value(t, log.order.data[1], 2)
+	}
+
+	testing.expect(t, submit(&pool, note, &first), "a drained slot can be reused")
+	testing.expect(t, stop(&pool))
+	testing.expect(t, !submit(&pool, note, &second), "a stopped pool refuses new work")
+	testing.expect_value(t, log.order.count, 3)
+}
+
+@(test)
+submissions_progress_while_the_first_worker_is_busy :: proc(t: ^testing.T) {
+	pool: Pool
+	start(&pool, {threads = 2, submission_capacity = 2})
+	log: Log
+	defer collections.destroy(&log.order)
+	first  := Entry {&log, 1}
+	second := Entry {&log, 2}
+	release :: proc(data: rawptr) {
+		entry := (^Entry)(data)
+		note(data)
+		sync.sema_post(&entry.log.gate)
+	}
+	testing.expect(t, wait_rest(&pool, WAIT))
+	testing.expect(t, submit(&pool, gated, &first))
+	testing.expect(t, submit(&pool, release, &second))
+	drained := wait_rest(&pool, WAIT)
+	if !drained { sync.sema_post(&log.gate) }
+	testing.expect(t, stop(&pool))
+	testing.expect(t, drained, "a second worker must admit work before the first one returns")
+	testing.expect_value(t, log.order.count, 2)
+}
+
+@(test)
+promotion_keeps_one_job_and_bounds_the_urgent_burst :: proc(t: ^testing.T) {
+	log: Log
+	defer collections.destroy(&log.order)
+	p: Pool
+	start(&p, {threads = 0})
+	defer stop(&p)
+	entries: [11]Entry
+	priorities: [11]Priority
+
+	for &e, i in entries {
+		e = {&log, i}
+		add(&p, note, &e, {after_ms = i + 1, priority = &priorities[i]})
+	}
+
+	for i in 1..<len(entries) { promote(&priorities[i]) }
+
+	testing.expect_value(t, pump(&p, all_timed = true), len(entries))
+	if !testing.expect(t, log.order.count == len(entries), "no duplicate work") { return }
+	testing.expect_value(t, log.order.data[0], 1)
+	testing.expect_value(t, log.order.data[8], 0)
+}
+
 // One thread: the order they came; an urgent work before those waiting, after the urgent ones before it.
 @(test)
 work_runs_in_its_order_and_urgent_work_first :: proc(t: ^testing.T) {
@@ -49,9 +175,9 @@ work_runs_in_its_order_and_urgent_work_first :: proc(t: ^testing.T) {
 	defer collections.destroy(&log.order)
 	p: Pool
 	start(&p, {threads = 1})
-	es := [6]Entry{{&log, 0}, {&log, 1}, {&log, 2}, {&log, 3}, {&log, 4}, {&log, 5}}
-	add(&p, gated, &es[0])   // (holds the thread while the rest is queued)
-	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&log.began, WAIT))
+	es := [6]Entry {{&log, 0}, {&log, 1}, {&log, 2}, {&log, 3}, {&log, 4}, {&log, 5}}
+	add(&p, gated, &es[0]) // (holds the thread while the rest is queued)
+	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification { seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000 }; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&log.began, WAIT))
 	add(&p, note, &es[1])
 	add(&p, note, &es[2])
 	add(&p, note, &es[3], {urgent = true})
@@ -61,7 +187,8 @@ work_runs_in_its_order_and_urgent_work_first :: proc(t: ^testing.T) {
 	testing.expect(t, wait_rest(&p, WAIT))
 	stop(&p)
 	testing.expect_value(t, log.order.count, 6)
-	want := []int{0, 3, 4, 1, 2, 5}
+	want := []int {0, 3, 4, 1, 2, 5}
+
 	for n, i in want { if i < log.order.count { testing.expect_value(t, log.order.data[i], n) } }
 }
 
@@ -71,17 +198,18 @@ the_newest_work_first :: proc(t: ^testing.T) {
 	defer collections.destroy(&log.order)
 	p: Pool
 	start(&p, {threads = 1, newest_first = true})
-	es := [4]Entry{{&log, 0}, {&log, 1}, {&log, 2}, {&log, 3}}
+	es := [4]Entry {{&log, 0}, {&log, 1}, {&log, 2}, {&log, 3}}
 	add(&p, gated, &es[0])
-	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&log.began, WAIT))
+	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification { seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000 }; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&log.began, WAIT))
 	add(&p, note, &es[1])
 	add(&p, note, &es[2])
 	add(&p, note, &es[3])
 	sync.sema_post(&log.gate)
 	testing.expect(t, wait_rest(&p, WAIT))
 	stop(&p)
-	want := []int{0, 3, 2, 1}
+	want := []int {0, 3, 2, 1}
 	testing.expect_value(t, log.order.count, 4)
+
 	for n, i in want { if i < log.order.count { testing.expect_value(t, log.order.data[i], n) } }
 }
 
@@ -93,9 +221,9 @@ a_pool_of_no_thread_runs_by_the_tests_clock :: proc(t: ^testing.T) {
 	clock: i64
 	p: Pool
 	start(&p, {clock = &clock})
-	es := [3]Entry{{&log, 0}, {&log, 1}, {&log, 2}}
+	es := [3]Entry {{&log, 0}, {&log, 1}, {&log, 2}}
 	add(&p, note, &es[0])
-	testing.expect_value(t, log.order.count, 1)   // (at once, on this thread)
+	testing.expect_value(t, log.order.count, 1) // (at once, on this thread)
 	add(&p, note, &es[1], {after_ms = 200})
 	add(&p, note, &es[2], {after_ms = 100})
 	testing.expect_value(t, pump(&p), 0)
@@ -104,7 +232,8 @@ a_pool_of_no_thread_runs_by_the_tests_clock :: proc(t: ^testing.T) {
 	intrinsics.atomic_store(&clock, 250)
 	testing.expect_value(t, pump(&p), 1)
 	stop(&p)
-	want := []int{0, 2, 1}
+	want := []int {0, 2, 1}
+
 	for n, i in want { if i < log.order.count { testing.expect_value(t, log.order.data[i], n) } }
 }
 
@@ -116,14 +245,16 @@ timed_work_waits_for_the_clock :: proc(t: ^testing.T) {
 	clock: i64
 	p: Pool
 	start(&p, {threads = 2, clock = &clock})
-	e := Entry{&log, 7}
+	e := Entry {&log, 7}
 	add(&p, note, &e, {after_ms = 1000})
 	testing.expect(t, wait_rest(&p, WAIT))
 	testing.expect_value(t, counts(&p).timed, 1)
 	intrinsics.atomic_store(&clock, 1000)
 	poke(&p)
 	deadline := time.monotonic_now()
+
 	for counts(&p).timed > 0 && time.monotonic_since(deadline) < WAIT { thread.sleep(time.Millisecond) }
+
 	testing.expect(t, wait_rest(&p, WAIT))
 	stop(&p)
 	testing.expect_value(t, log.order.count, 1)
@@ -152,19 +283,21 @@ a_jobs_asks_merge :: proc(t: ^testing.T) {
 	st: Job_State
 	p: Pool
 	start(&p, {threads = 2})
-	j := Job{work = job_work, data = &st}
+	j := Job {work = job_work, data = &st}
 	testing.expect(t, !job_busy(&p, &j), "nothing before an ask")
 	job_ask(&p, &j)
 	testing.expect(t, job_busy(&p, &j))
-	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&st.started, WAIT), "the run begins")
+	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification { seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000 }; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&st.started, WAIT), "the run begins")
 	job_ask(&p, &j)
 	job_ask(&p, &j)
-	for _ in 0 ..< 2 {
+
+	for _ in 0..<2 {
 		sync.sema_post(&st.gate)
-		testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&st.done, WAIT), "a run")
+		testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification { seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000 }; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&st.done, WAIT), "a run")
 	}
+
 	sync.sema_post(&st.gate)
-	testing.expect(t, !(proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&st.done, NONE), "no third run")
+	testing.expect(t, !(proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification { seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000 }; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&st.done, NONE), "no third run")
 	testing.expect(t, wait_rest(&p, WAIT))
 	testing.expect_value(t, st.runs, 2)
 	testing.expect(t, !job_busy(&p, &j))
@@ -178,23 +311,27 @@ a_held_pool_grows_and_shrinks :: proc(t: ^testing.T) {
 	defer collections.destroy(&log.order)
 	p: Pool
 	start(&p, {threads = 1, grow = 2, stuck = 50 * time.Millisecond, extra_idle = 100 * time.Millisecond})
-	es := [2]Entry{{&log, 0}, {&log, 1}}
+	es := [2]Entry {{&log, 0}, {&log, 1}}
 	add(&p, gated, &es[0])
-	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&log.began, WAIT))
+	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification { seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000 }; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&log.began, WAIT))
 	add(&p, note, &es[1])
 	began := time.monotonic_now()
+
 	for time.monotonic_since(began) < WAIT {
 		sync.mutex_lock(&log.lock)
 		n := log.order.count
 		sync.mutex_unlock(&log.lock)
-		if n == 1 { break }
+		if n == 1 do break
 		thread.sleep(5 * time.Millisecond)
 	}
-	testing.expect_value(t, log.order.count, 1)   // (the one behind the held work ran on a thread added)
+
+	testing.expect_value(t, log.order.count, 1) // (the one behind the held work ran on a thread added)
 	if log.order.count == 1 { testing.expect_value(t, log.order.data[0], 1) }
 	sync.sema_post(&log.gate)
 	began = time.monotonic_now()
+
 	for counts(&p).extras > 0 && time.monotonic_since(began) < WAIT { thread.sleep(5 * time.Millisecond) }
+
 	testing.expect_value(t, counts(&p).extras, 0)
 	stop(&p)
 }
@@ -210,28 +347,30 @@ a_stop_hands_back_what_waits :: proc(t: ^testing.T) {
 	defer collections.destroy(&log.order)
 	p: Pool
 	start(&p, {threads = 1})
-	es := [3]Entry{{&log, 0}, {&log, 1}, {&log, 2}}
+	es := [3]Entry {{&log, 0}, {&log, 1}, {&log, 2}}
 	add(&p, gated, &es[0])
-	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&log.began, WAIT))
+	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification { seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000 }; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&log.began, WAIT))
 	add(&p, note, &es[1])
 	add(&p, note, &es[2], {after_ms = 60_000})
-	run := Stop_Run{p = &p}
+	run := Stop_Run {p = &p}
 	// (the stop waits for the held work: it runs on a thread of its own, the test releases the work once it began)
 	th := thread.create_and_start_with_poly_data(&run, proc(r: ^Stop_Run) {
-		@(static) counted: ^Stop_Run
-		counted = r
-		stop(r.p, proc(d: rawptr) { counted.lost += 1 })
-		sync.sema_post(&r.done)
-	})
+			@(static) counted: ^Stop_Run
+			counted = r
+			stop(r.p, proc(d: rawptr) { counted.lost += 1 })
+			sync.sema_post(&r.done)
+		})
 	began := time.monotonic_now()
+
 	for !intrinsics.atomic_load(&p.stopping) && time.monotonic_since(began) < WAIT { thread.sleep(time.Millisecond) }
+
 	testing.expect(t, !add(&p, note, &es[1]), "nothing added after the stop began")
 	sync.sema_post(&log.gate)
-	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&run.done, WAIT), "the stop ends")
+	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification { seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000 }; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&run.done, WAIT), "the stop ends")
 	thread.join(th)
 	thread.destroy(th)
 	testing.expect_value(t, run.lost, 2)
-	testing.expect_value(t, log.order.count, 1)   // (only the work that ran)
+	testing.expect_value(t, log.order.count, 1) // (only the work that ran)
 }
 
 // A work that hangs: a stop with a bound gives up after it and says so; the work let go, a stop joins its thread.
@@ -243,11 +382,11 @@ a_bounded_stop_leaves_a_hung_work :: proc(t: ^testing.T) {
 	defer memory.free(p, context.allocator)
 	start(p, {threads = 1})
 	add(p, proc(data: rawptr) {
-		h := (^Hang)(data)
-		sync.sema_post(&h.started)
-		sync.sema_wait(&h.go)
-	}, &h)
-	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&h.started, 5 * time.Second), "the work started")
+			h := (^Hang)(data)
+			sync.sema_post(&h.started)
+			sync.sema_wait(&h.go)
+		}, &h)
+	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := time.monotonic_now(); for _s.count <= 0 { _el := time.monotonic_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := time.monotonic_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := time.monotonic_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification { seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000 }; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT_PRIVATE)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&h.started, 5 * time.Second), "the work started")
 	began := time.monotonic_now()
 	testing.expect(t, !stop(p, bound = 50 * time.Millisecond), "gave up")
 	testing.expect(t, time.monotonic_since(began) < 5 * time.Second, "within its bound")

@@ -33,7 +33,9 @@ replaces it when it comes, as before (\`fractional_preferred\` is the authority,
   logical size: their requests go out while the first roundtrip's globals are dispatched, whatever the order of the
   globals (the manager after the outputs: \`wl_xdg_output_of\` asks for those already bound).
 - **wl_compositor v6**, capped at the version the loaded libwayland knows: an event the library has no entry for ends
-  the connection. From v5 an offset in \`attach\` is a protocol error: the drag icon's offset goes in \`wl_surface.offset\`.
+  the connection. From v5 an offset in `attach` is a protocol error: the drag icon's offset goes in `wl_surface.offset`.
+  The offset is relative. When a local preview replaces the icon, detach its buffer. Restore the buffer
+  with zero displacement so repeated crossings keep the initial grip.
 
 ## What ShojiWM gives
 

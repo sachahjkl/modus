@@ -6,27 +6,26 @@ endian :: #import "std:bytes"
 turn :: #import "../turn"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
 @(private = "file")
 append_u16 :: proc(buf: ^collections.Array(u8), v: u16) {
 	a: [2]u8
-	endian.put_u16(a[:], v, .Little)
-	collections.append_slice(buf, a[:])
+	endian.put_u16(a, v, .Little)
+	_ = collections.append_slice(buf, a)
 }
 
 @(private = "file")
 append_u32 :: proc(buf: ^collections.Array(u8), v: u32) {
 	a: [4]u8
-	endian.put_u32(a[:], v, .Little)
-	collections.append_slice(buf, a[:])
+	endian.put_u32(a, v, .Little)
+	_ = collections.append_slice(buf, a)
 }
 
 @(private = "file")
 append_i32 :: proc(buf: ^collections.Array(u8), v: i32) {
 	a: [4]u8
-	endian.put_i32(a[:], v, .Little)
-	collections.append_slice(buf, a[:])
+	endian.put_i32(a, v, .Little)
+	_ = collections.append_slice(buf, a)
 }
 
 @(private = "file")
@@ -46,7 +45,7 @@ append_valuator_class :: proc(buf: ^collections.Array(u8), src_id, num: u16, lab
 	append_fp3232(buf, max_v)
 	append_fp3232(buf, 0)
 	append_u32(buf, 0) // resolution
-	collections.append_slice(buf, []u8{u8(1), u8(0), u8(0), u8(0)}) // mode + pad0[3]
+	_ = collections.append_slice(buf, []u8 {u8(1), u8(0), u8(0), u8(0)}) // mode + pad0[3]
 }
 
 @(private = "file")
@@ -56,17 +55,20 @@ append_device_hdr :: proc(buf: ^collections.Array(u8), id, dtype, nclasses: u16,
 	append_u16(buf, 2) // attachment
 	append_u16(buf, nclasses)
 	append_u16(buf, u16(len(name)))
-	collections.append_slice(buf, []u8{enabled ? u8(1) : u8(0), u8(0)})
-	collections.append_slice(buf, transmute([]u8)name)
-	for buf.count % 4 != 0 { collections.append(buf, u8(0)) }
+	_ = collections.append_slice(buf, []u8 {enabled ?u8(1): u8(0), u8(0)})
+	_ = collections.append_slice(buf, transmute([]u8) name)
+
+	for buf.count % 4 != 0 { _ = collections.append(buf, u8(0)) }
 }
 
 @(test)
 xi_parse_devices_finds_pens_and_ignores_touchpads_and_mice :: proc(t: ^testing.T) {
-	atoms := Xi_Atoms{pressure = 100, tilt_x = 101, tilt_y = 102}
-	buf := collections.array_make(u8, 0, context.temp_allocator)
+	atoms := Xi_Atoms {pressure = 100, tilt_x = 101, tilt_y = 102}
+	buf   := collections.array_make(u8, 0, context.temp_allocator)
+
 	// 32-byte XIQueryDevice reply header (4 devices)
-	for _ in 0 ..< 32 { collections.append(&buf, u8(0)) }
+	for _ in 0..<32 { _ = collections.append(&buf, u8(0)) }
+
 	endian.put_u16(collections.to_slice(&buf)[8:10], 4, .Little)
 
 	// 1. Wacom stylus with pressure 0..8191 and tilt X/Y -60..60
@@ -104,8 +106,8 @@ xi_parse_devices_finds_pens_and_ignores_touchpads_and_mice :: proc(t: ^testing.T
 
 @(test)
 xi_decode_event_and_pen_pressure_tilt_barrel :: proc(t: ^testing.T) {
-	pen := Xi_Pen_Device{
-		id           = 12,
+	pen := Xi_Pen_Device {
+		id = 12,
 		pressure_num = 2,
 		pressure_min = 0,
 		pressure_max = 8192,
@@ -115,14 +117,16 @@ xi_decode_event_and_pen_pressure_tilt_barrel :: proc(t: ^testing.T) {
 
 	make_ev :: proc(ev_type: u16, detail: u32, x, y: i32, has_vals: bool, p_raw, tx_raw, ty_raw: i32) -> []u8 {
 		buf := collections.array_make(u8, 0, context.temp_allocator)
-		for _ in 0 ..< XI_DEVICE_EVENT_HEADER_BYTES { collections.append(&buf, u8(0)) }
+
+		for _ in 0..<XI_DEVICE_EVENT_HEADER_BYTES { _ = collections.append(&buf, u8(0)) }
+
 		endian.put_u16(collections.to_slice(&buf)[8:10], ev_type, .Little)
 		endian.put_u32(collections.to_slice(&buf)[16:20], detail, .Little)
 		endian.put_u32(collections.to_slice(&buf)[24:28], 0x1234, .Little)
 		endian.put_i32(collections.to_slice(&buf)[44:48], x << 16, .Little)
 		endian.put_i32(collections.to_slice(&buf)[48:52], y << 16, .Little)
 		endian.put_u16(collections.to_slice(&buf)[52:54], 1, .Little) // buttons_len = 1 word
-		endian.put_u16(collections.to_slice(&buf)[54:56], has_vals ? 1 : 0, .Little) // valuators_len = 1 word
+		endian.put_u16(collections.to_slice(&buf)[54:56], has_vals ?1: 0, .Little) // valuators_len = 1 word
 		endian.put_u16(collections.to_slice(&buf)[56:58], 12, .Little) // sourceid
 		append_u32(&buf, 0) // buttons mask
 		if has_vals {
@@ -137,7 +141,7 @@ xi_decode_event_and_pen_pressure_tilt_barrel :: proc(t: ^testing.T) {
 
 	// Truncated buffer rejected cleanly.
 	short_buf, _ := memory.make_slice(u8, 40, context.temp_allocator)
-	_, ok_short := xi_decode_device_event(short_buf, &pen)
+	_, ok_short  := xi_decode_device_event(short_buf, &pen)
 	testing.expect(t, !ok_short, "truncated packet rejected")
 
 	// Tip down at (120, 80) with half pressure (4096 / 8192 = 0.5) and tilt (30 deg, -15 deg).
@@ -154,12 +158,12 @@ xi_decode_event_and_pen_pressure_tilt_barrel :: proc(t: ^testing.T) {
 
 	// Barrel button press sets barrel = true without dropping contact.
 	barrel_ev, _ := xi_decode_device_event(make_ev(XI_EVENT_BUTTON_PRESS, 2, 125, 82, false, 0, 0, 0), &pen)
-	pi_b := xi_pen_apply(&pen, barrel_ev)
+	pi_b         := xi_pen_apply(&pen, barrel_ev)
 	testing.expect(t, pi_b.barrel && pen.contact, "barrel pressed while in contact")
 
 	// Tip up resets contact and pressure returns 0 out of contact.
 	up_ev, _ := xi_decode_device_event(make_ev(XI_EVENT_BUTTON_RELEASE, 1, 130, 85, true, 0, 0, 0), &pen)
-	pi_u := xi_pen_apply(&pen, up_ev)
+	pi_u     := xi_pen_apply(&pen, up_ev)
 	testing.expect_value(t, pi_u.pressure, f32(0))
 	testing.expect(t, !pen.contact, "contact released")
 }

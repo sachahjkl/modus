@@ -9,11 +9,9 @@
 
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 #import "std:sys/posix"
 #import "std:text/ascii"
 base :: #import "../base"
-#import "std:collections"
 
 // Whether the user asked to reduce animations (GNOME "Reduce Animation", KDE "animation speed: instant"). Read from the
 // GTK settings file's gtk-enable-animations, else false (animations on). os_animations_enabled negates this.
@@ -29,12 +27,12 @@ reduce_motion_preferred :: proc() -> bool {
 // SettingChanged gives the new one (color_scheme_watch), so a frame that asks again waits on nothing.
 dark_mode_preferred :: proc(loc := #caller_location) -> bool {
 	switch scheme_dark.load() {
-	case SCHEME_DARK:  return true
+	case SCHEME_DARK: return true
 	case SCHEME_LIGHT: return false
 	}
 	base.blocking("platform.dark_mode_preferred", loc)
 	dark := dark_mode_read()
-	scheme_dark.store(dark ? SCHEME_DARK : SCHEME_LIGHT)
+	scheme_dark.store(dark ?SCHEME_DARK: SCHEME_LIGHT)
 	return dark
 }
 
@@ -49,14 +47,14 @@ dark_mode_read :: proc() -> bool {
 
 // The preference last read or told by the portal (atomic): not read yet, dark, light.
 @(private = "file") SCHEME_UNKNOWN :: 0
-@(private = "file") SCHEME_DARK :: 1
+@(private) SCHEME_DARK :: 1
 @(private = "file") SCHEME_LIGHT :: 2
 @(private) scheme_dark: Atomic(i32)
 
 // Records a live color-scheme change from the portal and bumps color_scheme_serial.
 @(private)
 color_scheme_apply :: proc(dark: bool) {
-	scheme_dark.store(dark ? SCHEME_DARK : SCHEME_LIGHT)
+	scheme_dark.store(dark ?SCHEME_DARK: SCHEME_LIGHT)
 	color_scheme_bump()
 }
 
@@ -71,16 +69,18 @@ color_scheme_watch :: proc() {
 @(private)
 gtk_setting :: proc(key: string) -> (value: string, ok: bool) {
 	dir := user_dir(.Config, "", context.temp_allocator)
-	if dir == "" { return "", false }
-	path := (strings.concatenate([]string{dir, "/gtk-3.0/settings.ini"}, context.temp_allocator) or_else "")
+	if dir == "" do return "", false
+	path := (strings.concatenate([]string {dir, "/gtk-3.0/settings.ini"}, context.temp_allocator) or_else "")
 	data := os.read_entire_file(path, context.temp_allocator) or { return "", false }
 	text := string(data)
+
 	for line in strings.lines_iterator(&text) {
 		l := strings.trim_space(line)
-		if !strings.has_prefix(l, key) { continue }
+		if !strings.has_prefix(l, key) do continue
 		rest := strings.trim_space(l[len(key):])
-		if !strings.has_prefix(rest, "=") { continue }
+		if !strings.has_prefix(rest, "=") do continue
 		return (strings.clone(strings.trim_space(rest[1:]), context.temp_allocator) or_else ""), true
 	}
+
 	return "", false
 }

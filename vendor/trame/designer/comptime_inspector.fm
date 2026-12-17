@@ -1,4 +1,4 @@
-// Zero-RTTI compile-time `#for #fields(T)` / `#variants(E)` struct inspector and diff helpers for `trame:designer`.
+// Zero-RTTI compile-time `#for type_info(T).fields` / `type_info(E).variants` struct inspector and diff helpers for `trame:designer`.
 // Uses Formula's compile-time `@(...)` note queries (`f.has_note`, `f.note`) and typed `v.(f)` field access
 // with zero `std:reflect`, zero `rawptr` casts, and no fixed field-count cap.
 #module designer
@@ -22,8 +22,8 @@ Inspect_Field_State :: struct {
 
 // Persistent UI state for `designer.inspect`. Zero-initialized; free with `inspect_state_destroy`.
 Inspect_State :: struct {
-	fields:           collections.Array(Inspect_Field_State),
-	labels:           ui.Dense_Labels,
+	fields: collections.Array(Inspect_Field_State),
+	labels: ui.Dense_Labels,
 	open_color_field: int,
 	has_open_color:   bool,
 	open_color_build: u64,
@@ -37,38 +37,42 @@ Inspect_Result :: struct {
 	changed:     bool, // true on any frame where a field value changed
 	dragging:    bool, // true while a continuous drag control is held down
 	committed:   bool, // true when a discrete edit occurred or a continuous drag ended
-	dirty_count: int,  // count of non-hidden fields differing from `baseline` (0 when `baseline == nil`)
+	dirty_count: int, // count of non-hidden fields differing from `baseline` (0 when `baseline == nil`)
 }
 
 // Releases heap memory owned by `state` (line-edit buffers, owned string copies, label layout, color picker).
 inspect_state_destroy :: proc(state: ^Inspect_State) {
 	if state == nil do return
 	a := os.heap_allocator()
-	for i in 0 ..< state.fields.count {
+
+	for i in 0..<state.fields.count {
 		fs := &state.fields.data[i]
 		ui.line_edit_destroy(&fs.line_edit)
 		if len(fs.owned_string) > 0 {
 			memory.free(fs.owned_string, a)
 		}
 	}
+
 	collections.destroy(&state.fields)
 	ui.dense_labels_destroy(&state.labels)
 	ui.color_pick_destroy(&state.color_pick)
 	state^ = {}
 }
 
-// Returns the declared variant name of enum value `val` via compile-time `#variants(E)` unrolling (zero RTTI).
+// Returns the declared variant name of enum value `val` via compile-time `type_info(E).variants` unrolling (zero RTTI).
 enum_variant_name :: proc(val: $E) -> string {
-	#for ev in #variants(E) {
+	#for ev in type_info(E).variants {
 		if val == ev.value do return ev.name
 	}
+
 	return ""
 }
 
 // Compares all non-`@(Hidden)` fields of `a` and `b` at compile time without `std:reflect`.
 struct_fields_equal :: proc(a: ^$T, b: ^T) -> bool {
 	if a == nil || b == nil do return a == b
-	#for f in #fields(T) {
+
+	#for f in type_info(T).fields {
 		#if !f.has_note(Hidden) {
 			#if f.type.kind == .Struct {
 				if !struct_fields_equal(&a.(f), &b.(f)) do return false
@@ -77,6 +81,7 @@ struct_fields_equal :: proc(a: ^$T, b: ^T) -> bool {
 			}
 		}
 	}
+
 	return true
 }
 
@@ -84,7 +89,8 @@ struct_fields_equal :: proc(a: ^$T, b: ^T) -> bool {
 struct_dirty_count :: proc(target: ^$T, baseline: ^T) -> int {
 	if target == nil || baseline == nil do return 0
 	dirty := 0
-	#for f in #fields(T) {
+
+	#for f in type_info(T).fields {
 		#if !f.has_note(Hidden) {
 			#if f.type.kind == .Struct {
 				if !struct_fields_equal(&target.(f), &baseline.(f)) do dirty += 1
@@ -93,6 +99,7 @@ struct_dirty_count :: proc(target: ^$T, baseline: ^T) -> int {
 			}
 		}
 	}
+
 	return dirty
 }
 
@@ -101,7 +108,8 @@ struct_dirty_count :: proc(target: ^$T, baseline: ^T) -> int {
 struct_patch_entries :: proc(target: ^$T, baseline: ^T, allocator: Allocator = context.allocator) -> []Patch_Entry {
 	if target == nil || baseline == nil do return nil
 	out := collections.array_make(Patch_Entry, 0, allocator)
-	#for f in #fields(T) {
+
+	#for f in type_info(T).fields {
 		#if !f.has_note(Hidden) && !f.has_note(Read_Only) {
 			#if f.type.kind != .Struct {
 				if target.(f) != baseline.(f) {
@@ -113,50 +121,51 @@ struct_patch_entries :: proc(target: ^$T, baseline: ^T, allocator: Allocator = c
 						lit := format_comptime_value(target.(f), allocator)
 					}
 					if len(lit) > 0 {
-						collections.append(&out, Patch_Entry{
-							field_name     = f.name,
-							literal_source = lit,
-						})
+						_ = collections.append(&out, Patch_Entry {
+								field_name     = f.name,
+								literal_source = lit,
+							})
 					}
 				}
 			}
 		}
 	}
+
 	return collections.to_slice(&out)
 }
 
-// Renders a dense `@(...)`-driven property inspector directly from struct type `T` via compile-time `#for #fields(T)`.
+// Renders a dense `@(...)`-driven property inspector directly from struct type `T` via compile-time `#for type_info(T).fields`.
 // Requires no `#run designer.schema_of`, no `std:reflect`, and no fixed field-count limit.
 inspect :: proc(
-	target:    ^$T,
-	state:     ^Inspect_State,
-	baseline:  ^T = nil,
+	target: ^$T,
+	state: ^Inspect_State,
+	baseline: ^T = nil,
 	id_prefix: string = "ct",
 ) -> Inspect_Result {
 	res: Inspect_Result
 	if target == nil || state == nil do return res
 
-	st := ui.current_state()
+	st         := ui.current_state()
 	mouse_down := st != nil && (.Left in st.buttons_down)
 	if state.drag_active && !mouse_down {
-		res.committed = true
+		res.committed     = true
 		state.drag_active = false
-		state.drag_field = -1
+		state.drag_field  = -1
 	}
 
 	if ui.dense_scope() {
-		gap := ui.dense_gap()
-		em := ui.font_size()
-		pad := math.round(em * 0.6)
+		gap   := ui.dense_gap()
+		em    := ui.font_size()
+		pad   := math.round(em * 0.6)
 		row_h := ui.dense_row_height()
 
 		ui.dense_labels_begin(&state.labels)
 		defer ui.dense_labels_end(&state.labels)
 
 		section_open := true
-		in_section := false
+		in_section   := false
 
-		#for f, idx in #fields(T) {
+		#for f, idx in type_info(T).fields {
 			#if !f.has_note(Hidden) {
 				fs := inspect_field_slot(state, idx)
 
@@ -183,14 +192,18 @@ inspect :: proc(
 
 				if section_open {
 					ui.spacer(ui.px(gap))
-					#if f.has_note(Label) {
+					#if f.has_note(Toggle_Ids) {
+						ids :: f.note(Toggle_Ids)
+						spec :: #run ui.toggle_spec(T, f.name, ids.key, ids.widget_id, ids.command_id)
+						lbl := ui.toggle_label(spec)
+					} else #if f.has_note(Label) {
 						lbl := f.note(Label).text
 					} else {
 						lbl := prettify_field_name(f.name)
 					}
 
-					indent := in_section ? math.round(em * 0.55) : 0
-					col_w := ui.dense_label_column(&state.labels, lbl, indent)
+					indent := in_section ?math.round(em * 0.55): 0
+					col_w  := ui.dense_label_column(&state.labels, lbl, indent)
 
 					ui.next({width = ui.fill(), height = ui.px(row_h), axis = .X, cross = .Center})
 					if ui.row(.Center, {}, fmt.temp("###{}_row_{}", id_prefix, idx)) {
@@ -228,21 +241,21 @@ inspect :: proc(
 								ui.build_box({.Draw_Text}, fmt.temp("{}###{}_ro_{}", ui.text_shown(lit), id_prefix, idx))
 							}
 						} else {
-							changed := false
+							changed    := false
 							continuous := false
 
 							#if f.has_note(Color) || f.type == ui.Color {
 								continuous = true
-								c := &target.(f)
+								c         := &target.(f)
 								if color_picker_row(c, idx, row_h, gap, em, id_prefix, &state.has_open_color, &state.open_color_field, &state.open_color_build, &state.color_pick) {
 									changed = true
 								}
 							} else #if f.type == f32 || f.type == f64 {
 								continuous = true
-								fv := f64(target.(f))
+								fv        := f64(target.(f))
 								lo: Maybe(f64) = nil
 								hi: Maybe(f64) = nil
-								step: f64 = 0
+								step: f64      = 0
 								unit := ""
 								#if f.has_note(Range) {
 									rng :: f.note(Range)
@@ -265,7 +278,7 @@ inspect :: proc(
 								render_comptime_unit_suffix(unit)
 							} else #if f.type.kind == .Int {
 								continuous = true
-								iv := int(target.(f))
+								iv        := int(target.(f))
 								lo: Maybe(int) = nil
 								hi: Maybe(int) = nil
 								step := 1
@@ -286,8 +299,11 @@ inspect :: proc(
 								}
 								render_comptime_unit_suffix(unit)
 							} else #if f.type == bool {
-								if ui.check_mark(fmt.temp("###{}_b_{}", id_prefix, idx), &target.(f)) {
-									changed = true
+								#if f.has_note(Toggle_Ids) {
+									ui.a11y({name = lbl})
+									changed = ui.check_mark(spec.widget_id, ui.toggle_value(target, spec))
+								} else {
+									changed = ui.check_mark(fmt.temp("###{}_b_{}", id_prefix, idx), &target.(f))
 								}
 								ui.spacer(ui.fill())
 							} else #if f.type == string {
@@ -303,14 +319,14 @@ inspect :: proc(
 										memory.free(fs.owned_string, a)
 									}
 									fs.owned_string = (strings.clone(ui.line_edit_string(&fs.line_edit), a) or_else "")
-									target.(f) = fs.owned_string
-									changed = true
+									target.(f)      = fs.owned_string
+									changed         = true
 								}
 							} else #if f.type == [2]f32 || f.type == [3]f32 || f.type == [4]f32 {
-								continuous = true
+								continuous     = true
 								lo: Maybe(f32) = nil
 								hi: Maybe(f32) = nil
-								step: f32 = 0
+								step: f32      = 0
 								#if f.has_note(Range) {
 									rng :: f.note(Range)
 									if rng.max > rng.min {
@@ -319,16 +335,17 @@ inspect :: proc(
 									}
 									step = f32(rng.step)
 								}
-								axes := [4]ui.Hue{.Red, .Green, .Blue, .Accent}
+								axes    := [4]ui.Hue {.Red, .Green, .Blue, .Accent}
 								n_lanes := len(target.(f))
-								for ch in 0 ..< n_lanes {
+
+								for ch in 0..<n_lanes {
 									if ch > 0 do ui.spacer(ui.px(gap))
 									ui.next({width = ui.fill(), height = ui.pct(1)})
-									v := target.(f)[ch]
-									opts := ui.Drag_Options{mark = ch < 3 ? ui.hue(axes[ch]) : ui.Color{}}
+									v    := target.(f)[ch]
+									opts := ui.Drag_Options {mark = ch < 3 ?ui.hue(axes[ch]): ui.Color {}}
 									if ui.drag_number(fmt.temp("###{}_v_{}_{}", id_prefix, idx, ch), &v, lo, hi, step, opts) {
 										target.(f)[ch] = v
-										changed = true
+										changed        = true
 									}
 								}
 							} else #if f.type.kind == .Enum {
@@ -346,8 +363,8 @@ inspect :: proc(
 								res.changed = true
 								if continuous && mouse_down {
 									state.drag_active = true
-									state.drag_field = idx
-									res.dragging = true
+									state.drag_field  = idx
+									res.dragging      = true
 								} else {
 									res.committed = true
 								}
@@ -359,6 +376,7 @@ inspect :: proc(
 				}
 			}
 		}
+
 		ui.spacer(ui.px(pad))
 	}
 	if state.drag_active do res.dragging = true
@@ -371,12 +389,14 @@ inspect_field_slot :: proc(state: ^Inspect_State, idx: int) -> ^Inspect_Field_St
 	if state.fields.allocator.procedure == nil {
 		state.fields = collections.array_make(Inspect_Field_State, idx + 8, a)
 	}
+
 	for state.fields.count <= idx {
-		collections.append(&state.fields, Inspect_Field_State{
-			section_init = true,
-			section_open = true,
-		})
+		_ = collections.append(&state.fields, Inspect_Field_State {
+				section_init = true,
+				section_open = true,
+			})
 	}
+
 	fs := &state.fields.data[idx]
 	if !fs.section_init {
 		fs.section_init = true
@@ -399,16 +419,18 @@ render_comptime_unit_suffix :: proc(unit: string) {
 prettify_field_name :: proc(name: string) -> string {
 	if len(name) == 0 do return ""
 	b := strings.builder_make(len(name), context.temp_allocator)
-	for i in 0 ..< len(name) {
+
+	for i in 0..<len(name) {
 		ch := name[i]
 		if ch == '_' {
-			strings.builder_write_byte(&b, ' ')
+			_ = strings.builder_write_byte(&b, ' ')
 		} else if i == 0 && ch >= 'a' && ch <= 'z' {
-			strings.builder_write_byte(&b, ch - ('a' - 'A'))
+			_ = strings.builder_write_byte(&b, ch - ('a' - 'A'))
 		} else {
-			strings.builder_write_byte(&b, ch)
+			_ = strings.builder_write_byte(&b, ch)
 		}
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -427,7 +449,7 @@ format_comptime_value :: proc(val: $V, allocator: Allocator) -> string {
 	} else #if V == f32 || V == f64 {
 		return format_clean_float(allocator, f64(val), 3)
 	} else #if V == bool {
-		return (strings.clone(val ? "true" : "false", allocator) or_else "")
+		return (strings.clone(val ?"true": "false", allocator) or_else "")
 	} else #if V == string {
 		return format_quoted_string(allocator, val)
 	} else #if V == [2]f32 {
@@ -466,31 +488,36 @@ assign_typed_int :: proc(dst: ^$I, v: int) {
 
 @(private = "file")
 format_comptime_enum :: proc(val: $E, allocator: Allocator) -> string {
-	#for ev in #variants(E) {
+	#for ev in type_info(E).variants {
 		if val == ev.value {
 			return fmt.to_string(".{}", ev.name, allocator = allocator)
 		}
 	}
+
 	return fmt.to_string("{}", i64(val), allocator = allocator)
 }
 
 @(private = "file")
 inspect_enum_dropdown :: proc(id: string, val: ^$E) -> bool {
 	vcount := 0
-	#for ev in #variants(E) {
-		_ = ev.index
+
+	#for ev in type_info(E).variants {
+		_       = ev.index
 		vcount += 1
 	}
+
 	if vcount == 0 do return false
 	names := (memory.make_slice(string, vcount, context.temp_allocator) or_else nil)
-	sel := 0
-	#for ev, vi in #variants(E) {
+	sel   := 0
+
+	#for ev, vi in type_info(E).variants {
 		names[vi] = ev.name
 		if val^ == ev.value do sel = vi
 	}
+
 	ui.next({width = ui.fill(), height = ui.pct(1)})
 	if ui.dropdown(id, names, &sel) {
-		#for ev, vi in #variants(E) {
+		#for ev, vi in type_info(E).variants {
 			if sel == vi {
 				val^ = ev.value
 				return true

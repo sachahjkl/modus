@@ -10,12 +10,14 @@ fmt :: #import "std:format"
 // development shell's), then NixOS's drivers and the system's. In temp memory.
 @(private)
 software_vulkan_folders :: proc() -> []string {
-	out := collections.array_make(string, 0, context.temp_allocator)
+	out     := collections.array_make(string, 0, context.temp_allocator)
 	data, _ := os.lookup_env("XDG_DATA_DIRS", context.temp_allocator)
 	if data == "" { data = "/usr/local/share:/usr/share" }
+
 	for d in (strings.split(data, ":", context.temp_allocator) or_else nil) {
-		if d != "" { collections.append(&out, fmt.temp("{}/vulkan/icd.d", d)) }
+		if d != "" { _ = collections.append(&out, fmt.temp("{}/vulkan/icd.d", d)) }
 	}
-	collections.append_slice(&out, []string{"/run/opengl-driver/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/share/vulkan/icd.d"})
+
+	_ = collections.append_slice(&out, []string {"/run/opengl-driver/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/share/vulkan/icd.d"})
 	return collections.to_slice(&out)
 }

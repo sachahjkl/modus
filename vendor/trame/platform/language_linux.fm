@@ -7,12 +7,13 @@
 // The POSIX locale of messages: LC_ALL, else LC_MESSAGES, else LANG ("fr_FR.UTF-8" is "fr-FR"); "C" and "POSIX" are none.
 @(private)
 system_language_read :: proc(allocator: Allocator = context.allocator) -> string {
-	for name in ([]string{"LC_ALL", "LC_MESSAGES", "LANG"}) {
+	for name in ([]string { "LC_ALL", "LC_MESSAGES", "LANG" }) {
 		v, ok := os.lookup_env(name, context.temp_allocator)
-		if !ok || v == "" { continue }
-		if v == "C" || v == "POSIX" || strings.has_prefix(v, "C.") { return "" }
+		if !ok || v == "" do continue
+		if v == "C" || v == "POSIX" || strings.has_prefix(v, "C.") do return ""
 		return locale_tag(v, allocator)
 	}
+
 	return ""
 }
 

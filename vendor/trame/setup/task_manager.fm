@@ -13,10 +13,10 @@ base :: #import "../base"
 // ("/4", "/7 /startup"), which mean nothing to the program. `from_task_manager`: they were there. Windows gives the
 // command line as the starter wrote it: cmd's `taskmgr` comes without its path nor ".exe".
 task_manager_arguments :: proc(args: []string) -> (rest: []string, from_task_manager: bool) {
-	if len(args) == 0 { return args, false }
+	if len(args) == 0 do return args, false
 	first := args[0]
 	slash := max(strings.last_index_byte(first, '\\'), strings.last_index_byte(first, '/'))
-	name := first[slash + 1:]
+	name  := first[slash + 1:]
 	if !ascii.equal_fold(name, "taskmgr.exe") && !ascii.equal_fold(name, "taskmgr") { return args, false }
 	return nil, true
 }

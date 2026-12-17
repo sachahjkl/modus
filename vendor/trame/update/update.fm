@@ -26,7 +26,6 @@
 // it (expected_file_name), so a signed manifest cannot point the program at another path.
 #module update
 
-#import "base:runtime"
 ed25519 :: #import "std:crypto/ed25519"
 sha2 :: #import "std:crypto/sha256"
 base64 :: #import "std:encoding/base"
@@ -34,98 +33,96 @@ base64 :: #import "std:encoding/base"
 fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 base :: #import "../base"
 i18n :: #import "../i18n"
 signing :: #import "../signing"
-#import "std:collections"
 #import "std:memory"
 
 // What a program says of itself, the same in the program that checks and in the tool that signs.
 Product :: struct {
-	name:         string,   // "app": the manifest's "product", and the stem of the release's file names
-	sign_context: string,   // what a signature covers before the manifest ("app-update-v1\n"): an update signature is no other message
-	public_key:   string,   // base64url of the Ed25519 public key that signs the updates
-	max_binary:   i64,      // the largest program a manifest may name (0: MAX_BINARY)
+	name:         string, // "app": the manifest's "product", and the stem of the release's file names
+	sign_context: string, // what a signature covers before the manifest ("app-update-v1\n"): an update signature is no other message
+	public_key:   string, // base64url of the Ed25519 public key that signs the updates
+	max_binary:   i64, // the largest program a manifest may name (0: MAX_BINARY)
 }
 
 SCHEMA :: 1
 
 PLATFORM_WINDOWS_X64 :: "windows-x64"
-PLATFORM_LINUX_X64   :: "linux-x64"
-PLATFORMS            :: [2]string{PLATFORM_WINDOWS_X64, PLATFORM_LINUX_X64}
+PLATFORM_LINUX_X64 :: "linux-x64"
+PLATFORMS :: [PLATFORM_WINDOWS_X64, PLATFORM_LINUX_X64]
 // (PLATFORM, the platform of this program: update windows)
 
-MAX_MANIFEST       :: 16 * 1024   // bytes of a manifest: a real one is about 300
-MAX_SIGNATURE_TEXT :: 256         // an Ed25519 signature is 86 characters of base64url
-MIN_BINARY         :: 1 << 20     // a program of less than 1 MiB is not one (and a manifest cannot ask for an empty file)
-MAX_BINARY         :: 256 << 20   // 256 MiB, unless the product says another
+MAX_MANIFEST :: 16 * 1024 // bytes of a manifest: a real one is about 300
+MAX_SIGNATURE_TEXT :: 256 // an Ed25519 signature is 86 characters of base64url
+MIN_BINARY :: 1 << 20 // a program of less than 1 MiB is not one (and a manifest cannot ask for an empty file)
+MAX_BINARY :: 256 << 20 // 256 MiB, unless the product says another
 
 Manifest :: struct {
-	channel:   string,   // what it was published for ("": a product without channels)
-	version:   string,   // X.Y.Z: digits only (a channel says what is a pre-release)
-	platform:  string,   // PLATFORM_WINDOWS_X64, PLATFORM_LINUX_X64
-	file:      string,   // the name of the release asset, exactly expected_file_name(product, version, platform)
-	sha256:    string,   // 64 lowercase hex digits of the file
-	published: string,   // a date, for people
-	size:      i64,      // bytes of the file
+	channel:   string, // what it was published for ("": a product without channels)
+	version:   string, // X.Y.Z: digits only (a channel says what is a pre-release)
+	platform:  string, // PLATFORM_WINDOWS_X64, PLATFORM_LINUX_X64
+	file:      string, // the name of the release asset, exactly expected_file_name(product, version, platform)
+	sha256:    string, // 64 lowercase hex digits of the file
+	published: string, // a date, for people
+	size:      i64, // bytes of the file
 }
 
 Error :: enum {
 	None,
-	Too_Long,            // the manifest is empty or larger than MAX_MANIFEST
-	Bad_Encoding,        // the signature is not base64url of 64 bytes
+	Too_Long, // the manifest is empty or larger than MAX_MANIFEST
+	Bad_Encoding, // the signature is not base64url of 64 bytes
 	No_Public_Key,
 	Bad_Public_Key,
-	Bad_Signature,       // not signed by the update key, or the manifest was changed
-	Bad_Manifest,        // signed, but not a manifest this program understands
+	Bad_Signature, // not signed by the update key, or the manifest was changed
+	Bad_Manifest, // signed, but not a manifest this program understands
 	Wrong_Schema,
 	Wrong_Product,
-	Wrong_Channel,       // signed, but for another channel than the one asked (or one where none was asked)
+	Wrong_Channel, // signed, but for another channel than the one asked (or one where none was asked)
 	Wrong_Platform,
 	Bad_Version,
-	Not_Newer,           // the same version, or an older one
-	Version_Mismatch,    // a signed manifest, but of another version than the release that carried it
+	Not_Newer, // the same version, or an older one
+	Version_Mismatch, // a signed manifest, but of another version than the release that carried it
 	Bad_File_Name,
 	Bad_Hash,
 	Bad_Size,
-	Size_Mismatch,       // the file's length is not the signed one
-	Hash_Mismatch,       // the file's SHA-256 is not the signed one
-	Not_A_Program,       // the file is not a program of this platform
-	Not_Written,         // the new program could not be written beside the running one
-	Not_Written_Whole,   // ... or what was read back is not what was signed
-	Not_Moved_Aside,     // Windows: the running program could not be renamed
-	Not_Placed,          // the new program could not take the running one's name (the running one is back)
-	Refused,             // this process is elevated (base.restricted): it places no program
+	Size_Mismatch, // the file's length is not the signed one
+	Hash_Mismatch, // the file's SHA-256 is not the signed one
+	Not_A_Program, // the file is not a program of this platform
+	Not_Written, // the new program could not be written beside the running one
+	Not_Written_Whole, // ... or what was read back is not what was signed
+	Not_Moved_Aside, // Windows: the running program could not be renamed
+	Not_Placed, // the new program could not take the running one's name (the running one is back)
+	Refused, // this process is elevated (base.restricted): it places no program
 }
 
 error_text :: proc(e: Error) -> string {
 	switch e {
-	case .None:             return i18n.tr("no error")
-	case .Too_Long:         return i18n.tr("the update manifest is empty or too large")
-	case .Bad_Encoding:     return i18n.tr("the update signature is not well formed")
-	case .No_Public_Key:    return i18n.tr("this build has no update key: it cannot check an update")
-	case .Bad_Public_Key:   return i18n.tr("the update key built into this build is not valid")
-	case .Bad_Signature:    return i18n.tr("the update is not signed by its publisher (or was altered): refused")
-	case .Bad_Manifest:     return i18n.tr("the update manifest is not understood")
-	case .Wrong_Schema:     return i18n.tr("the update manifest is of another format")
-	case .Wrong_Product:    return i18n.tr("the update manifest is not for this program")
-	case .Wrong_Channel:    return i18n.tr("the update is of another channel")
-	case .Wrong_Platform:   return i18n.tr("the update is for another platform")
-	case .Bad_Version:      return i18n.tr("the update names an invalid version")
-	case .Not_Newer:        return i18n.tr("the update is not newer than the installed version")
+	case .None: return i18n.tr("no error")
+	case .Too_Long: return i18n.tr("the update manifest is empty or too large")
+	case .Bad_Encoding: return i18n.tr("the update signature is not well formed")
+	case .No_Public_Key: return i18n.tr("this build has no update key: it cannot check an update")
+	case .Bad_Public_Key: return i18n.tr("the update key built into this build is not valid")
+	case .Bad_Signature: return i18n.tr("the update is not signed by its publisher (or was altered): refused")
+	case .Bad_Manifest: return i18n.tr("the update manifest is not understood")
+	case .Wrong_Schema: return i18n.tr("the update manifest is of another format")
+	case .Wrong_Product: return i18n.tr("the update manifest is not for this program")
+	case .Wrong_Channel: return i18n.tr("the update is of another channel")
+	case .Wrong_Platform: return i18n.tr("the update is for another platform")
+	case .Bad_Version: return i18n.tr("the update names an invalid version")
+	case .Not_Newer: return i18n.tr("the update is not newer than the installed version")
 	case .Version_Mismatch: return i18n.tr("the signed manifest is for another version than the release that carried it")
-	case .Bad_File_Name:    return i18n.tr("the update names an unexpected file")
-	case .Bad_Hash:         return i18n.tr("the update manifest carries an invalid checksum")
-	case .Bad_Size:         return i18n.tr("the update manifest carries an invalid size")
-	case .Size_Mismatch:    return i18n.tr("the downloaded file is not the size that was signed: refused")
-	case .Hash_Mismatch:    return i18n.tr("the downloaded file does not match its signed checksum: refused")
-	case .Not_A_Program:    return i18n.tr("the download is not a program of this system: refused")
-	case .Not_Written:      return i18n.tr("the update could not be written beside the program")
+	case .Bad_File_Name: return i18n.tr("the update names an unexpected file")
+	case .Bad_Hash: return i18n.tr("the update manifest carries an invalid checksum")
+	case .Bad_Size: return i18n.tr("the update manifest carries an invalid size")
+	case .Size_Mismatch: return i18n.tr("the downloaded file is not the size that was signed: refused")
+	case .Hash_Mismatch: return i18n.tr("the downloaded file does not match its signed checksum: refused")
+	case .Not_A_Program: return i18n.tr("the download is not a program of this system: refused")
+	case .Not_Written: return i18n.tr("the update could not be written beside the program")
 	case .Not_Written_Whole: return i18n.tr("the update was not written whole")
-	case .Not_Moved_Aside:  return i18n.tr("the running program could not be moved aside")
-	case .Not_Placed:       return i18n.tr("the update could not be put in place")
-	case .Refused:          return base.restricted_words(.Update_Placed)
+	case .Not_Moved_Aside: return i18n.tr("the running program could not be moved aside")
+	case .Not_Placed: return i18n.tr("the update could not be put in place")
+	case .Refused: return base.restricted_words(.Update_Placed)
 	}
 	return i18n.tr("unknown error")
 }
@@ -141,7 +138,7 @@ manifest_destroy :: proc(m: ^Manifest, allocator: Allocator = context.allocator)
 
 // The name of the release asset of `version` on `platform`: the one a manifest may name.
 expected_file_name :: proc(p: Product, version, platform: string, allocator: Allocator = context.allocator) -> string {
-	ext := platform == PLATFORM_WINDOWS_X64 ? ".exe" : ""
+	ext := platform == PLATFORM_WINDOWS_X64 ?".exe": ""
 	return fmt.to_string("{}-{}-{}{}", p.name, version, platform, ext, allocator = allocator)
 }
 
@@ -156,8 +153,8 @@ manifest_name :: proc(platform, channel: string, allocator: Allocator = context.
 is_program :: proc(data: []byte, platform: string) -> bool {
 	magic: string = switch platform {
 	case PLATFORM_WINDOWS_X64: "MZ"
-	case PLATFORM_LINUX_X64:   "\x7fELF"
-	case:                      return false
+	case PLATFORM_LINUX_X64: "\x7fELF"
+	case: return false
 	}
 	return len(data) >= len(magic) && string(data[:len(magic)]) == magic
 }
@@ -165,16 +162,20 @@ is_program :: proc(data: []byte, platform: string) -> bool {
 // X.Y.Z, three numbers of digits only (at most six each, no sign, no suffix). Never a pre-release or a build label.
 version_parts :: proc(v: string) -> (parts: [3]int, ok: bool) {
 	fields, _ := strings.split(v, ".", context.temp_allocator)
-	if len(fields) != 3 { return {}, false }
+	if len(fields) != 3 do return {}, false
+
 	for f, i in fields {
-		if len(f) == 0 || len(f) > 6 { return {}, false }
+		if len(f) == 0 || len(f) > 6 do return {}, false
 		n := 0
-		for c in transmute([]u8)f {
-			if c < '0' || c > '9' { return {}, false }
+
+		for c in transmute([]u8) f {
+			if c < '0' || c > '9' do return {}, false
 			n = n * 10 + int(c - '0')
 		}
+
 		parts[i] = n
 	}
+
 	return parts, true
 }
 
@@ -184,11 +185,13 @@ version_valid :: proc(v: string) -> bool { _, ok := version_parts(v); return ok 
 version_compare :: proc(a, b: string) -> (order: int, ok: bool) {
 	pa, oka := version_parts(a)
 	pb, okb := version_parts(b)
-	if !oka || !okb { return 0, false }
-	for i in 0 ..< 3 {
-		if pa[i] < pb[i] { return -1, true }
-		if pa[i] > pb[i] { return 1, true }
+	if !oka || !okb do return 0, false
+
+	for i in 0..<3 {
+		if pa[i] < pb[i] do return -1, true
+		if pa[i] > pb[i] do return 1, true
 	}
+
 	return 0, true
 }
 
@@ -197,7 +200,7 @@ version_compare :: proc(a, b: string) -> (order: int, ok: bool) {
 
 @(private)
 b64_decode :: proc(s: string) -> ([]byte, base64.Encoding_Error) {
-	if strings.index_byte(s, '=') >= 0 { return nil, .Invalid_Padding }
+	if strings.index_byte(s, '=') >= 0 do return nil, .Invalid_Padding
 	return base64.base64url_decode(s, false, context.temp_allocator)
 }
 
@@ -211,12 +214,12 @@ signed_bytes :: proc(p: Product, manifest: []byte, allocator: Allocator = contex
 
 // The detached signature (base64url, no padding) of `manifest` made with the private key `seed`. For the release tool and the tests.
 sign :: proc(p: Product, seed: []byte, manifest: []byte, allocator: Allocator = context.allocator) -> (signature: string, ok: bool) {
-	if len(seed) != ed25519.SEED_SIZE { return "", false }
+	if len(seed) != ed25519.SEED_SIZE do return "", false
 	priv: ed25519.Seed
 	copy(priv[:], seed)
 	defer priv = {}
-	sig := ed25519.sign(priv, signed_bytes(p, manifest))
-	encoded := base64.base64url_encode(sig[:], false, allocator) or { return "", false }
+	sig     := ed25519.sign(priv, signed_bytes(p, manifest))
+	encoded := base64.base64url_encode(sig, false, allocator) or { return "", false }
 	return encoded, true
 }
 
@@ -227,10 +230,10 @@ sign :: proc(p: Product, seed: []byte, manifest: []byte, allocator: Allocator = 
 // published date; the rest is made here: the file's name for that version and platform, its size and SHA-256 (what
 // `release` has in them is ignored). The strings are copied into `allocator` (manifest_destroy).
 manifest_of :: proc(p: Product, data: []byte, release: Manifest, allocator: Allocator = context.allocator) -> Manifest {
-	ch, _ := strings.clone(release.channel, allocator)
-	ver, _ := strings.clone(release.version, allocator)
+	ch, _   := strings.clone(release.channel, allocator)
+	ver, _  := strings.clone(release.version, allocator)
 	plat, _ := strings.clone(release.platform, allocator)
-	pub, _ := strings.clone(release.published, allocator)
+	pub, _  := strings.clone(release.published, allocator)
 	return {
 		channel = ch, version = ver,
 		platform = plat,
@@ -241,9 +244,9 @@ manifest_of :: proc(p: Product, data: []byte, release: Manifest, allocator: Allo
 
 // The bytes of a manifest (a fixed layout: the signature covers exactly these bytes, and a verifier reads whatever they say).
 manifest_bytes :: proc(p: Product, m: Manifest, allocator: Allocator = context.allocator) -> []byte {
-	channel := m.channel != "" ? fmt.temp(`"channel":"{}",`, m.channel) : ""
-	text := fmt.to_string(`{{"schema":{},"product":"{}",{}"version":"{}","platform":"{}","file":"{}","size":{},"sha256":"{}","published":"{}"}}` + "\n", SCHEMA, p.name, channel, m.version, m.platform, m.file, m.size, m.sha256, m.published, allocator = allocator)
-	return transmute([]byte)text
+	channel := m.channel != "" ?fmt.temp(`"channel":"{}",`, m.channel): ""
+	text    := fmt.to_string(`{{"schema":{},"product":"{}",{}"version":"{}","platform":"{}","file":"{}","size":{},"sha256":"{}","published":"{}"}}` + "\n", SCHEMA, p.name, channel, m.version, m.platform, m.file, m.size, m.sha256, m.published, allocator = allocator)
+	return transmute([]byte) text
 }
 
 // A manifest checked for what it says, once it is known to be signed or by a caller that made it. Never trust it before the signature.
@@ -254,76 +257,80 @@ manifest_read :: proc(p: Product, data: []byte, platform, channel: string, alloc
 	for c in data {
 		if (c < ' ' && c != '\n' && c != '\r' && c != '\t') || c == 0x7f { return {}, .Bad_Manifest }
 	}
-	v, perr := json.parse(data, allocator = context.temp_allocator)   // (without it every number is a float: a size is an integer)
-	if perr.kind != .None { return {}, .Bad_Manifest }
+
+	v, perr := json.parse(data, allocator = context.temp_allocator) // (without it every number is a float: a size is an integer)
+	if perr.kind != .None do return {}, .Bad_Manifest
 	obj := v.(json.Object) or { return {}, .Bad_Manifest }
 
 	schema, has_schema := (json.object_get(&obj, "schema") or_else nil).(json.Integer)
-	if !has_schema || schema != SCHEMA { return {}, .Wrong_Schema }
+	if !has_schema || schema != SCHEMA do return {}, .Wrong_Schema
 	product, has_product := (json.object_get(&obj, "product") or_else nil).(json.String)
-	if !has_product || string(product) != p.name { return {}, .Wrong_Product }
-	chan, _ := (json.object_get(&obj, "channel") or_else nil).(json.String)   // (none: "", which only a product without channels asks)
-	if string(chan) != channel { return {}, .Wrong_Channel }
+	if !has_product || string(product) != p.name do return {}, .Wrong_Product
+	chan, _ := (json.object_get(&obj, "channel") or_else nil).(json.String) // (none: "", which only a product without channels asks)
+	if string(chan) != channel do return {}, .Wrong_Channel
 	plat, has_plat := (json.object_get(&obj, "platform") or_else nil).(json.String)
-	if !has_plat || string(plat) != platform { return {}, .Wrong_Platform }
+	if !has_plat || string(plat) != platform do return {}, .Wrong_Platform
 	version, has_version := (json.object_get(&obj, "version") or_else nil).(json.String)
-	if !has_version || !version_valid(string(version)) { return {}, .Bad_Version }
+	if !has_version || !version_valid(string(version)) do return {}, .Bad_Version
 	file, has_file := (json.object_get(&obj, "file") or_else nil).(json.String)
 	if !has_file || string(file) != expected_file_name(p, string(version), platform, context.temp_allocator) { return {}, .Bad_File_Name }
 	sha, has_sha := (json.object_get(&obj, "sha256") or_else nil).(json.String)
-	if !has_sha || !hex_digest_ok(string(sha)) { return {}, .Bad_Hash }
+	if !has_sha || !hex_digest_ok(string(sha)) do return {}, .Bad_Hash
 	size, has_size := (json.object_get(&obj, "size") or_else nil).(json.Integer)
-	max_binary := p.max_binary > 0 ? p.max_binary : MAX_BINARY
-	if !has_size || size < MIN_BINARY || i64(size) > max_binary { return {}, .Bad_Size }
+	max_binary     := p.max_binary > 0 ?p.max_binary: MAX_BINARY
+	if !has_size || size < MIN_BINARY || size > max_binary do return {}, .Bad_Size
 	published, _ := (json.object_get(&obj, "published") or_else nil).(json.String)
-	if len(published) > 32 { return {}, .Bad_Manifest }
-	for c in transmute([]u8)string(published) { if c < ' ' || c == 0x7f { return {}, .Bad_Manifest } }
+	if len(published) > 32 do return {}, .Bad_Manifest
 
-	m.channel, _ = strings.clone(string(chan), allocator)
-	m.version, _ = strings.clone(string(version), allocator)
-	m.platform, _ = strings.clone(string(plat), allocator)
-	m.file, _ = strings.clone(string(file), allocator)
-	m.sha256, _ = strings.clone(string(sha), allocator)
+	for c in transmute([]u8) string(published) { if c < ' ' || c == 0x7f do return {}, .Bad_Manifest }
+
+	m.channel, _   = strings.clone(string(chan), allocator)
+	m.version, _   = strings.clone(string(version), allocator)
+	m.platform, _  = strings.clone(string(plat), allocator)
+	m.file, _      = strings.clone(string(file), allocator)
+	m.sha256, _    = strings.clone(string(sha), allocator)
 	m.published, _ = strings.clone(string(published), allocator)
-	m.size = i64(size)
+	m.size         = size
 	return m, .None
 }
 
 // 64 lowercase hex digits.
 hex_digest_ok :: proc(s: string) -> bool {
-	if len(s) != 64 { return false }
-	for c in transmute([]u8)s {
+	if len(s) != 64 do return false
+
+	for c in transmute([]u8) s {
 		switch c {
-		case '0' ..= '9', 'a' ..= 'f':
+		case '0'..='9', 'a'..='f':
 		case: return false
 		}
 	}
+
 	return true
 }
 
 // What a program asks of a release: the platform and channel it runs, its version, and the version the release announced.
 Release_Target :: struct {
-	platform:  string,   // PLATFORM for the running program
-	channel:   string,   // "": a product without channels
-	current:   string,   // the running version (X.Y.Z): check_release wants a newer one; verify does not read it
-	announced: string,   // the version of the release's tag ("": none claimed); verify does not read it
+	platform:  string, // PLATFORM for the running program
+	channel:   string, // "": a product without channels
+	current:   string, // the running version (X.Y.Z): check_release wants a newer one; verify does not read it
+	announced: string, // the version of the release's tag ("": none claimed); verify does not read it
 }
 
 // Reads and checks a manifest against the product's public key for the target's platform and channel. On success the
 // fields are owned by `allocator` (manifest_destroy). Nothing but a manifest signed with the matching private key is read
 // at all.
 verify :: proc(p: Product, manifest: []byte, signature: string, target: Release_Target, allocator: Allocator = context.allocator) -> (m: Manifest, err: Error) {
-	if len(manifest) == 0 || len(manifest) > MAX_MANIFEST { return {}, .Too_Long }
+	if len(manifest) == 0 || len(manifest) > MAX_MANIFEST do return {}, .Too_Long
 	sig_text := strings.trim_space(signature)
 	if sig_text == "" || len(sig_text) > MAX_SIGNATURE_TEXT { return {}, .Bad_Encoding }
 	sig, serr := b64_decode(sig_text)
 	if serr != .None || len(sig) != ed25519.SIGNATURE_SIZE { return {}, .Bad_Encoding }
 
-	if p.public_key == "" { return {}, .No_Public_Key }
+	if p.public_key == "" do return {}, .No_Public_Key
 	pk_bytes := signing.key_decode(p.public_key) or { return {}, .Bad_Public_Key }
 	pk: ed25519.Public_Key
-	if !(proc(_dst: ^ed25519.Public_Key, _src: []u8) -> bool { if len(_src) != ed25519.PUBLIC_KEY_SIZE do return false; for _i in 0 ..< ed25519.PUBLIC_KEY_SIZE { _dst^[_i] = _src[_i] }; return true })(&pk, pk_bytes[:]) { return {}, .Bad_Public_Key }
-	if !(proc(_k: ^ed25519.Public_Key, _msg: []u8, _sig: []u8) -> bool { if len(_sig) != ed25519.SIGNATURE_SIZE do return false; _s: ed25519.Signature; for _i in 0 ..< ed25519.SIGNATURE_SIZE { _s[_i] = _sig[_i] }; return ed25519.verify(_k^, _msg, _s) })(&pk, signed_bytes(p, manifest, context.temp_allocator), sig) { return {}, .Bad_Signature }
+	if !(proc(_dst: ^ed25519.Public_Key, _src: []u8) -> bool { if len(_src) != ed25519.PUBLIC_KEY_SIZE do return false; for _i in 0..<ed25519.PUBLIC_KEY_SIZE { _dst^[_i] = _src[_i] }; return true })(&pk, pk_bytes[:]) { return {}, .Bad_Public_Key }
+	if !(proc(_k: ^ed25519.Public_Key, _msg: []u8, _sig: []u8) -> bool { if len(_sig) != ed25519.SIGNATURE_SIZE do return false; _s: ed25519.Signature; for _i in 0..<ed25519.SIGNATURE_SIZE { _s[_i] = _sig[_i] }; return ed25519.verify(_k^, _msg, _s) })(&pk, signed_bytes(p, manifest, context.temp_allocator), sig) { return {}, .Bad_Signature }
 
 	// signed by the publisher: its content is read only now
 	return manifest_read(p, manifest, target.platform, target.channel, allocator)
@@ -338,10 +345,10 @@ check_release :: proc(p: Product, manifest: []byte, signature: string, target: R
 	if require_signature {
 		m, err = verify(p, manifest, signature, target, allocator)
 	} else {
-		if len(manifest) == 0 || len(manifest) > MAX_MANIFEST { return {}, .Too_Long }
+		if len(manifest) == 0 || len(manifest) > MAX_MANIFEST do return {}, .Too_Long
 		m, err = manifest_read(p, manifest, target.platform, target.channel, allocator)
 	}
-	if err != .None { return {}, err }
+	if err != .None do return {}, err
 	if target.announced != "" && m.version != target.announced { manifest_destroy(&m, allocator); return {}, .Version_Mismatch }
 	check_newer(m, target.current) or e { manifest_destroy(&m, allocator); return {}, e }
 	return m, .None
@@ -351,7 +358,7 @@ check_release :: proc(p: Product, manifest: []byte, signature: string, target: R
 // (a development build) is refused too: such a build is updated by hand.
 check_newer :: proc(m: Manifest, current: string) -> Error {
 	order := version_compare(m.version, current) or { return .Bad_Version }
-	if order <= 0 { return .Not_Newer }
+	if order <= 0 do return .Not_Newer
 	return .None
 }
 
@@ -363,20 +370,22 @@ sha256_hex :: proc(data: []byte, allocator: Allocator = context.allocator) -> st
 	ctx = sha2.init()
 	sha2.update(&ctx, data)
 	digest: [sha2.DIGEST_SIZE]byte
-	_digest_0 := sha2.final(&ctx); _ = memory.bytes_copy(digest[:], _digest_0[:])
-	HEX := "0123456789abcdef"
+	_digest_0 := sha2.final(&ctx); _ = memory.bytes_copy(digest, _digest_0)
+	HEX    := "0123456789abcdef"
 	out, _ := memory.make_slice(byte, 64, allocator)
+
 	for b, i in digest {
-		out[i * 2] = HEX[b >> 4]
+		out[i * 2]     = HEX[b >> 4]
 		out[i * 2 + 1] = HEX[b & 0xf]
 	}
+
 	return string(out)
 }
 
 // The downloaded bytes against the signed manifest: the length first, then the SHA-256. Both must match.
 check_binary :: proc(m: Manifest, data: []byte) -> Error {
-	if i64(len(data)) != m.size { return .Size_Mismatch }
-	if sha256_hex(data, context.temp_allocator) != m.sha256 { return .Hash_Mismatch }
+	if i64(len(data)) != m.size do return .Size_Mismatch
+	if sha256_hex(data, context.temp_allocator) != m.sha256 do return .Hash_Mismatch
 	return .None
 }
 
@@ -395,7 +404,7 @@ place :: proc(exe: string, data: []byte, m: Manifest) -> Error {
 // any partial `<exe>.update` cleanly before process teardown instead of leaving an open handle.
 @(private)
 place_with_stop :: proc(exe: string, data: []byte, m: Manifest, stop: ^Atomic(bool)) -> Error {
-	if base.restricted() { return .Refused }   // (never a program written by an administrator's process: base.restricted)
+	if base.restricted() do return .Refused // (never a program written by an administrator's process: base.restricted)
 	check_binary(m, data) or e { return e }
 	if !is_program(data, m.platform) || m.platform != PLATFORM { return .Not_A_Program }
 	next := fmt.temp("{}.update", exe)
@@ -418,16 +427,18 @@ place_with_stop :: proc(exe: string, data: []byte, m: Manifest, stop: ^Atomic(bo
 
 @(private = "file")
 write_binary_flushed :: proc(path: string, data: []byte, stop: ^Atomic(bool)) -> bool {
-	f := os.open(path, {.Write, .Create, .Trunc}) or { return false }
+	f  := os.open(path, { .Write, .Create, .Trunc }) or { return false }
 	ok := true
 	at := 0
+
 	for at < len(data) {
 		if stop != nil && stop.load(.Acquire) { ok = false; break }
-		end := min(at + PLACE_WRITE_CHUNK, len(data))
+		end     := min(at + PLACE_WRITE_CHUNK, len(data))
 		n, werr := os.write(f, data[at:end])
 		if werr != .None || n <= 0 { ok = false; break }
 		at += n
 	}
+
 	// Flush buffers (FlushFileBuffers on Windows, fsync on POSIX) before close so the next launch
 	// does not stall waiting on dirty cache pages during image mapping.
 	if ok && os.sync(f) != .None { ok = false }

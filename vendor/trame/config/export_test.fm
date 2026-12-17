@@ -11,7 +11,7 @@ fmt :: #import "std:format"
 // Every kind, strings a format must escape, floats that print in few digits only when printed with care, a name that
 // is also a group's path, and the program's state.
 @(private = "file")
-EXPORT_DEFS := [14]Def{
+EXPORT_DEFS := [14]Def {
 	{name = "solo", kind = .Int, default = {i = 1}},
 	{name = "browser.tabs", kind = .Bool},
 	{name = "browser.tabs.width", kind = .Int, default = {i = 200}},
@@ -34,7 +34,7 @@ AWKWARD :: "say \"hi\"\\ back\\slash\nnew\tline\r\x01\x7F é ; # end "
 @(private = "file")
 export_prefs :: proc(p: ^Prefs) {
 	p^ = prefs_make()
-	register(p, EXPORT_DEFS[:])
+	register(p, EXPORT_DEFS)
 	set_from_string(p, "solo", "3", .User)
 	set_from_string(p, "browser.tabs", "true", .User)
 	set_from_string(p, "browser.tabs.width", "240", .User)
@@ -58,10 +58,10 @@ json_reads_back_as_the_values :: proc(t: ^testing.T) {
 	set_from_string(&p, "num.tiny", "-5e-324", .User)
 	set_from_string(&p, "num.big", "-9223372036854775808", .User)
 	set_from_string(&p, "general.on", "false", .User)
-	set_from_string(&p, "general.on", "true", .Command_Line)   // the user's value under it is the one exported
+	set_from_string(&p, "general.on", "true", .Command_Line) // the user's value under it is the one exported
 
-	for all in ([]bool{false, true}) {
-		text := export(&p, .Json, all, context.temp_allocator)
+	for all in ([]bool { false, true }) {
+		text   := export(&p, .Json, all, context.temp_allocator)
 		v, err := json.parse(transmute([]u8)(text), {}, context.temp_allocator)
 		testing.expectf(t, err.kind == .None, "{} parses: {}", text, int(err.kind))
 		obj, ok := v.(json.Object)
@@ -69,8 +69,9 @@ json_reads_back_as_the_values :: proc(t: ^testing.T) {
 		_, has_split := json.object_get(&obj, "layout.split")
 		testing.expect(t, !has_split, "the program's state is no setting")
 		count := 0
+
 		for e in collections.to_slice(&p.entries) {
-			if e.def.hidden { continue }
+			if e.def.hidden do continue
 			got, found := json.object_get(&obj, e.def.name)
 			if !all && e.source != .User && !e.has_user {
 				testing.expectf(t, !found, "{}: a default is not in the user's layer", e.def.name)
@@ -82,15 +83,17 @@ json_reads_back_as_the_values :: proc(t: ^testing.T) {
 			if !all && e.source != .User { want, _ = parse_value(e.def, e.user_text) }
 			same := false
 			switch e.def.kind {
-			case .Bool:   b, is_ := got.(json.Boolean); same = is_ && bool(b) == want.b
-			case .Int:    i, is_ := got.(json.Integer); same = is_ && i64(i) == want.i
-			case .Float:  f, is_ := got.(json.Float);   same = is_ && f64(f) == want.f
-			case .String: s, is_ := got.(json.String);  same = is_ && string(s) == want.s
+			case .Bool: b, is_ := got.(json.Boolean); same = is_ && b == want.b
+			case .Int: i, is_ := got.(json.Integer); same = is_ && i == want.i
+			case .Float: f, is_ := got.(json.Float); same = is_ && f == want.f
+			case .String: s, is_ := got.(json.String); same = is_ && string(s) == want.s
 			}
 			testing.expectf(t, same, "{}: {}", e.def.name, "<json.Value>")
 		}
+
 		testing.expect_value(t, json.object_len(&obj), count)
 	}
+
 	q := prefs_make()
 	defer prefs_destroy(&q)
 	testing.expect_value(t, export(&q, .Json, allocator = context.temp_allocator), "{}\n")
@@ -124,7 +127,7 @@ name = "plain words"
 	// a key that is no bare key, and the control characters TOML does not take raw
 	q := prefs_make()
 	defer prefs_destroy(&q)
-	register(&q, []Def{{name = "odd.with space", kind = .String}})
+	register(&q, []Def {{name = "odd.with space", kind = .String}})
 	set_from_string(&q, "odd.with space", "\x01\x7F", .User)
 	testing.expect_value(t, export(&q, .Toml, allocator = context.temp_allocator), "[odd]\n\"with space\" = \"\\u0001\\u007f\"\n")
 }
@@ -162,7 +165,7 @@ name=plain words
 @(test)
 own_format_round_trips :: proc(t: ^testing.T) {
 	path := fmt.temp("{}/wb_config_export_own_test.txt", fsx.temp_dir(context.temp_allocator))
-	defer os.remove(path)
+	defer _ = os.remove(path)
 	p: Prefs
 	export_prefs(&p)
 	defer prefs_destroy(&p)
@@ -183,9 +186,10 @@ own_format_round_trips :: proc(t: ^testing.T) {
 	testing.expect(t, write_user_file(path, export(&p, .Own, all = true, allocator = context.temp_allocator)))
 	q := prefs_make()
 	defer prefs_destroy(&q)
-	register(&q, EXPORT_DEFS[:])
+	register(&q, EXPORT_DEFS)
 	_, problems := load_file(&q, path, .User)
 	testing.expect_value(t, problems.count, 0)
+
 	for e in collections.to_slice(&p.entries) {
 		f := q.entries.data[(collections.get(&q.index, e.def.name) or_else {})]
 		testing.expectf(t, f.value == e.value, "{}: {}, not {}", e.def.name, fmt.to_string("{{b={}, i={}, f={}, s={}}}", f.value.b, f.value.i, f.value.f, f.value.s), fmt.to_string("{{b={}, i={}, f={}, s={}}}", e.value.b, e.value.i, e.value.f, e.value.s))
@@ -196,6 +200,8 @@ own_format_round_trips :: proc(t: ^testing.T) {
 @(private = "file")
 contains_line :: proc(text, line: string) -> bool {
 	rest := text
-	for l in strings.lines_iterator(&rest) { if l == line { return true } }
+
+	for l in strings.lines_iterator(&rest) { if l == line do return true }
+
 	return false
 }

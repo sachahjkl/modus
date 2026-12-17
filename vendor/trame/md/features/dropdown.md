@@ -5,11 +5,14 @@ button and the list show their words whole and spend no width on nothing.
 
 ## Decisions
 
-- **A light inset, nothing more.** The button's words have their text's inset only, a little off its edge; the arrow
-  sits in a cell of `DROPDOWN_ARROW_EM` (1.25) at the right edge, a small gap around it. A lead of 0.8 em before the
-  words and an arrow's cell of 1.8 em were stuffing: a third of a narrow dropdown's room. In a dense scope the cell is
-  `DROPDOWN_DENSE_ARROW_EM` (1.0) and the inset the dense one (a dense number's): `dropdown_width` gives the width that
-  shows the longest item whole, the place a row gives it.
+- **One button, one focus target.** The eyebrow names the choice above its value. Both lines share the wider
+  line's space. Reserve a separate cell for the item icon so changing the selection never moves the arrow.
+  In a narrow row, compact mode shows only the icon. Keep the name and value in the tooltip and accessible node.
+  The menu retains its labels and a separate check column: a check must never replace the selected item's icon.
+
+- **Keep the glyphs inside the bevel.** A text label already has an inset. The leading icon and trailing
+  arrow need their own edge space. Measure those gaps with the cells so a natural width keeps the
+  longest choice whole. A compact button centres one glyph and has no separate edge cells.
 - **The list's rows, tight.** A row: a hair, the check (or the item's icon) in a column at its left, the label, its
   shortcut, a submenu's arrow, a hair (`MENU_ROW_LEAD_EM` 0.3, `MENU_ICON_EM` 1.2, `MENU_ROW_TRAIL_EM` 0.35; the dense
   ones a quarter em and a column of 1 em). The check stays at the left in every density: at the right end it sat on

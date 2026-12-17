@@ -17,7 +17,6 @@
 // A blank line ends a text. A translation left empty ("fr" alone) is the English. \n, \t and \\ are escapes; the rest of a
 // line after its tag and one space is the text, as it is.
 
-#import "base:runtime"
 #import "std:strings"
 #import "std:collections"
 #import "std:memory"
@@ -25,12 +24,12 @@
 
 // A catalogue's text, for one language: what a program embeds ({"fr", #load("i18n/fr.txt", string)}).
 Catalog :: struct {
-	language: string,   // its primary subtag, "fr"
+	language: string, // its primary subtag, "fr"
 	text:     string,
 }
 
 // The toolkit's own catalogues (its menus, dialogs and settings).
-TOOLKIT_CATALOGS :: [1]Catalog{
+TOOLKIT_CATALOGS :: [1]Catalog {
 	{"fr", #load("lang/fr.txt", string)},
 }
 
@@ -43,58 +42,74 @@ TOOLKIT_CATALOGS :: [1]Catalog{
 // `allocator` and never freed while the program runs (use).
 load :: proc(tag: string, program: []Catalog, with_toolkit: bool = true, as_written: bool = false, allocator: Allocator = context.allocator) -> (l: ^Language, bad: []string) {
 	primary := primary_of(tag)
-	if primary == "" || primary == "en" { return nil, nil }
+	if primary == "" || primary == "en" do return nil, nil
 	Text :: struct { text: string, domain: Domain }
 	texts := collections.array_make(Text, 0, context.temp_allocator)
-	if with_toolkit { for c in TOOLKIT_CATALOGS { if c.language == primary { collections.append(&texts, Text{c.text, .Toolkit}) } } }
-	for c in program { if c.language == primary { collections.append(&texts, Text{c.text, .Program}) } }
-	if texts.count == 0 { return nil, nil }
-	l, _ = memory.new(Language, allocator)
+	if with_toolkit { for c in TOOLKIT_CATALOGS { if c.language == primary { _ = collections.append(&texts, Text { c.text, .Toolkit }) } } }
+
+	for c in program { if c.language == primary { _ = collections.append(&texts, Text { c.text, .Program }) } }
+
+	if texts.count == 0 do return nil, nil
+	l, _     = memory.new(Language, allocator)
 	l.tag, _ = strings.clone(tag, allocator)
-	l.rule = plural_rule(primary)
+	l.rule   = plural_rule(primary)
 	l.decimal_mark, l.percent_gap = number_style(primary)
 	l.entries = collections.array_make(Entry, 0, allocator)
-	l.arena = memory.growing_arena_make(os.page_allocator())
+	l.arena   = memory.growing_arena_make(os.page_allocator())
 	problems := collections.array_make(string, 0, context.temp_allocator)
 	; {
 		arena := memory.allocator(&l.arena)
+
 		for t in collections.to_slice(&texts) { parse(l, primary, t.text, t.domain, arena, &problems) }
+
 		if !as_written {
 			for &e in collections.to_slice(&l.entries) {
 				for &f in e.forms[:e.form_count] { f = typeset(primary, f, arena) }
 			}
 		}
 	}
+
 	for d in Domain {
 		n := 16
+
 		for e in collections.to_slice(&l.entries) { if e.domain == d { n += 2 } }
+
 		size := 16
+
 		for size < n { size *= 2 }
-		l.tables[d], _ = memory.make_slice(i32, int(size), allocator)
+
+		l.tables[d], _ = memory.make_slice(i32, size, allocator)
 	}
+
 	for e, at in collections.to_slice(&l.entries) {
 		// (a text without a translation is not in a table: the other catalogue may have it)
 		translated := false
-		for f, i in e.forms { if i < int(e.form_count) && f != "" { translated = true } }   // (e is a copy: its array cannot be sliced)
-		if !translated { continue }
+
+		for f, i in e.forms { if i < int(e.form_count) && f != "" { translated = true } } // (e is a copy: its array cannot be sliced)
+
+		if !translated do continue
 		table := l.tables[e.domain]
-		mask := u64(len(table) - 1)
+		mask  := u64(len(table) - 1)
+
 		// (the later entry of the same key in one catalogue wins)
-		for i := key_hash(e.ctx, e.english) & mask; ; i = (i + 1) & mask {
+		for i := key_hash(e.ctx, e.english) & mask;; i = (i + 1) & mask {
 			if table[i] == 0 { table[i] = i32(at + 1); break }
 			old := &l.entries.data[table[i] - 1]
 			if old.english == e.english && old.ctx == e.ctx { table[i] = i32(at + 1); break }
 		}
 	}
+
 	return l, collections.to_slice(&problems)
 }
 
 // Frees a language that is not in use (a test's).
 destroy :: proc(l: ^Language, allocator: Allocator = context.allocator) {
-	if l == nil { return }
+	if l == nil do return
 	memory.destroy(&l.arena)
 	collections.destroy(&l.entries)
+
 	for t in l.tables { memory.free(t, allocator) }
+
 	memory.free(l.tag, allocator)
 	memory.free(l, allocator)
 }
@@ -102,24 +117,25 @@ destroy :: proc(l: ^Language, allocator: Allocator = context.allocator) {
 @(private = "file")
 parse :: proc(l: ^Language, primary, text: string, domain: Domain, arena: Allocator, problems: ^collections.Array(string)) {
 	e: Entry
-	has := false
+	has     := false
 	line_no := 0
 	finish :: proc(l: ^Language, e: ^Entry, has: ^bool, domain: Domain) {
-		if has^ && e.english != "" { e.domain = domain; collections.append(&l.entries, e^) }
-		e^ = {}
+		if has^ && e.english != "" { e.domain = domain; _ = collections.append(&l.entries, e^) }
+		e^   = {}
 		has^ = false
 	}
 	rest := text
+
 	for raw in strings.lines_iterator(&rest) {
 		line_no += 1
-		line := strings.trim_right(raw, "\r")
+		line    := strings.trim_right(raw, "\r")
 		if line == "" { finish(l, &e, &has, domain); continue }
-		if line[0] == '#' { continue }
+		if line[0] == '#' do continue
 		tag, value := line, ""
 		if i := strings.index_byte(line, ' '); i >= 0 { tag, value = line[:i], line[i + 1:] }
 		switch {
 		case tag == "language":
-			if value != primary { collections.append(problems, fmt_line(line_no, "a catalogue of another language")) }
+			if value != primary { _ = collections.append(problems, fmt_line(line_no, "a catalogue of another language")) }
 		case tag == "ctx":
 			e.ctx = unescape(value, arena); has = true
 		case tag == "en":
@@ -132,15 +148,16 @@ parse :: proc(l: ^Language, primary, text: string, domain: Domain, arena: Alloca
 			n := 1
 			if len(tag) > len(primary) + 1 {
 				d := tag[len(primary) + 1:]
-				if len(d) != 1 || d[0] < '1' || d[0] > '9' { collections.append(problems, fmt_line(line_no, "a form is +, +2, +3")); continue }
+				if len(d) != 1 || d[0] < '1' || d[0] > '9' { _ = collections.append(problems, fmt_line(line_no, "a form is +, +2, +3")); continue }
 				n = int(d[0] - '0')
 			}
-			if n >= MAX_FORMS { continue }
+			if n >= MAX_FORMS do continue
 			e.forms[n] = unescape(value, arena); e.form_count = max(e.form_count, n + 1); has = true
 		case:
-			collections.append(problems, fmt_line(line_no, "an unknown tag"))
+			_ = collections.append(problems, fmt_line(line_no, "an unknown tag"))
 		}
 	}
+
 	finish(l, &e, &has, domain)
 }
 
@@ -151,16 +168,20 @@ NO_BREAK_SPACE :: " "
 // no-break space, so a line never starts with the sign (a wrapped "…\n: elle"). Only a space the text has: "12:30",
 // "http://" and a format verb ("%s") stay as they are. The text itself when there is nothing to change.
 typeset :: proc(primary, text: string, allocator: Allocator = context.allocator) -> string {
-	if primary != "fr" { return text }
+	if primary != "fr" do return text
 	needs := false
-	for i in 0 ..< len(text) {
+
+	for i in 0..<len(text) {
 		if text[i] == ' ' && space_binds(text, i) { needs = true; break }
 	}
-	if !needs { return text }
+
+	if !needs do return text
 	b := strings.builder_make(len(text) + 8, allocator)
-	for i in 0 ..< len(text) {
-		if text[i] == ' ' && space_binds(text, i) { strings.builder_write_string(&b, NO_BREAK_SPACE) } else { strings.builder_write_byte(&b, text[i]) }
+
+	for i in 0..<len(text) {
+		if text[i] == ' ' && space_binds(text, i) { _, _ = strings.builder_write_string(&b, NO_BREAK_SPACE) } else { _ = strings.builder_write_byte(&b, text[i]) }
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -175,18 +196,18 @@ space_binds :: proc(text: string, i: int) -> bool {
 			// "%%" is a sign; "%s", "%d" are a verb (a word after the space)
 			return i + 2 >= len(text) || text[i + 2] == '%' || text[i + 2] == ' ' || text[i + 2] == ',' || text[i + 2] == ')'
 		}
-		if strings.has_prefix(text[i + 1:], "»") { return true }
+		if strings.has_prefix(text[i + 1:], "»") do return true
 	}
-	if i >= 2 && strings.has_prefix(text[i - 2:], "«") { return true }
+	if i >= 2 && strings.has_prefix(text[i - 2:], "«") do return true
 	return false
 }
 
 @(private = "file")
 fmt_line :: proc(n: int, why: string) -> string {
-	b := strings.builder_make(0, context.temp_allocator)
-	strings.builder_write_i64(&b, i64(n))
-	strings.builder_write_string(&b, ": ")
-	strings.builder_write_string(&b, why)
+	b   := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_i64(&b, i64(n))
+	_, _ = strings.builder_write_string(&b, ": ")
+	_, _ = strings.builder_write_string(&b, why)
 	return strings.to_string(&b)
 }
 
@@ -194,29 +215,33 @@ fmt_line :: proc(n: int, why: string) -> string {
 unescape :: proc(s: string, allocator: Allocator = context.allocator) -> string {
 	if strings.index_byte(s, '\\') < 0 { out, _ := strings.clone(s, allocator); return out }
 	b := strings.builder_make(len(s), allocator)
+
 	for i := 0; i < len(s); i += 1 {
 		if s[i] == '\\' && i + 1 < len(s) {
 			switch s[i + 1] {
-			case 'n':  strings.builder_write_byte(&b, '\n'); i += 1; continue
-			case 't':  strings.builder_write_byte(&b, '\t'); i += 1; continue
-			case '\\': strings.builder_write_byte(&b, '\\'); i += 1; continue
+			case 'n': _ = strings.builder_write_byte(&b, '\n'); i += 1; continue
+			case 't': _ = strings.builder_write_byte(&b, '\t'); i += 1; continue
+			case '\\': _ = strings.builder_write_byte(&b, '\\'); i += 1; continue
 			}
 		}
-		strings.builder_write_byte(&b, s[i])
+		_ = strings.builder_write_byte(&b, s[i])
 	}
+
 	return strings.to_string(&b)
 }
 
 // The text as a catalogue writes it (the tool writes catalogues).
 escape :: proc(s: string, allocator: Allocator = context.allocator) -> string {
 	b := strings.builder_make(len(s), allocator)
-	for c in transmute([]u8)s {
+
+	for c in transmute([]u8) s {
 		switch c {
-		case '\n': strings.builder_write_string(&b, "\\n")
-		case '\t': strings.builder_write_string(&b, "\\t")
-		case '\\': strings.builder_write_string(&b, "\\\\")
-		case:      strings.builder_write_byte(&b, c)
+		case '\n': _, _ = strings.builder_write_string(&b, "\\n")
+		case '\t': _, _ = strings.builder_write_string(&b, "\\t")
+		case '\\': _, _ = strings.builder_write_string(&b, "\\\\")
+		case: _ = strings.builder_write_byte(&b, c)
 		}
 	}
+
 	return strings.to_string(&b)
 }

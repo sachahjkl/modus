@@ -1,5 +1,9 @@
 # The width a content needs
 
+An unspecified axis contributes zero before its minimum applies. Anonymous boxes reuse slots by
+position. When a scale change removes an icon gap, the trailing spacer can inherit the former
+label column's slot. Its old height is not a measurement of the spacer.
+
 `layout_least` (layout.fm) gives each box the width its content needs, from its children up: `Box.least_x`. A
 parent too narrow for its children shrinks none of them under it. What is in a box never spills past its edge, a word
 never breaks between its letters, and the overflow goes up to the nearest box that scrolls or lets it pass. It is CSS's
@@ -64,6 +68,16 @@ turned into a dropdown in a row that held it. A share of words now gives first w
 that do not float, as CSS's `gap`. It is counted in the box's size, its least and the room its children share. A stack
 of cards takes `gap = {0, ITEM_GAP}`, not a spacer between each two: a card adds nothing after itself (spacing.md), and
 a forgotten spacer let two cards touch.
+
+## Floating percentages
+
+Floating excludes a child from its parent's size and shrink calculations along that axis. Its percentage still uses the
+immediate parent's final content size. Otherwise, an overlay in a pane can keep the width the pane had before the
+sidebar took its share, and place its centred children beyond the pane's centre.
+
+For a parent sized by its children, the downward pass measures floating percentages after it measures the parent.
+This keeps the requested sizes available before the shrink pass. The shrink pass updates the floating percentage
+just before it visits the child, so descendants use the corrected size. This needs no separate walk of the tree.
 
 ## What it does not do
 

@@ -14,7 +14,7 @@
 install_handler :: proc() -> bool { return false }
 
 @(private)
-process_started :: proc(pid: u64) -> (start: u64, alive: bool) { return 0, true }
+process_started :: proc(pid: u64) -> (start: u64, alive: bool) { _ = pid; return 0, true }
 
 @(private)
-read_build :: proc "contextless" (buf: []u8) -> int { return 0 }
+read_build :: proc "contextless" (buf: []u8) -> int { _ = buf; return 0 }

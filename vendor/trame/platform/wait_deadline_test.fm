@@ -1,7 +1,6 @@
 #module platform
 
 #import "std:testing"
-fmt :: #import "std:format"
 
 @(test)
 wait_deadline_multiple_callers_and_gate :: proc(t: ^testing.T) {
@@ -54,7 +53,7 @@ wait_deadline_multiple_callers_and_gate :: proc(t: ^testing.T) {
 @(test)
 wait_deadline_fires_in_blocking_poll_events :: proc(t: ^testing.T) {
 	w := open_window_offscreen("wd", {64, 64})
-	if !testing.expect(t, w != nil, "offscreen window") { return }
+	if !testing.expect(t, w != nil, "offscreen window") do return
 	defer destroy_window(w)
 
 	hits: int
@@ -65,9 +64,11 @@ wait_deadline_fires_in_blocking_poll_events :: proc(t: ^testing.T) {
 	wait_deadline_set(1, inc, ph)
 	// Non-blocking poll must not fire wait_deadline.
 	_ = poll_events(w, false, 0)
+
 	// Blocking poll with no timeout must bound by the 1 ms deadline and run it.
 	for i := 0; i < 10 && hits == 0; i += 1 {
 		_ = poll_events(w, true, 0)
 	}
+
 	testing.expect_value(t, hits, 1)
 }

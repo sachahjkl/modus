@@ -19,8 +19,14 @@
   },
   trame = {
     address = "https://github.com/sachahjkl/trame",
-    commit = "89aead351660a62f1bffe991a212290c12e61188",
+    commit = "962aff95ad6618c7928ebc949f68aa6320bf4006",
     path = "src",
-    tree = blake3:995ef307862fca3a69c2ca5d1d4e8dfe0a19c8c1f8015071e500db3fe2c5630d,
+    tree = blake3:d80f1673358daac26c2c12300cd07bfee75254262558341a4c882e03720698a6,
+  },
+  trame_vendor = {
+    address = "https://github.com/sachahjkl/trame",
+    commit = "962aff95ad6618c7928ebc949f68aa6320bf4006",
+    path = "vendor",
+    tree = blake3:55b336957b515f54d5b387f9522e89953cc9726ea5342af57b5c46b84c07f26f,
   },
 }

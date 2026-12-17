@@ -1,5 +1,11 @@
 # Render efficiency
 
+## Temporary glyph outlines
+
+An atlas miss can draw a temporary outline. With LCD text, its edge colours differ from the final coverage texture.
+Keep that recording valid through the current frame, even if the worker finishes before replay. Retry on the next
+frame, including after a budget skip that queued no job. An oversized glyph always uses outlines and needs no retry.
+
 The renderer (`src/render`, `src/draw`) already draws every shape from one quad with its distance computed per pixel
 (`rect.wgsl`, `rect.hlsl`), text from its outlines (Slug), only what changed (`draw/damage.fm`), and keeps filter
 results across frames (`draw/layer_cache.fm`). This file plans the next seven steps and records what each one found.
@@ -121,7 +127,7 @@ After Step 3 (`tk render_bench -frames:6`, lavapipe — GPU ms indicative only; 
 
 Audit: both `upload_instances` (`src/render/wgpu_frame.fm:210`) and `d3d_upload_instances` (`src/render/frame.fm:96`) uploaded the entire instance slice every frame (`wgpu.QueueWriteBuffer` from offset 0 on WebGPU; `Map(.WRITE_DISCARD)` + `mem.copy` on Direct3D 11).
 
-Design (`src/render/inst_diff.fm`):
+Design (range diffing is now exercised by `src/render/inst_diff_helpers_test.fm`):
 - Each instance page keeps a CPU `shadow: [dynamic]Rect_Inst` of the bytes currently in its GPU vertex buffer.
 - `inst_diff_ranges` scans each page in 32-instance (4,608-byte) chunks with `mem.compare_ptrs`, coalesces consecutive dirty chunks, and trims identical leading and trailing instances inside each dirty run. Unchanged frames issue zero GPU writes; a single edited rectangle uploads exactly 144 bytes.
 - WebGPU writes only each dirty range with `wgpu.QueueWriteBuffer(queue, buf, offset, ptr, bytes)`. Direct3D 11 uses a `Usage = .DEFAULT` vertex buffer updated per dirty byte range via `UpdateSubresource` with a 1D `D3D11_BOX` (keeping the `.Map` fault injection hook for `tests/lifecycle`).
@@ -391,6 +397,24 @@ Key takeaways:
 
 ### CPU Frame Breakdown (`std:devenv/trace`, RTX 4070 SUPER, 60 frames)
 
+Each traced window reserves its spans before the first frame. Record the parent index on entry.
+On exit subtract the inclusive duration from the direct parent only. The table and Perfetto export
+read the same completed roots. A full buffer, reversed clock or mismatched end cannot publish half
+a frame. Report the cutoff instead of treating absent time as zero. Names must outlive the recording.
+
+The window selects the tracer for blocking calls on its own thread. Restore the previous tracer at
+scope exit so a nested window cannot charge its caller. Time the marked procedure from its entry
+to its return, not just the warning. Fence calls measure CPU time waiting for the driver. They
+are separate from delayed GPU timestamps, which describe work on the device.
+
+Count successful temporary allocations and resizes against only the innermost open span. Record
+requested bytes, not retained memory. A nested window wraps the original allocator, not its parent's
+counter. Keep the application allocator untouched: persistent objects outlive a capture.
+
+The renderer serves several windows. Bind its tracer for one frame and restore the interrupted
+window's tracer on exit. Between frames, transfer a heap recording to a worker without copying
+its spans. The worker writes atomically. Closing a window suppresses the callback.
+
 Instrumented `host`, `ui`, and `render` with zero-overhead optional `^trace.Tracer` (`host.host_set_tracer`, `tk render_bench -profile` / `-trace:<path.json>`):
 
 | Zone | `dense_app` 1080p (µs/frame) | % | `settings` 720p (µs/frame) | % | `controls` 720p (µs/frame) | % |
@@ -462,3 +486,22 @@ Total improvement from initial 180 Hz audit baseline -> after Round 2 (`NVIDIA G
 9. **Windows startup regression fixed (`src/host/host.fm`, `src/render/api.fm`, `src/render/d12_agility.fm`)**:
    - Root cause: `host_open` called `render.backend_choose(software = false)` synchronously on the main UI thread before `preload_device` and `CreateWindowExW`. `d12_probe` loaded/SHA-256-verified the 14 MB Agility SDK `D3D12Core.dll` and created a throwaway `ID3D12Device` (~400–600 ms) on the main thread, defeating `cpu_first` instant window startup even on single-backend D3D12 builds.
    - Fix: guarded `host_open`'s `backend_choose` call behind `#if render.DUAL_BACKEND`, and added a 32-byte adapter+driver+Agility probe cache (`%LOCALAPPDATA%\trame\d3d12\probe_v1.cache`) in `d12_probe` keyed by `(VendorId, DeviceId, SubSysId, Revision, UMDVersion, D12_AGILITY_SDK_VERSION, D12_SHADER_MODEL)` so warm Windows launches return in `< 1 ms` and restore instant `cpu_first` startup while `preload_device` builds the real D3D12 device on its background thread.
+
+## Reuse the backdrop behind a dialog
+
+A screen backdrop reads everything drawn before it. A dialog field drawn after the backdrop cannot change those pixels.
+Compare the recorded background at its paint position, before damage decides which pixels to redraw.
+
+Use the existing layer cache and its budget. Keep the final filter result after the background repeats. Keep a single
+automatic candidate per frame. A candidate covers a direct draw to the window with a background the digest can compare.
+Keep the normal capture for an earlier target operation or a source with no comparable pixels.
+
+Make the decision after drawing is recorded so that texture uploads later in the build are visible to the comparison.
+On a hit, retain the composite and remove the candidate's copy and filter operations. Damage can then compare the
+foreground without treating the frame as a read of itself. On a miss, preserve the normal copy and full redraw.
+Include the clear, drawing settings, filter parameters and capture bounds in the comparison.
+
+If any spans are volatile, collect their IDs in a set. Scan the cuts up to the capture once for a volatile span that
+drew. Empty spans and drawing after the capture leave the cache eligible. Hash the background once if it is eligible.
+
+Keep the blur and its precision. Do not retain an unfiltered copy or freeze a changing background.

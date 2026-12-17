@@ -1,6 +1,5 @@
 #module ui
 
-#import "base:runtime"
 #import "std:math"
 #import "../font"
 #import "std:collections"
@@ -42,7 +41,7 @@ Engrave_Shape :: struct {
 // What a chore raises: the glyphs, the field's size, how steep the bevel is, and a stroke to add (the seal's tick).
 @(private)
 Engrave_Input :: struct {
-	shapes: collections.Array(Engrave_Shape),   // the heap's
+	shapes: collections.Array(Engrave_Shape), // the heap's
 	w, h:   int,
 	steep:  f32,
 	tick:   bool,
@@ -51,7 +50,9 @@ Engrave_Input :: struct {
 @(private)
 engrave_input_destroy :: proc(in_: ^Engrave_Input) {
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+
 	for &sh in collections.to_slice(&in_.shapes) { font.outline_destroy(&sh.outline) }
+
 	collections.destroy(&in_.shapes)
 	in_^ = {}
 }
@@ -61,31 +62,33 @@ engrave_input_destroy :: proc(in_: ^Engrave_Input) {
 // False: the face has no outlines here (the backend gives none): the text cannot be raised.
 @(private)
 engrave_place :: proc(fs: ^font.State, face: font.Font_Id, in_: ^Engrave_Input, scale: f32, text: string, x, baseline, size, track: f32, right: bool = false) -> bool {
-	if text == "" { return true }
+	if text == "" do return true
 	heap := os.heap_allocator()
 	if (in_.shapes.data == nil) { in_.shapes = collections.array_make(Engrave_Shape, 0, heap) }
 	em := size * scale
 	sh := font.shape(fs, face, em, text, {letter_spacing = track * em}, context.temp_allocator)
-	x0 := x * scale - (right ? sh.width - track * em : 0)
+	x0 := x * scale - (right ?sh.width - track * em: 0)
 	y0 := math.round(baseline * scale)
+
 	for g in sh.glyphs {
 		o: font.Outline
 		o.quads = collections.array_make(font.Quad, 0, heap)
-		o.ends = collections.array_make(int, 0, heap)
+		o.ends  = collections.array_make(int, 0, heap)
 		if !font.glyph_outline(fs, g.face, g.id, FLATNESS_TEXELS / em, &o) {
 			font.outline_destroy(&o)
 			return false
 		}
-		if o.quads.count == 0 { font.outline_destroy(&o); continue }   // (a space)
-		collections.append(&in_.shapes, Engrave_Shape{outline = o, m = font.Mat{em, 0, 0, -em, x0 + g.x, y0 + g.y}})
+		if o.quads.count == 0 { font.outline_destroy(&o); continue } // (a space)
+		_ = collections.append(&in_.shapes, Engrave_Shape {outline = o, m = font.Mat {em, 0, 0, -em, x0 + g.x, y0 + g.y}})
 	}
+
 	return true
 }
 
 // The width of `text` at `size` units with `track` em of letter spacing (the last letter's spacing included).
 @(private)
 engrave_width :: proc(fs: ^font.State, face: font.Font_Id, text: string, size, track: f32) -> f32 {
-	if text == "" { return 0 }
+	if text == "" do return 0
 	return font.measure(fs, face, size, text, {letter_spacing = track * size})
 }
 
@@ -94,21 +97,24 @@ engrave_width :: proc(fs: ^font.State, face: font.Font_Id, text: string, size, t
 engrave_make :: proc(in_: ^Engrave_Input) -> []u8 {
 	W, H := in_.w, in_.h
 	heap := os.heap_allocator()
-	cov := (memory.make_slice(f32, W * H, heap) or_else nil)
+	cov  := (memory.make_slice(f32, W * H, heap) or_else nil)
 	defer memory.free(cov, heap)
+
 	for &sh in collections.to_slice(&in_.shapes) {
-		rect, part, ok := font.colr_cover(&sh.outline, sh.m, {0, 0, W, H}, SAMPLES, heap)
-		if !ok { continue }
+		rect, part := font.colr_cover(&sh.outline, sh.m, {0, 0, W, H}, SAMPLES, heap) or_continue
 		w := rect[2] - rect[0]
-		for y in rect[1] ..< rect[3] {
-			for x in rect[0] ..< rect[2] {
+
+		for y in rect[1]..<rect[3] {
+			for x in rect[0]..<rect[2] {
 				cov[y * W + x] = max(cov[y * W + x], part[(y - rect[1]) * w + (x - rect[0])])
 			}
 		}
+
 		memory.free(part, heap)
 	}
+
 	if in_.tick { seal_tick_cover(cov, W, H) }
-	return engrave_raise(cov, W, H, in_.steep > 0 ? in_.steep : BEVEL_K)
+	return engrave_raise(cov, W, H, in_.steep > 0 ?in_.steep: BEVEL_K)
 }
 
 // The texture of raised lettering from a coverage field: the height is the coverage blurred (a box of 2 * BEVEL_R + 1, twice,
@@ -117,7 +123,7 @@ engrave_make :: proc(in_: ^Engrave_Input) -> []u8 {
 @(private = "file")
 engrave_raise :: proc(cov: []f32, W, H: int, steep: f32) -> []u8 {
 	heap := os.heap_allocator()
-	h := (memory.make_slice(f32, W * H, heap) or_else nil)
+	h    := (memory.make_slice(f32, W * H, heap) or_else nil)
 	defer memory.free(h, heap)
 	copy(h, cov)
 	; {
@@ -125,21 +131,23 @@ engrave_raise :: proc(cov: []f32, W, H: int, steep: f32) -> []u8 {
 		licence_box_blur(h, W, H, BEVEL_R, 2)
 	}
 	out := (memory.make_slice(u8, W * H * 4, heap) or_else nil)
-	for y in 0 ..< H {
-		for x in 0 ..< W {
-			xm, xp := max(x - 1, 0), min(x + 1, W - 1)
-			ym, yp := max(y - 1, 0), min(y + 1, H - 1)
-			gx := (h[ym * W + xp] + 2 * h[y * W + xp] + h[yp * W + xp] - h[ym * W + xm] - 2 * h[y * W + xm] - h[yp * W + xm]) / (8 * f32(xp - xm) * 0.5)
-			gy := (h[yp * W + xm] + 2 * h[yp * W + x] + h[yp * W + xp] - h[ym * W + xm] - 2 * h[ym * W + x] - h[ym * W + xp]) / (8 * f32(yp - ym) * 0.5)
-			nx, ny := -gx * steep, -gy * steep
-			inv := 1 / math.sqrt(nx * nx + ny * ny + 1)
-			i := (y * W + x) * 4
+
+	for y in 0..<H {
+		for x in 0..<W {
+			xm, xp    := max(x - 1, 0), min(x + 1, W - 1)
+			ym, yp    := max(y - 1, 0), min(y + 1, H - 1)
+			gx        := (h[ym * W + xp] + 2 * h[y * W + xp] + h[yp * W + xp] - h[ym * W + xm] - 2 * h[y * W + xm] - h[yp * W + xm]) / (8 * f32(xp - xm) * 0.5)
+			gy        := (h[yp * W + xm] + 2 * h[yp * W + x] + h[yp * W + xp] - h[ym * W + xm] - 2 * h[ym * W + x] - h[ym * W + xp]) / (8 * f32(yp - ym) * 0.5)
+			nx, ny    := -gx * steep, -gy * steep
+			inv       := 1 / math.sqrt(nx * nx + ny * ny + 1)
+			i         := (y * W + x) * 4
 			out[i + 0] = u8(clamp(128 + nx * inv * 127, 0, 255))
 			out[i + 1] = u8(clamp(128 + ny * inv * 127, 0, 255))
 			out[i + 2] = u8(clamp(cov[y * W + x] * 255, 0, 255))
 			out[i + 3] = u8(clamp(h[y * W + x] * 255, 0, 255))
 		}
 	}
+
 	return out
 }
 
@@ -162,9 +170,11 @@ engrave_front :: proc(fs: ^font.State, faces: Engrave_Faces, c: Licence_Card, in
 	engrave_place(fs, b, in_, k, licence_upper(c.edition), l.edition.x, l.edition.y, LICENCE_EDITION_SIZE, LICENCE_EDITION_TRACK, right = true) or_return
 	engrave_place(fs, b, in_, k, c.name, l.name.x, l.name.y, l.name_size, 0) or_return
 	engrave_place(fs, b, in_, k, c.email, l.email.x, l.email.y, LICENCE_EMAIL_SIZE, 0) or_return
+
 	for m in l.meta[:l.metas] {
 		engrave_place(fs, b, in_, k, m.label, m.at.x, LICENCE_META_LABEL_Y, LICENCE_META_LABEL_SIZE, LICENCE_META_LABEL_TRACK) or_return
 		engrave_place(fs, b, in_, k, m.value, m.at.x, LICENCE_META_VALUE_Y, LICENCE_META_VALUE_SIZE, 0) or_return
 	}
+
 	return true
 }

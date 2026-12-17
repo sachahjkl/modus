@@ -1,22 +1,90 @@
 #module setup
 
+#import "std:memory"
+#import "std:os"
 #import "std:strings"
+#import "std:sync"
 #import "std:testing"
 cli :: #import "../cli"
+#import "../ui"
 #import "base:target"
-fmt :: #import "std:format"
+
+@(test)
+a_missing_worker_never_publishes_a_job :: proc(t: ^testing.T) {
+	d := Dialog {open = true}
+	defer destroy(&d)
+	read, _ := memory.new(Job, context.allocator)
+	read.d, read.kind = &d, .Read
+	job_started(read, false)
+	testing.expect(t, !d.known && d.job == nil && !busy(&d))
+	testing.expect(t, d.note != "" && !d.note_good)
+
+	d.known, d.confirm, d.facts.state = true, true, .This_Copy
+	remove, _ := memory.new(Job, context.allocator)
+	remove.d, remove.kind = &d, .Uninstall
+	job_started(remove, false)
+	testing.expect(t, d.job == nil && !d.confirm && !busy(&d))
+	testing.expect(t, d.known && d.facts.state == .This_Copy && d.pending == .None)
+	testing.expect(t, d.note != "" && !d.note_good && (d.details.? or_else false))
+}
+
+@(test)
+closing_setup_retires_a_watch_before_startup :: proc(t: ^testing.T) {
+	watch := memory.new(Watch_Task, os.heap_allocator()) or_else nil
+	if !testing.expect(t, watch != nil, "watch allocated") do return
+	sync.wait_group_add(&watch.pending, 1)
+	dialog := Dialog {open = true, .watch}
+	defer destroy(&dialog)
+
+	_ = close(&dialog, .Close)
+	testing.expect(t, dialog.watch == nil && dialog.watch_ended == watch, "close detaches the watch")
+	testing.expect_value(t, watch.phase.load(.Acquire), .Cancelled)
+
+	// Run the queued startup after closing, without depending on the worker's schedule.
+	watch_run(watch)
+	testing.expect_value(t, watch.phase.load(.Acquire), .Done)
+	testing.expect(t, watch.watcher == nil && !watch.changed.load(.Acquire), "cancelled startup opens no watch")
+	_ = update(&dialog, {})
+	testing.expect(t, dialog.watch_ended == nil && !dialog.stale_flag.load(.Acquire), "the frame frees the retired watch")
+}
+
+@(test)
+watch_wake_does_not_wait_for_space :: proc(t: ^testing.T) {
+	state: ui.State
+	ui.init(&state, nil, nil)
+	defer ui.destroy(&state)
+	ui.post_configure(&state, capacity = 2)
+	link := ui.task_link(&state)
+	defer ui.task_link_release(link)
+
+	noop :: proc(_: rawptr, _: u64) {}
+	testing.expect(t, ui.post(&state, noop) && ui.post(&state, noop), "fill the post queue")
+	ui.task_link_wake(link)
+	testing.expect_value(t, ui.drain_posts(&state), 2)
+}
+
+@(test)
+only_the_requested_child_receives_the_gesture :: proc(t: ^testing.T) {
+	env   := []string {"XDG_ACTIVATION_TOKEN=old", "HOME=/home/test", "XDG_ACTIVATION_TOKEN=duplicate"}
+	child := launch_environment(env, "new")
+	if !testing.expect_value(t, len(child), 2) do return
+	testing.expect_value(t, child[0], "HOME=/home/test")
+	testing.expect_value(t, child[1], "XDG_ACTIVATION_TOKEN=new")
+	testing.expect_value(t, len(launch_environment(env, "")), 1)
+	testing.expect_value(t, env[0], "XDG_ACTIVATION_TOKEN=old")
+}
 
 // What the facts of an install make of it.
 @(test)
 the_state_of_an_install :: proc(t: ^testing.T) {
 	testing.expect_value(t, state_of({}), State.Not_Installed)
-	testing.expect_value(t, state_of({start_lnk = true}), State.Repair)   // (no program, its launcher left)
+	testing.expect_value(t, state_of({start_lnk = true}), State.Repair) // (no program, its launcher left)
 	testing.expect_value(t, state_of({desk_lnk = true}), State.Repair)
-	testing.expect_value(t, state_of({exe_there = true}), State.Repair)   // (no manifest)
+	testing.expect_value(t, state_of({exe_there = true}), State.Repair) // (no manifest)
 	testing.expect_value(t, state_of({exe_there = true, manifest = true}), State.Other_Copy)
-	whole := Facts{exe_there = true, manifest = true, running_it = true, start_lnk = true, record = true}
+	whole := Facts {exe_there = true, manifest = true, running_it = true, start_lnk = true, record = true}
 	testing.expect_value(t, state_of(whole), State.This_Copy)
-	missing := whole
+	missing        := whole
 	missing.missing = 1
 	testing.expect_value(t, state_of(missing), State.Repair)
 	no_menu := whole
@@ -24,7 +92,7 @@ the_state_of_an_install :: proc(t: ^testing.T) {
 	testing.expect_value(t, state_of(no_menu), State.Repair)
 	// a copy of the Nix store: the package's, whatever an earlier install left; an installed copy is still one
 	testing.expect_value(t, state_of({from_nix = true}), State.Nix_Package)
-	left := Facts{from_nix = true, record = true}
+	left := Facts {from_nix = true, record = true}
 	testing.expect_value(t, state_of(left), State.Nix_Package)
 	testing.expect(t, leftover(left), "its icons are left")
 	testing.expect(t, !leftover({from_nix = true}), "nothing left")
@@ -34,8 +102,8 @@ the_state_of_an_install :: proc(t: ^testing.T) {
 // A box tied to parts starts from what the install has; a box of no part, or no install, keeps its value.
 @(test)
 a_choice_of_a_part_shows_the_system_s_truth :: proc(t: ^testing.T) {
-	o := Setup_Options{choices = []Choice{{label = "PATH", on = true}, {label = "File manager", on = false, parts = {.File_Manager}}, {label = "Mine", on = true}}}
-	choices := []bool{true, false, true}
+	o       := Setup_Options {choices = []Choice {{label = "PATH", on = true}, {label = "File manager", on = false, parts = {.File_Manager}}, {label = "Mine", on = true}}}
+	choices := []bool {true, false, true}
 	choices_from_facts({exe_there = false, parts = {.File_Manager}}, o, choices)
 	testing.expect(t, choices[0] && !choices[1] && choices[2], "no install: the values stay")
 	choices_from_facts({exe_there = true, parts = {.File_Manager}}, o, choices)
@@ -43,7 +111,7 @@ a_choice_of_a_part_shows_the_system_s_truth :: proc(t: ^testing.T) {
 	testing.expect(t, choices[0] && choices[2], "a box of no part keeps its value")
 	choices_from_facts({exe_there = true, parts = {.Path}}, o, choices)
 	testing.expect(t, !choices[1], "the part is not there: off")
-	choices_from_facts({exe_there = true}, o, choices[:1])   // (fewer boxes than choices: nothing out of bounds)
+	choices_from_facts({exe_there = true}, o, choices[:1]) // (fewer boxes than choices: nothing out of bounds)
 }
 
 // Versions compare number by number; one that does not read as a version is never older.
@@ -62,7 +130,7 @@ versions_compare_by_number :: proc(t: ^testing.T) {
 // the user keeps this copy standalone), never for a copy of the Nix store.
 @(test)
 a_start_offers_the_dialog_when_there_is_something_to_do :: proc(t: ^testing.T) {
-	older := Facts{state = .Other_Copy, version = "0.0.1"}
+	older := Facts {state = .Other_Copy, version = "0.0.1"}
 	testing.expect(t, wanted(older, "0.2.0", ""), "older")
 	testing.expect(t, wanted(older, "0.2.0", CHOICE_STANDALONE), "standalone was said of no install, not of an older one")
 	testing.expect(t, wanted(older, "0.2.0", CHOICE_INSTALLED))
@@ -88,10 +156,10 @@ the_command_line_of_the_install :: proc(t: ^testing.T) {
 	testing.expect_value(t, rest.count, 2)
 	testing.expect_value(t, rest.data[0], "a.txt")
 	testing.expect_value(t, rest.data[1], "--hidden")
-	c, rest = command_of({"--setup"})
+	c, _ = command_of({"--setup"})
 	testing.expect_value(t, c, Command.Setup)
 	testing.expect(t, !command_alone(.Setup) && command_alone(.Status), "--status runs without a window")
-	c, rest = command_of({"--status"})
+	c, _ = command_of({"--status"})
 	testing.expect_value(t, c, Command.Status)
 	// what scripts read: the state in a word, then "running: true" when a copy runs; 0 installed, 2 to repair, 1 not
 	text := status_text({state = .Other_Copy, exe_there = true, exe = "/x/app", version = "1.0"}, {identity = {name = "App"}, version = "1.1"}, true)
@@ -101,7 +169,7 @@ the_command_line_of_the_install :: proc(t: ^testing.T) {
 	testing.expect_value(t, status_exit(.Repair), cli.Exit.Failed)
 	testing.expect_value(t, status_exit(.Not_Installed), cli.Exit.Failed)
 	c, rest = command_of({"--installer", "install"})
-	testing.expect_value(t, c, Command.None)   // (a word, or an option that only begins like one, is not it)
+	testing.expect_value(t, c, Command.None) // (a word, or an option that only begins like one, is not it)
 	testing.expect_value(t, rest.count, 2)
 	testing.expect_value(t, command_run(.None, {}, nil), cli.Exit.Done)
 }
@@ -116,13 +184,13 @@ the_quit_of_the_copy_that_runs :: proc(t: ^testing.T) {
 	no := status_text({state = .Not_Installed}, {identity = {name = "App"}, version = "1.1"}, false)
 	testing.expectf(t, strings.contains(no, "  quit: no\n"), "{}", no)
 	asks := proc() -> bool { return true }
-	yes := status_text({state = .Not_Installed}, {identity = {name = "App"}, version = "1.1", quit = asks}, false)
+	yes  := status_text({state = .Not_Installed}, {identity = {name = "App"}, version = "1.1", quit = asks}, false)
 	testing.expectf(t, strings.contains(yes, "  quit: yes\n"), "{}", yes)
 	quiet :: proc(text: string) {}
 	testing.expect_value(t, command_run(.Quit, {identity = {name = "App"}}, quiet), cli.Exit.Done)
-	testing.expect_value(t, command_run(.Quit, {identity = {name = "App"}, running = proc() -> bool { return false }, quit = asks}, quiet), cli.Exit.Done)
-	testing.expect_value(t, command_run(.Quit, {identity = {name = "App"}, running = proc() -> bool { return true }}, quiet), cli.Exit.Failed)
-	testing.expect_value(t, command_run(.Quit, {identity = {name = "App"}, running = proc() -> bool { return true }, quit = proc() -> bool { return false }}, quiet), cli.Exit.Failed)
+	testing.expect_value(t, command_run(.Quit, { identity = { name = "App" }, running = proc() -> bool { return false }, quit = asks }, quiet), cli.Exit.Done)
+	testing.expect_value(t, command_run(.Quit, { identity = { name = "App" }, running = proc() -> bool { return true } }, quiet), cli.Exit.Failed)
+	testing.expect_value(t, command_run(.Quit, { identity = { name = "App" }, running = proc() -> bool { return true }, quit = proc() -> bool { return false } }, quiet), cli.Exit.Failed)
 }
 
 // What Windows gives a task manager's replacement (taskmgr's path, then its options) is taken away; nothing else is.
@@ -152,14 +220,14 @@ the_elevated_verb_of_an_install_for_everyone :: proc(t: ^testing.T) {
 	testing.expect_value(t, c, Command.System_Install)
 	testing.expect_value(t, rest.count, 0)
 	testing.expect(t, command_alone(c), "no window")
-	c, rest = command_of({"--system", "install"})
-	testing.expect_value(t, c, Command.System_Install)   // (a program with no box)
+	c, _ = command_of({"--system", "install"})
+	testing.expect_value(t, c, Command.System_Install) // (a program with no box)
 	c, rest = command_of({"--system", "uninstall", "a.txt"})
 	testing.expect_value(t, c, Command.System_Uninstall)
 	testing.expect_value(t, rest.count, 1)
 	c, rest = command_of({"--system", "install", "C:\\Users\\x"})
 	testing.expect_value(t, c, Command.System_Install)
-	testing.expect_value(t, rest.count, 1)   // (a path is no choice: it stays, and the verb reads no choice from it)
+	testing.expect_value(t, rest.count, 1) // (a path is no choice: it stays, and the verb reads no choice from it)
 	c, rest = command_of({"--system", "maybe"})
 	testing.expect_value(t, c, Command.None)
 	testing.expect_value(t, rest.count, 2)
@@ -180,7 +248,7 @@ the_status_says_the_scope :: proc(t: ^testing.T) {
 // A box of Task Manager is the install for everyone's: under "For me" it is off and says why.
 @(test)
 a_box_of_the_machine_needs_everyone :: proc(t: ^testing.T) {
-	tm := Choice{label = "Task Manager", parts = {.Task_Manager}}
+	tm := Choice {label = "Task Manager", parts = {.Task_Manager}}
 	testing.expect(t, choice_possible({label = "PATH", parts = {.Path}}, .User))
 	#if target.OS == .Windows {
 		testing.expect(t, !choice_possible(tm, .User) && choice_note(tm, .User) != "", "not for one account")

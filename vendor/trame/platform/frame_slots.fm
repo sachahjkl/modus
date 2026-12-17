@@ -17,22 +17,22 @@
 // apart than the grid's, so the grid never delays a frame and never beats against the refresh. A grid that did delay
 // FRAME_SLOT_ESCALATE frames in a row proves that nothing else paces the app: it becomes strict until the next rest.
 
-FRAME_SLOT_MIN_WAIT_NS :: 200_000   // a wait shorter than this is not made (the timer's own granularity)
-FRAME_SLOT_ESCALATE    :: 8         // consecutive delayed frames that make a loose grid strict
-FRAME_SLOT_LOOSE       :: 0.9       // a loose grid's period, as a part of the period
-@(private = "file") REFRESH_VARIABLE_MARGIN :: 1.05   // top mode above the rate by more than this factor: not a rounding of the same rate
+FRAME_SLOT_MIN_WAIT_NS :: 200_000 // a wait shorter than this is not made (the timer's own granularity)
+FRAME_SLOT_ESCALATE :: 8 // consecutive delayed frames that make a loose grid strict
+FRAME_SLOT_LOOSE :: 0.9 // a loose grid's period, as a part of the period
+@(private = "file") REFRESH_VARIABLE_MARGIN :: 1.05 // top mode above the rate by more than this factor: not a rounding of the same rate
 
 Frame_Slots :: struct {
-	period_ns: i64,    // the cadence aimed for (0: no cap)
-	strict:    bool,   // the grid is the whole period (see above)
-	next_ns:   i64,    // the slot of the next frame (0: none yet)
-	delayed:   int,    // consecutive frames the grid had to delay
-	escalated: bool,   // a loose grid found nothing else pacing the app
+	period_ns: i64, // the cadence aimed for (0: no cap)
+	strict:    bool, // the grid is the whole period (see above)
+	next_ns:   i64, // the slot of the next frame (0: none yet)
+	delayed:   int, // consecutive frames the grid had to delay
+	escalated: bool, // a loose grid found nothing else pacing the app
 }
 
 // The distance between two slots.
 frame_slot_gap :: proc(s: ^Frame_Slots) -> i64 {
-	if s.strict || s.escalated { return s.period_ns }
+	if s.strict || s.escalated do return s.period_ns
 	return i64(f64(s.period_ns) * FRAME_SLOT_LOOSE)
 }
 
@@ -44,7 +44,7 @@ frame_slot_wait :: proc(s: ^Frame_Slots, now_ns: i64, restart, immediate: bool) 
 	gap := frame_slot_gap(s)
 	if restart {
 		s.escalated, s.delayed = false, 0
-		gap = frame_slot_gap(s)
+		gap       = frame_slot_gap(s)
 		s.next_ns = now_ns
 	}
 	// a frame later than a whole gap does not try to catch up
@@ -56,7 +56,7 @@ frame_slot_wait :: proc(s: ^Frame_Slots, now_ns: i64, restart, immediate: bool) 
 	}
 	slot_ns = s.next_ns
 	if wait := slot_ns - now_ns; wait > FRAME_SLOT_MIN_WAIT_NS {
-		wait_ns = wait
+		wait_ns    = wait
 		s.delayed += 1
 		if s.delayed >= FRAME_SLOT_ESCALATE { s.escalated = true }
 	} else {

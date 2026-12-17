@@ -1,0 +1,168 @@
+#module ui
+
+#import "../draw"
+lucide :: #import "../lucide"
+#import "std:collections"
+#import "std:math"
+
+@(private)
+View_Panel_Drag :: struct {
+	source:    ^View_Record,
+	tabs:      Tab_Out,
+	detach:    Rect,
+	em:        f32,
+	cancelled: bool,
+}
+
+// Keep the view in its stack until an accepted drop. In particular, do not compact the source stack.
+@(private)
+view_panel_lift :: proc(vs: ^Views, r: ^View_Record, b: ^Box, sig: Signal, em: f32) -> bool {
+	s := gs()
+	if b == nil || !views_windows_ready(vs) || s.window == nil || views_positions(vs, s.window) { return false }
+	d := &vs.panel_drag
+	if d.source != nil do return true
+	delta := sig.drag_delta
+	if vs.drag_locked || r.machine.state != .Shown || r.owner == nil || r.owner.window == nil || math.sqrt(delta.x * delta.x + delta.y * delta.y) < DOCK_DRAG_EM * em { return false }
+	press := mouse_pos() - delta
+	rect  := b.rect
+	// A detached strip can span a monitor. Keep the grip in the capture even at its right edge.
+	width         := min(rect.max.x - rect.min.x, 16 * em)
+	rect.min.x     = clamp(press.x - width * 0.75, rect.min.x, rect.max.x - width)
+	rect.max.x     = rect.min.x + width
+	d.source, d.em = r, em
+	m        := &d.tabs
+	m.program = {user = r, frame = view_panel_frame, ended = view_panel_end}
+	m.renderer, m.transport_set = vs.windows.renderer, Tab_Out_Transport.Icon
+	// Install the owner before the first nested frame supplies its strips and sample the source theme.
+	tab_out_bar(m, r.owner.window, 0, {}, nil)
+	tab_out_press(m, s.window, r.strip_bar, r.strip_index, u64(b.key), rect, press)
+	tab_out_move(m, mouse_pos(), {}, 0)
+	m.out       = true
+	s.anim_busy = true
+	return true
+}
+
+@(private)
+view_panel_drag_run :: proc(vs: ^Views, s: ^State) {
+	d := &vs.panel_drag
+	if d.tabs.started do return
+	if d.cancelled || vs.drag_locked || .Left not_in s.buttons_down { tab_out_cancel(&d.tabs) }
+	tab_out_run(&d.tabs)
+	if d.tabs.phase != .Idle { s.anim_busy = true; wake_within(s, 1); return }
+	tab_out_destroy(&d.tabs)
+	d^ = {}
+	s.anim_busy = true
+}
+
+@(private = "file")
+view_panel_frame :: proc(user: rawptr) {
+	r := (^View_Record)(user)
+	w := r.vs.windows
+	if w.drag_frame == nil || r.owner == nil do return
+	w.drag_frame(w.user, r.owner)
+	if r.w_state != nil { w.drag_frame(w.user, r.w_state) }
+}
+
+// Zero edges make the owner a background target. Real strips take priority.
+@(private)
+view_panel_background :: proc(vs: ^Views, s: ^State) {
+	d := &vs.panel_drag
+	tab_out_bar(&d.tabs, s.window, 0, {{}, s.window_size}, nil)
+	if d.source.machine.as != .Panel do return
+	em      := font_size()
+	size    := 2.5 * em
+	at      := Vec2 {max(0, s.window_size.x - size - em), min(4 * em, max(0, s.window_size.y - size))}
+	d.detach = {at, at + {size, size}}
+	hot     := d.tabs.place.window == s.window && d.tabs.place.bar == 0 && draw.rect_contains(d.detach, d.tabs.pointer)
+	push_parent(s.root)
+	defer pop_parent()
+	next({fixed_x = at.x, fixed_y = at.y, width = px(size), height = px(size), font = lucide_icons(), font_size = em * 1.4, text_align = .Center, text_pad = 0})
+	if tags(hot ?"selected": "button") {
+		b := build_box({.Draw_Text, .Draw_Background, .Draw_Border}, lucide.EXTERNAL_LINK + "###view_detach_target")
+		a11y_default(b, {name = view_labels(vs).window})
+	}
+}
+
+@(private)
+view_panel_slot :: proc(vs: ^Views, list: []^View_Record, head: ^Box, tabs: bool) {
+	m     := &vs.panel_drag.tabs
+	bar   := list[0].strip_bar
+	edges := collections.array_make(f32, len(list) + 1, context.temp_allocator)
+
+	for r in list {
+		if !tabs { r.strip_rect = head.rect }
+		_ = collections.append(&edges, r.strip_rect.min.x)
+	}
+
+	_ = collections.append(&edges, list[len(list) - 1].strip_rect.max.x)
+	tab_out_bar(m, gs().window, bar, head.rect, collections.to_slice(&edges))
+	if m.place.window != gs().window || m.place.bar != bar do return
+	// A full-width preview hides its neighbours. Keep the icon and mark the exact boundary instead.
+	w := 3 * px1()
+	x := edges.data[clamp(m.place.gap, 0, len(list))] - head.rect.min.x
+	x  = clamp(x - w * 0.5, 0, max(0, head.rect.max.x - head.rect.min.x - w))
+	next({fixed_x = x, fixed_y = 0, width = px(w), height = pct(1), bg = color("accent")})
+	build_box({.Draw_Background}, "###view_drop_slot")
+}
+
+@(private = "file")
+view_panel_end :: proc(user: rawptr, end: Tab_Out_End) {
+	r  := (^View_Record)(user)
+	vs := r.vs
+	d  := &vs.panel_drag
+	if d.source != r do return
+	d.source = nil
+	if r.owner == nil do return
+	r.owner.anim_busy = true
+	if d.cancelled || vs.drag_locked || end.kind != .Moved || end.to.window != r.owner.window || r.machine.state != .Shown { return }
+	if end.to.bar != 0 {
+		view_panel_insert(vs, r, end.to)
+		return
+	}
+	p := d.tabs.pointer
+	if r.machine.as == .Panel && draw.rect_contains(d.detach, p) {
+		view_apply(vs, r, {kind = .Present, as = .External})
+	} else if target, ok := view_target_at(r.owner, p); ok {
+		view_target_drop(vs, r, target)
+	} else if r.machine.as == .Panel {
+		size   := DOCK_FLOAT_DEFAULT_EM * d.em
+		at     := p - d.tabs.grab
+		r.irect = {at, at + size}
+		view_apply(vs, r, {kind = .Present, as = .Internal})
+	}
+}
+
+// Use the ranks that produced the marker. Removing the source closes one gap to its right.
+@(private = "file")
+view_panel_insert :: proc(vs: ^Views, r: ^View_Record, to: Tab_Out_Place) {
+	list := collections.array_make(^View_Record, 4, context.temp_allocator)
+	place: View_Place
+	gap := to.gap
+
+	for x in collections.to_slice(&vs.records) {
+		if x.owner != r.owner || x.strip_build != r.owner.build_index || x.strip_bar != to.bar || !view_builds_panel(x.machine) { continue }
+		if x.machine.state != .Shown do return
+		place = x.machine.place
+		if x == r {
+			if x.strip_index < gap { gap -= 1 }
+		} else { _ = collections.append(&list, x) }
+	}
+
+	if list.count == 0 do return
+	gap = clamp(gap, 0, list.count)
+	view_apply(vs, r, {kind = .Present, as = .Panel, .place})
+	r.workspace_tab = r.machine.state == .Moving
+	base        := vs.dock_next + 1
+	vs.dock_next = base + u64(list.count)
+
+	for x in collections.to_slice(&list) {
+		i := x.strip_index
+		if r.strip_build == r.owner.build_index && r.strip_bar == to.bar && r.strip_index < i { i -= 1 }
+		if i >= gap { i += 1 }
+		x.dock_order = base + u64(i)
+	}
+
+	r.dock_order = base + u64(gap)
+	view_tab_show(vs, r)
+	vs.version += 1
+}

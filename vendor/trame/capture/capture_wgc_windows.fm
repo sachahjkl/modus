@@ -9,7 +9,6 @@
 // The interfaces are declared here with no projection (docs/winrt.md): vtables in the order of the SDK's headers
 // (windows.graphics.capture.h, windows.graphics.directx.direct3d11.interop.h).
 
-#import "base:runtime"
 time :: #import "std:temporal"
 win :: #import "std:sys/windows"
 d3d11 :: #import "vendor:directx/d3d11"
@@ -26,17 +25,17 @@ d3d11_capture :: #foreign "system:d3d11.lib"
 
 @(private = "file") CLASS_ITEM :: "Windows.Graphics.Capture.GraphicsCaptureItem"
 @(private = "file") CLASS_FRAME_POOL :: "Windows.Graphics.Capture.Direct3D11CaptureFramePool"
-@(private = "file") PIXEL_FORMAT_B8G8R8A8 :: 87   // DirectXPixelFormat.B8G8R8A8UIntNormalized
-@(private = "file") FRAME_MS :: 1000              // the first frame comes within a few refreshes; a window that never draws, none
+@(private = "file") PIXEL_FORMAT_B8G8R8A8 :: 87 // DirectXPixelFormat.B8G8R8A8UIntNormalized
+@(private = "file") FRAME_MS :: 1000 // the first frame comes within a few refreshes; a window that never draws, none
 
-@(private = "file") IID_IGraphicsCaptureItemInterop       :: winrt.GUID{0x3628e81b, 0x3cac, 0x4c60, {0xb7, 0xf4, 0x23, 0xce, 0x0e, 0x0c, 0x33, 0x56}}
-@(private = "file") IID_IGraphicsCaptureItem              :: winrt.GUID{0x79c3f95b, 0x31f7, 0x4ec2, {0xa4, 0x64, 0x63, 0x2e, 0xf5, 0xd3, 0x07, 0x60}}
-@(private = "file") IID_IDirect3D11CaptureFramePoolStatics2 :: winrt.GUID{0x589b103f, 0x6bbc, 0x5df5, {0xa9, 0x91, 0x02, 0xe2, 0x8b, 0x3b, 0x66, 0xd5}}
-@(private = "file") IID_IDirect3D11CaptureFramePool       :: winrt.GUID{0x24eb6d22, 0x1975, 0x422e, {0x82, 0xe7, 0x78, 0x0d, 0xbd, 0x8d, 0xdf, 0x24}}
-@(private = "file") IID_IGraphicsCaptureSession2          :: winrt.GUID{0x2c39ae40, 0x7d2e, 0x5044, {0x80, 0x4e, 0x8b, 0x67, 0x99, 0xd4, 0xcf, 0x9e}}
-@(private = "file") IID_IDirect3DDxgiInterfaceAccess      :: winrt.GUID{0xa9b3d012, 0x3df2, 0x4ee3, {0xb8, 0xd1, 0x86, 0x95, 0xf4, 0x57, 0xd3, 0xc1}}
-@(private = "file") IID_IClosable                         :: winrt.GUID{0x30d5a829, 0x7fa4, 0x4026, {0x83, 0xbb, 0xd7, 0x5b, 0xae, 0x4e, 0xa9, 0x9e}}
-@(private = "file") IID_ID3D11Multithread                 :: winrt.GUID{0x9b7e4e00, 0x342c, 0x4106, {0xa1, 0x9f, 0x4f, 0x27, 0x04, 0xf6, 0x89, 0xf0}}
+@(private = "file") IID_IGraphicsCaptureItemInterop :: winrt.GUID {0x3628e81b, 0x3cac, 0x4c60, {0xb7, 0xf4, 0x23, 0xce, 0x0e, 0x0c, 0x33, 0x56}}
+@(private = "file") IID_IGraphicsCaptureItem :: winrt.GUID {0x79c3f95b, 0x31f7, 0x4ec2, {0xa4, 0x64, 0x63, 0x2e, 0xf5, 0xd3, 0x07, 0x60}}
+@(private = "file") IID_IDirect3D11CaptureFramePoolStatics2 :: winrt.GUID {0x589b103f, 0x6bbc, 0x5df5, {0xa9, 0x91, 0x02, 0xe2, 0x8b, 0x3b, 0x66, 0xd5}}
+@(private = "file") IID_IDirect3D11CaptureFramePool :: winrt.GUID {0x24eb6d22, 0x1975, 0x422e, {0x82, 0xe7, 0x78, 0x0d, 0xbd, 0x8d, 0xdf, 0x24}}
+@(private = "file") IID_IGraphicsCaptureSession2 :: winrt.GUID {0x2c39ae40, 0x7d2e, 0x5044, {0x80, 0x4e, 0x8b, 0x67, 0x99, 0xd4, 0xcf, 0x9e}}
+@(private = "file") IID_IDirect3DDxgiInterfaceAccess :: winrt.GUID {0xa9b3d012, 0x3df2, 0x4ee3, {0xb8, 0xd1, 0x86, 0x95, 0xf4, 0x57, 0xd3, 0xc1}}
+@(private = "file") IID_IClosable :: winrt.GUID {0x30d5a829, 0x7fa4, 0x4026, {0x83, 0xbb, 0xd7, 0x5b, 0xae, 0x4e, 0xa9, 0x9e}}
+@(private = "file") IID_ID3D11Multithread :: winrt.GUID {0x9b7e4e00, 0x342c, 0x4106, {0xa1, 0x9f, 0x4f, 0x27, 0x04, 0xf6, 0x89, 0xf0}}
 
 @(private = "file")
 SizeInt32 :: struct { width, height: i32 }
@@ -44,9 +43,9 @@ SizeInt32 :: struct { width, height: i32 }
 // A classic COM interface (IUnknown, not IInspectable).
 @(private = "file")
 IGraphicsCaptureItemInterop_Vtbl :: struct {
-	QueryInterface:   rawptr,
-	AddRef:           rawptr,
-	Release:          rawptr,
+	QueryInterface: rawptr,
+	AddRef:         rawptr,
+	Release:        rawptr,
 	CreateForWindow:  proc "system" (this: rawptr, window: win.HWND, riid: ^winrt.GUID, item: ^rawptr) -> win.HRESULT,
 	CreateForMonitor: proc "system" (this: rawptr, monitor: win.HMONITOR, riid: ^winrt.GUID, item: ^rawptr) -> win.HRESULT,
 }
@@ -68,10 +67,10 @@ IDirect3D11CaptureFramePoolStatics2_Vtbl :: struct {
 
 @(private = "file")
 IDirect3D11CaptureFramePool_Vtbl :: struct {
-	using base:           winrt.IInspectable_Vtbl,
-	Recreate:             rawptr,
-	TryGetNextFrame:      proc "system" (this: rawptr, frame: ^rawptr) -> win.HRESULT,
-	add_FrameArrived:     proc "system" (this: rawptr, handler: rawptr, token: ^i64) -> win.HRESULT,
+	using base:       winrt.IInspectable_Vtbl,
+	Recreate:         rawptr,
+	TryGetNextFrame:  proc "system" (this: rawptr, frame: ^rawptr) -> win.HRESULT,
+	add_FrameArrived: proc "system" (this: rawptr, handler: rawptr, token: ^i64) -> win.HRESULT,
 	remove_FrameArrived:  proc "system" (this: rawptr, token: i64) -> win.HRESULT,
 	CreateCaptureSession: proc "system" (this: rawptr, item: rawptr, session: ^rawptr) -> win.HRESULT,
 	get_DispatcherQueue:  rawptr,
@@ -85,16 +84,16 @@ IGraphicsCaptureSession_Vtbl :: struct {
 
 @(private = "file")
 IGraphicsCaptureSession2_Vtbl :: struct {
-	using base:                 winrt.IInspectable_Vtbl,
+	using base: winrt.IInspectable_Vtbl,
 	get_IsCursorCaptureEnabled: rawptr,
 	put_IsCursorCaptureEnabled: proc "system" (this: rawptr, value: b8) -> win.HRESULT,
 }
 
 @(private = "file")
 IDirect3D11CaptureFrame_Vtbl :: struct {
-	using base:             winrt.IInspectable_Vtbl,
-	get_Surface:            proc "system" (this: rawptr, surface: ^rawptr) -> win.HRESULT,
-	get_SystemRelativeTime: proc "system" (this: rawptr, time: ^i64) -> win.HRESULT,   // a TimeSpan: 100 ns units, QueryPerformanceCounter's clock
+	using base:  winrt.IInspectable_Vtbl,
+	get_Surface: proc "system" (this: rawptr, surface: ^rawptr) -> win.HRESULT,
+	get_SystemRelativeTime: proc "system" (this: rawptr, time: ^i64) -> win.HRESULT, // a TimeSpan: 100 ns units, QueryPerformanceCounter's clock
 	get_ContentSize:        proc "system" (this: rawptr, size: ^SizeInt32) -> win.HRESULT,
 }
 
@@ -110,11 +109,11 @@ IDirect3DDxgiInterfaceAccess_Vtbl :: struct {
 // d3d11_4.h; not in vendor:directx/d3d11. A classic COM interface.
 @(private = "file")
 ID3D11Multithread_Vtbl :: struct {
-	QueryInterface:          rawptr,
-	AddRef:                  rawptr,
-	Release:                 rawptr,
-	Enter:                   rawptr,
-	Leave:                   rawptr,
+	QueryInterface: rawptr,
+	AddRef:         rawptr,
+	Release:        rawptr,
+	Enter: rawptr,
+	Leave: rawptr,
 	SetMultithreadProtected: proc "system" (this: rawptr, protect: win.BOOL) -> win.BOOL,
 	GetMultithreadProtected: rawptr,
 }
@@ -129,12 +128,12 @@ IClosable_Vtbl :: struct {
 // capture), its WinRT face, the staging texture, the event the frame pool's handler sets.
 @(private)
 Window_Capture :: struct {
-	device:          ^d3d11.IDevice,
-	device_context:  ^d3d11.IDeviceContext,
-	graphics_device: rawptr,               // IDirect3DDevice
+	device:         ^d3d11.IDevice,
+	device_context: ^d3d11.IDeviceContext,
+	graphics_device: rawptr, // IDirect3DDevice
 	staging:         ^d3d11.ITexture2D,
-	frame_event:     win.HANDLE,           // auto-reset; lives as long as the session, so a late FrameArrived sets a live handle
-	unsupported:     bool,                 // no Windows.Graphics.Capture here: not asked again
+	frame_event:     win.HANDLE, // auto-reset; lives as long as the session, so a late FrameArrived sets a live handle
+	unsupported:     bool, // no Windows.Graphics.Capture here: not asked again
 }
 
 @(private)
@@ -149,7 +148,7 @@ window_capture_close :: proc(c: ^Window_Capture) {
 
 @(private = "file")
 window_capture_open :: proc(c: ^Window_Capture) -> bool {
-	if d3d11.CreateDevice(nil, .HARDWARE, nil, {.BGRA_SUPPORT}, nil, 0, d3d11.SDK_VERSION, &c.device, nil, &c.device_context) < 0 || c.device == nil {
+	if d3d11.CreateDevice(nil, .HARDWARE, nil, { .BGRA_SUPPORT }, nil, 0, d3d11.SDK_VERSION, &c.device, nil, &c.device_context) < 0 || c.device == nil {
 		return false
 	}
 	// The free-threaded pool copies into its buffers on its own thread while this one copies out of them: the immediate
@@ -170,7 +169,7 @@ window_capture_open :: proc(c: ^Window_Capture) -> bool {
 // desktop). The frame's scale and origin are the caller's to set. `cursor`: the pointer in the picture (set_cursor).
 @(private)
 window_capture_frame :: proc(c: ^Window_Capture, window: win.HWND, allocator: Allocator, cursor: bool) -> (f: Frame, err: Error) {
-	if c.unsupported { return {}, .Unsupported }
+	if c.unsupported do return {}, .Unsupported
 	if c.device == nil && !window_capture_open(c) {
 		window_capture_close(c)
 		c.unsupported = true
@@ -186,7 +185,7 @@ window_capture_frame :: proc(c: ^Window_Capture, window: win.HWND, allocator: Al
 	item: rawptr
 	item_iid := IID_IGraphicsCaptureItem
 	if !winrt.ok(winrt.vtable(interop, IGraphicsCaptureItemInterop_Vtbl).CreateForWindow(interop, window, &item_iid, &item)) || item == nil {
-		return {}, win.IsWindow(window) ? Error.Failed : Error.Gone
+		return {}, win.IsWindow(window) ?Error.Failed: Error.Gone
 	}
 	defer winrt.release(item)
 	size: SizeInt32
@@ -215,12 +214,12 @@ window_capture_frame :: proc(c: ^Window_Capture, window: win.HWND, allocator: Al
 	win.ResetEvent(c.frame_event)
 	handler_iid := winrt.typed_event_handler_iid(winrt.sig_class(CLASS_FRAME_POOL, IID_IDirect3D11CaptureFramePool), winrt.SIG_INSPECTABLE)
 	handler := winrt.event_handler_make(handler_iid, proc(user: rawptr, sender: rawptr, args: rawptr) {
-		win.SetEvent(win.HANDLE(user))
-	}, rawptr(c.frame_event))
+			win.SetEvent(win.HANDLE(user))
+		}, rawptr(c.frame_event))
 	token: i64
 	hr = pool_vtbl.add_FrameArrived(pool, handler, &token)
-	winrt.release(handler)   // the pool holds its own reference until remove_FrameArrived
-	if !winrt.ok(hr) { return {}, .Failed }
+	winrt.release(handler) // the pool holds its own reference until remove_FrameArrived
+	if !winrt.ok(hr) do return {}, .Failed
 	defer pool_vtbl.remove_FrameArrived(pool, token)
 
 	session: rawptr
@@ -252,9 +251,9 @@ window_capture_frame :: proc(c: ^Window_Capture, window: win.HWND, allocator: Al
 	if !winrt.ok(frame_vtbl.get_Surface(frame, &surface)) || surface == nil { return {}, .Failed }
 	defer winrt.release(surface)
 	access := winrt.query(surface, IID_IDirect3DDxgiInterfaceAccess)
-	if access == nil { return {}, .Failed }
+	if access == nil do return {}, .Failed
 	defer winrt.release(access)
-	texture_iid := transmute(winrt.GUID)d3d11.ITexture2D_UUID^
+	texture_iid := transmute(winrt.GUID) d3d11.ITexture2D_UUID^
 	texture: ^d3d11.ITexture2D
 	if !winrt.ok(winrt.vtable(access, IDirect3DDxgiInterfaceAccess_Vtbl).GetInterface(access, &texture_iid, (^rawptr)(&texture))) || texture == nil {
 		return {}, .Failed
@@ -264,8 +263,8 @@ window_capture_frame :: proc(c: ^Window_Capture, window: win.HWND, allocator: Al
 	if !staging_copy(c.device, c.device_context, &c.staging, texture) { return {}, .Failed }
 	ok: bool
 	f, ok = staging_read(c.device_context, c.staging, .Identity, allocator, {content.width, content.height})
-	if !ok { return {}, .Failed }
-	return f, .None
+	if !ok do return {}, .Failed
+	return f
 }
 
 // IClosable.Close: a pool, a session or a frame lets its buffers go now rather than when its last reference does.
@@ -286,14 +285,14 @@ closable_close :: proc(object: rawptr) {
 // that grows is cut, one that shrinks is padded with black): an encoder's frames all have one size.
 @(private)
 Wgc_Stream :: struct {
-	item:       rawptr,             // GraphicsCaptureItem
-	pool:       rawptr,             // Direct3D11CaptureFramePool
-	session:    rawptr,             // GraphicsCaptureSession
+	item:       rawptr, // GraphicsCaptureItem
+	pool:       rawptr, // Direct3D11CaptureFramePool
+	session:    rawptr, // GraphicsCaptureSession
 	token:      i64,
-	registered: bool,               // the FrameArrived handler is added (token is its)
-	event:      win.HANDLE,         // auto-reset, set by the pool's thread at each frame
-	window:     win.HWND,           // nil: a monitor
-	size:       SizeInt32,          // the pool's, and every frame's
+	registered: bool, // the FrameArrived handler is added (token is its)
+	event:      win.HANDLE, // auto-reset, set by the pool's thread at each frame
+	window:     win.HWND, // nil: a monitor
+	size:       SizeInt32, // the pool's, and every frame's
 	staging:    ^d3d11.ITexture2D,
 }
 
@@ -303,19 +302,19 @@ Wgc_Stream :: struct {
 // .Unsupported: no Windows.Graphics.Capture here (the caller takes Desktop Duplication for a monitor).
 @(private)
 wgc_stream_open :: proc(c: ^Window_Capture, ws: ^Wgc_Stream, window: win.HWND, monitor: win.HMONITOR, cursor: bool) -> (err: Error) {
-	if c.unsupported { return .Unsupported }
+	if c.unsupported do return .Unsupported
 	if c.device == nil && !window_capture_open(c) {
 		window_capture_close(c)
 		c.unsupported = true
 		return .Unsupported
 	}
-	ws^ = {window = window}
+	ws^ = {.window}
 	defer if err != .None { wgc_stream_close(ws) }
 
 	interop, hr := winrt.factory(CLASS_ITEM, IID_IGraphicsCaptureItemInterop)
-	if !winrt.ok(hr) || interop == nil { return .Unsupported }
+	if !winrt.ok(hr) || interop == nil do return .Unsupported
 	defer winrt.release(interop)
-	item_iid := IID_IGraphicsCaptureItem
+	item_iid     := IID_IGraphicsCaptureItem
 	interop_vtbl := winrt.vtable(interop, IGraphicsCaptureItemInterop_Vtbl)
 	if window != nil {
 		hr = interop_vtbl.CreateForWindow(interop, window, &item_iid, &ws.item)
@@ -323,7 +322,7 @@ wgc_stream_open :: proc(c: ^Window_Capture, ws: ^Wgc_Stream, window: win.HWND, m
 		hr = interop_vtbl.CreateForMonitor(interop, monitor, &item_iid, &ws.item)
 	}
 	if !winrt.ok(hr) || ws.item == nil {
-		if window != nil && !win.IsWindow(window) { return .Gone }
+		if window != nil && !win.IsWindow(window) do return .Gone
 		return .Failed
 	}
 	if !winrt.ok(winrt.vtable(ws.item, IGraphicsCaptureItem_Vtbl).get_Size(ws.item, &ws.size)) || ws.size.width <= 0 || ws.size.height <= 0 {
@@ -332,7 +331,7 @@ wgc_stream_open :: proc(c: ^Window_Capture, ws: ^Wgc_Stream, window: win.HWND, m
 
 	statics: rawptr
 	statics, hr = winrt.factory(CLASS_FRAME_POOL, IID_IDirect3D11CaptureFramePoolStatics2)
-	if !winrt.ok(hr) || statics == nil { return .Unsupported }
+	if !winrt.ok(hr) || statics == nil do return .Unsupported
 	defer winrt.release(statics)
 	if !winrt.ok(winrt.vtable(statics, IDirect3D11CaptureFramePoolStatics2_Vtbl).CreateFreeThreaded(statics, c.graphics_device, PIXEL_FORMAT_B8G8R8A8, STREAM_BUFFERS, ws.size, &ws.pool)) || ws.pool == nil {
 		return .Failed
@@ -340,14 +339,14 @@ wgc_stream_open :: proc(c: ^Window_Capture, ws: ^Wgc_Stream, window: win.HWND, m
 	pool_vtbl := winrt.vtable(ws.pool, IDirect3D11CaptureFramePool_Vtbl)
 
 	ws.event = win.CreateEventW(nil, false, false, nil)
-	if ws.event == nil { return .Failed }
+	if ws.event == nil do return .Failed
 	handler_iid := winrt.typed_event_handler_iid(winrt.sig_class(CLASS_FRAME_POOL, IID_IDirect3D11CaptureFramePool), winrt.SIG_INSPECTABLE)
 	handler := winrt.event_handler_make(handler_iid, proc(user: rawptr, sender: rawptr, args: rawptr) {
-		win.SetEvent(win.HANDLE(user))
-	}, rawptr(ws.event))
+			win.SetEvent(win.HANDLE(user))
+		}, rawptr(ws.event))
 	hr = pool_vtbl.add_FrameArrived(ws.pool, handler, &ws.token)
-	winrt.release(handler)   // the pool holds its own reference until remove_FrameArrived
-	if !winrt.ok(hr) { return .Failed }
+	winrt.release(handler) // the pool holds its own reference until remove_FrameArrived
+	if !winrt.ok(hr) do return .Failed
 	ws.registered = true
 
 	if !winrt.ok(pool_vtbl.CreateCaptureSession(ws.pool, ws.item, &ws.session)) || ws.session == nil { return .Failed }
@@ -382,45 +381,48 @@ wgc_stream_close :: proc(ws: ^Wgc_Stream) {
 // `timeout`.
 @(private)
 wgc_stream_next :: proc(c: ^Window_Capture, ws: ^Wgc_Stream, stream: ^Stream, origin: [2]i32, scale: f32, timeout: time.Duration) -> (f: Stream_Frame, ok: bool, err: Error) {
-	deadline := monotonic_ns() + i64(timeout)
+	deadline  := monotonic_ns() + i64(timeout)
 	pool_vtbl := winrt.vtable(ws.pool, IDirect3D11CaptureFramePool_Vtbl)
+
 	for {
 		now := monotonic_ns()
 		due := stream_pacer_due(&stream.pacer)
 		if now < due {
-			if now >= deadline { return {}, false, .None }
+			if now >= deadline do return {}, false
 			win.Sleep(u32(max((min(due, deadline) - now) / 1_000_000, 1)))
 			continue
 		}
 		// the newest frame; the ones before it were already late
 		frame: rawptr
+
 		for {
 			next: rawptr
-			if !winrt.ok(pool_vtbl.TryGetNextFrame(ws.pool, &next)) || next == nil { break }
+			if !winrt.ok(pool_vtbl.TryGetNextFrame(ws.pool, &next)) || next == nil do break
 			if frame != nil {
 				closable_close(frame)
 				winrt.release(frame)
 			}
 			frame = next
 		}
+
 		if frame == nil {
-			if ws.window != nil && !win.IsWindow(ws.window) { return {}, false, .Gone }
-			if now >= deadline { return {}, false, .None }
+			if ws.window != nil && !win.IsWindow(ws.window) do return {}, false, .Gone
+			if now >= deadline do return {}, false
 			win.WaitForSingleObject(ws.event, u32(max((deadline - now) / 1_000_000, 1)))
 			continue
 		}
 		f, ok = wgc_stream_read(c, ws, stream, frame, origin, scale)
 		closable_close(frame)
 		winrt.release(frame)
-		if !ok { return {}, false, .Failed }
-		return f, true, .None
+		if !ok do return {}, false, .Failed
+		return f, true
 	}
 }
 
 @(private = "file")
 wgc_stream_read :: proc(c: ^Window_Capture, ws: ^Wgc_Stream, stream: ^Stream, frame: rawptr, origin: [2]i32, scale: f32) -> (f: Stream_Frame, ok: bool) {
 	frame_vtbl := winrt.vtable(frame, IDirect3D11CaptureFrame_Vtbl)
-	at := monotonic_ns()
+	at         := monotonic_ns()
 	relative: i64
 	if winrt.ok(frame_vtbl.get_SystemRelativeTime(frame, &relative)) && relative > 0 { at = relative * 100 }
 	content := ws.size
@@ -429,19 +431,19 @@ wgc_stream_read :: proc(c: ^Window_Capture, ws: ^Wgc_Stream, stream: ^Stream, fr
 	if !winrt.ok(frame_vtbl.get_Surface(frame, &surface)) || surface == nil { return }
 	defer winrt.release(surface)
 	access := winrt.query(surface, IID_IDirect3DDxgiInterfaceAccess)
-	if access == nil { return }
+	if access == nil do return
 	defer winrt.release(access)
-	texture_iid := transmute(winrt.GUID)d3d11.ITexture2D_UUID^
+	texture_iid := transmute(winrt.GUID) d3d11.ITexture2D_UUID^
 	texture: ^d3d11.ITexture2D
 	if !winrt.ok(winrt.vtable(access, IDirect3DDxgiInterfaceAccess_Vtbl).GetInterface(access, &texture_iid, (^rawptr)(&texture))) || texture == nil {
 		return
 	}
 	defer texture.Release(texture)
-	if !staging_copy(c.device, c.device_context, &ws.staging, texture) { return }
-	size := [2]i32{ws.size.width, ws.size.height}
-	dst := stream_frame_target(stream, size.x, size.y)
+	if !staging_copy(c.device, c.device_context, &ws.staging, texture) do return
+	size      := [2]i32 {ws.size.width, ws.size.height}
+	dst       := stream_frame_target(stream, size.x, size.y)
 	frame_out := staging_read_into(c.device_context, ws.staging, .Identity, dst, size, {content.width, content.height}) or_return
 	frame_out.origin = origin
-	frame_out.scale = scale
+	frame_out.scale  = scale
 	return stream_frame_finish(stream, frame_out, at)
 }

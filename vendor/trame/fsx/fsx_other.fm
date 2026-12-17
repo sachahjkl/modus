@@ -7,7 +7,6 @@
 #module fsx
 
 #import "std:os"
-#import "std:strings"
 
 // Fallback filesystem operations for capability-based / freestanding targets
 // (Modus has no ambient POSIX filesystem; apps use modus:storage / Powerbox).
@@ -35,18 +34,6 @@ write_over :: proc(tmp, target: string, data: []byte, o: Write_Options, rep: ^Wr
 	_ = o
 	_ = rep
 	return false
-}
-
-@(private)
-temp_form :: proc(named: string, allocator: Allocator, loc: Source_Place) -> string {
-	_ = loc
-	return system_form(named, allocator)
-}
-
-@(private)
-system_form :: proc(path: string, allocator: Allocator) -> string {
-	p := strings.trim_right(path, "/")
-	return (strings.clone(p == "" ? path[:min(len(path), 1)] : p, allocator) or_else "")
 }
 
 replace :: proc(from, to: string, durable: bool) -> bool {

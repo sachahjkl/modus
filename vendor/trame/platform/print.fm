@@ -29,9 +29,8 @@ fmt :: #import "std:format"
 #import "../flate"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 
-Print_Status :: enum u8 { Printed, Cancelled, Unsupported, Failed }
+@(error) Print_Status :: enum u8 { Printed, Cancelled, Unsupported, Failed }
 
 // The pixels of a picture in an inch of paper at its natural size: a screen's (96 at a scale of 100 %).
 PRINT_PICTURE_DPI :: 96
@@ -40,7 +39,7 @@ PRINT_PICTURE_DPI :: 96
 PRINT_MARGIN_PT :: 34
 
 // A4, in points: the page when the system says none.
-PRINT_A4_PT :: [2]f64{595.28, 841.89}
+PRINT_A4_PT :: [595.28, 841.89]
 
 POINTS_PER_INCH :: 72
 MM_PER_INCH :: 25.4
@@ -49,13 +48,13 @@ MM_PER_INCH :: 25.4
 // for the PDF, device pixels for GDI), at `units_per_inch`: its natural size, made smaller to fit, centred. x and y
 // from the top left. Zero for a picture with no pixel or a page with no room.
 print_fit :: proc(picture: [2]int, page: [2]f64, margin: f64, units_per_inch: f64) -> (x, y, w, h: f64) {
-	if picture.x <= 0 || picture.y <= 0 { return }
+	if picture.x <= 0 || picture.y <= 0 do return
 	room := page - 2 * margin
-	if room.x <= 0 || room.y <= 0 { return }
-	k := units_per_inch / PRINT_PICTURE_DPI
+	if room.x <= 0 || room.y <= 0 do return
+	k   := units_per_inch / PRINT_PICTURE_DPI
 	w, h = f64(picture.x) * k, f64(picture.y) * k
 	if w > room.x || h > room.y {
-		s := min(room.x / w, room.y / h)
+		s   := min(room.x / w, room.y / h)
 		w, h = w * s, h * s
 	}
 	return (page.x - w) / 2, (page.y - h) / 2, w, h
@@ -65,34 +64,36 @@ print_fit :: proc(picture: [2]int, page: [2]f64, margin: f64, units_per_inch: f6
 // print_fit places it: what the print portal is given. Lossless (the pixels deflated). nil for a picture with no pixel.
 print_pdf :: proc(rgba: []u8, size: [2]int, page: [2]f64, margin: f64 = PRINT_MARGIN_PT, allocator: Allocator = context.allocator) -> []u8 {
 	w, h := size.x, size.y
-	if w <= 0 || h <= 0 || len(rgba) < w * h * 4 { return nil }
+	if w <= 0 || h <= 0 || len(rgba) < w * h * 4 do return nil
 	rgb, _ := memory.make_slice(u8, int(w * h * 3), context.temp_allocator)
 	print_rgb_over_white(rgba[:w * h * 4], rgb)
-	pixels := flate.deflate(.Zlib, rgb, context.temp_allocator)
+	pixels       := flate.deflate(.Zlib, rgb, context.temp_allocator)
 	x, y, pw, ph := print_fit(size, page, margin, POINTS_PER_INCH)
 	// (PDF's origin is the bottom left: the picture's top is page.y - y)
 	content := fmt.temp("q {:.3f} 0 0 {:.3f} {:.3f} {:.3f} cm /Im0 Do Q\n", pw, ph, x, page.y - y - ph)
 
 	out := strings.builder_make(0, allocator)
 	offsets: [6]int
-	strings.builder_write_string(&out, "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n")
+	_, _ = strings.builder_write_string(&out, "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n")
 	object :: proc(out: ^strings.Builder, offsets: ^[6]int, n: int, text: string) {
 		offsets[n] = strings.builder_len(out)
-		fmt.write(out, "{} 0 obj\n{}\nendobj\n", n, text)
+		_, _       = fmt.write(out, "{} 0 obj\n{}\nendobj\n", n, text)
 	}
 	object(&out, &offsets, 1, "<< /Type /Catalog /Pages 2 0 R >>")
 	object(&out, &offsets, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
 	object(&out, &offsets, 3, fmt.temp("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2f} {:.2f}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>", page.x, page.y))
 	offsets[4] = strings.builder_len(&out)
-	fmt.write(&out, "4 0 obj\n<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n", w, h, len(pixels))
-	strings.builder_write_bytes(&out, pixels)
-	strings.builder_write_string(&out, "\nendstream\nendobj\n")
+	_, _       = fmt.write(&out, "4 0 obj\n<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n", w, h, len(pixels))
+	_, _       = strings.builder_write_bytes(&out, pixels)
+	_, _       = strings.builder_write_string(&out, "\nendstream\nendobj\n")
 	offsets[5] = strings.builder_len(&out)
-	fmt.write(&out, "5 0 obj\n<< /Length {} >>\nstream\n{}endstream\nendobj\n", len(content), content)
-	xref := strings.builder_len(&out)
-	strings.builder_write_string(&out, "xref\n0 6\n0000000000 65535 f \n")
-	for n in 1 ..< 6 { fmt.write(&out, "{:010} 00000 n \n", offsets[n]) }
-	fmt.write(&out, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", xref)
+	_, _       = fmt.write(&out, "5 0 obj\n<< /Length {} >>\nstream\n{}endstream\nendobj\n", len(content), content)
+	xref      := strings.builder_len(&out)
+	_, _       = strings.builder_write_string(&out, "xref\n0 6\n0000000000 65535 f \n")
+
+	for n in 1..<6 { _, _ = fmt.write(&out, "{:010} 00000 n \n", offsets[n]) }
+
+	_, _ = fmt.write(&out, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", xref)
 	return out.buffer[:out.length]
 }
 
@@ -110,7 +111,7 @@ Print_Document :: struct {
 	title:      string,
 	page_count: int,
 	user:       rawptr,
-	page_size:  proc(user: rawptr, page: int) -> [2]f64,   // points (1/72 inch), width and height
+	page_size:  proc(user: rawptr, page: int) -> [2]f64, // points (1/72 inch), width and height
 	render:     proc(user: rawptr, page: int, size: [2]int, rows: [2]int, out: []u8) -> bool,
 	pdf:        []u8,
 }
@@ -136,13 +137,13 @@ print_band_rows :: proc(width: int) -> int {
 // no size or a device with no room.
 print_page_fit :: proc(page: [2]f64, paper, offset, area: [2]f64, dpi: [2]f64) -> (x, y, w, h: f64) {
 	if page.x <= 0 || page.y <= 0 || area.x <= 0 || area.y <= 0 || dpi.x <= 0 || dpi.y <= 0 { return }
-	natural := page / POINTS_PER_INCH * dpi
-	s := min(1, area.x / natural.x, area.y / natural.y)
-	w, h = natural.x * s, natural.y * s
+	natural   := page / POINTS_PER_INCH * dpi
+	s         := min(1, area.x / natural.x, area.y / natural.y)
+	w, h       = natural.x * s, natural.y * s
 	sheet, at := paper, offset
 	if sheet.x <= 0 || sheet.y <= 0 {
 		sheet = area
-		at = {}
+		at    = {}
 	}
 	x = clamp((sheet.x - w) / 2 - at.x, 0, area.x - w)
 	y = clamp((sheet.y - h) / 2 - at.y, 0, area.y - h)
@@ -160,10 +161,11 @@ print_page_pixels :: proc(page: [2]f64, dpi: f64) -> [2]int {
 // Straight RGBA laid over white, into RGB: paper has no transparency.
 @(private)
 print_rgb_over_white :: proc(rgba: []u8, rgb: []u8) {
-	for i in 0 ..< len(rgba) / 4 {
+	for i in 0..<len(rgba) / 4 {
 		p := rgba[i * 4:][:4]
 		a := u32(p[3])
-		for c in 0 ..< 3 { rgb[i * 3 + c] = u8((u32(p[c]) * a + 255 * (255 - a) + 127) / 255) }
+
+		for c in 0..<3 { rgb[i * 3 + c] = u8((u32(p[c]) * a + 255 * (255 - a) + 127) / 255) }
 	}
 }
 
@@ -179,9 +181,9 @@ Pdf_Out :: struct {
 
 @(private = "file")
 pdf_put :: proc(p: ^Pdf_Out, bytes: []u8) {
-	if !p.ok || len(bytes) == 0 { return }
+	if !p.ok || len(bytes) == 0 do return
 	n, err := io.write(p.w, bytes)
-	p.at += n
+	p.at   += n
 	if err != .None || n != len(bytes) { p.ok = false }
 }
 
@@ -189,12 +191,13 @@ pdf_put :: proc(p: ^Pdf_Out, bytes: []u8) {
 pdf_putf :: proc(p: ^Pdf_Out, format: string, args: ..any) {
 	buf: [256]u8
 	s, _ := fmt.to_buffer(buf[:], format, ..args)
-	pdf_put(p, transmute([]u8)s)
+	pdf_put(p, transmute([]u8) s)
 }
 
 @(private = "file")
 pdf_object :: proc(p: ^Pdf_Out, n: int) {
-	for p.offsets.count <= n { collections.append(&p.offsets, 0) }
+	for p.offsets.count <= n { _ = collections.append(&p.offsets, 0) }
+
 	p.offsets.data[n] = p.at
 	pdf_putf(p, "{} 0 obj\n", n)
 }
@@ -205,54 +208,61 @@ pdf_object :: proc(p: ^Pdf_Out, n: int) {
 // size, a render or the output failed.
 print_document_pdf :: proc(doc: Print_Document, out: io.Writer, dpi: f64 = PRINT_DOCUMENT_DPI) -> bool {
 	if doc.page_count <= 0 || doc.page_size == nil || doc.render == nil || dpi <= 0 { return false }
-	p := Pdf_Out{w = out, ok = true}
+	p := Pdf_Out {w = out, ok = true}
 	defer collections.destroy(&p.offsets)
 	kids, _ := memory.make_slice(int, doc.page_count, context.allocator)
 	defer memory.free(kids, context.allocator)
 	rgba, rgb: collections.Array(u8)
 	defer { collections.destroy(&rgba); collections.destroy(&rgb) }
 
-	pdf_put(&p, transmute([]u8)string("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n"))
+	pdf_put(&p, transmute([]u8) string("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n"))
 	pdf_object(&p, 1)
 	pdf_putf(&p, "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
 	next := 3
-	for page in 0 ..< doc.page_count {
+
+	for page in 0..<doc.page_count {
 		size := doc.page_size(doc.user, page)
-		if size.x <= 0 || size.y <= 0 { return false }
-		px := print_page_pixels(size, dpi)
-		band := print_band_rows(px.x)
+		if size.x <= 0 || size.y <= 0 do return false
+		px    := print_page_pixels(size, dpi)
+		band  := print_band_rows(px.x)
 		bands := (px.y + band - 1) / band
 		page_n, content_n, first_image := next, next + 1, next + 2
-		next += 2 + bands
+		next      += 2 + bands
 		kids[page] = page_n
 
 		pdf_object(&p, page_n)
 		pdf_putf(&p, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2f} {:.2f}] /Resources << /XObject <<", size.x, size.y)
-		for b in 0 ..< bands { pdf_putf(&p, " /B{} {} 0 R", b, first_image + b) }
+
+		for b in 0..<bands { pdf_putf(&p, " /B{} {} 0 R", b, first_image + b) }
+
 		pdf_putf(&p, " >> >> /Contents {} 0 R >>\nendobj\n", content_n)
 
 		// each band where its rows fall (PDF's origin is the bottom left)
 		content := strings.builder_make(0, context.allocator)
 		defer strings.destroy(&content)
-		for b in 0 ..< bands {
+
+		for b in 0..<bands {
 			y0, y1 := b * band, min(px.y, (b + 1) * band)
-			bh := size.y * f64(y1 - y0) / f64(px.y)
+			bh     := size.y * f64(y1 - y0) / f64(px.y)
 			bottom := size.y - size.y * f64(y1) / f64(px.y)
-			fmt.write(&content, "q {:.4f} 0 0 {:.4f} 0 {:.4f} cm /B{} Do Q\n", size.x, bh, bottom, b)
+			_, _    = fmt.write(&content, "q {:.4f} 0 0 {:.4f} 0 {:.4f} cm /B{} Do Q\n", size.x, bh, bottom, b)
 		}
+
 		pdf_object(&p, content_n)
 		pdf_putf(&p, "<< /Length {} >>\nstream\n", strings.builder_len(&content))
 		pdf_put(&p, content.buffer[:content.length])
 		pdf_putf(&p, "endstream\nendobj\n")
 
-		for b in 0 ..< bands {
+		for b in 0..<bands {
 			y0, y1 := b * band, min(px.y, (b + 1) * band)
-			n := (y1 - y0) * px.x
-			_ = collections.resize(&rgba, n * 4)
-			_ = collections.resize(&rgb, n * 3)
+			n      := (y1 - y0) * px.x
+			_       = collections.resize(&rgba, n * 4)
+			_       = collections.resize(&rgb, n * 3)
+
 			// (a renderer that leaves pixels untouched leaves paper, not the last band)
 			for &c in collections.to_slice(&rgba) { c = 255 }
-			if !doc.render(doc.user, page, px, {y0, y1}, collections.to_slice(&rgba)) { return false }
+
+			if !doc.render(doc.user, page, px, { y0, y1 }, collections.to_slice(&rgba)) { return false }
 			print_rgb_over_white(collections.to_slice(&rgba), collections.to_slice(&rgb))
 			pixels := flate.deflate(.Zlib, collections.to_slice(&rgb))
 			pdf_object(&p, first_image + b)
@@ -261,16 +271,21 @@ print_document_pdf :: proc(doc: Print_Document, out: io.Writer, dpi: f64 = PRINT
 			memory.free(pixels, context.allocator)
 			pdf_putf(&p, "\nendstream\nendobj\n")
 		}
-		if !p.ok { return false }
+
+		if !p.ok do return false
 	}
 
 	pdf_object(&p, 2)
 	pdf_putf(&p, "<< /Type /Pages /Kids [")
+
 	for k in kids { pdf_putf(&p, "{} 0 R ", k) }
+
 	pdf_putf(&p, "] /Count {} >>\nendobj\n", doc.page_count)
 	xref := p.at
 	pdf_putf(&p, "xref\n0 {}\n0000000000 65535 f \n", next)
-	for n in 1 ..< next { pdf_putf(&p, "{:010} 00000 n \n", p.offsets.data[n]) }
+
+	for n in 1..<next { pdf_putf(&p, "{:010} 00000 n \n", p.offsets.data[n]) }
+
 	pdf_putf(&p, "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", next, xref)
 	return p.ok
 }

@@ -1,0 +1,164 @@
+#module ui
+
+#import "../draw"
+#import "std:collections"
+#import "std:strings"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+
+// Only the program knows which visible affordances have an independent action or a fit contract.
+Finding_Profile :: struct {
+	fit, check_gap, accessible_ellipsis: bool,
+	action:  bool,
+	command: string,
+	minimum_target, minimum_contrast: f32,
+	foreground, background: Color,
+	theme: string,
+	except_rule, reason: string,
+}
+
+Finding :: struct {
+	rule, severity: string,
+	build:    u64,
+	key_path: []Key,
+	source, related_source:       Key_Origin,
+	observed, expected, evidence: string,
+}
+
+set_finding_profile :: proc(b: ^Box, profile: Finding_Profile) {
+	a := frame_allocator()
+	p := mem.new(Finding_Profile, a) or_else nil
+	if p == nil do return
+	p^        = profile
+	p.command = strings.clone(profile.command, a) or_else ""
+	p.theme   = strings.clone(profile.theme, a) or_else ""
+	p.except_rule = strings.clone(profile.except_rule, a) or_else ""
+	p.reason      = strings.clone(profile.reason, a) or_else ""
+	b.finding_profile = p
+}
+
+@(private)
+Finding_Report :: struct {
+	items:   collections.Array(Finding),
+	base:    Finding,
+	profile: Finding_Profile,
+}
+
+@(private)
+report_finding :: proc(r: ^Finding_Report, rule, observed, expected, evidence: string, severity: string = "warning") {
+	if r.profile.except_rule == rule && strings.trim_space(r.profile.reason) != "" { return }
+	f := r.base
+	f.rule, f.severity = rule, severity
+	f.observed, f.expected, f.evidence = observed, expected, evidence
+	_ = collections.append(&r.items, f)
+}
+
+// The probe uses the same paint order as a press. It must not change who owns future events.
+@(private)
+check_action :: proc(r: ^Finding_Report, s: ^State, b: ^Box, target: Rect, scale: f32) {
+	size := target.max - target.min
+	if size.x <= 0 || size.y <= 0 do return
+	minimum := r.profile.minimum_target
+	if min(size.x, size.y) / scale < minimum {
+		report_finding(r, "input.target", fmt.temp("{} x {}", size.x / scale, size.y / scale),
+			fmt.temp("minimum {}", minimum), fmt.temp("hit={} outset={} scale={}", target, b.hit_outset, scale))
+	}
+	if r.profile.command == "" {
+		reachable := false
+		stops     := focus_stops(s)
+
+		for k in collections.to_slice(&stops) { if k == b.key { reachable = true; break } }
+
+		if !reachable {
+			report_finding(r, "keyboard.unreachable", "absent", "Tab stop or command",
+				fmt.temp("Tab stops={} command=none", stops.count))
+		}
+	}
+	winners: [5]Key
+
+	for fraction, i in ([5]Vec2 { { 0.5, 0.5 }, { 0.2, 0.2 }, { 0.8, 0.2 }, { 0.2, 0.8 }, { 0.8, 0.8 } }) {
+		point := target.min + size * fraction
+		if !box_contains(b, point) do return
+		winner := hit_test_box(s.root, point, s.root.rect, false)
+		if winner == 0 || winner == b.key || winner == reveal_key(b) do return
+		winners[i] = winner
+	}
+
+	report_finding(r, "input.occluded", "0/5 hits", "at least one hit",
+		fmt.temp("hit={} centre and inset corners (20%) winners={}", target, winners))
+}
+
+findings :: proc(s: ^State, key: Key) -> []Finding {
+	b := box_of(s, key)
+	if b == nil || s.root == nil do return nil
+	r: Finding_Report
+	r.items = collections.array_make(Finding, 0, context.temp_allocator)
+	if b.finding_profile != nil { r.profile = b.finding_profile^ }
+	p         := r.profile
+	path      := collections.array_make(Key, 0, context.temp_allocator)
+	clip      := s.root.rect
+	exposed   := true
+	scrolling := false
+
+	for node := b; node != nil; node = node.parent {
+		_ = collections.append(&path, node.key)
+		if node.a11y != nil && (node.a11y.ignore || node.a11y.hidden) { exposed = false }
+		if node == b do continue
+		if .Clip in node.flags { clip = draw.rect_intersect(clip, node.rect) }
+		if node.flags & { .View_Scroll_X, .View_Scroll_Y } != {} { scrolling = true }
+	}
+
+	r.base.build    = s.build_index
+	r.base.key_path = collections.to_slice(&path)
+	if b.key_origin != nil { r.base.source = b.key_origin^ }
+	if b.duplicate_origin != nil {
+		r.base.related_source = b.duplicate_origin^
+		report_finding(&r, "id.duplicate", "multiple callers", "unique scoped ID", fmt.temp("id={}", b.name), "error")
+		r.base.related_source = {}
+	}
+	visible := draw.rect_intersect(clip, b.rect)
+	shown   := visible.max.x > visible.min.x && visible.max.y > visible.min.y
+	if p.fit && !b.virtual && !scrolling && visible != b.rect {
+		report_finding(&r, "layout.overflow", fmt.temp("{}", b.rect), fmt.temp("inside {}", clip), fmt.temp("visible={}", visible))
+	}
+	if p.check_gap && b.prev != nil && b.parent != nil && .Wrap not_in b.parent.flags &&
+	(b.flags | b.prev.flags) & {.Gap, .Floating_X, .Floating_Y} == {} {
+		i := int(b.parent.layout_axis)
+		before, after := b.prev.rect.max[i], b.rect.min[i]
+		gap := b.parent.gap[i]
+		if abs(after - before - gap) > 1 {
+			report_finding(&r, "layout.gap", fmt.temp("{}", after - before), fmt.temp("{}", gap),
+				fmt.temp("edges={}..{} padding={} declared={}", before, after, content_pad(b.parent, b.parent.layout_axis), gap))
+		}
+	}
+	if !shown do return collections.to_slice(&r.items)
+	if b.ellipsis_build == s.build_index && b.ellipsis.max.x > b.ellipsis.min.x {
+		full := exposed && b.a11y != nil && b.a11y.name != "" && b.a11y.name == b.text
+		if !p.accessible_ellipsis || !full {
+			report_finding(&r, "text.clipped", fmt.temp("{}", b.text_dim), fmt.temp("visible {}", visible),
+				fmt.temp("ellipsis={} allowed={} fullName={}", b.ellipsis, p.accessible_ellipsis, full))
+		}
+	}
+	if .Disabled not_in b.flags {
+		if exposed && b.flags & { .Clickable, .Text_Input } != {} && !has_control_name(s, b) {
+			role  := "implicit"
+			label := Key(0)
+			if b.a11y != nil { role = fmt.temp("{}", b.a11y.role); label = b.a11y.labelled_by }
+			report_finding(&r, "a11y.name", "empty", "accessible name", fmt.temp("role={} labelledBy={:x}", role, u64(label)))
+		}
+		if p.action && .Clickable in b.flags {
+			target := draw.rect_intersect(clip, {b.rect.min - b.hit_outset, b.rect.max + b.hit_outset})
+			check_action(&r, s, b, target, s.scale > 0 ?s.scale: 1)
+		}
+	}
+	if p.minimum_contrast > 0 {
+		expected := fmt.temp("minimum {}", p.minimum_contrast)
+		evidence := fmt.temp("theme={} foreground={} background={}", p.theme, p.foreground, p.background)
+		if p.background.a != 1 || p.foreground.a != 1 {
+			report_finding(&r, "colour.contrast", "unknown composite", expected, evidence, "unmeasured")
+		} else if ratio := contrast(p.foreground, p.background); ratio < p.minimum_contrast {
+			report_finding(&r, "colour.contrast", fmt.temp("{}", ratio), expected, evidence)
+		}
+	}
+	return collections.to_slice(&r.items)
+}

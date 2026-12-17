@@ -9,7 +9,6 @@
 //	for chunk in chunks { if !fsx.writer_append(&w, chunk) { break } }
 //	if !fsx.writer_commit(&w) { ... }   // or fsx.writer_abort(&w): the target as it was
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
@@ -19,11 +18,11 @@ base :: #import "../base"
 // One file being written. The zero value is a writer that holds nothing. One thread uses it at a time (the thread
 // that receives the parts); every call blocks on the disk.
 Writer :: struct {
-	target:  string,     // the file it becomes (heap)
-	temp:    string,     // the file written: "<target>.<pid>.<id>.part", beside the target (heap)
-	file:    os.File,    // closed: not open (zero, committed or aborted)
-	written: i64,        // the bytes appended
-	failed:  bool,       // an append failed: commit refuses
+	target:  string, // the file it becomes (heap)
+	temp:    string, // the file written: "<target>.<pid>.<id>.part", beside the target (heap)
+	file:    os.File, // closed: not open (zero, committed or aborted)
+	written: i64, // the bytes appended
+	failed:  bool, // an append failed: commit refuses
 }
 
 // Opens a temporary file beside `target` (the same folder: a rename never crosses a disk). `private`: readable by its
@@ -41,7 +40,7 @@ writer_open :: proc(w: ^Writer, target: string, private: bool = false, loc := #c
 		w^ = {}
 		return false
 	}
-	w^ = {target = (strings.clone(target, a) or_else ""), temp = temp, file = f}
+	w^ = {target = (strings.clone(target, a) or_else ""), .temp, file = f}
 	return true
 }
 
@@ -49,8 +48,9 @@ writer_open :: proc(w: ^Writer, target: string, private: bool = false, loc := #c
 // commit refuse, and abort removes what was written.
 writer_append :: proc(w: ^Writer, bytes: []u8, loc := #caller_location) -> bool {
 	base.blocking("fsx.writer_append", loc)
-	if !os.file_is_valid(w.file) || w.failed { return false }
+	if !os.file_is_valid(w.file) || w.failed do return false
 	at := 0
+
 	for at < len(bytes) {
 		n, err := os.write(w.file, bytes[at:min(len(bytes), at + IO_CHUNK_MAX_BYTES)])
 		if err != .None || n <= 0 {
@@ -59,6 +59,7 @@ writer_append :: proc(w: ^Writer, bytes: []u8, loc := #caller_location) -> bool 
 		}
 		at += n
 	}
+
 	w.written += i64(len(bytes))
 	return true
 }
@@ -69,7 +70,7 @@ writer_append :: proc(w: ^Writer, bytes: []u8, loc := #caller_location) -> bool 
 // `w` holds nothing after it, whatever the answer.
 writer_commit :: proc(w: ^Writer, flush: bool = false, loc := #caller_location) -> bool {
 	base.blocking("fsx.writer_commit", loc)
-	if !os.file_is_valid(w.file) { return false }
+	if !os.file_is_valid(w.file) do return false
 	ok := !w.failed
 	if ok && flush { ok = os.sync(w.file) == .None }
 	if os.close(w.file) != .None { ok = false }
@@ -83,7 +84,7 @@ writer_commit :: proc(w: ^Writer, flush: bool = false, loc := #caller_location) 
 // Closes and removes the temporary file: the target is as it was. Nothing for a writer that holds nothing (it may be
 // called after a commit, or twice).
 writer_abort :: proc(w: ^Writer, loc := #caller_location) {
-	if !os.file_is_valid(w.file) && w.temp == "" { return }
+	if !os.file_is_valid(w.file) && w.temp == "" do return
 	base.blocking("fsx.writer_abort", loc)
 	if os.file_is_valid(w.file) { _ = os.close(w.file) }
 	w.file = {}

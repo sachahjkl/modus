@@ -10,4 +10,4 @@ isolate_process :: proc() {}
 @(private)
 isolation_exists :: proc(path: string) -> bool { return os.exists(path) }
 
-mesa_egl_vendor :: proc(given, dirs, data_dirs: string) -> (path: string, ok: bool) { return "", false }
+mesa_egl_vendor :: proc(_, _, _: string) -> (path: string, ok: bool) { return "", false }

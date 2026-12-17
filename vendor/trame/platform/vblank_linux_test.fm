@@ -1,0 +1,12 @@
+#+build linux
+#module platform
+
+#import "std:testing"
+#import "std:sys/linux"
+
+@(test)
+presentation_on_the_toolkit_clock_keeps_its_timestamp :: proc(t: ^testing.T) {
+	stamp :: i64(203575534891)
+	testing.expect_value(t, clock_to_tick_ns(stamp, u32(linux.CLOCK_MONOTONIC)), stamp)
+	testing.expect_value(t, clock_to_tick_ns(stamp, 0x7fffffff), i64(0))
+}

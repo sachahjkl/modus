@@ -155,6 +155,8 @@ is one more kind of value.
 The head's Print writes the curves as Formula source (`debug.curve_text`) to the standard output and the clipboard: a
 `debug.Curve{...}` or, for several, a `[N]debug.Curve{...}`. A key writes its time and value, then only what is not
 zero. `debug.formula_text` writes a curve the same way inside a program's struct.
+The frame copies the source into the clipboard request and gives an owned line to a worker.
+A full output pipe must not hold the editor. If admission fails, the clipboard still receives the source.
 
 ## Cost
 

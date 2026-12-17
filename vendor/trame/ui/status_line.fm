@@ -17,8 +17,8 @@ STATUS_SHOWN_MS :: 3000
 
 // One status message: the program's, on the interface's thread.
 Status_Line :: struct {
-	text:  string,   // owned ("": none)
-	until: f64,      // the interface's clock (now_ms) when it goes
+	text:  string, // owned ("": none)
+	until: f64, // the interface's clock (now_ms) when it goes
 }
 
 // Shows a message for `shown_ms`, in place of the one shown. In a build, the window wakes when it goes. Outside a build
@@ -26,16 +26,16 @@ Status_Line :: struct {
 // status_text asks the wake.
 status_say :: proc(s: ^Status_Line, format: string, args: ..any, shown_ms := STATUS_SHOWN_MS) {
 	memory.free(s.text, context.allocator)
-	s.text = fmt.to_string(format, ..args, allocator = context.allocator)
+	s.text  = fmt.to_string(format, ..args, allocator = context.allocator)
 	s.until = now_ms() + f64(shown_ms)
 	if st := current_state(); st != nil { wake_within(st, shown_ms + 1) }
 }
 
 // The message while it shows, "" once its time is past. In a build, the window wakes when it goes.
 status_text :: proc(s: ^Status_Line) -> string {
-	if s.text == "" { return "" }
+	if s.text == "" do return ""
 	left := s.until - now_ms()
-	if left <= 0 { return "" }
+	if left <= 0 do return ""
 	if st := current_state(); st != nil { wake_within(st, int(left) + 1) }
 	return s.text
 }

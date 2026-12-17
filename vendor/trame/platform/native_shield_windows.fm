@@ -11,7 +11,6 @@
 // process child HWNDs (such as WebView2). Inside the region, mouse moves, buttons, wheel, and
 // cursor updates forward directly into the owner Window.
 
-#import "base:runtime"
 time :: #import "std:temporal"
 win :: #import "std:sys/windows"
 base :: #import "../base"
@@ -44,7 +43,7 @@ shield_gdi32 :: #foreign "system:Gdi32.lib"
 // Registers the invisible input shield window class once (called inside window_class_register).
 @(private)
 native_shield_class_register :: proc(instance: win.HINSTANCE) {
-	wc := win.WNDCLASSEXW{
+	wc := win.WNDCLASSEXW {
 		cbSize        = size_of(win.WNDCLASSEXW),
 		style         = win.CS_DBLCLKS,
 		lpfnWndProc   = native_shield_proc,
@@ -58,7 +57,7 @@ native_shield_class_register :: proc(instance: win.HINSTANCE) {
 // Updates the invisible input shield over `w`'s client area to cover `rects` (physical client
 // pixels). Empty `rects` hides the shield so all pointer input goes straight to child windows.
 set_native_input_shield :: proc(w: ^Window, rects: [][4]int) {
-	if w == nil || w.offscreen || w.hwnd == nil { return }
+	if w == nil || w.offscreen || w.hwnd == nil do return
 	clamped := native_shield_clamp_rects(rects, w.size, context.temp_allocator)
 	if len(clamped) == 0 {
 		collections.clear(&w.input_shield_rects)
@@ -70,25 +69,27 @@ set_native_input_shield :: proc(w: ^Window, rects: [][4]int) {
 	}
 	if w.input_shield == nil {
 		instance := win.HINSTANCE(win.GetModuleHandleW(nil))
-		ex := u32(win.WS_EX_TOOLWINDOW | win.WS_EX_NOACTIVATE | win.WS_EX_NOREDIRECTIONBITMAP)
+		ex       := u32(win.WS_EX_TOOLWINDOW | win.WS_EX_NOACTIVATE | win.WS_EX_NOREDIRECTIONBITMAP)
 		w.input_shield = win.CreateWindowExW(ex, base.utf8_to_wstring(SHIELD_CLASS_NAME), nil, win.WS_POPUP,
 			0, 0, i32(max(w.size.x, 1)), i32(max(w.size.y, 1)), w.hwnd, nil, instance, w)
-		if w.input_shield == nil { return }
+		if w.input_shield == nil do return
 	}
 	was_shown := w.input_shield_shown
 	if !was_shown || !native_shield_rects_equal(collections.to_slice(&w.input_shield_rects), clamped) {
 		region := CreateRectRgn(0, 0, 0, 0)
-		if region == nil { return }
+		if region == nil do return
+
 		for r in clamped {
 			part := CreateRectRgn(i32(r[0]), i32(r[1]), i32(r[0] + r[2]), i32(r[1] + r[3]))
-			if part == nil { continue }
+			if part == nil do continue
 			CombineRgn(region, region, part, SHIELD_RGN_OR)
 			DeleteObject(win.HGDIOBJ(part))
 		}
+
 		// (the system owns the region once SetWindowRgn succeeds)
 		if SetWindowRgn(w.input_shield, region, false) == 0 { DeleteObject(win.HGDIOBJ(region)) }
 		collections.clear(&w.input_shield_rects)
-		collections.append_slice(&w.input_shield_rects, clamped)
+		_ = collections.append_slice(&w.input_shield_rects, clamped)
 	}
 	w.input_shield_shown = true
 	if !was_shown || !win.IsWindowVisible(w.input_shield) {
@@ -99,13 +100,13 @@ set_native_input_shield :: proc(w: ^Window, rects: [][4]int) {
 // Aligns the invisible shield to `w`'s client rectangle on screen, hiding it if `w` is hidden or minimized.
 @(private)
 native_shield_sync :: proc(w: ^Window, visible_hint: bool = true) {
-	if w == nil || w.input_shield == nil { return }
+	if w == nil || w.input_shield == nil do return
 	visible := visible_hint && w.input_shield_shown && w.hwnd != nil && win.IsWindowVisible(w.hwnd) && !win.IsIconic(w.hwnd) && w.size.x > 0 && w.size.y > 0
 	if !visible {
 		if win.IsWindowVisible(w.input_shield) { win.ShowWindow(w.input_shield, win.SW_HIDE) }
 		return
 	}
-	pt := win.POINT{0, 0}
+	pt := win.POINT {0, 0}
 	win.ClientToScreen(w.hwnd, &pt)
 	win.SetWindowPos(w.input_shield, nil, pt.x, pt.y, i32(w.size.x), i32(w.size.y),
 		win.SWP_NOZORDER | win.SWP_NOACTIVATE | win.SWP_SHOWWINDOW)
@@ -114,20 +115,20 @@ native_shield_sync :: proc(w: ^Window, visible_hint: bool = true) {
 // True when the system cursor is currently over `w`'s input shield (suppresses spurious WM_MOUSELEAVE on owner).
 @(private)
 pointer_on_native_shield :: proc(w: ^Window) -> bool {
-	if w == nil || w.input_shield == nil || !w.input_shield_shown { return false }
+	if w == nil || w.input_shield == nil || !w.input_shield_shown do return false
 	pt: win.POINT
 	return bool(win.GetCursorPos(&pt)) && win.WindowFromPoint(pt) == w.input_shield
 }
 
 @(private)
 native_shield_destroy :: proc(w: ^Window) {
-	if w == nil { return }
+	if w == nil do return
 	if w.input_shield != nil {
 		win.SetWindowLongPtrW(w.input_shield, win.GWLP_USERDATA, 0)
 		win.DestroyWindow(w.input_shield)
 		w.input_shield = nil
 	}
-	w.input_shield_shown = false
+	w.input_shield_shown    = false
 	w.input_shield_tracking = false
 	collections.destroy(&w.input_shield_rects)
 	w.input_shield_rects = nil
@@ -135,19 +136,20 @@ native_shield_destroy :: proc(w: ^Window) {
 
 @(private = "file")
 native_shield_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, lparam: win.LPARAM) -> win.LRESULT {
-	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	context = Context {allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
 	if msg == win.WM_NCCREATE {
-		cs := cast(^win.CREATESTRUCTW)uintptr(lparam)
+		cs := cast(^win.CREATESTRUCTW) uintptr(lparam)
 		win.SetWindowLongPtrW(hwnd, win.GWLP_USERDATA, win.LONG_PTR(uintptr(cs.lpCreateParams)))
 	}
-	w := cast(^Window)uintptr(win.GetWindowLongPtrW(hwnd, win.GWLP_USERDATA))
+	w := cast(^Window) uintptr(win.GetWindowLongPtrW(hwnd, win.GWLP_USERDATA))
 	if w == nil || w.hwnd == nil { return win.DefWindowProcW(hwnd, msg, wparam, lparam) }
 
 	to_owner :: proc(shield, owner: win.HWND, lparam: win.LPARAM) -> [2]f32 {
-		pt := win.POINT{win.GET_X_LPARAM(lparam), win.GET_Y_LPARAM(lparam)}
+		pt := win.POINT {win.GET_X_LPARAM(lparam), win.GET_Y_LPARAM(lparam)}
 		MapWindowPoints(shield, owner, &pt, 1)
 		return {f32(pt.x), f32(pt.y)}
 	}
+
 	shield_press :: proc(w: ^Window, shield: win.HWND, b: Mouse_Button, lparam: win.LPARAM) {
 		// (activate the owner if in the background and return keyboard focus from any cross-process child HWND such as WebView2)
 		if win.GetForegroundWindow() != w.hwnd { win.SetForegroundWindow(w.hwnd) }
@@ -170,25 +172,25 @@ native_shield_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.
 		}
 	case win.WM_MOUSEMOVE:
 		if !w.input_shield_tracking {
-			tme := win.TRACKMOUSEEVENT{cbSize = size_of(win.TRACKMOUSEEVENT), dwFlags = win.TME_LEAVE, hwndTrack = hwnd}
+			tme := win.TRACKMOUSEEVENT {cbSize = size_of(win.TRACKMOUSEEVENT), dwFlags = win.TME_LEAVE, hwndTrack = hwnd}
 			win.TrackMouseEvent(&tme)
 			w.input_shield_tracking = true
 		}
-		collections.append(&w.events, Event{
-			kind     = .Mouse_Move,
-			pos      = to_owner(hwnd, w.hwnd, lparam),
-			mods     = current_mods(w),
-			stamp    = time.monotonic_now(),
-			buttons  = w.buttons_down,
-			emulated = mouse_emulated(),
-			pointer  = mouse_emulated_by(),
-		})
+		_ = collections.append(&w.events, Event {
+				kind     = .Mouse_Move,
+				pos      = to_owner(hwnd, w.hwnd, lparam),
+				mods     = current_mods(w),
+				stamp    = time.monotonic_now(),
+				buttons  = w.buttons_down,
+				emulated = mouse_emulated(),
+				pointer  = mouse_emulated_by(),
+			})
 		return 0
 	case win.WM_MOUSELEAVE:
 		w.input_shield_tracking = false
 		pt: win.POINT
 		if !win.GetCursorPos(&pt) || win.WindowFromPoint(pt) != w.hwnd {
-			collections.append(&w.events, Event{kind = .Mouse_Leave, stamp = time.monotonic_now()})
+			_ = collections.append(&w.events, Event {kind = .Mouse_Leave, stamp = time.monotonic_now()})
 		}
 		return 0
 	case win.WM_LBUTTONDOWN, win.WM_LBUTTONDBLCLK: shield_press(w, hwnd, .Left, lparam); return 0
@@ -198,20 +200,20 @@ native_shield_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.
 	case win.WM_RBUTTONUP: button_up(w, .Right, to_owner(hwnd, w.hwnd, lparam)); return 0
 	case win.WM_MBUTTONUP: button_up(w, .Middle, to_owner(hwnd, w.hwnd, lparam)); return 0
 	case win.WM_XBUTTONDOWN, win.WM_XBUTTONDBLCLK:
-		shield_press(w, hwnd, win.HIWORD(u32(wparam)) == SHIELD_XBUTTON1 ? .Back : .Forward, lparam)
+		shield_press(w, hwnd, win.HIWORD(u32(wparam)) == SHIELD_XBUTTON1 ? .Back: .Forward, lparam)
 		return 1
 	case win.WM_XBUTTONUP:
-		button_up(w, win.HIWORD(u32(wparam)) == SHIELD_XBUTTON1 ? .Back : .Forward, to_owner(hwnd, w.hwnd, lparam))
+		button_up(w, win.HIWORD(u32(wparam)) == SHIELD_XBUTTON1 ? .Back: .Forward, to_owner(hwnd, w.hwnd, lparam))
 		return 1
 	case win.WM_MOUSEWHEEL, win.WM_MOUSEHWHEEL:
-		units := i16(win.HIWORD(u32(wparam)))
+		units   := i16(win.HIWORD(u32(wparam)))
 		notches := f32(units) / SHIELD_WHEEL_NOTCH_UNITS
-		pt := win.POINT{win.GET_X_LPARAM(lparam), win.GET_Y_LPARAM(lparam)}
+		pt      := win.POINT {win.GET_X_LPARAM(lparam), win.GET_Y_LPARAM(lparam)}
 		win.ScreenToClient(w.hwnd, &pt)
-		e := Event{kind = .Scroll, pos = {f32(pt.x), f32(pt.y)}, mods = wheel_mods(w, wparam), stamp = time.monotonic_now()}
+		e := Event {kind = .Scroll, pos = {f32(pt.x), f32(pt.y)}, mods = wheel_mods(w, wparam), stamp = time.monotonic_now()}
 		if units % SHIELD_WHEEL_NOTCH_UNITS != 0 { e.scroll_source = .Finger }
 		if msg == win.WM_MOUSEWHEEL { e.delta.y = -notches } else { e.delta.x = notches }
-		collections.append(&w.events, e)
+		_ = collections.append(&w.events, e)
 		return 0
 	}
 	return win.DefWindowProcW(hwnd, msg, wparam, lparam)

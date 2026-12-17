@@ -1,0 +1,193 @@
+#module designer
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+Property_Target :: struct {
+	id:      u64,
+	session: ^Session,
+}
+
+Property_Value :: struct {
+	kind:    Field_Kind,
+	integer: i64,
+	number:  f64,
+	on:      bool,
+	text:    string,
+}
+
+Property_Original :: struct {
+	id:    u64,
+	value: Property_Value,
+}
+
+Property_Change :: struct {
+	field:   string,
+	type_id: typeid,
+	before:  []Property_Original,
+	after:   Property_Value,
+}
+
+Property_Selection :: struct {
+	targets:  []Property_Target,
+	revision: u64,
+	mixed:    [MAX_FIELDS]bool,
+}
+
+@(private)
+property_read :: proc(s: ^Session, i: int) -> (v: Property_Value, ok: bool) {
+	p := session_field_ptr(s, i)
+	if p == nil do return
+	ti    := s.field_types[i]
+	v.kind = s.schema.fields[i].kind
+	switch v.kind {
+	case .Int:
+		signed, n, u := read_int_value(p, ti)
+		if !signed && u > u64(max(i64)) do return
+		v.integer = signed ?n: i64(u)
+	case .Float:
+		if ti.size < 4 do return
+		v.number = read_float_value(p, ti)
+	case .Enum: v.integer = read_enum_value(p, ti)
+	case .Bool: v.on = read_bool_value(p, ti)
+	case .String: v.text = (^string)(p)^
+	case: return
+	}
+	return v, true
+}
+
+// Targets are in stable ID order. Display order is independent of this slice.
+property_select :: proc(sel: ^Property_Selection, targets: []Property_Target) -> bool {
+	sel^ = {revision = sel.revision + 1}
+
+	for t, k in targets {
+		s := t.session
+		if t.id == 0 || s == nil || s.data == nil do return false
+		if k == 0 do continue
+		first := targets[0].session
+		if targets[k - 1].id >= t.id || s.type_id != first.type_id || s.schema.field_count != first.schema.field_count { return false }
+
+		for i in 0..<s.schema.field_count {
+			spec := &s.schema.fields[i]
+			if spec.name != first.schema.fields[i].name || spec.kind != first.schema.fields[i].kind { return false }
+			a, a_ok := property_read(first, i)
+			b, b_ok := property_read(s, i)
+			if a_ok != b_ok do return false
+			if a != b { sel.mixed[i] = true }
+		}
+	}
+
+	sel.targets = targets
+	return true
+}
+
+@(private)
+property_valid :: proc(s: ^Session, i: int, v: Property_Value) -> bool {
+	spec := &s.schema.fields[i]
+	if spec.hidden || spec.read_only || spec.kind != v.kind do return false
+	n := v.number
+	switch v.kind {
+	case .Enum:
+		for k in 0..<spec.enum_variant_count {
+			if spec.enum_variants[k].value == v.integer do return true
+		}
+
+		return false
+	case .Int:
+		// Designer saturates narrow writes. A transaction must reject them instead.
+		buf: i64
+		ti := s.field_types[i]
+		write_int_value(&buf, ti, v.integer)
+		signed, sv, uv := read_int_value(&buf, ti)
+		if signed && sv != v.integer do return false
+		if !signed && (v.integer < 0 || uv != u64(v.integer)) do return false
+		n = f64(v.integer)
+	case .Float:
+		if !(n >= -max(f64) && n <= max(f64)) do return false
+		if s.field_types[i].size == 4 && (n < -f64(max(f32)) || n > f64(max(f32))) { return false }
+	case .Bool, .String: return true
+	case: return false
+	}
+	return !spec.has_range || spec.range.max <= spec.range.min || (n >= spec.range.min && n <= spec.range.max)
+}
+
+property_change_destroy :: proc(change: ^Property_Change) {
+	a := os.heap_allocator()
+
+	for old in change.before {
+		if old.value.text != "" { memory.free(old.value.text, a) }
+	}
+
+	if change.after.text != "" { memory.free(change.after.text, a) }
+	if len(change.before) > 0 { memory.free(change.before, a) }
+	change^ = {}
+}
+
+@(private)
+property_capture :: proc(sel: ^Property_Selection, i: int) -> (c: Property_Change, ok: bool) {
+	if len(sel.targets) == 0 do return
+	first := sel.targets[0].session
+	if i < 0 || i >= first.schema.field_count do return
+	spec := &first.schema.fields[i]
+	if spec.hidden || spec.read_only do return
+	a := os.heap_allocator()
+	c.field, c.type_id = spec.name, first.type_id
+	c.before = memory.make_slice(Property_Original, len(sel.targets), a) or_else nil
+	if len(c.before) == 0 do return
+
+	for t, k in sel.targets {
+		v, found := property_read(t.session, i)
+		if !found || t.session.schema.fields[i].read_only || t.session.schema.fields[i].hidden {
+			property_change_destroy(&c)
+			return
+		}
+		if v.text != "" { v.text = strings.clone(v.text, a) or_else "" }
+		c.before[k] = {t.id, v}
+	}
+
+	return c, true
+}
+
+// Check the complete read set before the first write. Undo checks the committed value instead.
+property_apply :: proc(sel: ^Property_Selection, c: ^Property_Change, undo: bool = false) -> bool {
+	if len(sel.targets) == 0 || len(c.before) != len(sel.targets) do return false
+	first := sel.targets[0].session
+	if first == nil || first.type_id != c.type_id do return false
+	i := 0
+
+	for i < first.schema.field_count && first.schema.fields[i].name != c.field { i += 1 }
+
+	if i == first.schema.field_count do return false
+
+	for t, k in sel.targets {
+		s := t.session
+		if t.id != c.before[k].id || s == nil || s.type_id != c.type_id do return false
+		v, ok := property_read(s, i)
+		if !ok || s.schema.fields[i].name != c.field || !property_valid(s, i, c.after) { return false }
+		if v != (undo ?c.after: c.before[k].value) do return false
+	}
+
+	for t, k in sel.targets {
+		s  := t.session
+		p  := session_field_ptr(s, i)
+		ti := s.field_types[i]
+		v  := undo ?c.before[k].value: c.after
+		switch v.kind {
+		case .Bool: write_bool_value(p, ti, v.on)
+		case .String: session_set_string_field(s, i, v.text)
+		case .Int: write_int_value(p, ti, v.integer)
+		case .Float: write_float_value(p, ti, v.number)
+		case .Enum: write_int_value(p, ti, v.integer)
+		case: unreachable()
+		}
+		session_mark_dirty(s)
+	}
+
+	sel.revision += 1
+	sel.mixed[i]  = false
+	if undo {
+		for old in c.before { if old.value != c.before[0].value { sel.mixed[i] = true; break } }
+	}
+	return true
+}

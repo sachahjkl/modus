@@ -1,7 +1,6 @@
 #module desktop
 
 base :: #import "../base"
-#import "std:os"
 
 // What a program's settings ask of the desktop, made so: the launcher (general.menu) and the start with the session
 // (general.autostart, trame:prefs_page's standard preferences) as `o` has them. A program calls it at each start and after
@@ -13,22 +12,24 @@ base :: #import "../base"
 // files, and on Windows the registry.
 apply :: proc(o: ^Integration_Options) -> Result {
 	// (a restricted process changes no install: an elevated copy's shortcuts would name it; base.restricted)
-	if !supported() || base.restricted() { return {} }
+	if !supported() || base.restricted() do return {}
 	wanted := o.start_menu || o.desktop_shortcut || o.add_to_path || o.autostart || o.register_browser || o.default_file_manager || o.task_manager || opens_documents(o) || thumbnails_wanted(o)
-	st := status(o, context.temp_allocator)
+	st     := status(o, context.temp_allocator)
 	if !wanted {
-		if !half_present(o, st) && st.error == .None { return {} }
+		if !half_present(o, st) && st.error == .None do return {}
 		return remove(o)
 	}
-	if half_in_place(o, st) && !unwanted_present(o, st) { return {} }
+	if half_in_place(o, st) && !unwanted_present(o, st) do return {}
 	return install(o)
 }
 
 // Something of the parts that this call writes is there (a system install's machine half is not this call's).
 @(private)
 half_present :: proc(o: ^Integration_Options, st: Status) -> bool {
-	if o.scope != .System { return st.state != .Absent }
-	for p in Part { if touches(o, p) && st.parts[p].present { return true } }
+	if o.scope != .System do return st.state != .Absent
+
+	for p in Part { if touches(o, p) && st.parts[p].present do return true }
+
 	return false
 }
 
@@ -37,13 +38,15 @@ half_present :: proc(o: ^Integration_Options, st: Status) -> bool {
 // leaves it), and counting it would write the person's half again at each start.
 @(private)
 half_in_place :: proc(o: ^Integration_Options, st: Status) -> bool {
-	if o.scope != .System { return st.state == .Installed }
+	if o.scope != .System do return st.state == .Installed
+
 	for p in Part {
-		if !touches(o, p) { continue }
+		if !touches(o, p) do continue
 		ps := st.parts[p]
-		if ps.present && ps.stale { return false }
-		if p in st.wanted && (!ps.present || ps.partial) { return false }
+		if ps.present && ps.stale do return false
+		if p in st.wanted && (!ps.present || ps.partial) do return false
 	}
+
 	return true
 }
 
@@ -53,8 +56,9 @@ half_in_place :: proc(o: ^Integration_Options, st: Status) -> bool {
 @(private)
 unwanted_present :: proc(o: ^Integration_Options, st: Status) -> bool {
 	for p in Part {
-		if !touches(o, p) { continue }
+		if !touches(o, p) do continue
 		if p != .Icons && p not_in SYSTEM_ONLY_PARTS && st.parts[p].present && p not_in st.wanted { return true }
 	}
+
 	return false
 }

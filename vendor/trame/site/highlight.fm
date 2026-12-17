@@ -8,7 +8,6 @@
 #import "std:strings"
 syntax :: #import "../syntax"
 #import "std:collections"
-#import "std:os"
 
 // A language of the code blocks (the syntax package's).
 Code_Language :: syntax.Language
@@ -21,8 +20,8 @@ code_language :: proc(name: string, project: []Code_Language) -> (language: Code
 // A code block: the language's label above it (the name as written when the language is unknown), the code coloured.
 write_code_block :: proc(b: ^strings.Builder, code: string, lang: string, project: []Code_Language = nil) {
 	language, known := code_language(lang, project)
-	label := known ? language.label : lang
-	_, _ = strings.builder_write_string(b, "<div class=\"code\">")
+	label := known ?language.label: lang
+	_, _   = strings.builder_write_string(b, "<div class=\"code\">")
 	if lang != "" {
 		_, _ = strings.builder_write_string(b, "<div class=\"file\">")
 		write_escaped(b, label)
@@ -41,8 +40,9 @@ write_code_block :: proc(b: ^strings.Builder, code: string, lang: string, projec
 highlight :: proc(b: ^strings.Builder, src: string, l: Code_Language) {
 	spans := collections.array_make(syntax.Span, 0, context.temp_allocator)
 	syntax.spans(src, l, &spans)
-	CLASSES := [syntax.Class]string{.Plain = "", .Keyword = "k", .Str = "s", .Comment = "c", .Func = "f", .Type = "t"}
-	at := 0
+	CLASSES := [syntax.Class]string {.Plain = "", .Keyword = "k", .Str = "s", .Comment = "c", .Func = "f", .Type = "t"}
+	at      := 0
+
 	for sp in collections.to_slice(&spans) {
 		write_escaped(b, src[at:sp.start])
 		_, _ = strings.builder_write_string(b, "<span class=\"")
@@ -50,7 +50,8 @@ highlight :: proc(b: ^strings.Builder, src: string, l: Code_Language) {
 		_, _ = strings.builder_write_string(b, "\">")
 		write_escaped(b, src[sp.start:sp.end])
 		_, _ = strings.builder_write_string(b, "</span>")
-		at = sp.end
+		at   = sp.end
 	}
+
 	write_escaped(b, src[at:])
 }

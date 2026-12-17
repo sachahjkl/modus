@@ -20,10 +20,10 @@ base :: #import "../base"
 @(private)
 swap_in :: proc(exe, next: string) -> Error {
 	old := fmt.temp("{}.old", exe)
-	_ = os.remove(old)
+	_    = os.remove(old)
 	if os.rename(exe, old) != .None { _ = os.remove(next); return .Not_Moved_Aside }
 	if os.rename(next, exe) != .None {
-		_ = os.rename(old, exe)   // (back as it was)
+		_ = os.rename(old, exe) // (back as it was)
 		_ = os.remove(next)
 		return .Not_Placed
 	}
@@ -35,10 +35,10 @@ swap_in :: proc(exe, next: string) -> Error {
 // Files), where only an administrator adds files.
 @(private)
 folder_takes_files :: proc(dir: string) -> bool {
-	if dir == "" { return false }
+	if dir == "" do return false
 	name := base.utf8_to_wstring(dir, context.temp_allocator)
-	h := win.CreateFileW(name, win.FILE_ADD_FILE, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_EXISTING, win.FILE_FLAG_BACKUP_SEMANTICS, nil)
-	if h == win.INVALID_HANDLE_VALUE { return false }
+	h    := win.CreateFileW(name, win.FILE_ADD_FILE, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_EXISTING, win.FILE_FLAG_BACKUP_SEMANTICS, nil)
+	if h == win.INVALID_HANDLE_VALUE do return false
 	win.CloseHandle(h)
 	return true
 }

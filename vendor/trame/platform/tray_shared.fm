@@ -1,0 +1,13 @@
+#+build windows, linux
+#module platform
+
+#import "std:collections"
+
+// Each native destroy also removes its icon from the window.
+@(private)
+tray_destroy_all :: proc(w: ^Window) {
+	for w.trays.count > 0 { tray_destroy(w.trays.data[w.trays.count - 1]) }
+
+	collections.destroy(&w.trays)
+	w.trays = nil
+}

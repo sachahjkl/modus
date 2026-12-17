@@ -1,0 +1,242 @@
+#module svg
+
+#import "std:collections"
+#import "std:math"
+mem :: #import "std:memory"
+#import "std:text/strconv"
+#import "std:strings"
+paint :: #import "../paint"
+
+@(private) MAX_GRADIENT_STOPS :: 64
+
+@(private)
+Gradient :: struct {
+	brush:       paint.Paint,
+	to_user:     paint.Matrix,
+	object_box:  bool,
+	first_color: Color,
+}
+
+@(private)
+Gradient_Brush :: struct {
+	definition:    ^Gradient,
+	from_document: paint.Matrix,
+	valid:         bool,
+}
+
+@(private)
+Shape_Gradients :: struct {
+	fill, stroke: Maybe(Gradient_Brush),
+	fill_color, stroke_color:     Maybe(Color),
+	fill_opacity, stroke_opacity: f32,
+}
+
+@(private)
+local_url :: proc(value: string) -> string {
+	if !strings.has_prefix(value, "url(") do return ""
+	end := strings.index_byte(value, ')')
+	if end < 4 do return ""
+	ref := strings.trim_space(value[4:end])
+	if len(ref) >= 2 && (ref[0] == '"' || ref[0] == '\'') && ref[0] == ref[len(ref) - 1] {
+		ref = ref[1:len(ref) - 1]
+	}
+	return strings.has_prefix(ref, "#") ?ref[1:]: ""
+}
+
+@(private)
+fraction :: proc(value: string, fallback: f32) -> f32 {
+	amount := strconv.parse_f32(strings.trim_suffix(value, "%")) or { return fallback }
+	if math.is_nan(amount) do return fallback
+	return clamp(strings.has_suffix(value, "%") ?amount / 100: amount, 0, 1)
+}
+
+@(private)
+paint_style :: proc(value: string, color: ^Maybe(Color), ref: ^string, gradient: ^^Gradient) {
+	if value == "none" || value == "transparent" {
+		color^, ref^, gradient^ = nil, "", nil
+	} else if id := local_url(value); id != "" {
+		color^, ref^, gradient^ = nil, id, nil
+	} else if c, ok := color_of(value); ok {
+		color^, ref^, gradient^ = c, "", nil
+	}
+}
+
+@(private)
+resolve_paint :: proc(p: ^Parser, ref: ^string, color: ^Maybe(Color), gradient: ^^Gradient) {
+	if ref^ == "" do return
+	node, _ := collections.get(&p.ids, ref^)
+	ref^     = ""
+	if node == nil || (node.name != "linearGradient" && node.name != "radialGradient") { return }
+	if g, cached := collections.get(&p.gradients, node); cached {
+		gradient^ = g
+	} else {
+		gradient^ = read_gradient(p, node)
+		_         = collections.set(&p.gradients, node, gradient^)
+	}
+	if gradient^ != nil {
+		// The flat document and its visitor still see the first stop as a solid colour.
+		color^ = gradient^.first_color
+	}
+}
+
+@(private = "file")
+read_gradient :: proc(p: ^Parser, node: ^Node) -> ^Gradient {
+	chain: [USE_DEPTH]^Node
+	count   := 0
+	current := node
+
+	for current != nil {
+		if count == len(chain) || (current.name != "linearGradient" && current.name != "radialGradient") { return nil }
+
+		for entry in chain[:count] { if entry == current do return nil }
+
+		chain[count] = current
+		count       += 1
+		next, ok    := attr(current, "href")
+		if !ok { next, _ = attr(current, "xlink:href") }
+		if !strings.has_prefix(next, "#") do break
+		current, _ = collections.get(&p.ids, next[1:])
+	}
+
+	value :: proc(nodes: []^Node, key, fallback: string) -> string {
+		for entry in nodes { if text, ok := attr(entry, key); ok { return text } }
+
+		return fallback
+	}
+	nodes      := chain[:count]
+	object_box := value(nodes, "gradientUnits", "") != "userSpaceOnUse"
+	view       := p.doc.view
+	if object_box { view = { 0, 0, 1, 1 } }
+	coord :: proc(text: string, origin, extent: f32) -> f32 {
+		if strings.has_suffix(text, "%") {
+			n := strconv.parse_f32(text[:len(text) - 1]) or_else 0
+			return origin + n / 100 * extent
+		}
+		n, _ := length(text)
+		return n
+	}
+	b := paint.Paint {kind = .Linear}
+	switch value(nodes, "spreadMethod", "") {
+	case "reflect": b.spread = .Reflect
+	case "repeat": b.spread = .Repeat
+	}
+	if node.name == "radialGradient" {
+		b.kind    = .Radial
+		b.start   = {coord(value(nodes, "cx", "50%"), view[0], view[2]), coord(value(nodes, "cy", "50%"), view[1], view[3])}
+		diagonal := math.sqrt((view[2] * view[2] + view[3] * view[3]) / 2)
+		b.radius  = coord(value(nodes, "r", "50%"), 0, diagonal)
+	} else {
+		b.start = {coord(value(nodes, "x1", "0%"), view[0], view[2]), coord(value(nodes, "y1", "0%"), view[1], view[3])}
+		b.end   = {coord(value(nodes, "x2", "100%"), view[0], view[2]), coord(value(nodes, "y2", "0%"), view[1], view[3])}
+	}
+
+	for v in ([]f32 { b.start.x, b.start.y, b.end.x, b.end.y, b.radius }) {
+		if !(abs(v) <= 1e9) do return nil
+	}
+
+	stops := collections.array_make(paint.Stop, 0, p.a)
+	first_color: Color
+
+	for entry in nodes {
+		offset: f32
+
+		for stop in collections.to_slice(&entry.children) {
+			if stop.name != "stop" do continue
+			if stops.count == MAX_GRADIENT_STOPS do break
+			offset = max(offset, fraction(property(stop, "offset") or_else "", 0))
+			col   := color_of(property(stop, "stop-color") or_else "") or_else Color {0, 0, 0, 1}
+			if stops.count == 0 { first_color = col }
+			col.a *= fraction(property(stop, "stop-opacity") or_else "", 1)
+			_      = collections.append(&stops, paint.Stop {offset, col})
+		}
+
+		if stops.count > 0 do break
+	}
+
+	if stops.count == 0 do return nil
+	b.stop_list  = collections.to_slice(&stops)
+	gradient, _ := mem.new(Gradient, p.a)
+	gradient^    = {b, matrix(transform_of(value(nodes, "gradientTransform", ""))), object_box, first_color}
+	return gradient
+}
+
+@(private)
+matrix :: proc(m: Affine) -> paint.Matrix { return { m[0], m[1], m[2], m[3], m[4], m[5] } }
+
+@(private)
+gradient_brush :: proc(g: ^Gradient, segs: []Seg, transform: Affine) -> Maybe(Gradient_Brush) {
+	if g == nil do return nil
+	m := g.to_user
+	if g.object_box {
+		b    := path_bounds(segs)
+		size := b.hi - b.lo
+		if size.x <= 0 || size.y <= 0 do return Gradient_Brush {}
+		m = paint.multiply(m, box_matrix(b))
+	}
+	m = paint.multiply(m, matrix(transform))
+	if !(abs(m.xx * m.yy - m.xy * m.yx) > 1e-20) do return Gradient_Brush {}
+	inverse := paint.invert(m)
+	return Gradient_Brush {g, inverse, true}
+}
+
+@(private)
+Bounds :: struct { lo, hi: Vec2, valid: bool }
+
+@(private)
+include :: proc(b: ^Bounds, point: Vec2) {
+	if !b.valid { b^ = { point, point, true }; return }
+	b.lo = {min(b.lo.x, point.x), min(b.lo.y, point.y)}
+	b.hi = {max(b.hi.x, point.x), max(b.hi.y, point.y)}
+}
+
+@(private)
+box_matrix :: proc(b: Bounds) -> paint.Matrix {
+	return {xx = b.hi.x - b.lo.x, yy = b.hi.y - b.lo.y, x = b.lo.x, y = b.lo.y}
+}
+
+@(private)
+path_bounds :: proc(segs: []Seg) -> Bounds { return path_bounds_in(segs, paint.IDENTITY) }
+
+@(private)
+path_bounds_in :: proc(segs: []Seg, transform: paint.Matrix) -> Bounds {
+	b: Bounds
+	start, previous: Vec2
+
+	for original in segs {
+		s := Seg {original.kind, paint.apply(transform, original.c1), paint.apply(transform, original.c2), paint.apply(transform, original.p)}
+		if s.kind == .Close { previous = start; continue }
+		if s.kind == .Move { start = s.p }
+		include(&b, s.p)
+		if s.kind == .Quad || s.kind == .Cubic {
+			for axis in 0..<2 {
+				a, c, e := previous[axis], s.c1[axis], s.p[axis]
+				roots: [2]f32
+				if s.kind == .Quad {
+					d := a - 2 * c + e
+					if d != 0 { roots[0] = (a - c) / d }
+				} else {
+					d := s.c2[axis]
+					qa, qb, qc   := e - a + 3 * (c - d), 2 * (a - 2 * c + d), c - a
+					discriminant := qb * qb - 4 * qa * qc
+					if qa == 0 {
+						if qb != 0 { roots[0] = -qc / qb }
+					} else if discriminant >= 0 {
+						root := math.sqrt(discriminant)
+						roots = {(-qb - root) / (2 * qa), (-qb + root) / (2 * qa)}
+					}
+				}
+
+				for t in roots {
+					if !(t > 0 && t < 1) do continue
+					u  := 1 - t
+					pt := s.kind == .Quad ? (previous * u * u + s.c1 * 2 * u * t + s.p * t * t):
+					(previous * u * u * u + s.c1 * 3 * u * u * t + s.c2 * 3 * u * t * t + s.p * t * t * t)
+					include(&b, pt)
+				}
+			}
+		}
+		previous = s.p
+	}
+
+	return b
+}

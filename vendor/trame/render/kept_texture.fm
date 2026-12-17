@@ -1,5 +1,9 @@
 #module render
 
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:os"
+
 // A texture whose owner keeps the pixels (src/md/infrastructure/device-rest.md, "The owners of textures"): made at its
 // first use, on the renderer that draws it; its pixels uploaded again when that renderer's device is new
 // (device_generation: a recovery, the end of a rest), into the same handle; made again on another renderer.
@@ -12,48 +16,114 @@
 // thumbnails, the picture cache).
 Kept_Texture :: struct {
 	texture:    Texture,
-	renderer:   ^Renderer,
-	id:         u64,    // renderer_id(renderer): checked against live_renderers before dereferencing renderer
-	generation: u64,    // its device_generation when the pixels were uploaded
-	w, h:       int,    // dimensions of the current texture or refused request
-	refused:    bool,   // the renderer made none of that size: asked no more until renderer or dimensions change, or kept_release
+	lease:      ^Kept_Texture_Lease,
+	id:         u64, // renderer_id of the texture or refused request
+	generation: u64, // its device_generation when the pixels were uploaded
+	w, h:       int, // dimensions of the current texture or refused request
+	refused:    bool, // the renderer made none of that size: asked no more until renderer or dimensions change, or kept_release
+}
+
+@(private)
+Kept_Texture_Owner :: struct {
+	pending: ^Kept_Texture_Lease,
+	closed:  Kept_Texture_Lease,
+	refs:    int,
+}
+
+@(private)
+Kept_Texture_Lease :: struct {
+	owner:   ^Kept_Texture_Owner,
+	texture: Texture,
+	next:    ^Kept_Texture_Lease,
+}
+
+@(private) renderer_ids: Atomic(u64)
+
+@(private)
+renderer_kept_init :: proc(r: ^Renderer) {
+	r.id = renderer_ids.add(1, .Acq_Rel) + 1
+	r.kept_textures      = memory.new(Kept_Texture_Owner, os.heap_allocator()) or { return }
+	r.kept_textures.refs = 1
+}
+
+@(private = "file")
+kept_owner_release :: proc(owner: ^Kept_Texture_Owner) {
+	if intrinsics.atomic_sub(&owner.refs, 1) == 1 { memory.free(owner, os.heap_allocator()) }
+}
+
+// The renderer owns texture destruction. Outstanding leases keep only the submission queue alive after it closes.
+@(private)
+renderer_kept_drain :: proc(r: ^Renderer, closing: bool = false) {
+	owner := r.kept_textures
+	if owner == nil do return
+	if !closing && intrinsics.atomic_load(&owner.pending) == nil do return
+	lease := intrinsics.atomic_exchange(&owner.pending, closing ? & owner.closed: nil)
+
+	for lease != nil {
+		next := lease.next
+		if !closing { destroy_texture(r, lease.texture) }
+		memory.free(lease, os.heap_allocator())
+		lease = next
+	}
+
+	if closing {
+		r.kept_textures = nil
+		kept_owner_release(owner)
+	}
 }
 
 // The texture of `pixels` (straight RGBA8, w x h, rows tight) on `r`: made at the first call, the pixels uploaded again
 // after a new device, made again when `r` is another renderer or `w, h` changed. 0: refused (larger than the
 // renderer's largest texture, or too few pixels). `mips`: create_texture_rgba's, at the texture's making.
 kept_texture :: proc(r: ^Renderer, k: ^Kept_Texture, pixels: []u8, w, h: int, mips: bool = true) -> Texture {
-	if r == nil { return 0 }
-	if k.renderer != r || k.id != r.id || k.w != w || k.h != h {
+	if r == nil do return 0
+	if k.id != r.id || k.w != w || k.h != h {
 		if k.texture != 0 { kept_release(k) }
 		k.refused = false
 	}
-	if k.refused { return 0 }
+	if k.refused do return 0
 	if k.texture == 0 {
 		most := max_texture_size(r)
-		if w <= 0 || h <= 0 || w > most || h > most || len(pixels) < w * h * 4 {
-			k.renderer, k.id, k.w, k.h, k.refused = r, r.id, w, h, true
+		if r.kept_textures == nil || w <= 0 || h <= 0 || w > most || h > most || len(pixels) < w * h * 4 {
+			k.id, k.w, k.h, k.refused = r.id, w, h, true
 			return 0
 		}
+		lease    := memory.new(Kept_Texture_Lease, os.heap_allocator()) or { return 0 }
 		k.texture = create_texture_rgba(r, w, h, mips)
 		if k.texture == 0 {
-			k.renderer, k.id, k.w, k.h, k.refused = r, r.id, w, h, true
+			memory.free(lease, os.heap_allocator())
+			k.id, k.w, k.h, k.refused = r.id, w, h, true
 			return 0
 		}
-		k.renderer, k.id, k.w, k.h = r, r.id, w, h
-		k.generation = r.device_generation + 1   // (written below)
+		lease^ = {owner = r.kept_textures, texture = k.texture}
+		intrinsics.atomic_add(&lease.owner.refs, 1)
+		k.lease, k.id, k.w, k.h = lease, r.id, w, h
+		k.generation = r.device_generation + 1 // (written below)
 	}
 	if k.generation != r.device_generation {
-		if len(pixels) < w * h * 4 { return 0 }
+		if len(pixels) < w * h * 4 do return 0
 		update_texture_rgba(r, k.texture, 0, 0, w, h, pixels)
 		k.generation = r.device_generation
 	}
 	return k.texture
 }
 
-// The texture goes (the pixels stay the owner's); the next kept_texture makes it again.
+// Return the texture to its renderer for destruction. The next kept_texture can make another one immediately.
+@(nonblocking)
 kept_release :: proc(k: ^Kept_Texture) {
-	// Check liveness by id before touching k.renderer because the previous Renderer may already be freed.
-	if k.texture != 0 && k.renderer != nil && renderer_live(k.id) { destroy_texture(k.renderer, k.texture) }
-	k^ = {}
+	lease := k.lease
+	k^     = {}
+	if lease == nil do return
+	owner := lease.owner
+	defer kept_owner_release(owner)
+	pending := intrinsics.atomic_load(&owner.pending)
+
+	for pending != &owner.closed {
+		lease.next    = pending
+		next, queued := intrinsics.atomic_compare_exchange_strong(&owner.pending, pending, lease)
+		if queued do return
+		pending = next
+	}
+
+	memory.free(lease, os.heap_allocator())
 }

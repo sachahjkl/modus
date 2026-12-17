@@ -24,12 +24,12 @@ notices_name_their_first_difference :: proc(t: ^testing.T) {
 @(private = "file") seen_user: rawptr
 
 @(private = "file")
-SAMPLE_COMMANDS := [5]Command{
-	{name = "build", usage = "[release]: the program", run = proc(args: []string) -> cli.Exit { seen_args = len(args); return .Done }},
-	{name = "fail", usage = ": fails", run = proc(args: []string) -> cli.Exit { return done("it broke") }},
-	{name = "fetch", usage = "[-dest:dir] [-force] <what>", checked = true, flags = {"dest:", "force"}, positionals = 1, run = proc(args: []string) -> cli.Exit { return .Done }},
-	{name = "one", usage = "[x]", checked = true, positionals = -1, run = proc(args: []string) -> cli.Exit { return .Done }},
-	{name = "with", usage = ": its user", run_with = proc(args: []string, user: rawptr) -> cli.Exit { seen_user = user; return .Failed }, user = &seen_args},
+SAMPLE_COMMANDS := [5]Command {
+	{ name = "build", usage = "[release]: the program", run = proc(args: []string) -> cli.Exit { seen_args = len(args); return .Done } },
+	{ name = "fail", usage = ": fails", run = proc(args: []string) -> cli.Exit { return done("it broke") } },
+	{ name = "fetch", usage = "[-dest:dir] [-force] <what>", checked = true, flags = { "dest:", "force" }, positionals = 1, run = proc(args: []string) -> cli.Exit { return .Done } },
+	{ name = "one", usage = "[x]", checked = true, positionals = -1, run = proc(args: []string) -> cli.Exit { return .Done } },
+	{ name = "with", usage = ": its user", run_with = proc(args: []string, user: rawptr) -> cli.Exit { seen_user = user; return .Failed }, user = &seen_args },
 }
 
 // How a tool's command ends: the command's own Exit, .Done for the help, .Usage for a command it does not know or a line
@@ -45,18 +45,20 @@ the_dispatcher_runs_the_command_and_says_its_code :: proc(t: ^testing.T) {
 	testing.expect_value(t, dispatch("sampletool", cs, {"--help"}), cli.Exit.Done)
 	testing.expect_value(t, dispatch("sampletool", cs, {"help", "fetch"}), cli.Exit.Done)
 	testing.expect_value(t, dispatch("sampletool", cs, {"deploy"}), cli.Exit.Usage)
-	testing.expect_value(t, dispatch("sampletool", cs, {"with"}), cli.Exit.Failed)   // run_with's own Exit, passed on
+	testing.expect_value(t, dispatch("sampletool", cs, {"with"}), cli.Exit.Failed) // run_with's own Exit, passed on
 	testing.expect(t, seen_user == rawptr(&seen_args), "run_with gets its user")
 	testing.expect_value(t, dispatch("sampletool", cs, {"fetch", "-dest:x", "-force", "emoji"}), cli.Exit.Done)
-	refused := [][]string{
-		{"fetch", "emoji", "-Force"},         // the flags are the lower case ones
-		{"fetch", "emoji", "-force:yes"},     // a switch takes no value
-		{"fetch", "emoji", "-dest"},          // ... and a value flag needs its colon
-		{"fetch"},                            // its one plain argument
+	refused := [][]string {
+		{"fetch", "emoji", "-Force"}, // the flags are the lower case ones
+		{"fetch", "emoji", "-force:yes"}, // a switch takes no value
+		{"fetch", "emoji", "-dest"}, // ... and a value flag needs its colon
+		{"fetch"}, // its one plain argument
 		{"fetch", "a", "b"},
-		{"one", "a", "b"},                    // one at most
+		{"one", "a", "b"}, // one at most
 	}
+
 	for r in refused { testing.expectf(t, dispatch("sampletool", cs, r) == .Usage, "[len={}] is refused", len(r)) }
+
 	testing.expect_value(t, dispatch("sampletool", cs, {"one"}), cli.Exit.Done)
 	usage := tool_usage("sampletool", cs)
 	testing.expect(t, strings.has_prefix(usage, "sampletool <command> [arguments]\n") && strings.contains(usage, "  fetch  [-dest:dir]"), usage)
@@ -65,8 +67,8 @@ the_dispatcher_runs_the_command_and_says_its_code :: proc(t: ^testing.T) {
 // The flags of a line: -name and -name:value, the last one given winning; the plain arguments are the others.
 @(test)
 the_flags_of_a_line_are_read :: proc(t: ^testing.T) {
-	args := []string{"a.ppm", "-tolerance:5", "-", "b.ppm", "-dest:x", "-dest:y", "-no-dxc", "-scale:1.5", "-size:big"}
-	testing.expect(t, slice.equal(plain_args(args), []string{"a.ppm", "-", "b.ppm"}))
+	args := []string {"a.ppm", "-tolerance:5", "-", "b.ppm", "-dest:x", "-dest:y", "-no-dxc", "-scale:1.5", "-size:big"}
+	testing.expect(t, slice.equal(plain_args(args), []string {"a.ppm", "-", "b.ppm"}))
 	testing.expect_value(t, flag_value(args, "dest", "?"), "y")
 	testing.expect_value(t, flag_value(args, "fmt", "fmt"), "fmt")
 	testing.expect(t, has_flag(args, "no-dxc") && !has_flag(args, "no"))
@@ -85,20 +87,20 @@ the_flags_of_a_line_are_read :: proc(t: ^testing.T) {
 @(test)
 a_flag_split_at_its_colon_is_joined :: proc(t: ^testing.T) {
 	got := args_joined({"-check:", "windows_amd64", "-jobs:", "4", "text", "-list", "-define:A=b"}, context.temp_allocator)
-	testing.expect(t, slice.equal(got, []string{"-check:windows_amd64", "-jobs:4", "text", "-list", "-define:A=b"}), fmt.temp("[len={}]", len(got)))
-	last := args_joined({"text", "-jobs:"}, context.temp_allocator)   // (nothing after it: left as it is)
-	testing.expect(t, slice.equal(last, []string{"text", "-jobs:"}), fmt.temp("[len={}]", len(last)))
+	testing.expect(t, slice.equal(got, []string {"-check:windows_amd64", "-jobs:4", "text", "-list", "-define:A=b"}), fmt.temp("[len={}]", len(got)))
+	last := args_joined({"text", "-jobs:"}, context.temp_allocator) // (nothing after it: left as it is)
+	testing.expect(t, slice.equal(last, []string {"text", "-jobs:"}), fmt.temp("[len={}]", len(last)))
 }
 
 // A tool finds its project's root from any folder below it by its mark; outside a project it finds none.
 @(test)
 the_root_is_found_by_its_mark :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "root")
+	dir  := testkit.temp_folder(t, "root")
 	deep := fmt.temp("{}/src/a/b", dir)
 	testing.expect(t, os.make_directory_all(deep) == .None)
 	testing.expect(t, os.write_entire_file(fmt.temp("{}/{}", dir, ROOT_MARK_DEFAULT), transmute([]u8)("{}\n")) == .None)
 	root, found := project_root(deep, ROOT_MARK_DEFAULT)
-	want, _ := os.absolute_path(dir, context.temp_allocator)
+	want, _     := os.absolute_path(dir, context.temp_allocator)
 	testing.expect(t, found && root == want, root)
 	_, found = project_root(deep, "no-such-mark-anywhere.txt")
 	testing.expect(t, !found)
@@ -121,10 +123,10 @@ the_version_is_read_and_written :: proc(t: ^testing.T) {
 // link flag but for a check, which links nothing.
 @(test)
 a_formula_command_of_the_project :: proc(t: ^testing.T) {
-	p := Project{toolkit = "trame", collections = {{"x", "ext/x"}}, linux_defines = {"-define:FONT_BACKEND=native"}}
+	p     := Project {toolkit = "trame", collections = {{"x", "ext/x"}}, linux_defines = {"-define:FONT_BACKEND=native"}}
 	check := formula_command(p, "check")
 	build := formula_command(p, "build", "src/fs", {"-o:speed"})
-	testing.expect(t, slice.equal(check[:5], []string{"formula", "check", "src", "-collection:trame=trame/src", "-collection:x=ext/x"}), fmt.temp("[len={}]", len(check)))
+	testing.expect(t, slice.equal(check[:5], []string {"formula", "check", "src", "-collection:trame=trame/src", "-collection:x=ext/x"}), fmt.temp("[len={}]", len(check)))
 	testing.expect(t, slice.contains(check, "-vet") && !slice.contains(check, LINUX_LINK_FLAG))
 	testing.expect_value(t, build[2], "src/fs")
 	testing.expect_value(t, build[len(build) - 1], "-o:speed")
@@ -139,7 +141,7 @@ a_formula_command_of_the_project :: proc(t: ^testing.T) {
 // library is up to date when it is there and its stamp says so (a stamp ending with a line end too).
 @(test)
 the_stamp_of_a_c_library :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "stamp")
+	dir  := testkit.temp_folder(t, "stamp")
 	c, h := fmt.temp("{}/lib.c", dir), fmt.temp("{}/lib.h", dir)
 	testing.expect(t, os.write_entire_file(c, transmute([]u8)("int x;\n")) == .None && os.write_entire_file(h, transmute([]u8)("extern int x;\n")) == .None)
 	first, ok := c_lib_stamp({c, h}, {"-O2"})
@@ -167,9 +169,9 @@ the_stamp_of_a_c_library :: proc(t: ^testing.T) {
 // comment's are not.
 @(test)
 a_scope_opened_under_a_negation_is_found :: proc(t: ^testing.T) {
-	defs := "@(deferred_none = pop_parent)\nrow :: proc(id := \"\") -> bool {\n\treturn true\n}\n\n// `@(deferred_none = x)` in a comment\n@(deferred_out = menu_end)\n// a comment between\nmenu :: proc() -> bool { return true }\nbutton :: proc() -> bool { return true }\n@(private, require_results, deferred_out = row_end)\nsub_row :: proc() -> bool { return true }\n"
+	defs   := "@(deferred_none = pop_parent)\nrow :: proc(id := \"\") -> bool {\n\treturn true\n}\n\n// `@(deferred_none = x)` in a comment\n@(deferred_out = menu_end)\n// a comment between\nmenu :: proc() -> bool { return true }\nbutton :: proc() -> bool { return true }\n@(private, require_results, deferred_out = row_end)\nsub_row :: proc() -> bool { return true }\n"
 	scopes := scope_names({defs})
-	testing.expect(t, slice.equal(scopes, []string{"row", "menu", "sub_row"}), fmt.temp("[len={}]", len(scopes)))
+	testing.expect(t, slice.equal(scopes, []string {"row", "menu", "sub_row"}), fmt.temp("[len={}]", len(scopes)))
 	text := `if ui.row() {
 }
 if !ui.row(id = "x") { return }
@@ -188,28 +190,43 @@ if ui.menu() == true { }
 if !ui.menu {}
 if !ui.menu() { return }   // check_scopes: on purpose
 `
-	found := scope_misuses(text, {"sub_row"}, scopes)
-	want := []Scope_Misuse{{3, "ui.row"}, {6, "debug.menu"}, {9, "ui.menu"}, {10, "ui.row"}, {11, "sub_row"}}
+	qualified := []string {"ui.row", "ui.menu", "debug.menu"}
+	found     := scope_misuses(text, {"sub_row"}, qualified)
+	want      := []Scope_Misuse {{3, "ui.row"}, {6, "debug.menu"}, {9, "ui.menu"}, {10, "ui.row"}, {11, "sub_row"}}
 	testing.expect(t, slice.equal(found, want), fmt.temp("[len={}]", len(found)))
 	// (a package's own scope called without its name is that package's only: another package's `row` is its own)
 	testing.expect_value(t, len(scope_misuses("if !row() {}\n", nil, scopes)), 0)
+	guarded := `if hovered && ui.menu() {}
+if ready || (sub_row()) {}
+if ui.row(a && b) {}
+if ready { if ui.menu() {} }
+if ready && ui.button() {}
+`
+	testing.expect(t, slice.equal(scope_misuses(guarded, {"sub_row"}, qualified), []Scope_Misuse {{1, "ui.menu"}, {2, "sub_row"}}))
 
 	// end to end: a package of scopes and a program under one folder, the program's misuse said
-	root := testkit.temp_folder(t, "scopes")
+	root         := testkit.temp_folder(t, "scopes")
 	kit, program := fmt.temp("{}/kit", root), fmt.temp("{}/program", root)
-	main_file := fmt.temp("{}/main.fm", program)
+	main_file    := fmt.temp("{}/main.fm", program)
 	testing.expect(t, os.make_directory_all(kit) == .None && os.make_directory_all(program) == .None)
 	testing.expect(t, os.write_entire_file(fmt.temp("{}/kit.fm", kit), transmute([]u8)(fmt.temp("#module kit\n{}", defs))) == .None)
-	bad := "#module program\nmain :: proc() {\n\tif !kit.menu() { return }\n}\n"
+	bad := "#module program\nwidgets :: #import \"../kit\"\nmain :: proc() {\n\tif !widgets.menu() { return }\n}\n"
 	testing.expect(t, os.write_entire_file(main_file, transmute([]u8)(bad)) == .None)
 	testing.expect(t, !check_scopes(program, kit), "the program's negated scope is found")
-	good := "#module program\nmain :: proc() {\n\tif kit.menu() { item() }\n\topen := kit.menu()\n\tif !open { return }\n}\n"
+	good := "#module program\n#import \"../kit\"\n#import \"fs\"\nmain :: proc() {\n\tif kit.menu() { item() }\n\topen := kit.menu()\n\tif !open { return }\n\tif ready && fs.menu() {}\n}\n"
 	testing.expect(t, os.write_entire_file(main_file, transmute([]u8)(good)) == .None)
 	testing.expect(t, check_scopes(program, kit))
+	imports := `widgets :: #import "trame:ui"
+#import "fs"
+if old != "" && fs.parent(old) == clean {}
+if ready && widgets.parent(box) {}
+`
+	names := imported_scopes(imports, "app", "src", {{"parent", filepath.normalize("src/ui", context.temp_allocator)}})
+	testing.expect(t, slice.equal(scope_misuses(imports, nil, names), []Scope_Misuse {{4, "widgets.parent"}}))
 
 	// (the toolkit's own sources: its packages, examples, tests and tools)
-	for dir in ([]string{"src", "examples", "tests", "tools", "apps"}) {
-		testing.expectf(t, check_scopes(fmt.temp("{}/../../{}", "src/toolbox", dir)), "the toolkit's {} opens no scope under a negation", dir)
+	for dir in ([]string { "src", "examples", "tests", "tools", "apps" }) {
+		testing.expectf(t, check_scopes(fmt.temp("{}/../../{}", "src/toolbox", dir)), "unsafe scope condition in {}", dir)
 	}
 }
 
@@ -219,9 +236,11 @@ if !ui.menu() { return }   // check_scopes: on purpose
 @(test)
 the_notices_of_the_linked_crates :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "notices")
-	for c in ([]string{"lib", "dep", "deep", "build", "macro", "own"}) {
+
+	for c in ([]string { "lib", "dep", "deep", "build", "macro", "own" }) {
 		testing.expect(t, os.make_directory_all(fmt.temp("{}/{}", dir, c)) == .None)
 	}
+
 	MIT :: "MIT License\n\nPermission is hereby granted.\n"
 	_ = os.write_entire_file(fmt.temp("{}/dep/LICENSE-MIT", dir), transmute([]u8)(MIT))
 	_ = os.write_entire_file(fmt.temp("{}/deep/COPYING", dir), transmute([]u8)(MIT))
@@ -229,19 +248,19 @@ the_notices_of_the_linked_crates :: proc(t: ^testing.T) {
 	_ = os.write_entire_file(fmt.temp("{}/build/LICENSE", dir), transmute([]u8)("Build's.\n"))
 	_ = os.write_entire_file(fmt.temp("{}/macro/LICENSE", dir), transmute([]u8)("Macro's.\n"))
 	package_json :: proc(dir, name, kind: string, path_crate: bool = false) -> string {
-		source := path_crate ? "null" : `"registry+https://github.com/rust-lang/crates.io-index"`
+		source := path_crate ?"null": `"registry+https://github.com/rust-lang/crates.io-index"`
 		return fmt.temp(`{{"id":"{} 1.0.0","name":"{}","version":"1.0.0","license":"MIT","source":{},"manifest_path":"{}/{}/Cargo.toml","targets":[{{"kind":["{}"]}}]}}`, name, name, source, dir, name, kind)
 	}
 	normal :: `"dep_kinds":[{"kind":null,"target":null}]`
-	jdir, _ := strings.replace_all(dir, "\\", "/", context.temp_allocator)   // (a JSON string has no bare backslash)
-	meta := fmt.temp(`{{"packages":[{},{},{},{},{},{}],"resolve":{{"root":"lib 1.0.0","nodes":[`+
-		`{{"id":"lib 1.0.0","deps":[{{"pkg":"own 1.0.0",{}}},{{"pkg":"build 1.0.0","dep_kinds":[{{"kind":"build","target":null}}]}},{{"pkg":"macro 1.0.0",{}}}]}},`+
-		`{{"id":"own 1.0.0","deps":[{{"pkg":"dep 1.0.0",{}}}]}},`+
+	jdir, _ := strings.replace_all(dir, "\\", "/", context.temp_allocator) // (a JSON string has no bare backslash)
+	meta := fmt.temp(`{{"packages":[{},{},{},{},{},{}],"resolve":{{"root":"lib 1.0.0","nodes":[` +
+		`{{"id":"lib 1.0.0","deps":[{{"pkg":"own 1.0.0",{}}},{{"pkg":"build 1.0.0","dep_kinds":[{{"kind":"build","target":null}}]}},{{"pkg":"macro 1.0.0",{}}}]}},` +
+		`{{"id":"own 1.0.0","deps":[{{"pkg":"dep 1.0.0",{}}}]}},` +
 		`{{"id":"dep 1.0.0","deps":[{{"pkg":"deep 1.0.0",{}}}]}},{{"id":"deep 1.0.0","deps":[]}}]}}}}`, package_json(jdir, "lib", "staticlib", true), package_json(jdir, "dep", "lib"), package_json(jdir, "deep", "lib"), package_json(jdir, "build", "lib"), package_json(jdir, "macro", "proc-macro"), package_json(jdir, "own", "lib", true), normal, normal, normal, normal)
 	crates, why := notices_crates(meta)
 	testing.expect_value(t, why, "")
 	testing.expect_value(t, len(crates), 2)
-	if len(crates) != 2 { return }
+	if len(crates) != 2 do return
 	testing.expect(t, crates[0].name == "deep" && crates[1].name == "dep", "the linked crates, by name, through the path crate")
 	testing.expect_value(t, len(crates[0].texts), 2)
 	text := notices_text({name = "sample"}, {{"Formula's standard library", "MIT", {"Formula's licence."}}}, crates, {"Trame's native/text", "native/own"})
@@ -253,16 +272,18 @@ the_notices_of_the_linked_crates :: proc(t: ^testing.T) {
 
 	_, why = notices_crates("not json")
 	testing.expect(t, why != "")
-	_ = os.remove(fmt.temp("{}/dep/LICENSE-MIT", dir))
+	_      = os.remove(fmt.temp("{}/dep/LICENSE-MIT", dir))
 	_, why = notices_crates(meta)
 	testing.expect(t, strings.contains(why, "ship no licence file") && strings.contains(why, "dep 1.0.0"), why)
 	// (a crate whose package has no licence file takes the text the program gives for its name)
 	given := collections.map_make(string, string, 1, context.temp_allocator)
-	collections.set(&given, "dep", "Dep's licence, from its repository.")
+	_      = collections.set(&given, "dep", "Dep's licence, from its repository.")
 	with, gwhy := notices_crates(meta, given)
 	testing.expect_value(t, gwhy, "")
 	found := false
+
 	for c in with { if c.name == "dep" { found = len(c.texts) == 1 && c.texts[0] == "Dep's licence, from its repository." } }
+
 	testing.expect(t, found, "the text given for the crate")
 }
 
@@ -273,15 +294,15 @@ a_licence_in_a_licenses_folder_and_a_weak_copyleft_s_source :: proc(t: ^testing.
 	dir := testkit.temp_folder(t, "notices_reuse")
 	testing.expect(t, os.make_directory_all(fmt.temp("{}/epl/LICENSES", dir)) == .None)
 	testing.expect(t, os.make_directory_all(fmt.temp("{}/lib", dir)) == .None)
-	_ = os.write_entire_file(fmt.temp("{}/epl/LICENSES/EPL-2.0.txt", dir), transmute([]u8)("Eclipse Public License - v 2.0\n"))
+	_        = os.write_entire_file(fmt.temp("{}/epl/LICENSES/EPL-2.0.txt", dir), transmute([]u8)("Eclipse Public License - v 2.0\n"))
 	jdir, _ := strings.replace_all(dir, "\\", "/", context.temp_allocator)
-	meta := fmt.temp(`{{"packages":[`+
-		`{{"id":"lib 1.0.0","name":"lib","version":"1.0.0","license":"MIT","source":null,"manifest_path":"{}/lib/Cargo.toml","targets":[{{"kind":["staticlib"]}}]}},`+
-		`{{"id":"epl 0.11.0","name":"epl","version":"0.11.0","license":"EPL-2.0","repository":"https://github.com/Latias94/merman","source":"registry+https://github.com/rust-lang/crates.io-index","manifest_path":"{}/epl/Cargo.toml","targets":[{{"kind":["lib"]}}]}}],`+
+	meta := fmt.temp(`{{"packages":[` +
+		`{{"id":"lib 1.0.0","name":"lib","version":"1.0.0","license":"MIT","source":null,"manifest_path":"{}/lib/Cargo.toml","targets":[{{"kind":["staticlib"]}}]}},` +
+		`{{"id":"epl 0.11.0","name":"epl","version":"0.11.0","license":"EPL-2.0","repository":"https://github.com/Latias94/merman","source":"registry+https://github.com/rust-lang/crates.io-index","manifest_path":"{}/epl/Cargo.toml","targets":[{{"kind":["lib"]}}]}}],` +
 		`"resolve":{{"root":"lib 1.0.0","nodes":[{{"id":"lib 1.0.0","deps":[{{"pkg":"epl 0.11.0","dep_kinds":[{{"kind":null,"target":null}}]}}]}},{{"id":"epl 0.11.0","deps":[]}}]}}}}`, jdir, jdir)
 	crates, why := notices_crates(meta)
 	testing.expect_value(t, why, "")
-	if !testing.expect_value(t, len(crates), 1) { return }
+	if !testing.expect_value(t, len(crates), 1) do return
 	testing.expect(t, len(crates[0].texts) == 1 && strings.has_prefix(crates[0].texts[0], "Eclipse Public License"), "LICENSES/EPL-2.0.txt read")
 	testing.expect_value(t, crates[0].source, "https://github.com/Latias94/merman")
 	text := notices_text({name = "sample"}, nil, crates, {"native/mermaid"})
@@ -295,18 +316,19 @@ a_licence_in_a_licenses_folder_and_a_weak_copyleft_s_source :: proc(t: ^testing.
 @(test)
 the_notices_of_a_programs_crates_and_works :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "notices_program")
-	gt := fmt.temp("{}/../..", "src/toolbox")
+	gt  := fmt.temp("{}/../..", "src/toolbox")
 	webp_lock, werr := os.read_entire_file(fmt.temp("{}/native/webp/Cargo.lock", gt), context.temp_allocator)
 	text_lock, terr := os.read_entire_file(fmt.temp("{}/native/text/Cargo.lock", gt), context.temp_allocator)
 	testing.expect(t, werr == .None && terr == .None, "the toolkit's locks")
 	// (the lock's format line comes first, before any package)
 	lock_version := ""
 	if end := strings.index_string(string(webp_lock), "\n\n"); end > 0 {
-		head := string(webp_lock)[:end]
+		head        := string(webp_lock)[:end]
 		lock_version = head[strings.last_index_byte(head, '\n') + 1:]
 	}
 	block, name, version := "", "", ""
-	webp_blocks, _ := strings.split(string(webp_lock), "\n\n", context.temp_allocator)
+	webp_blocks, _       := strings.split(string(webp_lock), "\n\n", context.temp_allocator)
+
 	for raw in webp_blocks {
 		b := strings.trim_space(raw)
 		if !strings.has_prefix(b, "[[package]]") || !strings.contains(b, "source = \"registry+") || strings.contains(b, "dependencies") { continue }
@@ -315,6 +337,7 @@ the_notices_of_a_programs_crates_and_works :: proc(t: ^testing.T) {
 		block, name, version = b, n, version_of(b, "version = ")
 		break
 	}
+
 	testing.expect(t, strings.has_prefix(lock_version, "version = ") && block != "", "the lock's format and a crate of native/webp's only")
 	testing.expect(t, os.make_directory_all(fmt.temp("{}/app", dir)) == .None)
 	_ = os.write_entire_file(fmt.temp("{}/app/Cargo.toml", dir), transmute([]u8)(fmt.temp("[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"staticlib\"]\npath = \"lib.rs\"\n\n[target.'cfg(windows)'.dependencies]\n{} = \"={}\"\n", name, version)))
@@ -322,12 +345,12 @@ the_notices_of_a_programs_crates_and_works :: proc(t: ^testing.T) {
 	_ = os.write_entire_file(fmt.temp("{}/app/Cargo.lock", dir), transmute([]u8)(fmt.temp("{}\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"{}\",\n]\n\n{}\n", lock_version, name, block)))
 	_ = os.write_entire_file(fmt.temp("{}/COPYING-vt", dir), transmute([]u8)("The terminal library's licence.\n"))
 
-	works := []Project_Work{{name = "a terminal library", licence = "MIT", file = fmt.temp("{}/COPYING-vt", dir)}, {name = "a font", licence = "OFL-1.1", text = "The font's licence."}}
-	p := Project{name = "fixture", toolkit = gt, crates = {fmt.temp("{}/app/Cargo.toml", dir)}, works = works}
-	out := fmt.temp("{}/NOTICES", dir)
+	works := []Project_Work {{name = "a terminal library", licence = "MIT", file = fmt.temp("{}/COPYING-vt", dir)}, {name = "a font", licence = "OFL-1.1", text = "The font's licence."}}
+	p     := Project {name = "fixture", toolkit = gt, crates = {fmt.temp("{}/app/Cargo.toml", dir)}, .works}
+	out   := fmt.temp("{}/NOTICES", dir)
 	testing.expect_value(t, third_party_notices(p, out), "")
 	data, _ := os.read_entire_file(out, context.temp_allocator)
-	text := string(data)
+	text    := string(data)
 	testing.expect(t, strings.contains(text, "- a terminal library: MIT\n- a font: OFL-1.1\n"), "the works in the list")
 	testing.expect(t, strings.contains(text, "The terminal library's licence.") && strings.contains(text, "The font's licence."), "the works' texts")
 	testing.expect(t, strings.contains(text, fmt.temp("(Trame's native/text, {}/app):", dir)), "the program's library beside the toolkit's")

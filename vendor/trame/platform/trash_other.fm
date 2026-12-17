@@ -5,6 +5,6 @@
 // The trash on the systems that have no implementation yet: nothing moves, so a
 // program written for them builds and says the trash failed.
 
-move_to_trash :: proc(path: string, allocator: Allocator = context.allocator, loc := #caller_location) -> (in_trash: string, ok: bool) { return }
+move_to_trash :: proc(path: string, allocator: Allocator = context.allocator, loc := #caller_location) -> (in_trash: string, ok: bool) { _ = path; _ = allocator; _ = loc; return }
 
-put_back :: proc(in_trash, to: string, loc := #caller_location) -> bool { return false }
+put_back :: proc(in_trash, to: string, loc := #caller_location) -> bool { _ = in_trash; _ = to; _ = loc; return false }

@@ -11,10 +11,9 @@
 // opening, rendering and writing take as long as the file asks.
 #module pdf
 
-@(require) #import "std:slice"   // (used only with TRAME_PDF)
-@(require) turn :: #import "../turn"   // (used only with TRAME_PDF)
+@(require) #import "std:slice" // (used only with TRAME_PDF)
+@(require) turn :: #import "../turn" // (used only with TRAME_PDF)
 #import "std:memory"
-#import "std:os"
 #import "base:target"
 
 TRAME_PDF :: #config(TRAME_PDF, false)
@@ -33,7 +32,7 @@ TRAME_NATIVE_LIB :: #config(TRAME_NATIVE_LIB, "../../build/native/trame_native.l
 			"system:advapi32.lib",
 			"system:kernel32.lib",
 			"system:dbghelp.lib",
-			"system:Synchronization.lib",   // (WaitOnAddress: Rust's standard library locks with it)
+			"system:Synchronization.lib", // (WaitOnAddress: Rust's standard library locks with it)
 			"system:ole32.lib",
 			"system:rpcrt4.lib",
 			"system:shell32.lib",
@@ -70,11 +69,11 @@ Source :: distinct u32
 // Why a file did not open.
 Error :: enum u8 {
 	None,
-	Format,       // not a PDF, or too damaged to read
-	Password,     // a password is needed, or the one given is wrong
-	Security,     // an encryption the engine does not know
-	Failed,       // the engine failed (a bug of the engine: it was caught)
-	Unavailable,  // this program was built without TRAME_PDF
+	Format, // not a PDF, or too damaged to read
+	Password, // a password is needed, or the one given is wrong
+	Security, // an encryption the engine does not know
+	Failed, // the engine failed (a bug of the engine: it was caught)
+	Unavailable, // this program was built without TRAME_PDF
 }
 
 // The standard fonts of PDF a stamp can take: Helvetica, Times, Courier. Every reader has them; nothing is embedded.
@@ -156,32 +155,32 @@ C_Stamp :: struct {
 	x, y, size:        f32,
 	quarters, font:    u32,
 	color, background: u32,
-	text:              [^]u8,
-	text_len:          uint,
-	face:              u32,
-	tilt, weight:      f32,
-	flags:             u32,
-	caption:           [^]u8,
-	caption_len:       uint,
+	text:         [^]u8,
+	text_len:     uint,
+	face:         u32,
+	tilt, weight: f32,
+	flags:        u32,
+	caption:      [^]u8,
+	caption_len:  uint,
 }
 
 @(private)
 C_Shape :: struct {
-	kind:          u32,
-	stroke, fill:  u32,
-	width:         f32,
-	points:        [^]f32,
-	point_count:   uint,
+	kind:         u32,
+	stroke, fill: u32,
+	width:        f32,
+	points:       [^]f32,
+	point_count:  uint,
 }
 
 @(private)
 C_Page :: struct {
 	source, index, quarters: u32,
-	width, height:        f32,
-	stamps:               [^]C_Stamp,
-	stamp_count:          uint,
-	shapes:               [^]C_Shape,
-	shape_count:          uint,
+	width, height: f32,
+	stamps:        [^]C_Stamp,
+	stamp_count:   uint,
+	shapes:        [^]C_Shape,
+	shape_count:   uint,
 }
 
 // Whether this program has the engine (built with -define:TRAME_PDF=true).
@@ -217,7 +216,7 @@ page_count :: proc(source: Source) -> int {
 // A page's size in points as its source shows it: its own rotation applied, before a program's quarter turns.
 page_size :: proc(source: Source, index: int) -> (size: [2]f32, ok: bool) {
 	#if TRAME_PDF {
-		if index < 0 { return }
+		if index < 0 do return
 		ok = trame_pdf_page_size(u32(source), u32(index), &size.x, &size.y)
 		return
 	} else {
@@ -230,25 +229,27 @@ page_size :: proc(source: Source, index: int) -> (size: [2]f32, ok: bool) {
 shown_size :: proc(page: Page) -> [2]f32 {
 	size := page.size
 	if page.source != 0 { size, _ = page_size(page.source, page.index) }
-	if page.quarters %% 2 == 1 { size = {size.y, size.x} }
+	if page.quarters %% 2 == 1 { size = { size.y, size.x } }
 	return size
 }
 
 @(private)
 c_stamps :: proc(stamps: []Stamp, allocator: Allocator = context.temp_allocator) -> []C_Stamp {
 	out, _ := memory.make_slice(C_Stamp, len(stamps), allocator)
+
 	for s, i in stamps {
-		code := u32(s.font.family) + (s.font.bold ? 4 : 0) + (s.font.italic ? 8 : 0)
-		out[i] = C_Stamp{
+		code := u32(s.font.family) + (s.font.bold ?4: 0) + (s.font.italic ?8: 0)
+		out[i] = C_Stamp {
 			x = s.at.x, y = s.at.y, size = s.size, quarters = u32(s.quarters %% 4), font = code,
-			color = u32(s.color[0]) << 16 | u32(s.color[1]) << 8 | u32(s.color[2]),
+			color      = u32(s.color[0]) << 16 | u32(s.color[1]) << 8 | u32(s.color[2]),
 			background = u32(s.background[0]) << 24 | u32(s.background[1]) << 16 | u32(s.background[2]) << 8 | u32(s.background[3]),
 			text = raw_data(s.text), text_len = uint(len(s.text)),
 			// (the engine takes the tilt in degrees)
-			face = u32(s.face), tilt = turn.to_degrees(s.tilt), weight = s.weight, flags = s.flourish ? 1 : 0,
+			face = u32(s.face), tilt = turn.to_degrees(s.tilt), weight = s.weight, flags = s.flourish ?1: 0,
 			caption = raw_data(s.caption), caption_len = uint(len(s.caption)),
 		}
 	}
+
 	return out
 }
 
@@ -256,13 +257,15 @@ c_stamps :: proc(stamps: []Stamp, allocator: Allocator = context.temp_allocator)
 c_shapes :: proc(shapes: []Shape, allocator: Allocator = context.temp_allocator) -> []C_Shape {
 	out, _ := memory.make_slice(C_Shape, len(shapes), allocator)
 	rgba :: proc(c: [4]u8) -> u32 { return u32(c[0]) << 24 | u32(c[1]) << 16 | u32(c[2]) << 8 | u32(c[3]) }
+
 	for s, i in shapes {
 		// ([2]f32 is two f32 in a row: the engine reads the points as x, y pairs)
-		out[i] = C_Shape{
+		out[i] = C_Shape {
 			kind = u32(s.kind), stroke = rgba(s.stroke), fill = rgba(s.fill), width = s.width,
-			points = cast([^]f32)raw_data(s.points), point_count = uint(len(s.points)),
+			points = cast([^]f32) raw_data(s.points), point_count = uint(len(s.points)),
 		}
 	}
+
 	return out
 }
 
@@ -270,7 +273,7 @@ c_shapes :: proc(shapes: []Shape, allocator: Allocator = context.temp_allocator)
 c_page :: proc(p: Page) -> C_Page {
 	stamps := c_stamps(p.stamps)
 	shapes := c_shapes(p.shapes)
-	return C_Page{
+	return C_Page {
 		source = u32(p.source), index = u32(max(p.index, 0)), quarters = u32(p.quarters %% 4),
 		width = p.size.x, height = p.size.y, stamps = raw_data(stamps), stamp_count = uint(len(stamps)),
 		shapes = raw_data(shapes), shape_count = uint(len(shapes)),
@@ -281,9 +284,9 @@ c_page :: proc(p: Page) -> C_Page {
 // annotations, form widgets and signatures' appearances drawn only when `layer`. nil when it cannot be drawn.
 render :: proc(page: Page, width, height: int, layer: bool = false, allocator: Allocator = context.allocator) -> []u8 {
 	#if TRAME_PDF {
-		if width <= 0 || height <= 0 { return nil }
+		if width <= 0 || height <= 0 do return nil
 		out, _ := memory.make_slice(u8, width * height * 4, allocator)
-		cp := c_page(page)
+		cp     := c_page(page)
 		if !trame_pdf_render(&cp, u32(width), u32(height), layer, raw_data(out)) {
 			memory.free(out, allocator)
 			return nil
@@ -299,14 +302,16 @@ render :: proc(page: Page, width, height: int, layer: bool = false, allocator: A
 // Without, a new file of the pages and their annotations (an extract). The file is never encrypted.
 write :: proc(pages: []Page, base: Source = 0, allocator: Allocator = context.allocator) -> (bytes: []u8, ok: bool) {
 	#if TRAME_PDF {
-		if len(pages) == 0 { return }
+		if len(pages) == 0 do return
 		list, _ := memory.make_slice(C_Page, len(pages), context.temp_allocator)
+
 		for p, i in pages { list[i] = c_page(p) }
+
 		out: [^]u8
 		n := trame_pdf_write(raw_data(list), uint(len(list)), u32(base), &out)
-		if n == 0 { return }
+		if n == 0 do return
 		defer trame_pdf_free(out, n)
-		return (slice.clone(out[:n], allocator) or_else nil), true   // (the engine's memory goes back to it)
+		return (slice.clone(out[:n], allocator) or_else nil), true // (the engine's memory goes back to it)
 	} else {
 		return
 	}

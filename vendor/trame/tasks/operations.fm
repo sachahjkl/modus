@@ -1,0 +1,165 @@
+#module tasks
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+Attempt :: struct { id, serial: u64 }
+Operation_Phase :: enum { Queued, Running, Cancelling, Succeeded, Failed, Cancelled }
+Operation_Options :: struct {
+	kind, unit: string,
+	cancel_id, retry_id: string,
+}
+Progress :: struct {
+	completed: u64,
+	total:     Maybe(u64),
+	status, details: string,
+	committing:      bool,
+}
+Operation :: struct {
+	attempt:  Attempt,
+	options:  Operation_Options,
+	phase:    Operation_Phase,
+	progress: Progress,
+}
+Operations :: struct {
+	history_limit: int,
+	serial:        u64,
+	by_id:         collections.Map(u64, ^Operation),
+	active, recent: collections.Array(^Operation),
+}
+
+operation_find :: proc(ops: ^Operations, id: u64) -> ^Operation {
+	return collections.get(&ops.by_id, id) or_else nil
+}
+
+@(private)
+progress_free :: proc(p: ^Progress) {
+	memory.free(p.status, os.heap_allocator())
+	memory.free(p.details, os.heap_allocator())
+	p^ = {}
+}
+
+@(private)
+operation_free :: proc(op: ^Operation) {
+	a := os.heap_allocator()
+	progress_free(&op.progress)
+	memory.free(op.options.kind, a)
+	memory.free(op.options.unit, a)
+	memory.free(op.options.cancel_id, a)
+	memory.free(op.options.retry_id, a)
+	memory.free(op, a)
+}
+
+operations_destroy :: proc(ops: ^Operations) {
+	for op in collections.to_slice(&ops.active) { operation_free(op) }
+
+	for op in collections.to_slice(&ops.recent) { operation_free(op) }
+
+	collections.destroy(&ops.active)
+	collections.destroy(&ops.recent)
+	collections.destroy(&ops.by_id)
+	ops^ = {serial = ops.serial, history_limit = ops.history_limit}
+}
+
+operation_begin :: proc(ops: ^Operations, id: u64, options: Operation_Options) -> (Attempt, bool) {
+	if options.kind == "" || operation_find(ops, id) != nil do return {}, false
+	ctx := context
+	ctx.allocator = os.heap_allocator()
+	context       = ctx
+	op := memory.new(Operation) or_else nil
+	if op == nil do return {}, false
+	ops.serial += 1
+	op.attempt  = {id, ops.serial}
+	op.options = {
+		kind      = strings.clone(options.kind) or_else "",
+		unit      = strings.clone(options.unit) or_else "",
+		cancel_id = strings.clone(options.cancel_id) or_else "",
+		retry_id  = strings.clone(options.retry_id) or_else "",
+	}
+	_ = collections.set(&ops.by_id, id, op)
+	_ = collections.append(&ops.active, op)
+	return op.attempt, true
+}
+
+@(private)
+attempt_find :: proc(ops: ^Operations, attempt: Attempt) -> ^Operation {
+	op := operation_find(ops, attempt.id)
+	if op == nil || op.attempt != attempt do return nil
+	return op
+}
+
+operation_retry :: proc(ops: ^Operations, previous: Attempt) -> (Attempt, bool) {
+	op := attempt_find(ops, previous)
+	if op == nil || op.options.retry_id == "" || (op.phase != .Failed && op.phase != .Cancelled) { return {}, false }
+
+	for item, i in collections.to_slice(&ops.recent) {
+		if item == op { collections.ordered_remove(&ops.recent, i); break }
+	}
+
+	progress_free(&op.progress)
+	ops.serial       += 1
+	op.attempt.serial = ops.serial
+	op.phase = .Queued
+	_        = collections.append(&ops.active, op)
+	return op.attempt, true
+}
+
+operation_cancel :: proc(ops: ^Operations, attempt: Attempt) -> bool {
+	op := attempt_find(ops, attempt)
+	if op == nil || op.options.cancel_id == "" || op.progress.committing { return false }
+	if op.phase != .Queued && op.phase != .Running do return false
+	op.phase = .Cancelling
+	return true
+}
+
+@(private)
+operation_active :: proc(op: ^Operation) -> bool {
+	return op != nil && (op.phase == .Queued || op.phase == .Running || op.phase == .Cancelling)
+}
+
+operation_progress :: proc(ops: ^Operations, attempt: Attempt, p: Progress) -> bool {
+	op := attempt_find(ops, attempt)
+	if !operation_active(op) || p.completed < op.progress.completed do return false
+	if total, known := p.total.?; known && total < p.completed { return false }
+	if op.progress.committing && !p.committing do return false
+	// The caller can reuse text from the previous snapshot.
+	next        := p
+	next.status  = strings.clone(p.status, os.heap_allocator()) or_else ""
+	next.details = strings.clone(p.details, os.heap_allocator()) or_else ""
+	progress_free(&op.progress)
+	op.progress = next
+	if op.phase == .Queued { op.phase = .Running }
+	return true
+}
+
+// Only the first accepted outcome authorises an announcement, even with multiple observers.
+operation_finish :: proc(ops: ^Operations, attempt: Attempt, outcome: Operation_Phase, status: string = "", details: string = "") -> bool {
+	if outcome != .Succeeded && outcome != .Failed && outcome != .Cancelled { return false }
+	op := attempt_find(ops, attempt)
+	if !operation_active(op) do return false
+	ctx := context
+	ctx.allocator = os.heap_allocator()
+	context       = ctx
+	p := op.progress
+	p.status, p.details = status, details
+	if !operation_progress(ops, attempt, p) do return false
+	op.phase = outcome
+
+	for item, i in collections.to_slice(&ops.active) {
+		if item == op { collections.ordered_remove(&ops.active, i); break }
+	}
+
+	_      = collections.append(&ops.recent, op)
+	limit := ops.history_limit > 0 ?ops.history_limit: 32
+
+	for ops.recent.count > limit {
+		old := ops.recent.data[0]
+		collections.ordered_remove(&ops.recent, 0)
+		collections.remove(&ops.by_id, old.attempt.id)
+		operation_free(old)
+	}
+
+	return true
+}

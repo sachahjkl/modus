@@ -7,6 +7,6 @@
 @(private)
 elevation_query :: proc() -> bool { return false }
 
-trusted_program :: proc(program: string) -> bool { return true }
+trusted_program :: proc(program: string) -> bool { _ = program; return true }
 
 dll_search_restrict :: proc() {}

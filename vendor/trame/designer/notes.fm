@@ -18,6 +18,11 @@ Label :: struct {
 	text: string,
 }
 
+// A ui.Toggle owns the translated text. These IDs stay stable when that text changes.
+Toggle_Ids :: struct {
+	key, widget_id, command_id: string,
+}
+
 // Bounds, step, and display unit for scalar numbers and vectors.
 Range :: struct {
 	min:  f64,

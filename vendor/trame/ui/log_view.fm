@@ -1,0 +1,266 @@
+#module ui
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+fmt :: #import "std:format"
+
+Log_Record :: struct {
+	sequence:  u64,
+	timestamp: string,
+	severity:  string,
+	source:    string,
+	text:      string,
+}
+
+Log_Filter :: struct {
+	generation: u64,
+	contains:   string,
+}
+
+Log_Order :: enum { Ascending, Descending }
+Log_Follow :: enum { Tail, Head }
+
+Log_Snapshot :: struct {
+	order: Log_Order,
+	generation, revision: u64,
+	rows:      []Log_Record,
+	ids:       []u64,
+	positions: collections.Map(u64, int),
+	storage:   []u8,
+	text:      []u8,
+	offsets:   []int,
+}
+
+// Keep messages together so even Copy All returns a slice.
+log_snapshot :: proc(input: []Log_Record, capacity: int, revision: u64, filter: Log_Filter = {}, order: Log_Order = .Ascending) -> (out: Log_Snapshot) {
+	assert(capacity > 0 && revision > 0)
+	out.order = order
+	out.generation, out.revision = filter.generation, revision
+	rows := input[max(0, len(input) - capacity):]
+	bytes, messages, count := 0, 0, 0
+
+	for row, i in rows {
+		assert(row.sequence > 0 && (i == 0 || row.sequence > rows[i - 1].sequence))
+		if filter.contains != "" && !strings.contains(row.text, filter.contains) { continue }
+		count    += 1
+		bytes    += len(row.timestamp) + len(row.severity) + len(row.source)
+		messages += len(row.text) + 1
+	}
+
+	out.storage, _ = memory.make_slice(u8, bytes, context.allocator)
+	out.text, _    = memory.make_slice(u8, messages, context.allocator)
+	out.offsets, _ = memory.make_slice(int, count + 1, context.allocator)
+	out.rows, _    = memory.make_slice(Log_Record, count, context.allocator)
+	out.ids, _     = memory.make_slice(u64, count, context.allocator)
+	out.positions  = collections.map_make(u64, int, count, context.allocator)
+	n, offset     := 0, 0
+
+	for i in 0..<len(rows) {
+		row := rows[order == .Descending ?len(rows) - 1 - i:i]
+		if filter.contains != "" && !strings.contains(row.text, filter.contains) { continue }
+		out.rows[n] = row
+		r     := &out.rows[n]
+		parts := []^string {&r.timestamp, &r.severity, &r.source}
+
+		for part in parts {
+			end := offset + len(part^)
+			copy(out.storage[offset:end], transmute([]u8) part^)
+			part^  = string(out.storage[offset:end])
+			offset = end
+		}
+
+		out.ids[n] = row.sequence
+		begin     := out.offsets[n]
+		copy(out.text[begin:], transmute([]u8) row.text)
+		r.text = string(out.text[begin:begin + len(row.text)])
+		out.text[begin + len(row.text)] = '\n'
+		out.offsets[n + 1] = begin + len(row.text) + 1
+		_  = collections.set(&out.positions, row.sequence, n)
+		n += 1
+	}
+
+	return
+}
+
+log_snapshot_destroy :: proc(data: ^Log_Snapshot) {
+	memory.free(data.rows, context.allocator)
+	memory.free(data.ids, context.allocator)
+	memory.free(data.storage, context.allocator)
+	memory.free(data.text, context.allocator)
+	memory.free(data.offsets, context.allocator)
+	collections.destroy(&data.positions)
+	data^ = {}
+}
+
+Log_View :: struct {
+	follow: Log_Follow,
+	filter: Log_Filter,
+	data:   Log_Snapshot,
+	list:   Virtual_List,
+	paused: bool,
+	first_visible_sequence: u64,
+	start, cursor: u64,
+	target:        f32,
+}
+
+// The queue passes ownership even when a newer request has overtaken the worker.
+log_publish :: proc(st: ^Log_View, result: ^Log_Snapshot) -> bool {
+	if result.generation != st.filter.generation || result.revision <= st.data.revision {
+		log_snapshot_destroy(result)
+		return false
+	}
+	log_snapshot_destroy(&st.data)
+	st.data, result^ = result^, {}
+	return true
+}
+
+log_view_destroy :: proc(st: ^Log_View) {
+	vlist_destroy(&st.list)
+	log_snapshot_destroy(&st.data)
+	st^ = {}
+}
+
+Log_Action_Kind :: enum { None, Copy, Reveal, Request_Older, Context_Menu }
+
+Log_Options :: struct {
+	draw_row:   proc(record: Log_Record, user: rawptr),
+	user:       rawptr,
+	row_height: f32,
+}
+
+Log_Action :: struct {
+	kind:        Log_Action_Kind,
+	first, last: u64,
+	source:      string,
+	rows:        []Log_Record,
+	text:        string,
+}
+
+@(private = "file")
+log_lower_bound :: proc(ids: []u64, sequence: u64, descending: bool) -> int {
+	lo, hi := 0, len(ids)
+
+	for lo < hi {
+		mid    := lo + (hi - lo) / 2
+		before := descending ?ids[mid] > sequence: ids[mid] < sequence
+		if before { lo = mid + 1 } else { hi = mid }
+	}
+
+	return lo
+}
+
+log_view :: proc(id: string, st: ^Log_View, options: Log_Options = {}) -> (action: Log_Action) {
+	data, v    := &st.data, &st.list
+	descending := data.order == .Descending
+	head       := st.follow == .Head
+	ids        := data.ids
+	n := len(ids)
+	v.no_typeahead       = true
+	v.sel, v.range_start = -1, nil
+	if st.cursor != 0 && n > 0 {
+		backward := descending ?st.cursor > st.start: st.cursor < st.start
+		lo       := log_lower_bound(ids, backward ?st.cursor: st.start, descending)
+		hi       := backward ?st.start: st.cursor
+		end      := log_lower_bound(ids, hi, descending)
+		if end == n || ids[end] != hi { end -= 1 }
+		if lo <= end {
+			v.sel, v.range_start = backward ?lo: end, backward ?end: lo
+		}
+	}
+	changed := v.ids_version != data.revision
+	h       := max(options.row_height > 0 ?options.row_height: tree_row_height(), 1)
+	b       := box_from_key(v.key)
+	if b != nil && b.view_target.y != st.target {
+		st.paused = head ?b.view_target.y > 0.5: b.view_target.y < max(0, vlist_total(v) - b.size.y) - 0.5
+	}
+	if b != nil && b.size.y > 0 && (changed || v.est != h) {
+		limit := max(0, f32(n) * h - b.size.y)
+		if !st.paused {
+			view_jump(b, head ?0: limit)
+		} else if st.first_visible_sequence != 0 {
+			at := log_lower_bound(ids, st.first_visible_sequence, descending)
+			view_jump(b, min(limit, f32(at) * h + max(0, b.view_off.y - v.anchor_top)))
+		}
+		v.has_anchor = false
+	}
+	if v.key != 0 && focus_key() == v.key && !keys_held_by_dialog(gs()) {
+		s := gs()
+
+		for event, i in collections.to_slice(&s.events.list) {
+			if s.events.consumed.data[i] do continue
+			if event.mods == { .Ctrl } && event.key == .A && n > 0 {
+				v.range_start, v.sel = 0, n - 1
+				st.paused = true
+			} else if event.mods == { .Ctrl } && event.key == (descending ? .End: .Home) && n > 0 {
+				action = {kind = .Request_Older, first = ids[descending ?n - 1:0]}
+			} else if event.mods == {} || event.mods == { .Shift } {
+				to := item_move_target(event.key, v.sel, n, 1, .Lines, max(1, v.page_rows - 1)) or_continue
+				if event.mods == {} || v.sel < 0 { v.range_start = to }
+				v.sel, v.reveal = to, LIST_REVEAL_FRAMES
+				st.paused       = event.key != (head ? .Home: .End) || event.mods != {}
+			} else { continue }
+			s.events.consumed.data[i] = true
+		}
+	}
+	shown, ok := vlist_open(id, v, ids, nil, nil, data.revision, &data.positions, h)
+	b = parent_box()
+	defer {
+		vlist_end(shown, ok)
+		if b.a11y != nil { b.a11y.multiselectable = true }
+	}
+	before := b.view_target.y
+	limit  := max(0, vlist_total(v) - b.size.y)
+	edge   := head ?f32(0): limit
+	if before != st.target {
+		if abs(before - edge) > 0.5 { st.paused = true }
+		else if v.reveal == 0 && !changed { st.paused = false }
+	}
+	if !st.paused && b.size.y > 0 && before != edge {
+		view_jump(b, edge)
+		gs().anim_busy = true
+	}
+	st.target = b.view_target.y
+	st.first_visible_sequence = n > 0 ?ids[vlist_row_at(v, b.view_off.y)]: 0
+
+	for i in shown.first..<shown.last {
+		r    := data.rows[i]
+		text := r.text
+		if options.draw_row == nil { text = fmt.temp("{}  {}  {}  {}", r.timestamp, r.severity, r.source, r.text) }
+		next({height = px(h)})
+		row := list_row_named(&v.list, i, text, fmt.temp("###tree_id_{}", r.sequence))
+		if row.pressed || row.right_clicked {
+			if row.right_clicked { action = { kind = .Context_Menu, first = r.sequence } }
+			if .Shift not_in row.mods || v.range_start == nil { v.range_start = i }
+			st.paused = true
+		}
+		if parent(row.box) {
+			if options.draw_row != nil {
+				// The virtual list also builds a margin for scrolling. Keep costly cells out of it.
+				top := vlist_row_top(v, i) - b.view_off.y
+				if top < b.size.y && top + h > 0 { options.draw_row(r, options.user) }
+				if b.size.y == 0 { gs().anim_busy = true }
+				continue
+			}
+			next({width = fill(), height = px(h)})
+			// A diagnostic can contain the label separator "##".
+			cell     := build_box({.Draw_Text}, "###record")
+			cell.text = strings.clone(text, frame_allocator()) or_else ""
+		}
+	}
+
+	st.start, st.cursor = 0, 0
+	if v.sel >= 0 && v.sel < n {
+		start := v.range_start.? or_else v.sel
+		st.start, st.cursor = ids[start], ids[v.sel]
+		if action.kind == .Context_Menu do return
+		if v.activated {
+			action = {kind = .Reveal, first = st.cursor, source = data.rows[v.sel].source}
+		} else if v.focused && key_press(.C, { .Ctrl }) {
+			lo, hi     := min(start, v.sel), max(start, v.sel)
+			action      = {kind = .Copy, first = ids[lo], last = ids[hi], rows = data.rows[lo:hi + 1]}
+			action.text = string(data.text[data.offsets[lo]:data.offsets[hi + 1] - 1])
+		}
+	}
+	return
+}

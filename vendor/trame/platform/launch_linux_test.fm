@@ -1,0 +1,44 @@
+#+build linux
+#module platform
+
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+
+@(test)
+launch_uses_the_press_on_the_calling_surface :: proc(t: ^testing.T) {
+	st, other: Wl_Window_State
+	launch_press(&st, 11, true)
+	launch_press(&st, 21, true)
+	launch_press(&st, 22, false)
+	launch_press(&other, 23, true)
+	testing.expect_value(t, st.launch_serial.? or_else 0, u32(21))
+	launch_press(&st, 0, true)
+	testing.expect_value(t, st.launch_serial.? or_else 1, u32(0))
+	launch_drop(&st)
+	testing.expect(t, st.launch_serial == nil)
+	testing.expect_value(t, other.launch_serial.? or_else 0, u32(23))
+}
+
+@(test)
+launches_finish_independently_and_close_once :: proc(t: ^testing.T) {
+	Reply :: struct { calls: int, received: bool }
+	done :: proc(user: rawptr, token: string) {
+		r         := (^Reply)(user)
+		r.calls   += 1
+		r.received = token == "gesture"
+	}
+	st: Wl_Window_State
+	a, b: Reply
+	testing.expect(t, !request_activation_token(nil, done, &a))
+	first      := memory.new(Launch_Token, os.heap_allocator()) or_else nil
+	second     := memory.new(Launch_Token, os.heap_allocator()) or_else nil
+	first^      = {owner = &st, .done, user = &a}
+	second^     = {owner = &st, .done, user = &b, next = first}
+	st.launches = second
+	launch_finish(first, "gesture")
+	launch_drop(&st)
+	launch_drop(&st)
+	testing.expect(t, a.calls == 1 && a.received)
+	testing.expect(t, b.calls == 1 && !b.received)
+}

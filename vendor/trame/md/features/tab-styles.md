@@ -1,5 +1,16 @@
 # The tabs' styles and the surface they frame: intent
 
+A drop preview reserves a place without claiming focus. Fill the visible tab shape with the
+opaque panel colour. A second outline or focus mark makes the preview look like a selected panel.
+
+A flush Folder strip sits in a window caption. Use straight sides and short separators between inactive neighbours.
+The first flush tab starts at the content edge. It has no foot, so any leading space belongs to the caller.
+Square a top corner only where it meets the window edge. A sidebar divider or a scroll clip is not a window edge.
+Use the same contour for keyboard focus.
+The selected tab opens onto the panel below. The same surface also paints a drag preview.
+An unsplit dock can put its strip in another box. Use that box for keys, focus, layout and drop coordinates.
+Keep the body in the dock so a split can reclaim its own strips without moving either editor.
+
 The code is `src/ui/tab_style.fm` (`Tab_Style`, `Tab_Surface`, `tabs_over`, every style's draw), `tab_face.fm` (the
 face of a tab, a Folder's chosen silhouette: [tabs.md](tabs.md)), `tab_panel.fm` (`ui.tab_panel`) and `ui.tabs_ex`
 (`widgets_ext.fm`). How a program uses them: [docs/widgets.md](../../../docs/widgets.md) ("Tabs over a surface of their

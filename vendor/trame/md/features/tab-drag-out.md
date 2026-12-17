@@ -1,5 +1,12 @@
 # A tab dragged out of its bar (`ui.Tab_Out`)
 
+Keep the hit grid independent of the animated gap. Each program can use the same gap arithmetic
+with its own transport. Remove the held item before opening the destination slot. The gap index
+always addresses the original row, including the held item.
+
+An icon copied from the window needs its own alpha at the rounded corners and shadow.
+Only the opaque card belongs to the tab. Never carry the surrounding file names into another window.
+
 A person holds a tab and drags it. At every moment, on every system, they see two things: what they carry (it follows
 the pointer) and where it lands (a marker in a bar, or a new window). Before this piece each program had its own drag:
 Wren `src/browser/tab_drag.fm`, classeur `src/tab_drag.fm`, and the views' docking (`ui/docking.fm`,
@@ -13,11 +20,13 @@ while the drag blocked the thread, so nothing moved and no bar showed a marker.
    - a real window that the compositor moves (Wayland with `xdg_toplevel_drag_v1`: `platform.drag_carry_supported`);
    - the system drag's icon (every system; on Wayland without carry it is the only one).
 2. A bar shows where the tab lands, so its window must draw frames while the pointer is over it. A system drag blocks
-   the thread (`drag_start`). The program draws from inside the drag: `Drag_Carry.frame`, called on each turn of the
-   drag's loop on Wayland and X11, with or without a carried window.
-3. Every window of the program answers at once during its own drag. The system asks synchronously, and the program's
-   next frame comes only after the drag. `deliver_drop` calls a window's `Drop_Sync` while any `drag_start` of the
-   thread runs, not only on the source window.
+   the thread (`drag_start`). Wayland and X11 call `Drag_Carry.frame` from the drag loop, with or without a carried window.
+   Windows calls `Drag_Carry.local_drop_frame` between frames, after a local target answers and the Shell updates the drag image.
+   Local enter, motion, leave and drop are sufficient to update the marker. The Shell owns pointer feedback elsewhere.
+   The callbacks are separate because a target can already draw within its handler, as the scripted file tree does.
+   Keep the source and targets alive until the drag returns. A frame in the drag can draw the preview but cannot start another drag.
+3. Every window of the program answers at once during its own drag. The system asks synchronously while the normal
+   frame loop is blocked. A local target calls its `Drop_Sync` while any `drag_start` runs on the same thread.
 4. What a drop means belongs to the program: a tab moved, a tab adopted from another process, a folder opened. The
    toolkit says where (a bar and a gap, outside, or taken by another program) and gives the end to the program.
 
@@ -27,9 +36,10 @@ while the drag blocked the thread, so nothing moved and no bar showed a marker.
 
 | System | Transport | What follows the pointer |
 |---|---|---|
-| Windows, X11 | `Window` | a real window: `program.open` makes it when the tab leaves its bar; the toolkit moves it at each move |
+| Windows, X11 with `program.open` | `Window` | the program creates a window at lift and the toolkit moves it with the pointer |
+| Any desktop without `program.open` | `Icon` | the program creates a window only after release, so a captured tab must follow the pointer |
 | Wayland with xdg-toplevel-drag | `Carried` | a real window, attached to a system drag; the compositor moves it |
-| Wayland without it | `Icon` | the drag icon: the tab over a thumbnail of its content, translucent |
+| Wayland without it | `Icon` | the tab held at the original press point |
 | any, `cross_process` set | `Icon` | as above: only a system drag reaches another process |
 
 `program.open` returns the source window itself for a tab alone in its window. Nothing is detached for `Icon` until
@@ -43,7 +53,7 @@ One `Tab_Out` per program, shared by all its windows.
 |---|---|---|---|
 | Idle | a press on a tab (`tab_out_signal`, `tab_out_press`) | Held | the grab: the pointer minus the tab's top left |
 | Held | a move under `drag_threshold` | Held | none: a click is still possible |
-| Held | the release | Idle | no end: the program's click |
+| Held | the release | Idle | no end: the program's click. Motion after the release in the same frame cannot lift the tab. |
 | Held | a move past `drag_threshold` | Lifted | the transport chosen; `Icon`: the window's picture asked |
 | Lifted | a move over a registered bar | Lifted | `place` = that bar and gap: the marker, the other tabs make room |
 | Lifted | off every bar, beyond `TAB_OUT_DETACH_EM` across its own bar or out of the window | Lifted, `out` | `tab_out_run` starts the transport between frames |
@@ -60,7 +70,9 @@ One `Tab_Out` per program, shared by all its windows.
 - With `Window` and `Carried`, `Moved` means "the tab leaves the window made for it": the program moves it, and that
   window closes empty. `New_Window` means "keep that window". With `Icon`, `New_Window` asks the program to open one;
   the compositor places it.
-- Wayland cannot tell Escape from a release over nothing: wlroots sends `cancelled` for both, and neither gives the
+- If Wayland delivers Escape to the source during a drag, cancel the tab move. An explicit key event
+  distinguishes cancellation from a release over an empty desktop.
+- Without that key event, Wayland cannot distinguish the two: wlroots sends `cancelled` for both, and neither gives the
   client the key or the button. Both are `New_Window`, as in Firefox and Chromium. With carry the window is already
   where the person sees it, so the result is the same.
 - The pointer is read once a build of the source window, in its first `tab_out_bar`: its position, `State.buttons_down`,
@@ -85,14 +97,24 @@ its live region.
 
 ## The icon (`tab_out_icon`)
 
-- The source window's frame is captured once, at the lift (`render.capture_request` on `Tab_Out.renderer`, the whole
-  frame). The tab and the content are cut from it. One capture holds both, so the parts match. The content is the
-  window's part beyond the bar: below a row of tabs, to the right of a sidebar.
-- The tab at its size at the top, the content under it scaled to `TAB_OUT_ICON_WIDTH_PX` and cut at
-  `TAB_OUT_ICON_HEIGHT_PX`, a 1 px border in the theme's border colour around the shape of both, and
-  `TAB_OUT_ICON_ALPHA` over the whole. The hot spot is where the tab was held.
-- The capture is asynchronous. `tab_out_run` waits up to `TAB_OUT_PICTURE_FRAMES` turns, then starts without it: a
-  plate of the tab's size in the accent. The icon cannot change once the drag runs.
+- With a card callback the program supplies the icon and title. The root owns the floating card so
+  the strip cannot clip it. Draw it only outside a destination, until the native icon takes over.
+  Capture the card itself, never its shadow. Scale the original press by the captured dimensions.
+  Moving the capture inside the client must not change the insertion width or the native hot spot.
+- Without a card, capture only the tab at lift. Reading a window-sized picture for a tab scales with the whole display
+  and exposes document content. Add the shadow margin to both press coordinates so the tab does not jump.
+  On Wayland, a bar that draws the insertion preview replaces the floating image. Otherwise a wide card
+  covers the intended slot and its neighbours. Restore the same image on leave, without a second offset.
+- Keep the tab opaque. Replace the corner pixels and outer margin before the system sees the image.
+- Each window owns its readback. Poll it in the source build, while the shared renderer holds that
+  surface. Between frames the renderer can hold a different window.
+- The capture is asynchronous. Count at most one pending readback per source build, including the read between
+  frames if the renderer still holds the source. Calls made with another surface bound spend no attempts.
+  A short monotonic deadline limits the wait if the source stops drawing. On expiry, the accent plate takes over.
+  The icon cannot change once the drag runs.
+- The drag and its capture share a ticket. The drag can abandon the ticket after the renderer switches surfaces.
+  The renderer reaps that capture when it binds its surface again. A new capture has its own ticket, so an old
+  drag cannot cancel it. The ticket never refers to a window or to the address of a surface.
 - The theme's colours are read in the builds (`tab_out_bar`): the icon is made between frames, where no theme is
   current.
 
@@ -127,13 +149,19 @@ ui.tab_out_window_gone(&app.tab_out, win)       // a window closes
   say it, and a guess is wrong on one compositor or another.
 - The program's own slot rules (Wren's pinned tabs and groups) in the toolkit: the gap is an index among the bar's
   tabs; the program maps it to its slot in `ended`, as it maps a click.
+- A custom Windows `IDropSource`: the local target's `Drop_Sync` updates the marker before the frame runs.
+  `QueryContinueDrag` has no target state. The default source keeps the Shell image and drop behavior.
 
 ## Open
 
-- Windows: `SHDoDragDrop` uses the system's default drop source, so no frame runs during a system drag there (only
-  `cross_process` uses one on Windows). An `IDropSource` of ours, whose `QueryContinueDrag` calls `Drag_Carry.frame`,
-  closes this.
 - The views' docking drag (`ui.Views`, section 2.6 of [views.md](views.md)) shows nothing outside the owner window
   until the release: it can use `Tab_Out` with the `Window` transport for its External drops.
 - The `Window` transport over two overlapping windows of the program picks the first registered bar under the point;
   the system's z-order is not read.
+
+## Local transfers
+
+A program can move its model in the end callback alone. The system still requires a nonempty
+offer, so supply a private marker when the program exports nothing. Use an icon if the program
+cannot open a carried window. The tab drag borrows each window's drop handler only for its lifetime.
+Restore the handler and its context together so file drops still work afterwards.

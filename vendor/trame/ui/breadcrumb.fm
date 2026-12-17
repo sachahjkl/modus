@@ -1,0 +1,139 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "std:math"
+i18n :: #import "../i18n"
+lucide :: #import "../lucide"
+
+Breadcrumb_Item :: struct {
+	id, label: string,
+	tip:       string,
+	omit_separator: bool,
+}
+
+Breadcrumb_Event :: struct {
+	id:        string,
+	elsewhere: bool,
+	box:       ^Box,
+}
+
+breadcrumb :: proc(id: string, items: []Breadcrumb_Item, name: string = "") -> (ev: Breadcrumb_Event) {
+	next_default({width = fill(), height = px(math.round(dense(font_size() * CONTROL_HEIGHT_EM)))})
+	set_next_axis(.X, .Center)
+	frame := build_box({.Clip}, id)
+	a11y_default(frame, {role = .Navigation, name = name != "" ?name: i18n.tr("Path")})
+	if parent(frame) { ev = breadcrumb_parts(frame, items) }
+	ev.box = frame
+	return
+}
+
+@(private = "file")
+breadcrumb_width :: proc(item: Breadcrumb_Item, pad, glyph: f32) -> f32 {
+	ts := top_style()
+	return math.ceiling(text_width(ts.font, ts.font_size, item.label)) + 2 * pad + (item.omit_separator ?0: glyph)
+}
+
+// The menu covers [start, stop). Reserve room for the current label before any ancestors.
+@(private = "file")
+Breadcrumb_Fit :: struct { start, stop: int, more, limit: f32 }
+
+@(private = "file")
+breadcrumb_fit :: proc(items: []Breadcrumb_Item, room, height, pad, glyph: f32) -> (fit: Breadcrumb_Fit) {
+	if room <= 0 do return
+	last    := len(items) - 1
+	current := breadcrumb_width(items[last], pad, 0)
+	if last == 0 {
+		if current > room { fit.limit = room }
+		return
+	}
+	fit.more   = min(height, max(f32(1), (room - glyph) * 0.4))
+	available := max(f32(1), room - fit.more - glyph)
+	root      := breadcrumb_width(items[0], pad, glyph)
+	if last > 1 && root + current <= available { fit.start = 1; available -= root }
+	// A short hidden segment can cost less than the menu itself.
+	fit.stop = last
+	full    := root + current
+
+	for i := last - 1; i > 0; i -= 1 {
+		w    := breadcrumb_width(items[i], pad, glyph)
+		full += w
+		if i == fit.stop - 1 && current + w <= available {
+			available -= w
+			fit.stop   = i
+		} else if full > room { break }
+	}
+
+	if full <= room do return {}
+	if current > available { fit.limit = available }
+	return
+}
+
+@(private)
+breadcrumb_parts :: proc(frame: ^Box, items: []Breadcrumb_Item, reserve: f32 = 0, folders: bool = false) -> (ev: Breadcrumb_Event) {
+	if len(items) == 0 do return
+	s      := gs()
+	em     := font_size()
+	ts     := top_style()
+	pad    := math.round(em * 0.35)
+	gap    := math.round(em * 0.1)
+	glyph  := math.ceiling(text_width(ts.font, ts.font_size, "/")) + 2 * gap
+	inset  := math.round(em * 0.2)
+	edge   := border_inset(frame) + inset
+	height := math.round(em * 1.6)
+	if frame.size.y > 0 && frame.pref[.Y].kind != .Children_Sum { height = max(em, frame.size.y - 2 * edge) }
+	last  := len(items) - 1
+	width := frame.size.x
+	if frame.first_build == s.build_index { width = frame.pref[.X].kind == .Pixels ?frame.pref[.X].value: 0 }
+	room: f32
+	if width > 0 && frame.pref[.X].kind != .Children_Sum {
+		room  = max(f32(1), width - 2 * edge)
+		room -= min(reserve, room * 0.35)
+	}
+	fit         := breadcrumb_fit(items, room, height, pad, glyph)
+	start, stop := fit.start, fit.stop
+	ground      := backdrop_under(s, frame)
+	weak        := readable(color("weak text"), ground, 4.5)
+	spacer(px(inset))
+
+	for k := 0; k <= last; k += 1 {
+		if k == start && stop > start {
+			menu_id := fmt.temp("###path_bar_more_{:x}", u64(frame.key))
+			next({width = px(fit.more), height = px(height)})
+			sig := button("pb_more", icon = lucide.ELLIPSIS, o = {icon_font = lucide_icons(), tip = folders ?i18n.tr("The folders above"): i18n.tr("More")})
+			if sig.clicked { menu_open(menu_id, sig.box.rect, sig.box.key, from_keyboard = !sig.pointer_clicked) }
+			if menu(menu_id) {
+				#reverse for item, i in items[start:stop] {
+					// Depth distinguishes repeated labels without exposing internal IDs.
+					text := fmt.temp("{}  ·  {}###crumb_{}", text_shown(item.label), start + i + 1, item.id)
+					row  := menu_item_ex(text, icon = folders ?lucide.FOLDER: "", icon_font = lucide_icons(), stable = true)
+					if row.box != nil { row.box.name = fmt.to_string("pb_more_{}", start + i, allocator = frame_allocator()) }
+					if row.clicked || row.middle_clicked { ev.id, ev.elsewhere = item.id, row.middle_clicked || .Ctrl in row.mods }
+				}
+			}
+			breadcrumb_separator(0, height, gap)
+			k = stop
+		}
+		item := items[k]
+		next({width = text_size(pad), height = px(height), text_pad = 0, fg = k == last ?readable(color("text"), ground, 4.5): weak})
+		a11y({current = k == last ? .Location: .False, position = k + 1, set_size = len(items)})
+		// A row elides long labels instead of wrapping outside the bar.
+		options := Button_Options {face = .Ghost, tip = item.tip}
+		if k == last && fit.limit > 0 { options.face, options.width = .Row, px(fit.limit) }
+		sig := button(fmt.temp("###crumb_{}", item.id), item.label, o = options)
+		// Session selectors describe the position. Focus and presses belong to the destination.
+		sig.box.name = fmt.to_string("pb_part_{}", k, allocator = frame_allocator())
+		if sig.clicked || sig.middle_clicked { ev.id, ev.elsewhere = item.id, sig.middle_clicked || .Ctrl in sig.mods }
+		if k != last && !item.omit_separator { breadcrumb_separator(k + 1, height, gap) }
+	}
+
+	return
+}
+
+@(private = "file")
+breadcrumb_separator :: proc(index: int, height, pad: f32) {
+	if tags("weak") {
+		next({width = text_size(pad), height = px(height), text_pad = 0, text_align = .Center})
+		a11y({ignore = true})
+		label(fmt.temp("/###pb_sep_{}", index))
+	}
+}

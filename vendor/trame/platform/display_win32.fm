@@ -4,7 +4,6 @@
 time :: #import "std:temporal"
 win :: #import "std:sys/windows"
 #import "std:memory"
-#import "std:os"
 
 // Refresh rate of the monitor a window is on, and a wait on a handle that keeps taking the window's input.
 //
@@ -37,19 +36,19 @@ DISPLAYCONFIG_PATH_INFO :: struct {
 	scan_line:      u32,
 	available:      win.BOOL,
 	target_flags:   u32,
-	flags:          u32,
+	flags: u32,
 }
 #assert(size_of(DISPLAYCONFIG_PATH_INFO) == 72)
 
 @(private = "file")
 DISPLAYCONFIG_MODE_INFO :: struct {
-	info_type: u32,   // 1 source, 2 target, 3 desktop image
+	info_type: u32, // 1 source, 2 target, 3 desktop image
 	id:        u32,
 	adapter:   win.LUID,
 	using _: struct #raw_union {
 		raw: [48]u8,
-		target: struct {   // DISPLAYCONFIG_VIDEO_SIGNAL_INFO
-			pixel_rate: u64,
+		target: struct { // DISPLAYCONFIG_VIDEO_SIGNAL_INFO
+			pixel_rate:   u64,
 			hsync, vsync: DISPLAYCONFIG_RATIONAL,
 		},
 	},
@@ -68,8 +67,8 @@ DISPLAYCONFIG_SOURCE_DEVICE_NAME :: struct {
 @(private = "file") DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME :: 1
 @(private = "file") DISPLAYCONFIG_PATH_MODE_IDX_INVALID :: 0xffffffff
 
-@(private = "file") DISPLAY_MODES_MAX :: 4096        // bounds the enumeration of a monitor's modes
-@(private = "file") DISPLAY_CONFIG_ATTEMPTS :: 3     // the topology can change between the two calls of QueryDisplayConfig
+@(private = "file") DISPLAY_MODES_MAX :: 4096 // bounds the enumeration of a monitor's modes
+@(private = "file") DISPLAY_CONFIG_ATTEMPTS :: 3 // the topology can change between the two calls of QueryDisplayConfig
 
 // DWM_TIMING_INFO (dwmapi.h, packed): only the rate is read here.
 @(private)
@@ -100,13 +99,13 @@ DWM_TIMING_INFO :: struct #packed {
 
 // The refresh rate of the window's monitor (cached: cheap to call every frame). `serial` changes when it does.
 display_info :: proc(w: ^Window) -> Display_Info {
-	if w.offscreen { return offscreen_display(w) }   // (a headless browser paces its own frames: this only feeds the rate a page reads, screen.refresh)
+	if w.offscreen do return offscreen_display(w) // (a headless browser paces its own frames: this only feeds the rate a page reads, screen.refresh)
 	mon := win.MonitorFromWindow(w.hwnd, .MONITOR_DEFAULTTONEAREST)
 	if w.display_stale || rawptr(mon) != w.display.monitor {
 		w.display_stale = false
 		d := query_display(mon)
 		if d.hz != w.display.hz || d.max_hz != w.display.max_hz || d.source != w.display.source || d.monitor != w.display.monitor {
-			d.serial = w.display.serial + 1
+			d.serial  = w.display.serial + 1
 			w.display = d
 		}
 	}
@@ -119,11 +118,11 @@ display_invalidate :: proc(w: ^Window) { w.display_stale = true }
 // The pixel size of the monitor the window is on (the whole screen, not the work area); of the virtual screen for an
 // offscreen window. {0, 0} when it cannot be read. Used for a fixed surface the size of the screen (render.set_fixed_surface).
 monitor_size :: proc(w: ^Window) -> [2]int {
-	if w == nil { return {} }
-	if w.offscreen { return virtual_screen().size }
+	if w == nil do return {}
+	if w.offscreen do return virtual_screen().size
 	mon := win.MonitorFromWindow(w.hwnd, .MONITOR_DEFAULTTONEAREST)
-	mi := win.MONITORINFO{cbSize = size_of(win.MONITORINFO)}
-	if !win.GetMonitorInfoW(mon, &mi) { return {} }
+	mi  := win.MONITORINFO {cbSize = size_of(win.MONITORINFO)}
+	if !win.GetMonitorInfoW(mon, &mi) do return {}
 	return {int(mi.rcMonitor.right - mi.rcMonitor.left), int(mi.rcMonitor.bottom - mi.rcMonitor.top)}
 }
 
@@ -133,11 +132,11 @@ query_display :: proc(mon: win.HMONITOR) -> (d: Display_Info) {
 	mi: win.MONITORINFOEXW
 	mi.cbSize = size_of(win.MONITORINFOEXW)
 	if !win.GetMonitorInfoW(mon, (^win.MONITORINFO)(&mi)) {
-		d = fallback_rate(d, nil)
+		d        = fallback_rate(d, nil)
 		d.max_hz = d.hz
 		return
 	}
-	if num, den, ok := display_config_rate(mi.szDevice[:]); ok {
+	if num, den, ok := display_config_rate(mi.szDevice); ok {
 		d.numerator, d.denominator, d.hz, d.source = num, den, f64(num) / f64(den), .Display_Config
 	} else {
 		d = fallback_rate(d, &mi.szDevice[0])
@@ -149,15 +148,17 @@ query_display :: proc(mon: win.HMONITOR) -> (d: Display_Info) {
 // The highest rate of the monitor's modes at its current size and orientation (EnumDisplaySettings: whole hertz). 0: unknown.
 @(private = "file")
 mode_max_rate :: proc(device: ^u16) -> (hz: f64) {
-	cur := win.DEVMODEW{dmSize = size_of(win.DEVMODEW)}
+	cur := win.DEVMODEW {dmSize = size_of(win.DEVMODEW)}
 	if !win.EnumDisplaySettingsW(win.wstring(device), win.ENUM_CURRENT_SETTINGS, &cur) { return 0 }
-	for i in 0 ..< u32(DISPLAY_MODES_MAX) {
-		dm := win.DEVMODEW{dmSize = size_of(win.DEVMODEW)}
-		if !win.EnumDisplaySettingsW(win.wstring(device), i, &dm) { break }
+
+	for i in 0..<u32(DISPLAY_MODES_MAX) {
+		dm := win.DEVMODEW {dmSize = size_of(win.DEVMODEW)}
+		if !win.EnumDisplaySettingsW(win.wstring(device), i, &dm) do break
 		if dm.dmPelsWidth == cur.dmPelsWidth && dm.dmPelsHeight == cur.dmPelsHeight && dm.dmBitsPerPel == cur.dmBitsPerPel && dm.dmDisplayFrequency > 1 {
 			hz = max(hz, f64(dm.dmDisplayFrequency))
 		}
 	}
+
 	return
 }
 
@@ -167,9 +168,9 @@ mode_max_rate :: proc(device: ^u16) -> (hz: f64) {
 // with E_INVALIDARG): for a window on another monitor there is no answer (ok false; `render.measured_refresh_hz`, the swap
 // chain's own statistics, is the window's). Its count of refreshes is no help: it counts the calls of the process.
 display_live_hz :: proc(w: ^Window) -> (hz: f64, ok: bool) {
-	if w.offscreen { return 0, false }
-	if win.MonitorFromWindow(w.hwnd, .MONITOR_DEFAULTTONEAREST) != win.MonitorFromPoint({0, 0}, .MONITOR_DEFAULTTOPRIMARY) { return 0, false }
-	ti := DWM_TIMING_INFO{cbSize = size_of(DWM_TIMING_INFO)}
+	if w.offscreen do return 0, false
+	if win.MonitorFromWindow(w.hwnd, .MONITOR_DEFAULTTONEAREST) != win.MonitorFromPoint({ 0, 0 }, .MONITOR_DEFAULTTOPRIMARY) { return 0, false }
+	ti := DWM_TIMING_INFO {cbSize = size_of(DWM_TIMING_INFO)}
 	if win.FAILED(DwmGetCompositionTimingInfo(nil, &ti)) || ti.rateRefresh[0] == 0 || ti.rateRefresh[1] == 0 { return 0, false }
 	return f64(ti.rateRefresh[0]) / f64(ti.rateRefresh[1]), true
 }
@@ -178,13 +179,13 @@ display_live_hz :: proc(w: ^Window) -> (hz: f64, ok: bool) {
 fallback_rate :: proc(d: Display_Info, device: ^u16) -> Display_Info {
 	d := d
 	if device != nil {
-		dm := win.DEVMODEW{dmSize = size_of(win.DEVMODEW)}
+		dm := win.DEVMODEW {dmSize = size_of(win.DEVMODEW)}
 		if win.EnumDisplaySettingsW(win.wstring(device), win.ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1 {
 			d.numerator, d.denominator, d.hz, d.source = u32(dm.dmDisplayFrequency), 1, f64(dm.dmDisplayFrequency), .Mode
 			return d
 		}
 	}
-	ti := DWM_TIMING_INFO{cbSize = size_of(DWM_TIMING_INFO)}
+	ti := DWM_TIMING_INFO {cbSize = size_of(DWM_TIMING_INFO)}
 	if win.SUCCEEDED(DwmGetCompositionTimingInfo(nil, &ti)) && ti.rateRefresh[0] > 0 && ti.rateRefresh[1] > 0 {
 		d.numerator, d.denominator, d.source = ti.rateRefresh[0], ti.rateRefresh[1], .Dwm
 		d.hz = f64(d.numerator) / f64(d.denominator)
@@ -197,17 +198,18 @@ fallback_rate :: proc(d: Display_Info, device: ^u16) -> Display_Info {
 // The rate of the active path whose source is the GDI device `device` (\\.\DISPLAYn).
 @(private = "file")
 display_config_rate :: proc(device: []u16) -> (num, den: u32, ok: bool) {
-	for _ in 0 ..< DISPLAY_CONFIG_ATTEMPTS {
+	for _ in 0..<DISPLAY_CONFIG_ATTEMPTS {
 		np, nm: u32
 		if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) != 0 || np == 0 { return }
 		paths, _ := memory.make_slice(DISPLAYCONFIG_PATH_INFO, int(np), context.temp_allocator)
 		modes, _ := memory.make_slice(DISPLAYCONFIG_MODE_INFO, int(nm), context.temp_allocator)
-		res := QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, raw_data(paths), &nm, raw_data(modes), nil)
-		if res == 122 { continue }   // ERROR_INSUFFICIENT_BUFFER: the topology changed in between
-		if res != 0 { return }
+		res      := QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, raw_data(paths), &nm, raw_data(modes), nil)
+		if res == 122 do continue // ERROR_INSUFFICIENT_BUFFER: the topology changed in between
+		if res != 0 do return
+
 		for p in paths[:np] {
-			name := DISPLAYCONFIG_SOURCE_DEVICE_NAME{type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size = size_of(DISPLAYCONFIG_SOURCE_DEVICE_NAME), adapter = p.source_adapter, id = p.source_id}
-			if DisplayConfigGetDeviceInfo(&name) != 0 || !wide_equal(name.gdi_name[:], device) { continue }
+			name := DISPLAYCONFIG_SOURCE_DEVICE_NAME {type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size = size_of(DISPLAYCONFIG_SOURCE_DEVICE_NAME), adapter = p.source_adapter, id = p.source_id}
+			if DisplayConfigGetDeviceInfo(&name) != 0 || !wide_equal(name.gdi_name, device) { continue }
 			r := p.refresh
 			// the target mode's signal timing, when the path's rate is not filled in
 			if (r.numerator == 0 || r.denominator == 0) && p.target_mode != DISPLAYCONFIG_PATH_MODE_IDX_INVALID && p.target_mode < nm && modes[p.target_mode].info_type == 2 {
@@ -215,19 +217,22 @@ display_config_rate :: proc(device: []u16) -> (num, den: u32, ok: bool) {
 			}
 			if r.numerator > 0 && r.denominator > 0 { return r.numerator, r.denominator, true }
 		}
+
 		return
 	}
+
 	return
 }
 
 @(private = "file")
 wide_equal :: proc(a, b: []u16) -> bool {
-	for i in 0 ..< max(len(a), len(b)) {
-		x := i < len(a) ? a[i] : 0
-		y := i < len(b) ? b[i] : 0
-		if x != y { return false }
-		if x == 0 { return true }
+	for i in 0..<max(len(a), len(b)) {
+		x := i < len(a) ?a[i]: 0
+		y := i < len(b) ?b[i]: 0
+		if x != y do return false
+		if x == 0 do return true
 	}
+
 	return true
 }
 
@@ -236,25 +241,29 @@ wide_equal :: proc(a, b: []u16) -> bool {
 // messages (paint, size, timers...) stay queued for poll_events. Returns true when the handle was signaled.
 // For the swap chain's frame latency object (render.wait_frame_slot): the frame then starts on the fresh input.
 // `until_press`: a key or a button taken ends the wait (wait_slot).
-wait_handle :: proc(w: ^Window, handle: rawptr, timeout_ms: int = 0, until_press: bool = false) -> bool {
-	if handle == nil { return true }
-	if w.in_poll { return win.WaitForSingleObject(win.HANDLE(handle), timeout_ms > 0 ? u32(timeout_ms) : win.INFINITE) == win.WAIT_OBJECT_0 }
-	w.in_poll = true   // a nested poll (a frame callback) takes nothing
-	pumping += 1
+// `prefer_handle`: if a press ends the wait, first take a signal that is already available.
+wait_handle :: proc(w: ^Window, handle: rawptr, timeout_ms: int = 0, until_press: bool = false, prefer_handle: bool = false) -> bool {
+	if handle == nil do return true
+	if w.in_poll { return win.WaitForSingleObject(win.HANDLE(handle), timeout_ms > 0 ?u32(timeout_ms): win.INFINITE) == win.WAIT_OBJECT_0 }
+	w.in_poll = true // a nested poll (a frame callback) takes nothing
+	pumping  += 1
 	defer {
 		w.in_poll = false
-		pumping -= 1
+		pumping  -= 1
 	}
 	if !w.keep_events { drop_returned(w) }
 	w.keep_events = true
-	start := time.monotonic_now()
+	start        := time.monotonic_now()
 	h := win.HANDLE(handle)
 	QS_WAKE :: win.QS_KEY | win.QS_MOUSEMOVE | win.QS_MOUSEBUTTON
 	MWMO_INPUTAVAILABLE :: 0x4
 	flags := u32(MWMO_INPUTAVAILABLE)
+
 	for {
 		took := take_input(w)
-		if until_press && press_waits(w) { return false }
+		if until_press && press_waits(w) {
+			return prefer_handle && win.WaitForSingleObject(h, 0) == win.WAIT_OBJECT_0
+		}
 		ms := u32(win.INFINITE)
 		if timeout_ms > 0 {
 			left := f64(timeout_ms) - time.duration_milliseconds(time.monotonic_since(start))
@@ -268,21 +277,23 @@ wait_handle :: proc(w: ^Window, handle: rawptr, timeout_ms: int = 0, until_press
 			// woken for input that is not ours to take (another window's filter): wait for new input only from now on
 			if !took { flags = 0 }
 		case:
-			if r == win.WAIT_TIMEOUT { return false }
-			return win.WaitForSingleObject(h, 0) == win.WAIT_OBJECT_0   // WAIT_FAILED: give up waiting
+			if r == win.WAIT_TIMEOUT do return false
+			return win.WaitForSingleObject(h, 0) == win.WAIT_OBJECT_0 // WAIT_FAILED: give up waiting
 		}
 	}
 }
 
 // Keyboard and mouse messages of the thread: dispatched now (the window procedure stamps and queues them).
 @(private = "file")
-take_input :: proc(w: ^Window) -> (took: bool) {
+take_input :: proc(_: ^Window) -> (took: bool) {
 	msg: win.MSG
-	WM_MOUSE_LAST :: 0x020E   // WM_MOUSEHWHEEL
+	WM_MOUSE_LAST :: 0x020E // WM_MOUSEHWHEEL
+
 	for win.PeekMessageW(&msg, nil, win.WM_KEYFIRST, win.WM_KEYLAST, win.PM_REMOVE) || win.PeekMessageW(&msg, nil, win.WM_MOUSEFIRST, WM_MOUSE_LAST, win.PM_REMOVE) {
 		took = true
 		win.TranslateMessage(&msg)
 		win.DispatchMessageW(&msg)
 	}
+
 	return
 }

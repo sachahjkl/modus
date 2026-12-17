@@ -8,8 +8,9 @@ turn :: #import "../turn"
 
 // Each pixel its luma (BT.601: (77 r + 150 g + 29 b + 128) / 256), in grey.
 grayscale :: proc(img: Image) #no_bounds_check {
-	if !valid(img) { return }
+	if !valid(img) do return
 	n := img.width * img.height * 4
+
 	for i := 0; i < n; i += 4 {
 		p := img.pixels[i:][:4]
 		y := u8(luma(p[0], p[1], p[2]))
@@ -24,8 +25,9 @@ luma :: #force_inline proc "contextless" (r, g, b: u8) -> u32 {
 
 // Each colour 255 minus itself.
 invert :: proc(img: Image) #no_bounds_check {
-	if !valid(img) { return }
+	if !valid(img) do return
 	n := img.width * img.height * 4
+
 	for i := 0; i < n; i += 4 {
 		p := img.pixels[i:][:4]
 		p[0], p[1], p[2] = 255 - p[0], 255 - p[1], 255 - p[2]
@@ -35,24 +37,27 @@ invert :: proc(img: Image) #no_bounds_check {
 // `brightness` from -1 (black) to 1 (white) is added; `contrast` from -1 (flat grey) to 1 (black and white) spreads the
 // colours from the middle grey (GIMP's: the slope is the tangent of (contrast + 1) eighths of a turn). 0 and 0 change nothing.
 brightness_contrast :: proc(img: Image, brightness, contrast: f32) {
-	if !valid(img) { return }
-	c := clamp(contrast, -1, 0.999)
+	if !valid(img) do return
+	c     := clamp(contrast, -1, 0.999)
 	slope := turn.tan((c + 1) / 8)
 	table: [256]u8
+
 	for &v, i in table {
 		x := (f32(i) - 127.5) * slope + 127.5 + clamp(brightness, -1, 1) * 255
-		v = u8(clamp(x, 0, 255) + 0.5)
+		v  = u8(clamp(x, 0, 255) + 0.5)
 	}
+
 	apply_table(img, &table)
 }
 
 // Pixels whose luma is `level` or more become white, the others black.
 threshold :: proc(img: Image, level: u8) #no_bounds_check {
-	if !valid(img) { return }
+	if !valid(img) do return
 	n := img.width * img.height * 4
+
 	for i := 0; i < n; i += 4 {
-		p := img.pixels[i:][:4]
-		v: u8 = luma(p[0], p[1], p[2]) >= u32(level) ? 255 : 0
+		p    := img.pixels[i:][:4]
+		v: u8 = luma(p[0], p[1], p[2]) >= u32(level) ?255: 0
 		p[0], p[1], p[2] = v, v, v
 	}
 }
@@ -92,6 +97,7 @@ sepia :: proc(img: Image) {
 @(private = "file")
 apply_table :: proc(img: Image, table: ^[256]u8) #no_bounds_check {
 	n := img.width * img.height * 4
+
 	for i := 0; i < n; i += 4 {
 		p := img.pixels[i:][:4]
 		p[0], p[1], p[2] = table[p[0]], table[p[1]], table[p[2]]
@@ -105,15 +111,19 @@ FIXED :: 4096
 // Each colour (r, g, b) becomes m * (r, g, b), cut to 0..255.
 @(private = "file")
 apply_matrix :: proc(img: Image, m: [3][3]f32) #no_bounds_check {
-	if !valid(img) { return }
+	if !valid(img) do return
 	k: [3][3]i32
+
 	for row, j in m { for v, i in row { k[j][i] = i32(math.round(v * FIXED)) } }
+
 	n := img.width * img.height * 4
+
 	for i := 0; i < n; i += 4 {
-		p := img.pixels[i:][:4]
+		p       := img.pixels[i:][:4]
 		r, g, b := i32(p[0]), i32(p[1]), i32(p[2])
-		for c in 0 ..< 3 {
-			v := (k[c][0] * r + k[c][1] * g + k[c][2] * b + FIXED / 2) / FIXED
+
+		for c in 0..<3 {
+			v   := (k[c][0] * r + k[c][1] * g + k[c][2] * b + FIXED / 2) / FIXED
 			p[c] = u8(clamp(v, 0, 255))
 		}
 	}

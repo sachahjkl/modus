@@ -3,4 +3,4 @@
 
 // (a picture on the card comes to NVENC through a D3D11 device there, not written yet: ROADMAP)
 @(private) Nvenc_Gpu :: struct {}
-@(private) nvenc_gpu_close :: proc(n: ^Nvenc_Encoder) {}
+@(private) nvenc_gpu_close :: proc(_: ^Nvenc_Encoder) {}

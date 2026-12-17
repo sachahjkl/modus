@@ -18,14 +18,16 @@ an_exchange_moves_the_whole_window_and_only_it :: proc(t: ^testing.T) {
 
 	exchange(r, s)
 
-	ours := ([^]u8)(&s.target)[:size_of(Window_Target)]
+	ours   := ([^]u8)(&s.target)[:size_of(Window_Target)]
 	theirs := ([^]u8)(&r.target)[:size_of(Window_Target)]
-	for i in 0 ..< size_of(Window_Target) {
+
+	for i in 0..<size_of(Window_Target) {
 		if ours[i] != OURS || theirs[i] != THEIRS {
 			testing.expectf(t, false, "byte {} of the window did not move", i)
 			return
 		}
 	}
+
 	testing.expect_value(t, r.id, 7)
 	testing.expect_value(t, r.space_epoch, 8)
 	testing.expect_value(t, r.resize_slack, 9)
@@ -34,22 +36,59 @@ an_exchange_moves_the_whole_window_and_only_it :: proc(t: ^testing.T) {
 // surface_scope hands the window back on any way out of the scope.
 @(test)
 a_scope_gives_the_window_back :: proc(t: ^testing.T) {
-	#if !HAS_D3D12 { return }   // (the exchange of a surface with no Vulkan window: the lifecycle package's real ones cover that)
+	#if !HAS_D3D12 { return } // (the exchange of a surface with no Vulkan window: the lifecycle package's real ones cover that)
 	r, _ := mem.new(Renderer, context.allocator)
 	s, _ := mem.new(Surface, context.allocator)
 	defer { mem.free(r, context.allocator); mem.free(s, context.allocator) }
-	r.backend = .D3D12
+	r.backend      = .D3D12
 	r.size, s.size = {1, 1}, {2, 2}
 	r.swap_gen, s.swap_gen = 1, 1
-	r.device_generation = 1
+	r.device_generation    = 1
 	s.valid = true
 	inside :: proc(t: ^testing.T, r: ^Renderer, s: ^Surface) {
 		surface_scope(r, s)
-		testing.expect_value(t, r.size, [2]int{2, 2})
+		testing.expect_value(t, r.size, [2]int {2, 2})
 		testing.expect(t, s.held, "the renderer has it")
 	}
 	inside(t, r, s)
-	testing.expect_value(t, r.size, [2]int{1, 1})
-	testing.expect_value(t, s.size, [2]int{2, 2})
+	testing.expect_value(t, r.size, [2]int {1, 1})
+	testing.expect_value(t, s.size, [2]int {2, 2})
 	testing.expect(t, !s.held, "back")
+}
+
+@(test)
+binding_a_surface_releases_only_its_abandoned_capture :: proc(t: ^testing.T) {
+	r, _ := mem.new(Renderer, context.allocator)
+	s, _ := mem.new(Surface, context.allocator)
+	defer { mem.free(r, context.allocator); mem.free(s, context.allocator) }
+	r.lost  = true // The test exchanges targets without a graphics device.
+	s.valid = true
+	backing: Vk_Window
+	#if HAS_VULKAN {
+		s.vk_backing = &backing
+		r.backend    = .Vulkan
+	} else {
+		r.backend = .D3D12
+	}
+
+	for pending in ([]bool { false, true }) {
+		ticket := capture_request_ticket(r, {0, 0, 8, 8})
+		r.capture.requested, r.capture.pending = !pending, pending
+		surface_use(r, s)
+		testing.expect(t, capture_request(r, {0, 0, 4, 4}))
+		capture_abandon(r, &ticket)
+		testing.expect(t, capture_pending(r), "the bound window keeps its own request")
+		surface_use(r, s)
+		testing.expect(t, !capture_pending(r), "returning to the source releases its abandoned request")
+		surface_use(r, s)
+		capture_cancel(r)
+		surface_use(r, s)
+	}
+
+	old := capture_request_ticket(r, {0, 0, 8, 8})
+	capture_cancel(r)
+	new := capture_request_ticket(r, {0, 0, 6, 6})
+	capture_abandon(r, &old)
+	testing.expect(t, r.capture.ticket == new && capture_pending(r), "the new request on the same surface is intact")
+	capture_abandon(r, &new)
 }

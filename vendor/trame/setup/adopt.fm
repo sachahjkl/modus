@@ -24,10 +24,10 @@ process :: #import "../process"
 
 // An earlier identity of the program: the names and marks that its installs and folders carry.
 Earlier :: struct {
-	identity:       desktop.Identity,     // as its installs carry it (desktop.identity_of, with what the program set after)
-	install_folder: string,               // its Setup_Options.install_folder ("": the default)
-	program_folder: string,               // its folder in its vendor's, platform.user_dir's name ("": its folders do not move)
-	kinds:          platform.User_Dirs,   // the kinds of its folders that move ({}: platform.USER_DIRS_MOVED)
+	identity:       desktop.Identity, // as its installs carry it (desktop.identity_of, with what the program set after)
+	install_folder: string, // its Setup_Options.install_folder ("": the default)
+	program_folder: string, // its folder in its vendor's, platform.user_dir's name ("": its folders do not move)
+	kinds: platform.User_Dirs, // the kinds of its folders that move ({}: platform.USER_DIRS_MOVED)
 }
 
 // How long a start waits for an earlier program to end and for a folder to move: after an update, the process that
@@ -43,66 +43,66 @@ ADOPT_POLL :: 100 * time.Millisecond
 
 // What a step of the adoption did.
 Adopt_Outcome :: enum u8 {
-	None,           // nothing of the earlier identity was there
-	Begun,          // (the record only: begun by a start that did not finish)
+	None, // nothing of the earlier identity was there
+	Begun, // (the record only: begun by a start that did not finish)
 	Done,
-	Copied,         // folders: a folder could not move: it was copied, and the earlier one stays
-	Kept_Both,      // folders: a new folder was there already; it stays, and the earlier one stays where it is
-	Administered,   // install: an install for everyone; an administrator replaces it
-	Managed,        // install: this copy is a Nix package; nothing is installed here
-	Pending,        // install: this copy is not the bridge's: the setup offers the install; the earlier one goes after
-	Running,        // an earlier program runs: nothing was done; the next start adopts
-	Busy,           // another start adopts now: this one ends
-	Failed,         // tried again at the next start
+	Copied, // folders: a folder could not move: it was copied, and the earlier one stays
+	Kept_Both, // folders: a new folder was there already; it stays, and the earlier one stays where it is
+	Administered, // install: an install for everyone; an administrator replaces it
+	Managed, // install: this copy is a Nix package; nothing is installed here
+	Pending, // install: this copy is not the bridge's: the setup offers the install; the earlier one goes after
+	Running, // an earlier program runs: nothing was done; the next start adopts
+	Busy, // another start adopts now: this one ends
+	Failed, // tried again at the next start
 }
 
 // What the install step does (adopt_plan).
 Adopt_Move :: enum u8 {
 	Nothing,
-	Move,             // the bridge's copy: the new install with the earlier one's choices, then the earlier one goes
-	Remove_Earlier,   // the new install is there (or the earlier one left only pieces): the earlier one goes
-	Offer,            // another copy runs: nothing installed; the setup offers it, and the earlier one goes once it is there
-	Administered,     // an install for everyone: nothing here
-	Managed,          // this copy runs from the Nix store: nothing here
+	Move, // the bridge's copy: the new install with the earlier one's choices, then the earlier one goes
+	Remove_Earlier, // the new install is there (or the earlier one left only pieces): the earlier one goes
+	Offer, // another copy runs: nothing installed; the setup offers it, and the earlier one goes once it is there
+	Administered, // an install for everyone: nothing here
+	Managed, // this copy runs from the Nix store: nothing here
 }
 
 Adopt_Plan :: struct {
 	move:     Adopt_Move,
-	shortcut: bool,            // Move: the earlier install had a desktop shortcut
-	parts:    desktop.Parts,   // Move: the parts the earlier install had (the boxes tied to them start on)
-	relaunch: bool,            // this copy is the earlier install's program: the adopted one starts in its place
+	shortcut: bool, // Move: the earlier install had a desktop shortcut
+	parts:    desktop.Parts, // Move: the parts the earlier install had (the boxes tied to them start on)
+	relaunch: bool, // this copy is the earlier install's program: the adopted one starts in its place
 }
 
 // What the start does with an earlier install, from its facts (facts of the earlier identity's options, measured against
 // the running program) and whether the program is installed under its own name already. Pure.
 adopt_plan :: proc(earlier: Facts, adopted_there: bool) -> Adopt_Plan {
-	if !earlier.exe_there && !leftover(earlier) { return {} }
-	if earlier.from_nix { return {move = .Managed} }
-	if earlier.scope == .System { return {move = .Administered} }
-	if adopted_there || !earlier.exe_there { return {move = .Remove_Earlier, relaunch = earlier.running_it} }
+	if !earlier.exe_there && !leftover(earlier) do return {}
+	if earlier.from_nix do return { move = .Managed }
+	if earlier.scope == .System do return { move = .Administered }
+	if adopted_there || !earlier.exe_there { return { move = .Remove_Earlier, relaunch = earlier.running_it } }
 	// (a download, a portable copy, a build: the person did not ask to install it)
-	if !earlier.running_it { return {move = .Offer} }
+	if !earlier.running_it do return { move = .Offer }
 	return {move = .Move, shortcut = earlier.desk_lnk, parts = earlier.parts, relaunch = true}
 }
 
 // What the start adopted, for the program to say once (adoption_words) and to act on (relaunch, stop). Strings in the
 // allocator given to adopt_earlier (adoption_destroy).
 Adoption :: struct {
-	earlier:        string,          // the earlier name ("": nothing of an earlier identity to say)
-	name:           string,          // the program's name
-	folders:        Adopt_Outcome,
-	folders_detail: string,          // Kept_Both, Copied: the earlier folder that stays; Failed: why
+	earlier: string, // the earlier name ("": nothing of an earlier identity to say)
+	name:    string, // the program's name
+	folders: Adopt_Outcome,
+	folders_detail: string, // Kept_Both, Copied: the earlier folder that stays; Failed: why
 	install:        Adopt_Outcome,
-	install_detail: string,          // Failed: why; Managed: the earlier install's folder
-	command:        string,          // the earlier console command, gone with the earlier install ("": it had none)
-	new_command:    string,          // ... and the new one
-	pinned:         bool,            // Windows: a pin of the taskbar runs the earlier program: the person pins the new one again
+	install_detail: string, // Failed: why; Managed: the earlier install's folder
+	command:        string, // the earlier console command, gone with the earlier install ("": it had none)
+	new_command:    string, // ... and the new one
+	pinned:         bool, // Windows: a pin of the taskbar runs the earlier program: the person pins the new one again
 	// this copy is the earlier install's program: start this one (setup.launch) and end, before any window
-	relaunch:       string,
+	relaunch: string,
 	// the start ends after it says adoption_words: the earlier folders are not moved yet (Running, Busy, Failed), and the
 	// program would make new ones
-	stop:           bool,
-	news:           bool,            // not said yet: the program says adoption_words once
+	stop: bool,
+	news: bool, // not said yet: the program says adoption_words once
 }
 
 adoption_destroy :: proc(a: ^Adoption, allocator: Allocator = context.allocator) {
@@ -119,21 +119,21 @@ adoption_destroy :: proc(a: ^Adoption, allocator: Allocator = context.allocator)
 // end. `exe`: the running program ("": this process's). `wait`: how long it waits for an earlier program and for a
 // folder (another start: twice that).
 adopt_earlier :: proc(o: Setup_Options, exe: string = "", wait := ADOPT_WAIT, allocator: Allocator = context.allocator, loc := #caller_location) -> (a: Adoption) {
-	if len(o.earlier) == 0 || base.restricted() { return }   // (an administrator's process moves nothing of a person's)
+	if len(o.earlier) == 0 || base.restricted() do return // (an administrator's process moves nothing of a person's)
 	base.blocking("setup.adopt_earlier", loc)
-	running := exe != "" ? exe : process.executable_path(context.temp_allocator)
-	path := record_path(o.program_folder != "" ? o.program_folder : o.identity.slug)
+	running := exe != "" ?exe: process.executable_path(context.temp_allocator)
+	path    := record_path(o.program_folder != "" ?o.program_folder: o.identity.slug)
 	lock: fsx.File_Lock
 	defer fsx.file_unlock(&lock)
 	if path != "" {
 		_ = os.make_directory_all(filepath.parent(path))
 		got: fsx.Lock_Result
-		lock_path, _ := strings.concatenate([]string{path, ".lock"}, context.temp_allocator)
-		lock, got = fsx.file_lock(lock_path, 2 * wait)
+		lock_path, _ := strings.concatenate([]string {path, ".lock"}, context.temp_allocator)
+		lock, got     = fsx.file_lock(lock_path, 2 * wait)
 		if got == .Busy {
 			// (another start adopts now: this one would read folders half moved)
 			earlier_name, _ := strings.clone(o.earlier[0].identity.name, allocator)
-			cur_name, _ := strings.clone(o.identity.name, allocator)
+			cur_name, _     := strings.clone(o.identity.name, allocator)
 			return {
 				earlier = earlier_name, name = cur_name,
 				folders = .Busy, install = .Busy, stop = true, news = true,
@@ -141,17 +141,18 @@ adopt_earlier :: proc(o: Setup_Options, exe: string = "", wait := ADOPT_WAIT, al
 		}
 		// (Failed: a state folder that takes no file takes no record either: each start adopts what it finds)
 	}
+
 	for e in o.earlier {
-		rec := record_read(path)   // (under the lock: what another start finished is read)
+		rec := record_read(path) // (under the lock: what another start finished is read)
 		got := adopt_one(o, e, running, path, &rec, wait)
-		if got.earlier == "" { continue }
+		if got.earlier == "" do continue
 		earlier_c, _ := strings.clone(got.earlier, allocator)
-		name_c, _ := strings.clone(got.name, allocator)
-		fdet_c, _ := strings.clone(got.folders_detail, allocator)
-		idet_c, _ := strings.clone(got.install_detail, allocator)
-		cmd_c, _ := strings.clone(got.command, allocator)
-		ncmd_c, _ := strings.clone(got.new_command, allocator)
-		rel_c, _ := strings.clone(got.relaunch, allocator)
+		name_c, _    := strings.clone(got.name, allocator)
+		fdet_c, _    := strings.clone(got.folders_detail, allocator)
+		idet_c, _    := strings.clone(got.install_detail, allocator)
+		cmd_c, _     := strings.clone(got.command, allocator)
+		ncmd_c, _    := strings.clone(got.new_command, allocator)
+		rel_c, _     := strings.clone(got.relaunch, allocator)
 		return {
 			earlier = earlier_c, name = name_c,
 			folders = got.folders, folders_detail = fdet_c,
@@ -160,6 +161,7 @@ adopt_earlier :: proc(o: Setup_Options, exe: string = "", wait := ADOPT_WAIT, al
 			pinned = got.pinned, relaunch = rel_c, stop = got.stop, news = got.news,
 		}
 	}
+
 	return
 }
 
@@ -171,21 +173,21 @@ final :: proc(x: Adopt_Outcome) -> bool { return x != .Begun && x != .Failed && 
 @(private = "file")
 adopt_one :: proc(o: Setup_Options, e: Earlier, running, path: string, rec: ^collections.Map(string, string), wait: time.Duration) -> (a: Adoption) {
 	slug := e.identity.slug
-	if slug == "" { return }
+	if slug == "" do return
 	a.earlier, a.name = e.identity.name, o.identity.name
 	eo := earlier_options(o, e)
 	f_before, f_had := record_outcome(rec^, slug, "folders")
 	i_before, i_had := record_outcome(rec^, slug, "install")
-	folders_left := !(f_had && final(f_before))
-	install_left := !(i_had && final(i_before))
-	relaunch := ""
+	folders_left    := !(f_had && final(f_before))
+	install_left    := !(i_had && final(i_before))
+	relaunch        := ""
 
 	if folders_left || install_left {
 		deadline := time.instant_add(time.instant_now(), wait)
-		ef := facts(eo, exe = running)
+		ef       := facts(eo, exe = running)
 		// (an earlier program that runs holds its files and still writes its folders: an update's process may be
 		// ending. An install that only waits for the setup's offer needs nothing of it)
-		removes := install_left && adopt_plan(ef, install_there(o, .User)).move in (bit_set[Adopt_Move]{.Move, .Remove_Earlier})
+		removes := install_left && adopt_plan(ef, install_there(o, .User)).move in (bit_set[Adopt_Move] {.Move, .Remove_Earlier})
 		if folders_left || removes {
 			for earlier_running(ef.exe) {
 				if time.instant_difference(time.instant_now(), deadline) <= 0 {
@@ -194,7 +196,8 @@ adopt_one :: proc(o: Setup_Options, e: Earlier, running, path: string, rec: ^col
 				}
 				threads.sleep(ADOPT_POLL)
 			}
-			ef = facts(eo, exe = running)   // (the earlier process may have changed its install as it ended)
+
+			ef = facts(eo, exe = running) // (the earlier process may have changed its install as it ended)
 		}
 		// an earlier install inside one of its own folders goes first: the folder moves without it
 		if install_left && install_within(ef.dir, e) {
@@ -206,14 +209,14 @@ adopt_one :: proc(o: Setup_Options, e: Earlier, running, path: string, rec: ^col
 				a.news, a.stop = true, true
 				return
 			}
-			if install_left { relaunch = install_step(o, eo, running, path, rec, slug) }   // (its facts read again)
+			if install_left { relaunch = install_step(o, eo, running, path, rec, slug) } // (its facts read again)
 		}
 	}
 
 	// (this copy runs from the earlier install's folder: the adopted program starts in its place, which says the news
 	// and moves the folders that are left)
 	if relaunch != "" {
-		_ = record_fill(&a, rec^, slug)   // (for the caller to see; not marked as said)
+		_ = record_fill(&a, rec^, slug) // (for the caller to see; not marked as said)
 		a.relaunch = relaunch
 		return
 	}
@@ -224,8 +227,10 @@ adopt_one :: proc(o: Setup_Options, e: Earlier, running, path: string, rec: ^col
 	}
 	shown := record_fill(&a, rec^, slug)
 	a.news = says_something(a)
-	if !a.news { return {} }
+	if !a.news do return {}
+
 	for step in collections.to_slice(&shown) { _ = collections.set(rec, record_key(slug, step), "1") }
+
 	if shown.count > 0 { record_write(path, rec^) }
 	return
 }
@@ -234,18 +239,18 @@ adopt_one :: proc(o: Setup_Options, e: Earlier, running, path: string, rec: ^col
 // ended on it, a copy. true: a folder is still not moved, and the start ends.
 @(private = "file")
 folders_step :: proc(o: Setup_Options, e: Earlier, path: string, rec: ^collections.Map(string, string), deadline: time.Instant) -> (stop: bool) {
-	slug := e.identity.slug
+	slug        := e.identity.slug
 	before, had := record_outcome(rec^, slug, "folders")
-	if had && final(before) { return false }
-	from, to := e.program_folder, o.program_folder
+	if had && final(before) do return false
+	from, to        := e.program_folder, o.program_folder
 	outcome, detail := Adopt_Outcome.None, ""
 	if from != "" && to != "" && from != to {
 		tries_str, _ := collections.get(rec, record_key(slug, "folders_tries"))
-		tries, _ := strconv.parse_int(tries_str)
-		copy := tries >= ADOPT_TRIES
+		tries, _     := strconv.parse_int(tries_str)
+		copy         := tries >= ADOPT_TRIES
 		_ = collections.set(rec, record_key(slug, "folders"), "Begun")
 		record_write(path, rec^)
-		outcome, detail = folders_move(from, to, e.kinds != {} ? e.kinds : platform.USER_DIRS_MOVED, deadline, copy)
+		outcome, detail = folders_move(from, to, e.kinds != {}?e.kinds: platform.USER_DIRS_MOVED, deadline, copy)
 		if had && before == .Begun {
 			// (begun by a start that ended before it said so: what it moved is not there any more to move, and what it
 			// copied is there beside the earlier folder; no other start made a new folder: they all ended or waited)
@@ -265,8 +270,8 @@ folders_step :: proc(o: Setup_Options, e: Earlier, path: string, rec: ^collectio
 @(private = "file")
 install_step :: proc(o, eo: Setup_Options, running, path: string, rec: ^collections.Map(string, string), slug: string) -> (relaunch: string) {
 	before, had := record_outcome(rec^, slug, "install")
-	if had && final(before) { return "" }
-	ef := facts(eo, exe = running)
+	if had && final(before) do return ""
+	ef   := facts(eo, exe = running)
 	plan := adopt_plan(ef, install_there(o, .User))
 	outcome, detail := Adopt_Outcome.None, ""
 	switch plan.move {
@@ -287,8 +292,8 @@ install_step :: proc(o, eo: Setup_Options, running, path: string, rec: ^collecti
 			_ = collections.set(rec, record_key(slug, "new_command"), command_name(o.identity))
 		}
 		record_write(path, rec^)
-		ok, why := adopt_install(o, eo, ef, plan, running)
-		outcome, detail = ok ? .Done : .Failed, why
+		ok, why        := adopt_install(o, eo, ef, plan, running)
+		outcome, detail = ok ? .Done: .Failed, why
 	}
 	_ = collections.set(rec, record_key(slug, "install"), fmt.temp("{}", outcome))
 	_ = collections.set(rec, record_key(slug, "install_detail"), detail)
@@ -303,15 +308,17 @@ install_step :: proc(o, eo: Setup_Options, running, path: string, rec: ^collecti
 // Whether the earlier install's folder is one of the earlier folders that move, or inside one.
 @(private = "file")
 install_within :: proc(dir: string, e: Earlier) -> bool {
-	if dir == "" || e.program_folder == "" { return false }
-	kinds := e.kinds != {} ? e.kinds : platform.USER_DIRS_MOVED
+	if dir == "" || e.program_folder == "" do return false
+	kinds := e.kinds != {}?e.kinds: platform.USER_DIRS_MOVED
+
 	for kind in platform.User_Dir {
-		if kind == .Runtime || kind not_in kinds { continue }
+		if kind == .Runtime || kind not_in kinds do continue
 		root := platform.user_dir(kind, "", context.temp_allocator)
-		if root == "" { continue }
-		folder, _ := strings.concatenate([]string{root, platform.USER_DIR_SEPARATOR, e.program_folder}, context.temp_allocator)
+		if root == "" do continue
+		folder, _ := strings.concatenate([]string {root, platform.USER_DIR_SEPARATOR, e.program_folder}, context.temp_allocator)
 		if desktop.same_path(dir, folder) || desktop.is_inside(dir, folder) { return true }
 	}
+
 	return false
 }
 
@@ -327,11 +334,11 @@ says_something :: proc(a: Adoption) -> bool {
 
 // The options of the earlier identity: the program's own parts and choices, its names and marks.
 earlier_options :: proc(o: Setup_Options, e: Earlier) -> Setup_Options {
-	eo := o
+	eo         := o
 	eo.identity = e.identity
 	eo.install_folder = e.install_folder
 	eo.program_folder = e.program_folder
-	eo.earlier = nil
+	eo.earlier        = nil
 	return eo
 }
 
@@ -346,17 +353,19 @@ command_name :: proc(id: desktop.Identity) -> string {
 // place (a Nix package, a portable copy) is not seen: identity-change.md says what then.
 @(private = "file")
 earlier_running :: proc(exe: string) -> bool {
-	if exe == "" { return false }
-	for p in ([]string{exe, fmt.temp("{}.old", exe), fmt.temp("{} (deleted)", exe)}) {
-		if len(process.processes_of(p, context.temp_allocator)) > 0 { return true }
+	if exe == "" do return false
+
+	for p in ([]string { exe, fmt.temp("{}.old", exe), fmt.temp("{} (deleted)", exe) }) {
+		if len(process.processes_of(p, context.temp_allocator)) > 0 do return true
 	}
+
 	return false
 }
 
 // The new install with the earlier one's choices (Move), the earlier one gone, the new integration written again.
 @(private = "file")
 adopt_install :: proc(o, eo: Setup_Options, ef: Facts, plan: Adopt_Plan, running: string) -> (ok: bool, why: string) {
-	choices := choices_or_first(o, nil)
+	choices  := choices_or_first(o, nil)
 	shortcut := plan.shortcut
 	if plan.move == .Move {
 		choices_from_facts(ef, o, choices)
@@ -370,16 +379,17 @@ adopt_install :: proc(o, eo: Setup_Options, ef: Facts, plan: Adopt_Plan, running
 	gone, leftovers, w := uninstall_scope(eo, choices, .User, running)
 	defer {
 		for l in collections.to_slice(&leftovers) { memory.free(l, context.allocator) }
+
 		collections.destroy(&leftovers)
 	}
 	// (Windows: the earlier program that runs this; its files go once this process ends, their folder with them)
 	if leftovers.count > 0 {
 		u, _ := options(eo, nil, .User)
-		_ = desktop.cleanup_later(&u, collections.to_slice(&leftovers), process.parent_dir(leftovers.data[leftovers.count - 1]), desktop.current_process_id())
+		_     = desktop.cleanup_later(&u, collections.to_slice(&leftovers), process.parent_dir(leftovers.data[leftovers.count - 1]), desktop.current_process_id())
 	}
-	if !gone { return false, w }
+	if !gone do return false, w
 	// (a name the two identities share is the new one's again, whatever the removal took)
-	if !install_there(o, .User) { return true, "" }
+	if !install_there(o, .User) do return true, ""
 	if r := person_half_write(o, shortcut, choices, .User); r.error != .None { return false, failure(r) }
 	return true, ""
 }
@@ -389,11 +399,11 @@ adopt_install :: proc(o, eo: Setup_Options, ef: Facts, plan: Adopt_Plan, running
 @(private = "file")
 adopted_folder :: proc(o, eo: Setup_Options, earlier_dir: string) -> string {
 	integration, recorded := options(eo, nil, .User)
-	if !recorded || earlier_dir == "" { return "" }
+	if !recorded || earlier_dir == "" do return ""
 	default := desktop.default_install_dir(&integration)
-	if default == "" { return "" }
-	expected := eo.install_folder != "" ? join({process.parent_dir(default), eo.install_folder}) : default
-	if desktop.same_path(earlier_dir, expected) { return "" }
+	if default == "" do return ""
+	expected := eo.install_folder != "" ?join({process.parent_dir(default), eo.install_folder}): default
+	if desktop.same_path(earlier_dir, expected) do return ""
 	mine, _ := options(o, nil, .User)
 	return join({process.parent_dir(earlier_dir), filepath.base_name(mine.install_dir)})
 }
@@ -410,20 +420,23 @@ folders_move :: proc(from, to: string, kinds: platform.User_Dirs, deadline: time
 	kept_detail, copied_detail, why := "", "", ""
 	seen := collections.array_make(string, 0, context.temp_allocator)
 	todo := collections.array_make(Kind_Move, 0, context.temp_allocator)
+
 	for kind in platform.User_Dir {
-		if kind == .Runtime || kind not_in kinds { continue }
+		if kind == .Runtime || kind not_in kinds do continue
 		root := platform.user_dir(kind, "", context.temp_allocator)
-		if root == "" { continue }
-		old, _ := strings.concatenate([]string{root, platform.USER_DIR_SEPARATOR, from}, context.temp_allocator)
-		new, _ := strings.concatenate([]string{root, platform.USER_DIR_SEPARATOR, to}, context.temp_allocator)
+		if root == "" do continue
+		old, _ := strings.concatenate([]string {root, platform.USER_DIR_SEPARATOR, from}, context.temp_allocator)
+		new, _ := strings.concatenate([]string {root, platform.USER_DIR_SEPARATOR, to}, context.temp_allocator)
 		// (Windows: the data, state and cache of a program are one folder of %LOCALAPPDATA%, moved once)
-		if slice.contains(collections.to_slice(&seen), old) { continue }
+		if slice.contains(collections.to_slice(&seen), old) do continue
 		_ = collections.append(&seen, old)
-		if os.is_dir(old) { _ = collections.append(&todo, Kind_Move{old, new}) }
+		if os.is_dir(old) { _ = collections.append(&todo, Kind_Move { old, new }) }
 	}
+
 	for {
 		left := collections.array_make(Kind_Move, 0, context.temp_allocator)
-		why = ""
+		why   = ""
+
 		for m in collections.to_slice(&todo) {
 			if os.exists(m.new) {
 				kept += 1
@@ -438,13 +451,16 @@ folders_move :: proc(from, to: string, kinds: platform.User_Dirs, deadline: time
 			}
 			moved += 1
 		}
+
 		todo = left
 		if todo.count == 0 || time.instant_difference(time.instant_now(), deadline) <= 0 { break }
 		threads.sleep(ADOPT_POLL)
 	}
+
 	failed := todo.count
 	if copy && failed > 0 {
 		why = ""
+
 		for m in collections.to_slice(&todo) {
 			if w := folder_copy(m.old, m.new); w != "" {
 				if why == "" { why = w }
@@ -457,9 +473,9 @@ folders_move :: proc(from, to: string, kinds: platform.User_Dirs, deadline: time
 	}
 	switch {
 	case failed > 0: outcome, detail = .Failed, why
-	case kept > 0:   outcome, detail = .Kept_Both, kept_detail
+	case kept > 0: outcome, detail = .Kept_Both, kept_detail
 	case copied > 0: outcome, detail = .Copied, copied_detail
-	case moved > 0:  outcome = .Done
+	case moved > 0: outcome = .Done
 	}
 	return
 }
@@ -468,8 +484,8 @@ folders_move :: proc(from, to: string, kinds: platform.User_Dirs, deadline: time
 // `new`, and the next try begins it again. `old` stays. why: "" when done.
 @(private = "file")
 folder_copy :: proc(old, new: string) -> (why: string) {
-	temp, _ := strings.concatenate([]string{new, ".adopting"}, context.temp_allocator)
-	_ = fsx.remove_tree(temp)   // (this name is the adoption's own: what an interrupted copy left)
+	temp, _ := strings.concatenate([]string {new, ".adopting"}, context.temp_allocator)
+	_        = fsx.remove_tree(temp) // (this name is the adoption's own: what an interrupted copy left)
 	if parent := filepath.parent(new); !os.exists(parent) { _ = os.make_directory_all(parent) }
 	if w := tree_copy(old, temp); w != "" {
 		_ = fsx.remove_tree(temp)
@@ -487,6 +503,7 @@ folder_copy :: proc(old, new: string) -> (why: string) {
 tree_copy :: proc(src, dst: string) -> (why: string) {
 	os.make_directory(dst) or err { return fmt.temp("{}: {}", dst, int(err)) }
 	entries := os.read_directory(src, context.temp_allocator) or err { return fmt.temp("{}: {}", src, int(err)) }
+
 	for fi in entries {
 		from, to := fsx.path_join(src, fi.name), fsx.path_join(dst, fi.name)
 		#partial switch fi.type {
@@ -499,6 +516,7 @@ tree_copy :: proc(src, dst: string) -> (why: string) {
 			os.symlink(target, to) or e { return fmt.temp("{}: {}", to, int(e)) }
 		}
 	}
+
 	return ""
 }
 
@@ -510,14 +528,14 @@ tree_copy :: proc(src, dst: string) -> (why: string) {
 @(private = "file")
 record_path :: proc(program_folder: string) -> string {
 	root := platform.user_dir(.State, "", context.temp_allocator)
-	if root == "" { return "" }
-	out, _ := strings.concatenate([]string{root, platform.USER_DIR_SEPARATOR, program_folder, ".adoption"}, context.temp_allocator)
+	if root == "" do return ""
+	out, _ := strings.concatenate([]string {root, platform.USER_DIR_SEPARATOR, program_folder, ".adoption"}, context.temp_allocator)
 	return out
 }
 
 @(private = "file")
 record_key :: proc(slug, step: string) -> string {
-	out, _ := strings.concatenate([]string{slug, ".", step}, context.temp_allocator)
+	out, _ := strings.concatenate([]string {slug, ".", step}, context.temp_allocator)
 	return out
 }
 
@@ -525,51 +543,59 @@ record_key :: proc(slug, step: string) -> string {
 @(private = "file")
 record_read :: proc(path: string) -> collections.Map(string, string) {
 	rec := collections.map_make(string, string, 0, context.temp_allocator)
-	if path == "" { return rec }
+	if path == "" do return rec
 	data := os.read_entire_file(path, context.temp_allocator) or { return rec }
 	text := string(data)
+
 	for line in strings.lines_iterator(&text) {
 		eq := strings.index_byte(line, '=')
-		if eq <= 0 { continue }
+		if eq <= 0 do continue
 		_ = collections.set(&rec, line[:eq], line[eq + 1:])
 	}
+
 	return rec
 }
 
 // Written whole beside it, then renamed over it: an interruption leaves the earlier record or the new one.
 @(private = "file")
 record_write :: proc(path: string, rec: collections.Map(string, string)) {
-	if path == "" { return }
-	rec := rec
+	if path == "" do return
+	rec     := rec
 	key_arr := collections.array_make(string, rec.count, context.temp_allocator)
+
 	for e in rec.entries { if e.state == .Occupied { _ = collections.append(&key_arr, e.key) } }
+
 	keys := collections.to_slice(&key_arr)
 	slice.sort(keys)
 	b := strings.builder_make(0, context.temp_allocator)
+
 	for k in keys {
 		raw_v, _ := collections.get(&rec, k)
-		v, _ := strings.replace_all(raw_v, "\n", " ", context.temp_allocator)
-		_, _ = fmt.write(&b, "{}={}\n", k, v)
+		v, _     := strings.replace_all(raw_v, "\n", " ", context.temp_allocator)
+		_, _      = fmt.write(&b, "{}={}\n", k, v)
 	}
-	_ = os.make_directory_all(filepath.parent(path))
-	next, _ := strings.concatenate([]string{path, ".new"}, context.temp_allocator)
-	if os.write_entire_file(next, transmute([]u8)strings.to_string(&b)) != .None { return }
+
+	_        = os.make_directory_all(filepath.parent(path))
+	next, _ := strings.concatenate([]string {path, ".new"}, context.temp_allocator)
+	if os.write_entire_file(next, transmute([]u8) strings.to_string(&b)) != .None { return }
 	_ = os.rename(next, path)
 }
 
 @(private = "file")
 record_outcome :: proc(rec: collections.Map(string, string), slug, step: string) -> (outcome: Adopt_Outcome, had: bool) {
-	rec := rec
+	rec  := rec
 	text := collections.get(&rec, record_key(slug, step)) or { return .None, false }
+
 	for x in Adopt_Outcome {
-		if fmt.temp("{}", x) == text { return x, true }
+		if fmt.temp("{}", x) == text do return x, true
 	}
+
 	return .None, false
 }
 
 @(private = "file")
 record_fill_folders :: proc(a: ^Adoption, rec: collections.Map(string, string), slug: string) {
-	rec := rec
+	rec         := rec
 	a.folders, _ = record_outcome(rec, slug, "folders")
 	a.folders_detail, _ = collections.get(&rec, record_key(slug, "folders_detail"))
 }
@@ -578,22 +604,22 @@ record_fill_folders :: proc(a: ^Adoption, rec: collections.Map(string, string), 
 // once they are said.
 @(private = "file")
 record_fill :: proc(a: ^Adoption, rec: collections.Map(string, string), slug: string) -> (shown: collections.Array(string)) {
-	rec := rec
-	shown = collections.array_make(string, 0, context.temp_allocator)
-	f, _ := record_outcome(rec, slug, "folders")
+	rec        := rec
+	shown       = collections.array_make(string, 0, context.temp_allocator)
+	f, _       := record_outcome(rec, slug, "folders")
 	f_shown, _ := collections.get(&rec, record_key(slug, "folders.shown"))
 	if final(f) && f != .None && f_shown != "1" {
 		record_fill_folders(a, rec, slug)
 		_ = collections.append(&shown, "folders.shown")
 	}
-	i, _ := record_outcome(rec, slug, "install")
+	i, _       := record_outcome(rec, slug, "install")
 	i_shown, _ := collections.get(&rec, record_key(slug, "install.shown"))
 	if (final(i) && i != .None && i_shown != "1") || i == .Failed {
 		a.install = i
 		a.install_detail, _ = collections.get(&rec, record_key(slug, "install_detail"))
-		a.command, _ = collections.get(&rec, record_key(slug, "command"))
-		a.new_command, _ = collections.get(&rec, record_key(slug, "new_command"))
-		pinned_s, _ := collections.get(&rec, record_key(slug, "pinned"))
+		a.command, _        = collections.get(&rec, record_key(slug, "command"))
+		a.new_command, _    = collections.get(&rec, record_key(slug, "new_command"))
+		pinned_s, _        := collections.get(&rec, record_key(slug, "pinned"))
 		a.pinned = pinned_s == "1"
 		if i != .Failed { _ = collections.append(&shown, "install.shown") }
 	}
@@ -606,7 +632,7 @@ record_fill :: proc(a: ^Adoption, rec: collections.Map(string, string), slug: st
 // What the adoption did, in sentences of the language in use, for a toast or the Installation page ("" when there is
 // nothing to say). `bad`: something stayed behind or failed.
 adoption_words :: proc(a: Adoption, allocator: Allocator = context.temp_allocator) -> (words: string, bad: bool) {
-	if a.earlier == "" { return "", false }
+	if a.earlier == "" do return "", false
 	if a.folders == .Running || a.install == .Running {
 		return fmt.to_string(i18n.tr("Close {}, then start {} again: its settings and its install move then."), a.earlier, a.name, allocator = allocator), true
 	}
@@ -618,14 +644,14 @@ adoption_words :: proc(a: Adoption, allocator: Allocator = context.temp_allocato
 	case .Done:
 		_ = collections.append(&out, fmt.temp(i18n.tr("{} replaces the install of {}."), a.name, a.earlier))
 	case .Administered:
-		_ = collections.append(&out, fmt.temp(i18n.tr("{} is installed for every account: an administrator replaces it."), a.earlier))
+		_   = collections.append(&out, fmt.temp(i18n.tr("{} is installed for every account: an administrator replaces it."), a.earlier))
 		bad = true
 	case .Managed:
 		if a.install_detail != "" {
 			_ = collections.append(&out, fmt.temp(i18n.tr("{} is still installed in {}: the Nix package replaces it."), a.earlier, a.install_detail))
 		}
 	case .Failed:
-		_ = collections.append(&out, fmt.temp(i18n.tr("{} could not replace the install of {}: {}"), a.name, a.earlier, a.install_detail))
+		_   = collections.append(&out, fmt.temp(i18n.tr("{} could not replace the install of {}: {}"), a.name, a.earlier, a.install_detail))
 		bad = true
 	}
 	#partial switch a.folders {
@@ -634,7 +660,7 @@ adoption_words :: proc(a: Adoption, allocator: Allocator = context.temp_allocato
 	case .Copied:
 		_ = collections.append(&out, fmt.temp(i18n.tr("The settings and data of {} came along as a copy: the earlier folder stays in {}."), a.earlier, a.folders_detail))
 	case .Kept_Both:
-		_ = collections.append(&out, fmt.temp(i18n.tr("The settings of {} stay in {}: {} had its own already."), a.earlier, a.folders_detail, a.name))
+		_   = collections.append(&out, fmt.temp(i18n.tr("The settings of {} stay in {}: {} had its own already."), a.earlier, a.folders_detail, a.name))
 		bad = true
 	case .Failed:
 		_ = collections.append(&out, fmt.temp(i18n.tr("The settings of {} could not move ({}): they stay where they were."), a.earlier, a.folders_detail))

@@ -20,7 +20,7 @@ mimeapps_default_line :: proc(t: ^testing.T) {
 	text = mimeapps_with_default(person, MIME, ID, true)
 	testing.expect_value(t, text, "# mine\n[Added Associations]\ninode/directory=org.gnome.Nautilus.desktop;\n\n[Default Applications]\ntext/plain=gedit.desktop\ninode/directory=sample.desktop;org.gnome.Nautilus.desktop;\n")
 	testing.expect_value(t, mimeapps_default(text, MIME), ID)
-	testing.expect_value(t, mimeapps_with_default(text, MIME, ID, true), text)   // (again: the same)
+	testing.expect_value(t, mimeapps_with_default(text, MIME, ID, true), text) // (again: the same)
 
 	// taken out: the former default comes back; a line of ours alone goes
 	back := mimeapps_with_default(text, MIME, ID, false)
@@ -43,7 +43,7 @@ mimeapps_default_line :: proc(t: ^testing.T) {
 @(test)
 mimeapps_added_line :: proc(t: ^testing.T) {
 	person := "[Default Applications]\ntext/plain=gedit.desktop\n[Added Associations]\ntext/plain=pad.desktop;\n"
-	text := mimeapps_with_id(person, "[Added Associations]", "text/plain", "viewer.desktop", true)
+	text   := mimeapps_with_id(person, "[Added Associations]", "text/plain", "viewer.desktop", true)
 	testing.expect_value(t, text, "[Default Applications]\ntext/plain=gedit.desktop\n[Added Associations]\ntext/plain=viewer.desktop;pad.desktop;\n")
 	testing.expect_value(t, mimeapps_default(text, "text/plain"), "gedit.desktop")
 }
@@ -52,7 +52,7 @@ mimeapps_added_line :: proc(t: ^testing.T) {
 @(test)
 mimeapps_removed_line :: proc(t: ^testing.T) {
 	person := "[Removed Associations]\ntext/plain=viewer.desktop;other.desktop;\n"
-	text := mimeapps_with_id(person, "[Removed Associations]", "text/plain", "viewer.desktop", false)
+	text   := mimeapps_with_id(person, "[Removed Associations]", "text/plain", "viewer.desktop", false)
 	testing.expect_value(t, text, "[Removed Associations]\ntext/plain=other.desktop;\n")
 	empty := mimeapps_with_id(text, "[Removed Associations]", "text/plain", "other.desktop", false)
 	testing.expect_value(t, empty, "[Removed Associations]\n")

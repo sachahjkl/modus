@@ -10,7 +10,6 @@
 // call that uses what they free.
 #module font
 
-#import "base:runtime"
 fmt :: #import "std:format"
 #import "std:math"
 #import "std:strings"
@@ -26,10 +25,10 @@ ATLAS_SIZE :: 2048
 @(private) SUBPIXEL_STEPS_MAX :: 4
 @(private) PAGE_SIZE_MIN :: 256
 @(private) PAGE_SIZE_MAX :: 8192
-@(private) KIND_PAGES_MAX :: 64          // atlas pages of one kind
+@(private) KIND_PAGES_MAX :: 64 // atlas pages of one kind
 @(private) SLUG_TOLERANCE_MIN_EM :: 1.0 / 65536
 @(private) SLUG_TOLERANCE_MAX_EM :: 1.0 / 64
-@(private) SLUG_PPEM_SETTING_MAX :: 256  // slug_hint_ppem, slug_supersample_ppem
+@(private) SLUG_PPEM_SETTING_MAX :: 256 // slug_hint_ppem, slug_supersample_ppem
 @(private) COLR_CACHE_MIN_KB :: 64
 @(private) COLR_CACHE_MAX_KB :: 1 << 20
 
@@ -48,7 +47,7 @@ ATLAS_SIZE :: 2048
 @(private) FALLBACK_DESCENT_EM :: 0.2
 @(private) FALLBACK_LINE_HEIGHT_EM :: 1.2
 @(private) FALLBACK_LINE_GAP_EM :: 0.2
-@(private) FALLBACK_X_HEIGHT_EM :: 0.5           // (also for a face that gives none)
+@(private) FALLBACK_X_HEIGHT_EM :: 0.5 // (also for a face that gives none)
 @(private) FALLBACK_CAP_HEIGHT_EM :: 0.7
 @(private) FALLBACK_UNDERLINE_OFFSET_EM :: 0.1
 @(private) FALLBACK_STRIKE_OFFSET_EM :: 0.25
@@ -70,22 +69,22 @@ ATLAS_SIZE :: 2048
 Font_Id :: distinct int
 
 Metrics :: struct {
-	ascent:      f32,   // pixels above the baseline (positive)
-	descent:     f32,   // pixels below the baseline (positive)
-	line_height: f32,   // ascent + descent + line gap, rounded
-	line_gap:    f32,   // the face's line gap (DirectWrite's lineGap: OS/2 typo or hhea as the face asks), not rounded
+	ascent:      f32, // pixels above the baseline (positive)
+	descent:     f32, // pixels below the baseline (positive)
+	line_height: f32, // ascent + descent + line gap, rounded
+	line_gap:    f32, // the face's line gap (DirectWrite's lineGap: OS/2 typo or hhea as the face asks), not rounded
 	x_height:    f32,
 	cap_height:  f32,
-	underline_offset:    f32,   // below the baseline (positive down)
+	underline_offset:    f32, // below the baseline (positive down)
 	underline_thickness: f32,
-	strike_offset:       f32,   // above the baseline (positive up)
+	strike_offset:       f32, // above the baseline (positive up)
 	strike_thickness:    f32,
 }
 
 // A glyph's box from its outline metrics (no rasterization): kept for callers of the stb_truetype era.
 Glyph :: struct {
-	uv:      [4]f32,    // unused (atlas placement is per raster size, see glyph_image)
-	offset:  [2]f32,    // top-left of the ink box relative to the pen position on the baseline
+	uv:      [4]f32, // unused (atlas placement is per raster size, see glyph_image)
+	offset:  [2]f32, // top-left of the ink box relative to the pen position on the baseline
 	size:    [2]f32,
 	advance: f32,
 }
@@ -121,33 +120,33 @@ Subpixel_Text :: enum u8 { Off, Rgb, Bgr }
 Grid_Fit :: enum u8 { Auto, Enabled, Disabled }
 
 Settings :: struct {
-	subpixel_steps:  int,       // horizontal glyph positions per pixel (1: whole pixels, up to 4)
-	subpixel_text:   Subpixel_Text,   // text smoothed per colour stripe (off: grayscale)
-	rendering:       Rendering, // DirectWrite rendering mode of the glyph bitmaps
-	grid_fit:        Grid_Fit,
-	color_glyphs:    bool,      // color glyphs (emoji: COLR, sbix, CBDT, SVG) in color; else their outline in the text color
-	color_async:     bool,      // color glyphs are drawn on a thread of their own: pending until ready (color async);
-	                            // the application asks for a frame from set_color_ready_callback)
-	system_fallback: bool,      // characters no face of a cascade has come from the system fallback fonts
-	page_size:       int,       // texels on a side of an atlas page (init only; set_settings keeps the first)
-	max_gray_pages:  int,       // coverage pages kept before the least recently used one is reused
+	subpixel_steps: int, // horizontal glyph positions per pixel (1: whole pixels, up to 4)
+	subpixel_text:  Subpixel_Text, // text smoothed per colour stripe (off: grayscale)
+	rendering:      Rendering, // DirectWrite rendering mode of the glyph bitmaps
+	grid_fit:       Grid_Fit,
+	color_glyphs:   bool, // color glyphs (emoji: COLR, sbix, CBDT, SVG) in color; else their outline in the text color
+	color_async:    bool, // color glyphs are drawn on a thread of their own: pending until ready (color async);
+	// the application asks for a frame from set_color_ready_callback)
+	system_fallback: bool, // characters no face of a cascade has come from the system fallback fonts
+	page_size:       int, // texels on a side of an atlas page (init only; set_settings keeps the first)
+	max_gray_pages:  int, // coverage pages kept before the least recently used one is reused
 	max_color_pages: int,
-	word_cache:      int,       // shaped words kept (the measure cache), 0: no cache
-	text_renderer:   Text_Renderer,   // how glyph outlines reach the screen (Slug cache for Slug)
-	slug_pages:      int,       // Slug glyph pages (rows of the two textures, 4096 texels each) kept before the least recently used one is reused
-	slug_tolerance:  f32,       // largest distance (em) between a cubic outline and the quadratics Slug draws instead
+	word_cache:      int, // shaped words kept (the measure cache), 0: no cache
+	text_renderer:   Text_Renderer, // how glyph outlines reach the screen (Slug cache for Slug)
+	slug_pages:      int, // Slug glyph pages (rows of the two textures, 4096 texels each) kept before the least recently used one is reused
+	slug_tolerance:  f32, // largest distance (em) between a cubic outline and the quadratics Slug draws instead
 	// Slug's small text (see docs/slug-small-text.md):
-	slug_hint_ppem:  f32,       // glyphs drawn at most this many pixels per em (screen-aligned) use outlines hinted for their size
-	                            // (the backend's light auto-hinter, vertical only; cached per size); 0: never
-	slug_darken:     f32,       // stem darkening: edges pushed out by this many pixels at 12 px per em and less, fading out by
-	                            // 36; 0: none
+	slug_hint_ppem: f32, // glyphs drawn at most this many pixels per em (screen-aligned) use outlines hinted for their size
+	// (the backend's light auto-hinter, vertical only; cached per size); 0: never
+	slug_darken: f32, // stem darkening: edges pushed out by this many pixels at 12 px per em and less, fading out by
+	// 36; 0: none
 	slug_supersample_ppem: f32, // glyphs at most this many pixels per em take four coverage samples per pixel; 0: never
-	slug_stripe_weight: f32,    // text drawn in colour stripes (subpixel_text) is this many pixels bolder, at every size: its
-	                            // three thin stripes read lighter than grey text, and a touch of weight looks better (as MacType)
-	color_engine:    Color_Engine,   // who draws COLR / CPAL color glyphs (or Direct2D)
-	colr_samples:    int,       // vertical samples per pixel row of the interpreter's scan conversion
-	colr_cache_kb:   int,       // glyph outlines the interpreter keeps per face (KiB) before it drops them all
-	backend:         Backend,   // who shapes and analyses text (init only: set_settings keeps the first)
+	slug_stripe_weight:    f32, // text drawn in colour stripes (subpixel_text) is this many pixels bolder, at every size: its
+	// three thin stripes read lighter than grey text, and a touch of weight looks better (as MacType)
+	color_engine:  Color_Engine, // who draws COLR / CPAL color glyphs (or Direct2D)
+	colr_samples:  int, // vertical samples per pixel row of the interpreter's scan conversion
+	colr_cache_kb: int, // glyph outlines the interpreter keeps per face (KiB) before it drops them all
+	backend:       Backend, // who shapes and analyses text (init only: set_settings keeps the first)
 }
 
 // Who draws the COLR glyphs (v0 layers and v1 paint graphs) of a face: this package's interpreter, the same on every
@@ -166,7 +165,7 @@ Text_Renderer :: enum u8 { Atlas, Slug }
 	DEFAULT_TEXT_RENDERER :: #config(FONT_TEXT_RENDERER, "atlas")
 } else {
 	DEFAULT_TEXT_RENDERER :: #config(FONT_TEXT_RENDERER, "slug")
-}   // (no bitmap rasterizer without the system's)
+} // (no bitmap rasterizer without the system's)
 #assert(DEFAULT_TEXT_RENDERER == "atlas" || DEFAULT_TEXT_RENDERER == "slug", "FONT_TEXT_RENDERER is atlas or slug")
 #if DEFAULT_TEXT_RENDERER == "slug" {
 	@(private) BUILD_TEXT_RENDERER :: Text_Renderer.Slug
@@ -177,7 +176,7 @@ Text_Renderer :: enum u8 { Atlas, Slug }
 // How much bolder text in colour stripes is by default (pixels): a touch, that keeps its shape (tests/subpixel, docs/text.md).
 SLUG_STRIPE_WEIGHT_PX :: 0.2
 
-DEFAULT_SETTINGS :: Settings{
+DEFAULT_SETTINGS :: Settings {
 	subpixel_steps = 4, rendering = .Natural_Symmetric, grid_fit = .Auto, color_glyphs = true, color_async = false, system_fallback = true,
 	page_size = ATLAS_SIZE, max_gray_pages = 4, max_color_pages = 2, word_cache = 32768,
 	text_renderer = BUILD_TEXT_RENDERER, slug_pages = 128, slug_tolerance = 1.0 / 4096,
@@ -199,46 +198,47 @@ Font_Kind :: enum u8 { None, Face, Cascade }
 
 @(private)
 Font :: struct {
-	kind:     Font_Kind,             // None: an unloaded font's slot (in free_slots), or slot 0
-	gen:      int,                   // generation of the slot (atomic): the high part of the ids it has had
+	kind: Font_Kind, // None: an unloaded font's slot (in free_slots), or slot 0
+	gen:  int, // generation of the slot (atomic): the high part of the ids it has had
 	// Face
-	using platform: Platform_Face,   // what the platform opened the face with
-	upem:     f32,
-	family:   []u16,                 // NUL-terminated: the base family of system fallback
-	name:     string,                // the family it is, as a person reads it (family_of; heap)
-	color:    bool,                  // has color glyphs (COLR, sbix, CBDT, SVG)
-	cmap:     []u32,                 // BMP coverage, 2 bits per code point (known, present), filled lazily
-	colr:     ^Face_Colr,            // the COLR / CPAL tables of the face the interpreter reads (nil: none)
-	fm:       Face_Metrics,          // design metrics, from the backend
-	sims:     Simulations,           // simulated bold / oblique (the native backend applies them: simulate)
-	native:   rawptr,                // the native backend's face, nil with another backend
+	using platform: Platform_Face, // what the platform opened the face with
+	upem:   f32,
+	family: []u16, // NUL-terminated: the base family of system fallback
+	name:   string, // the family it is, as a person reads it (family_of; heap)
+	color:  bool, // has color glyphs (COLR, sbix, CBDT, SVG)
+	cmap:   []u32, // BMP coverage, 2 bits per code point (known, present), filled lazily
+	colr:   ^Face_Colr, // the COLR / CPAL tables of the face the interpreter reads (nil: none)
+	fm:     Face_Metrics, // design metrics, from the backend
+	sims:   Simulations, // simulated bold / oblique (the native backend applies them: simulate)
+	native: rawptr, // the native backend's face, nil with another backend
 	// Cascade (a face is its own one-entry cascade)
 	entries:  []Cascade_Entry,
 	features: []Feature,
-	lang:     string,                // BCP 47 language of the content (CSS `lang`), for locale forms (`locl`), "" none
+	lang:     string, // BCP 47 language of the content (CSS `lang`), for locale forms (`locl`), "" none
 	no_system_fallback: bool,
+	loaded_faces_only:  bool,
 }
 
 State :: struct {
-	settings:   Settings,
-	using platform: Platform_State,  // the platform's font system (DirectWrite, Direct2D)
-	ok:         bool,                // the backend is usable
-	backend:    Backend,
-	tb:         ^Text_Backend,       // its procedures
-	system_fonts: ^System_Fonts,     // the platform's fonts: lists, fallback
-	native:     rawptr,              // what the native backend keeps per State
-	latin:      Script_Item,         // the script analysis of ASCII text (reused: no analysis per word)
-	latin_ok:   bool,
-	mu:         sync.Mutex,          // adding / removing fonts
+	settings:       Settings,
+	using platform: Platform_State, // the platform's font system (DirectWrite, Direct2D)
+	ok:      bool, // the backend is usable
+	backend: Backend,
+	tb:      ^Text_Backend, // its procedures
+	system_fonts: ^System_Fonts, // the platform's fonts: lists, fallback
+	native:       rawptr, // what the native backend keeps per State
+	latin:        Script_Item, // the script analysis of ASCII text (reused: no analysis per word)
+	latin_ok:     bool,
+	mu:         sync.Mutex, // adding / removing fonts
 	chunks:     [MAX_CHUNKS]^[CHUNK]Font,
-	count:      int,                 // slots published (atomic)
-	free_slots: collections.Array(int),        // slots of unloaded fonts, to reuse (under mu)
-	keys:       collections.Map(string, Font_Id),  // what made each font, for sharing
+	count:      int, // slots published (atomic)
+	free_slots: collections.Array(int), // slots of unloaded fonts, to reuse (under mu)
+	keys:       collections.Map(string, Font_Id), // what made each font, for sharing
 	words:      Word_Cache,
-	ink:        Ink_Cache,           // where glyphs have ink along a band
+	ink:        Ink_Cache, // where glyphs have ink along a band
 	atlas:      Atlas,
-	emoji:        Emoji_Source,      // the built-in emoji font
-	colr_drawn:   Atomic(int),       // glyphs the COLR interpreter drew (atomic), and those it refused (a graph it cannot read)
+	emoji:      Emoji_Source, // the built-in emoji font
+	colr_drawn: Atomic(int), // glyphs the COLR interpreter drew (atomic), and those it refused (a graph it cannot read)
 	colr_refused: Atomic(int),
 }
 
@@ -250,18 +250,18 @@ init :: proc(s: ^State, settings := DEFAULT_SETTINGS) {
 	sanitize_settings(&s.settings)
 	s.keys = collections.map_make(string, Font_Id, 0, context.allocator)
 	sync.mutex_lock(&s.mu)
-	add_font_locked(s, Font{})   // id 0 = invalid
+	add_font_locked(s, Font {}) // id 0 = invalid
 	sync.mutex_unlock(&s.mu)
 	words_init(&s.words, s.settings.word_cache)
 	atlas_init(&s.atlas)
-	s.tb = &none_backend
+	s.tb      = &none_backend
 	s.backend = s.settings.backend
-	if !platform_init(s) { return }
+	if !platform_init(s) do return
 	b := s.settings.backend
 	if !backend_available(b) { b = BUILD_BACKEND }
 	s.backend = b
-	s.tb = backend_table(b)
-	s.ok = s.tb.start(s)
+	s.tb      = backend_table(b)
+	s.ok      = s.tb.start(s)
 	s.atlas.slug.provider = s.tb.outline
 }
 
@@ -269,17 +269,17 @@ init :: proc(s: ^State, settings := DEFAULT_SETTINGS) {
 sanitize_settings :: proc(st: ^Settings) {
 	st.subpixel_steps = clamp(st.subpixel_steps, 1, SUBPIXEL_STEPS_MAX)
 	if st.page_size <= 0 { st.page_size = ATLAS_SIZE }
-	st.page_size = clamp(st.page_size, PAGE_SIZE_MIN, PAGE_SIZE_MAX)
-	st.max_gray_pages = clamp(st.max_gray_pages, 1, KIND_PAGES_MAX)
+	st.page_size       = clamp(st.page_size, PAGE_SIZE_MIN, PAGE_SIZE_MAX)
+	st.max_gray_pages  = clamp(st.max_gray_pages, 1, KIND_PAGES_MAX)
 	st.max_color_pages = clamp(st.max_color_pages, 1, KIND_PAGES_MAX)
-	st.word_cache = max(st.word_cache, 0)
-	st.slug_pages = clamp(st.slug_pages, 1, SLUG_MAX_PAGES)
-	st.slug_tolerance = clamp(st.slug_tolerance, SLUG_TOLERANCE_MIN_EM, SLUG_TOLERANCE_MAX_EM)
-	st.slug_hint_ppem = clamp(st.slug_hint_ppem, 0, SLUG_PPEM_SETTING_MAX)
-	st.slug_darken = clamp(st.slug_darken, 0, 1)
-	st.slug_stripe_weight = clamp(st.slug_stripe_weight, 0, 1)
+	st.word_cache      = max(st.word_cache, 0)
+	st.slug_pages      = clamp(st.slug_pages, 1, SLUG_MAX_PAGES)
+	st.slug_tolerance  = clamp(st.slug_tolerance, SLUG_TOLERANCE_MIN_EM, SLUG_TOLERANCE_MAX_EM)
+	st.slug_hint_ppem  = clamp(st.slug_hint_ppem, 0, SLUG_PPEM_SETTING_MAX)
+	st.slug_darken     = clamp(st.slug_darken, 0, 1)
+	st.slug_stripe_weight    = clamp(st.slug_stripe_weight, 0, 1)
 	st.slug_supersample_ppem = clamp(st.slug_supersample_ppem, 0, SLUG_PPEM_SETTING_MAX)
-	st.colr_samples = clamp(st.colr_samples, 1, COLR_SAMPLES_MAX)
+	st.colr_samples  = clamp(st.colr_samples, 1, COLR_SAMPLES_MAX)
 	st.colr_cache_kb = clamp(st.colr_cache_kb, COLR_CACHE_MIN_KB, COLR_CACHE_MAX_KB)
 }
 
@@ -293,7 +293,7 @@ set_settings :: proc(s: ^State, settings: Settings) {
 	atlas_lock(&s.atlas)
 	old := s.settings
 	if st.subpixel_steps != old.subpixel_steps || st.rendering != old.rendering || st.grid_fit != old.grid_fit || st.color_glyphs != old.color_glyphs ||
-	   st.subpixel_text != old.subpixel_text || st.color_engine != old.color_engine || st.colr_samples != old.colr_samples {
+	st.subpixel_text != old.subpixel_text || st.color_engine != old.color_engine || st.colr_samples != old.colr_samples {
 		collections.clear(&s.atlas.glyphs)
 		collections.clear(&s.atlas.fg_glyphs)
 		s.atlas.settings_generation += 1
@@ -322,7 +322,7 @@ set_settings :: proc(s: ^State, settings: Settings) {
 	atlas_unlock(&s.atlas)
 	if st.system_fallback != s.settings.system_fallback {
 		s.settings.system_fallback = st.system_fallback
-		words_clear(&s.words)   // what text measures changes
+		words_clear(&s.words) // what text measures changes
 	}
 	if st.word_cache != s.settings.word_cache {
 		s.settings.word_cache = st.word_cache
@@ -334,15 +334,20 @@ destroy :: proc(s: ^State) {
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
 	words_destroy(&s.words)
 	ink_cache_destroy(&s.ink)
-	platform_stop(s)   // (the color glyph thread uses the backend)
+	platform_stop(s) // (the color glyph thread uses the backend)
 	slug_atlas_stop(s) // (the Slug atlas thread reads s.atlas.slug)
 	if s.tb != nil { s.tb.stop(s) }
 	atlas_destroy(&s.atlas)
 	n := (^Atomic(int))(rawptr(&s.count)).load(.Acquire)
-	for i in 1 ..< n { release_font(slot_ptr(s, i)) }
+
+	for i in 1..<n { release_font(slot_ptr(s, i)) }
+
 	for c in s.chunks { if c != nil { memory.free(c, context.allocator) } }
+
 	collections.destroy(&s.free_slots)
+
 	for _me0 in s.keys.entries { if _me0.state != .Occupied do continue; k := _me0.key; memory.free(k, context.allocator) }
+
 	collections.destroy(&s.keys)
 	memory.free(s.emoji.path, context.allocator)
 	platform_destroy(s)
@@ -352,8 +357,8 @@ destroy :: proc(s: ^State) {
 @(private)
 release_font :: proc(f: ^Font) {
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
-	if f == nil || f.kind == .None { return }
-	face_colr_close(f)   // before the face: its tables belong to it
+	if f == nil || f.kind == .None do return
+	face_colr_close(f) // before the face: its tables belong to it
 	#if NATIVE_TEXT { native_face_release(f) }
 	if f.native != nil && external_backend != nil && external_backend.face_release != nil {
 		external_backend.face_release(f)
@@ -362,17 +367,19 @@ release_font :: proc(f: ^Font) {
 	memory.free(f.family, context.allocator)
 	memory.free(f.name, context.allocator)
 	memory.free(f.cmap, context.allocator)
+
 	for e in f.entries { memory.free(e.ranges, context.allocator) }
+
 	memory.free(f.entries, context.allocator)
 	memory.free(f.features, context.allocator)
 	memory.free(f.lang, context.allocator)
-	f^ = Font{gen = f.gen}
+	f^ = Font {gen = f.gen}
 }
 
 // Returns the backend's native handle and design upem for `id` (for external Outline_Provider implementations).
 face_native :: proc(s: ^State, id: Font_Id) -> (native: rawptr, upem: f32) {
 	f := face_ptr(s, id)
-	if f == nil { return nil, 0 }
+	if f == nil do return nil, 0
 	return f.native, f.upem
 }
 
@@ -386,7 +393,7 @@ slot_ptr :: #force_inline proc "contextless" (s: ^State, i: int) -> ^Font {
 @(private)
 font_ptr :: #force_inline proc "contextless" (s: ^State, id: Font_Id) -> ^Font {
 	i := int(id) & FONT_INDEX_MASK
-	if i <= 0 || i >= (^Atomic(int))(rawptr(&s.count)).load(.Acquire) { return nil }
+	if i <= 0 || i >= (^Atomic(int))(rawptr(&s.count)).load(.Acquire) do return nil
 	f := slot_ptr(s, i)
 	if (^Atomic(int))(rawptr(&f.gen)).load(.Acquire) != int(id) >> FONT_INDEX_BITS || f.kind == .None { return nil }
 	return f
@@ -396,7 +403,7 @@ font_ptr :: #force_inline proc "contextless" (s: ^State, id: Font_Id) -> ^Font {
 @(private)
 face_ptr :: #force_inline proc "contextless" (s: ^State, id: Font_Id) -> ^Font {
 	f := font_ptr(s, id)
-	if f == nil || f.kind != .Face { return nil }
+	if f == nil || f.kind != .Face do return nil
 	return f
 }
 
@@ -406,17 +413,17 @@ add_font_locked :: proc(s: ^State, f: Font) -> Font_Id {
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
 	if s.free_slots.count > 0 {
 		// the slot of an unloaded font: its generation moves first, so that the old ids stop reaching it before it is written
-		i := (collections.pop(&s.free_slots) or_else {})
+		i    := (collections.pop(&s.free_slots) or_else {})
 		slot := slot_ptr(s, i)
-		gen := slot.gen + 1
+		gen  := slot.gen + 1
 		(^Atomic(int))(rawptr(&slot.gen)).store(gen, .Release)
-		nf := f
+		nf    := f
 		nf.gen = gen
-		slot^ = nf
+		slot^  = nf
 		return Font_Id(gen << FONT_INDEX_BITS | i)
 	}
 	n := s.count
-	if n >= CHUNK * MAX_CHUNKS { return 0 }
+	if n >= CHUNK * MAX_CHUNKS do return 0
 	if s.chunks[n / CHUNK] == nil { s.chunks[n / CHUNK] = (memory.new([CHUNK]Font, context.allocator) or_else nil) }
 	s.chunks[n / CHUNK][n % CHUNK] = f
 	(^Atomic(int))(rawptr(&s.count)).store(n + 1, .Release)
@@ -429,17 +436,17 @@ add_font_locked :: proc(s: ^State, f: Font) -> Font_Id {
 @(private)
 publish_face :: proc(s: ^State, key: string, f: Font, family: string) -> Font_Id {
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
-	f := f
-	f.kind = .Face
+	f       := f
+	f.kind   = .Face
 	f.family = to_wide(family)
-	f.cmap = (memory.make_slice(u32, int(CMAP_BMP_CHARS * CMAP_BITS_PER_CHAR / CMAP_WORD_BITS), context.allocator) or_else nil)
+	f.cmap   = (memory.make_slice(u32, int(CMAP_BMP_CHARS * CMAP_BITS_PER_CHAR / CMAP_WORD_BITS), context.allocator) or_else nil)
 	if !s.tb.face_open(s, &f) { release_font(&f); return 0 }
 	platform_face_opened(s, &f)
 	// (a face from a file or from memory says its family itself; `family` stays empty for it: see family_of)
-	f.name = family != "" ? (strings.clone(family, context.allocator) or_else "") : face_name_family(&f)
-	f.fm = s.tb.face_metrics(s, &f)
+	f.name = family != "" ? (strings.clone(family, context.allocator) or_else ""): face_name_family(&f)
+	f.fm   = s.tb.face_metrics(s, &f)
 	if f.fm.upem > 0 { f.upem = f32(f.fm.upem) }
-	if f.upem <= 0 { f.upem = FALLBACK_UPEM }   // neither the platform nor the backend said: no division by zero downstream
+	if f.upem <= 0 { f.upem = FALLBACK_UPEM } // neither the platform nor the backend said: no division by zero downstream
 	sync.mutex_lock(&s.mu)
 	defer sync.mutex_unlock(&s.mu)
 	if key != "" {
@@ -450,10 +457,10 @@ publish_face :: proc(s: ^State, key: string, f: Font, family: string) -> Font_Id
 	}
 	id := add_font_locked(s, f)
 	if id == 0 { release_font(&f); return 0 }
-	fp := font_ptr(s, id)
+	fp        := font_ptr(s, id)
 	fp.entries = (memory.make_slice(Cascade_Entry, 1, context.allocator) or_else nil)
 	fp.entries[0] = {font = id}
-	if key != "" { collections.set(&s.keys, (strings.clone(key, context.allocator) or_else ""), id) }
+	if key != "" { _ = collections.set(&s.keys, (strings.clone(key, context.allocator) or_else ""), id) }
 	return id
 }
 
@@ -470,7 +477,7 @@ remember_key :: proc(s: ^State, key: string, id: Font_Id) {
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
 	sync.mutex_lock(&s.mu)
 	defer sync.mutex_unlock(&s.mu)
-	if !collections.has(&s.keys, key) { collections.set(&s.keys, (strings.clone(key, context.allocator) or_else ""), id) }
+	if !collections.has(&s.keys, key) { _ = collections.set(&s.keys, (strings.clone(key, context.allocator) or_else ""), id) }
 }
 
 ////////////////////////////////
@@ -491,8 +498,8 @@ Axis :: struct { tag: [4]u8, min, max, default: f32 }
 // Segoe UI made a little thicker), a variable face's own weight (Paper Mono at 700), else simulated (with_simulations:
 // a web font family without that face). A cascade's faces each so. Kept by key: the widgets ask it at every build.
 styled_face :: proc(s: ^State, id: Font_Id, bold, italic: bool) -> Font_Id {
-	if !bold && !italic { return id }
-	if font_ptr(s, id) == nil { return id }
+	if !bold && !italic do return id
+	if font_ptr(s, id) == nil do return id
 	key := fmt.temp("styled:{:x}|{}|{}", u64(id), bold, italic)
 	if nid, ok := find_key(s, key); ok { return nid }
 	nid := styled_face_made(s, id, bold, italic)
@@ -503,28 +510,30 @@ styled_face :: proc(s: ^State, id: Font_Id, bold, italic: bool) -> Font_Id {
 @(private = "file")
 styled_face_made :: proc(s: ^State, id: Font_Id, bold, italic: bool) -> Font_Id {
 	fp := font_ptr(s, id)
-	if fp == nil { return id }
+	if fp == nil do return id
 	if fp.kind == .Cascade {
-		out := (memory.make_slice(Cascade_Entry, len(fp.entries), context.temp_allocator) or_else nil)
+		out     := (memory.make_slice(Cascade_Entry, len(fp.entries), context.temp_allocator) or_else nil)
 		changed := false
+
 		for e, i in fp.entries {
 			out[i] = e
 			if nf := styled_face(s, e.font, bold, italic); nf != e.font { out[i].font = nf; changed = true }
 		}
-		if !changed { return id }
-		return cascade(s, out, fp.features, fp.no_system_fallback, fp.lang)
+
+		if !changed do return id
+		return cascade_make(s, out, fp.features, fp.no_system_fallback, fp.lang, fp.loaded_faces_only)
 	}
 	f := fp
 	if platform_system_face(f) && len(f.family) > 1 {
 		family := from_wide(f.family, context.temp_allocator)
-		if nid, ok := load_system(s, family, bold ? FONT_WEIGHT_BOLD : FONT_WEIGHT_NORMAL, italic ? .Italic : .Normal); ok && nid != id { return nid }
+		if nid, ok := load_system(s, family, bold ?FONT_WEIGHT_BOLD: FONT_WEIGHT_NORMAL, italic ? .Italic: .Normal); ok && nid != id { return nid }
 	}
 	if bold {
 		for ax in axes(s, id, context.temp_allocator) {
-			if ax.tag == {'w', 'g', 'h', 't'} && ax.max >= f32(FONT_WEIGHT_BOLD) {
-				v := [1]Axis_Value{{tag = {'w', 'g', 'h', 't'}, value = f32(FONT_WEIGHT_BOLD)}}
-				nid := with_variations(s, id, v[:])
-				return italic ? with_simulations(s, nid, false, true) : nid
+			if ax.tag == { 'w', 'g', 'h', 't' } && ax.max >= f32(FONT_WEIGHT_BOLD) {
+				v   := [1]Axis_Value {{tag = {'w', 'g', 'h', 't'}, value = f32(FONT_WEIGHT_BOLD)}}
+				nid := with_variations(s, id, v)
+				return italic ?with_simulations(s, nid, false, true): nid
 			}
 		}
 	}
@@ -547,23 +556,44 @@ load_embedded :: proc(s: ^State, data: []byte) -> (id: Font_Id, ok: bool) {
 // a face has (`locl`: Serbian Cyrillic, Han unification...) and is empty when the content has none. Shared with an
 // identical cascade made before. A cascade's metrics are its first live entry's.
 cascade :: proc(s: ^State, entries: []Cascade_Entry, features: []Feature = nil, no_system_fallback: bool = false, language: string = "") -> Font_Id {
-	if len(entries) == 0 { return 0 }
+	return cascade_make(s, entries, features, no_system_fallback, language, false)
+}
+
+// Keeps the entries, features and language of `id`, without looking up system or implicit emoji fallback fonts.
+// Uses a separate cache identity so missing glyphs here do not affect normal shaping.
+with_loaded_faces :: proc(s: ^State, id: Font_Id) -> Font_Id {
+	if s == nil || id == 0 do return id
+	f := font_ptr(s, id)
+	if f == nil || f.loaded_faces_only do return id
+	return cascade_make(s, f.entries, f.features, true, f.lang, true)
+}
+
+@(private)
+cascade_make :: proc(s: ^State, entries: []Cascade_Entry, features: []Feature, no_system_fallback: bool, language: string, loaded_faces_only: bool) -> Font_Id {
+	if len(entries) == 0 do return 0
 	if len(entries) == 1 && len(entries[0].ranges) == 0 && len(features) == 0 && !no_system_fallback && language == "" { return entries[0].font }
-	sb := strings.builder_make(0, context.temp_allocator)
-	strings.builder_write_string(&sb, "cas:")
+	sb  := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&sb, "cas:")
+
 	for e in entries {
-		strings.builder_write_i64(&sb, i64(i64(int(e.font))))
-		for r in e.ranges { strings.builder_write_byte(&sb, '/'); strings.builder_write_i64(&sb, i64(i64(int(r[0])))); strings.builder_write_byte(&sb, '-'); strings.builder_write_i64(&sb, i64(i64(int(r[1])))) }
-		strings.builder_write_byte(&sb, ',')
+		_, _ = strings.builder_write_i64(&sb, i64(i64(int(e.font))))
+
+		for r in e.ranges { _ = strings.builder_write_byte(&sb, '/'); _, _ = strings.builder_write_i64(&sb, i64(i64(int(r[0])))); _ = strings.builder_write_byte(&sb, '-'); _, _ = strings.builder_write_i64(&sb, i64(i64(int(r[1])))) }
+
+		_ = strings.builder_write_byte(&sb, ',')
 	}
-	for f in features { tag := f.tag; strings.builder_write_byte(&sb, '|'); strings.builder_write_string(&sb, string(tag[:])); strings.builder_write_i64(&sb, i64(i64(int(f.value)))) }
-	if no_system_fallback { strings.builder_write_string(&sb, "|nosys") }
-	if language != "" { strings.builder_write_byte(&sb, '@'); strings.builder_write_string(&sb, language) }
+
+	for f in features { tag := f.tag; _ = strings.builder_write_byte(&sb, '|'); _, _ = strings.builder_write_string(&sb, string(tag[:])); _, _ = strings.builder_write_i64(&sb, i64(i64(int(f.value)))) }
+
+	if no_system_fallback { _, _ = strings.builder_write_string(&sb, "|nosys") }
+	if loaded_faces_only { _, _ = strings.builder_write_string(&sb, "|loaded") }
+	if language != "" { _ = strings.builder_write_byte(&sb, '@'); _, _ = strings.builder_write_string(&sb, language) }
 	key := strings.to_string(&sb)
 	if id, ok := find_key(s, key); ok { return id }
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
-	f := Font{kind = .Cascade, no_system_fallback = no_system_fallback}
+	f        := Font {kind = .Cascade, .no_system_fallback, .loaded_faces_only}
 	f.entries = (memory.make_slice(Cascade_Entry, len(entries), context.allocator) or_else nil)
+
 	for e, i in entries {
 		f.entries[i].font = e.font
 		if len(e.ranges) > 0 {
@@ -571,6 +601,7 @@ cascade :: proc(s: ^State, entries: []Cascade_Entry, features: []Feature = nil, 
 			copy(f.entries[i].ranges, e.ranges)
 		}
 	}
+
 	if len(features) > 0 {
 		f.features = (memory.make_slice(Feature, len(features), context.allocator) or_else nil)
 		copy(f.features, features)
@@ -581,7 +612,7 @@ cascade :: proc(s: ^State, entries: []Cascade_Entry, features: []Feature = nil, 
 	if id, ok := collections.get(&s.keys, key); ok { release_font(&f); return id }
 	id := add_font_locked(s, f)
 	if id == 0 { release_font(&f); return 0 }
-	collections.set(&s.keys, (strings.clone(key, context.allocator) or_else ""), id)
+	_ = collections.set(&s.keys, (strings.clone(key, context.allocator) or_else ""), id)
 	return id
 }
 
@@ -591,7 +622,7 @@ cascade :: proc(s: ^State, entries: []Cascade_Entry, features: []Feature = nil, 
 unload :: proc(s: ^State, id: Font_Id) {
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
 	f := font_ptr(s, id)
-	if f == nil { return }
+	if f == nil do return
 	ink_cache_clear(&s.ink)
 	words_clear(&s.words)
 	if f.kind == .Face {
@@ -600,10 +631,13 @@ unload :: proc(s: ^State, id: Font_Id) {
 	}
 	sync.mutex_lock(&s.mu)
 	dead := collections.array_make(string, 0, context.temp_allocator)
-	for _me0 in s.keys.entries { if _me0.state != .Occupied do continue; k := _me0.key; v := _me0.value; if v == id { collections.append(&dead, k) } }
+
+	for _me0 in s.keys.entries { if _me0.state != .Occupied do continue; k := _me0.key; v := _me0.value; if v == id { _ = collections.append(&dead, k) } }
+
 	for k in collections.to_slice(&dead) { collections.remove(&s.keys, k); memory.free(k, context.allocator) }
+
 	release_font(f)
-	collections.append(&s.free_slots, int(id) & FONT_INDEX_MASK)
+	_ = collections.append(&s.free_slots, int(id) & FONT_INDEX_MASK)
 	sync.mutex_unlock(&s.mu)
 }
 
@@ -613,9 +647,11 @@ valid :: proc(s: ^State, id: Font_Id) -> bool { return font_ptr(s, id) != nil }
 // The face whose metrics a font uses (itself for a face, the first live entry of a cascade).
 primary_face :: proc(s: ^State, id: Font_Id) -> Font_Id {
 	f := font_ptr(s, id)
-	if f == nil { return 0 }
-	if f.kind == .Face { return id }
-	for e in f.entries { if face_ptr(s, e.font) != nil { return e.font } }
+	if f == nil do return 0
+	if f.kind == .Face do return id
+
+	for e in f.entries { if face_ptr(s, e.font) != nil do return e.font }
+
 	return 0
 }
 
@@ -628,11 +664,11 @@ primary_face :: proc(s: ^State, id: Font_Id) -> Font_Id {
 FONT_EMBED_FALLBACK :: #config(FONT_EMBED_FALLBACK, true)
 
 #if FONT_EMBED_FALLBACK {
-	FALLBACK_UI_DATA   :: #load("data/Roboto-Regular.ttf")
+	FALLBACK_UI_DATA :: #load("data/Roboto-Regular.ttf")
 	FALLBACK_MONO_DATA :: #load("data/PaperMono.ttf")
 } else {
-	FALLBACK_UI_DATA   :: []byte{}
-	FALLBACK_MONO_DATA :: []byte{}
+	FALLBACK_UI_DATA :: []byte {}
+	FALLBACK_MONO_DATA :: []byte {}
 }
 
 // Loads a system font file, or `fallback` (embedded data) when the file is missing or unreadable.
@@ -655,15 +691,15 @@ metrics :: proc(s: ^State, id: Font_Id, size: f32) -> Metrics {
 			line_gap = size * FALLBACK_LINE_GAP_EM, x_height = size * FALLBACK_X_HEIGHT_EM, cap_height = size * FALLBACK_CAP_HEIGHT_EM,
 			underline_offset = size * FALLBACK_UNDERLINE_OFFSET_EM, underline_thickness = t, strike_offset = size * FALLBACK_STRIKE_OFFSET_EM, strike_thickness = t}
 	}
-	k := size / f.upem
+	k  := size / f.upem
 	fm := f.fm
-	m := Metrics{
+	m := Metrics {
 		ascent = f32(fm.ascent) * k, descent = f32(fm.descent) * k,
 		x_height = f32(fm.x_height) * k, cap_height = f32(fm.cap_height) * k,
 		underline_offset = -f32(fm.underline_position) * k, underline_thickness = f32(fm.underline_thickness) * k,
 		strike_offset = f32(fm.strike_position) * k, strike_thickness = f32(fm.strike_thickness) * k,
 	}
-	m.line_gap = f32(fm.line_gap) * k
+	m.line_gap    = f32(fm.line_gap) * k
 	m.line_height = math.round(m.ascent + m.descent + m.line_gap)
 	if m.x_height <= 0 { m.x_height = size * FALLBACK_X_HEIGHT_EM }
 	if m.cap_height <= 0 { m.cap_height = m.ascent * FALLBACK_CAP_HEIGHT_OF_ASCENT }
@@ -676,20 +712,20 @@ metrics :: proc(s: ^State, id: Font_Id, size: f32) -> Metrics {
 // The nominal glyph of `r` (through the cascade and the system fallback): advance and ink box at `size`.
 glyph :: proc(s: ^State, id: Font_Id, size: f32, r: rune) -> Glyph {
 	buf: [4]u8
-	n := encode_utf8(buf[:], r)
+	n  := encode_utf8(buf, r)
 	sh := shape(s, id, size, string(buf[:n]), {}, context.temp_allocator)
-	g := Glyph{advance = sh.width}
-	if len(sh.glyphs) == 0 { return g }
+	g  := Glyph {advance = sh.width}
+	if len(sh.glyphs) == 0 do return g
 	gp := sh.glyphs[0]
-	f := face_ptr(s, gp.face)
-	if f == nil { return g }
+	f  := face_ptr(s, gp.face)
+	if f == nil do return g
 	box := s.tb.glyph_box(s, f, gp.id) or { return g }
-	k := size / f.upem
+	k   := size / f.upem
 	left, right := box.x_min * k, box.x_max * k
 	top, bottom := box.y_max * k, box.y_min * k
 	if right > left && top > bottom {
 		g.offset = {math.floor(left), -math.ceiling(top)}
-		g.size = {math.ceiling(right) - math.floor(left), math.ceiling(top) - math.floor(bottom)}
+		g.size   = {math.ceiling(right) - math.floor(left), math.ceiling(top) - math.floor(bottom)}
 	}
 	return g
 }
@@ -697,7 +733,7 @@ glyph :: proc(s: ^State, id: Font_Id, size: f32, r: rune) -> Glyph {
 // Kerning is part of shaping now: the difference between a pair shaped together and apart.
 kern :: proc(s: ^State, id: Font_Id, size: f32, a, b: rune) -> f32 {
 	buf: [8]u8
-	n := encode_utf8(buf[:], a)
+	n := encode_utf8(buf, a)
 	n += encode_utf8(buf[n:], b)
 	return text_width(s, id, size, string(buf[:n])) - glyph(s, id, size, a).advance - glyph(s, id, size, b).advance
 }
@@ -708,9 +744,12 @@ kern :: proc(s: ^State, id: Font_Id, size: f32, a, b: rune) -> f32 {
 @(private)
 to_wide :: proc(s: string, allocator: Allocator = context.allocator) -> []u16 {
 	n := 0
-	for r in s { n += r >= UTF16_SUPPLEMENTARY_FIRST ? 2 : 1 }
+
+	for r in s { n += r >= UTF16_SUPPLEMENTARY_FIRST ?2: 1 }
+
 	out := (memory.make_slice(u16, int(n + 1), allocator) or_else nil)
-	i := 0
+	i   := 0
+
 	for r in s {
 		if r >= UTF16_SUPPLEMENTARY_FIRST {
 			v := u32(r) - UTF16_SUPPLEMENTARY_FIRST
@@ -718,29 +757,32 @@ to_wide :: proc(s: string, allocator: Allocator = context.allocator) -> []u16 {
 			i += 2
 		} else {
 			out[i] = u16(r)
-			i += 1
+			i     += 1
 		}
 	}
+
 	return out
 }
 
 @(private)
 from_wide :: proc(w: []u16, allocator: Allocator = context.allocator) -> string {
 	sb := strings.builder_make(0, allocator)
-	i := 0
+	i  := 0
+
 	for i < len(w) && w[i] != 0 {
 		c := rune(w[i])
 		if c >= UTF16_HIGH_SURROGATE_FIRST && c < UTF16_LOW_SURROGATE_FIRST && i + 1 < len(w) && w[i + 1] >= UTF16_LOW_SURROGATE_FIRST && w[i + 1] < UTF16_SURROGATES_END {
-			c = UTF16_SUPPLEMENTARY_FIRST + (c - UTF16_HIGH_SURROGATE_FIRST) << 10 + (rune(w[i + 1]) - UTF16_LOW_SURROGATE_FIRST)
+			c  = UTF16_SUPPLEMENTARY_FIRST + (c - UTF16_HIGH_SURROGATE_FIRST) << 10 + (rune(w[i + 1]) - UTF16_LOW_SURROGATE_FIRST)
 			i += 1
 		}
-		strings.builder_write_rune(&sb, c)
-		i += 1
+		_, _ = strings.builder_write_rune(&sb, c)
+		i   += 1
 	}
+
 	return strings.to_string(&sb)
 }
 
-@(private)
+// Keep raw code points for glyph comparisons. The standard encoder replaces surrogates.
 encode_utf8 :: proc(buf: []u8, r: rune) -> int {
 	c := u32(r)
 	switch {
@@ -756,13 +798,15 @@ encode_utf8 :: proc(buf: []u8, r: rune) -> int {
 itoa :: proc(v: int) -> string {
 	buf: [24]u8
 	i := len(buf)
-	n := v < 0 ? -v : v
+	n := v < 0 ? - v: v
+
 	for {
-		i -= 1
+		i     -= 1
 		buf[i] = u8('0' + n % 10)
-		n /= 10
-		if n == 0 { break }
+		n     /= 10
+		if n == 0 do break
 	}
+
 	if v < 0 { i -= 1; buf[i] = '-' }
 	return (strings.clone(string(buf[i:]), context.temp_allocator) or_else "")
 }

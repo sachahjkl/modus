@@ -7,19 +7,19 @@
 RENDER_FAULTS :: #config(TOOLKIT_RENDER_FAULTS, false)
 
 Fault :: enum {
-	Create_Buffer,    // Vulkan: a buffer allocation refused
-	Map,              // Vulkan: a host-mapped buffer not mapped
-	Create_Device,    // recover: no device can be had
+	Create_Buffer, // Vulkan: a buffer allocation refused
+	Map, // Vulkan: a host-mapped buffer not mapped
+	Create_Device, // recover: no device can be had
 	Create_Swapchain, // Direct3D 12: a window's swap chain refused
-	Acquire,          // Vulkan: the swap chain has no image to give (a hidden window)
+	Acquire, // Vulkan: the swap chain has no image to give (a hidden window)
 	Recreate_Texture, // recover: a texture cannot be made again
-	Damage_Clear,     // the texture that clears a region refused
-	Resize_Buffers,   // Direct3D 12: ResizeBuffers says the device is gone
-	Composition,      // DirectComposition unavailable for a translucent window
-	D3D_Device,       // Direct3D 12: D3D12CreateDevice refused, call by call (a window's: the hardware first, then WARP)
+	Damage_Clear, // the texture that clears a region refused
+	Resize_Buffers, // Direct3D 12: ResizeBuffers says the device is gone
+	Composition, // DirectComposition unavailable for a translucent window
+	D3D_Device, // Direct3D 12: D3D12CreateDevice refused, call by call (a window's: the hardware first, then WARP)
 	D3D_Shader_Model, // Direct3D 12: CheckFeatureSupport(SHADER_MODEL) reports < 6.9 (tests SM < 6.9 -> Vulkan fallback)
-	Vk_Device,        // Vulkan: vulkan_can_draw returns false and vk_create_device is refused (tests no-graphics with both backends)
-	Alloc_Buffer,     // Direct3D 12: buffer or shader-visible descriptor heap allocation refused
+	Vk_Device, // Vulkan: vulkan_can_draw returns false and vk_create_device is refused (tests no-graphics with both backends)
+	Alloc_Buffer, // Direct3D 12: buffer or shader-visible descriptor heap allocation refused
 }
 
 @(private = "file", thread_local) fault_skip: [Fault]int
@@ -40,7 +40,7 @@ Fault_Arms :: struct {
 
 @(private)
 fault_arms_get :: proc() -> Fault_Arms {
-	#if RENDER_FAULTS { return {fault_skip, fault_count} } else { return {} }
+	#if RENDER_FAULTS { return { fault_skip, fault_count } } else { return {} }
 }
 
 @(private)
@@ -61,8 +61,8 @@ fault_fired :: proc(f: Fault) -> int { return fault_fired_count[f] }
 fault_hit :: #force_inline proc(f: Fault) -> bool {
 	#if RENDER_FAULTS {
 		if fault_skip[f] > 0 { fault_skip[f] -= 1; return false }
-		if fault_count[f] <= 0 { return false }
-		fault_count[f] -= 1
+		if fault_count[f] <= 0 do return false
+		fault_count[f]       -= 1
 		fault_fired_count[f] += 1
 		return true
 	} else {

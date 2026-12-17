@@ -5,18 +5,17 @@
 // and the user's own associations); Windows asks the shell (SHAssocEnumHandlers). Opening with the default application
 // is platform.open_path.
 
-#import "base:runtime"
 base :: #import "../base"
 #import "std:memory"
 #import "base:target"
 
 // An application that opens a type of file.
 Handler :: struct {
-	id:      string,   // what open_with takes: Linux, the desktop file id ("org.gnome.TextEditor.desktop"); Windows, the handler's name
-	name:    string,   // what a menu shows
-	icon:    string,   // where its icon is (handler_icon): Linux, the desktop entry's Icon key (a theme's name or a file);
-	                   // Windows, the shell's location "file,index"; "": none
-	default: bool,     // the system opens the file with it
+	id:   string, // what open_with takes: Linux, the desktop file id ("org.gnome.TextEditor.desktop"); Windows, the handler's name
+	name: string, // what a menu shows
+	icon: string, // where its icon is (handler_icon): Linux, the desktop entry's Icon key (a theme's name or a file);
+	// Windows, the shell's location "file,index"; "": none
+	default: bool, // the system opens the file with it
 }
 
 // The applications that open the file at `path` (it need not exist: its name says its type), the default first, then the
@@ -31,6 +30,7 @@ handlers_destroy :: proc(hs: []Handler, allocator: Allocator = context.allocator
 		memory.free(h.name, allocator)
 		memory.free(h.icon, allocator)
 	}
+
 	memory.free(hs, allocator)
 }
 
@@ -45,7 +45,7 @@ type_name :: proc(name: string, allocator: Allocator = context.allocator) -> str
 // Opens the file at `path` with the handler `id` (one of handlers_for_file's). False when it cannot start.
 open_with :: proc(path: string, id: string, loc := #caller_location) -> bool {
 	base.blocking("desktop.open_with", loc)
-	if base.restricted() { return false }   // (the handler is the user's to change: never with an administrator's rights)
+	if base.restricted() do return false // (the handler is the user's to change: never with an administrator's rights)
 	return open_with_native(path, id)
 }
 
@@ -63,7 +63,7 @@ applications :: proc(allocator: Allocator = context.allocator, loc := #caller_lo
 // dialog keeps the choice itself.
 set_default_handler :: proc(path, id: string, loc := #caller_location) -> bool {
 	base.blocking("desktop.set_default_handler", loc)
-	if base.restricted() { return false }   // (the person's associations: never written with an administrator's rights)
+	if base.restricted() do return false // (the person's associations: never written with an administrator's rights)
 	return set_default_handler_native(path, id)
 }
 
@@ -71,7 +71,7 @@ set_default_handler :: proc(path, id: string, loc := #caller_location) -> bool {
 // to application/octet-stream). Reads MIME files: call it on a worker.
 can_set_default_handler :: proc(path: string, loc := #caller_location) -> bool {
 	base.blocking("desktop.can_set_default_handler", loc)
-	if base.restricted() { return false }
+	if base.restricted() do return false
 	return can_set_default_handler_native(path)
 }
 
@@ -85,7 +85,7 @@ OPEN_WITH_DIALOG :: target.OS == .Windows
 // False where there is no such dialog, or when it fails.
 open_with_dialog :: proc(path: string, owner: rawptr = nil, loc := #caller_location) -> bool {
 	base.blocking("desktop.open_with_dialog", loc)
-	if base.restricted() { return false }
+	if base.restricted() do return false
 	return open_with_dialog_native(path, owner)
 }
 
@@ -94,11 +94,13 @@ open_with_dialog :: proc(path: string, owner: rawptr = nil, loc := #caller_locat
 // per handler and size.
 handler_icon :: proc(h: Handler, size: int, allocator: Allocator = context.allocator, loc := #caller_location) -> (icon: File_Icon, ok: bool) {
 	base.blocking("desktop.handler_icon", loc)
-	if h.icon == "" { return }
+	if h.icon == "" do return
 	return handler_icon_native(h.icon, size, allocator)
 }
 
-@(private)
-handler_clone :: proc(id, name, icon: string, default: bool, allocator: Allocator) -> Handler {
-	return {id = clone_or_empty(id, allocator), name = clone_or_empty(name, allocator), icon = clone_or_empty(icon, allocator), default = default}
+#if target.OS != .Modus {
+	@(private)
+	handler_clone :: proc(id, name, icon: string, default: bool, allocator: Allocator) -> Handler {
+		return {id = clone_or_empty(id, allocator), name = clone_or_empty(name, allocator), icon = clone_or_empty(icon, allocator), .default}
+	}
 }

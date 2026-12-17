@@ -14,9 +14,9 @@
 
 #import "std:collections"
 
-Stack :: struct($T: typeid) {
-	undo: collections.Array(T),   // the oldest first
-	redo: collections.Array(T),   // the last undone last
+Stack :: struct ($T: typeid) {
+	undo: collections.Array(T), // the oldest first
+	redo: collections.Array(T), // the last undone last
 }
 
 // Before a change: `before` (taken), the model as it was, is the step undo goes back to. The oldest steps past `limit` go
@@ -27,7 +27,8 @@ push :: proc(s: ^Stack($T), before: T, limit: int, free_step: proc(step: ^T)) {
 		if free_step != nil { free_step(&old) }
 		collections.ordered_remove(&s.undo, 0)
 	}
-	collections.append(&s.undo, before)
+
+	_ = collections.append(&s.undo, before)
 	forget_redo(s, free_step)
 }
 
@@ -44,7 +45,7 @@ forget_redo :: proc(s: ^Stack($T), free_step: proc(step: ^T)) {
 undo :: proc(s: ^Stack($T), now: T) -> (back: T, ok: bool) {
 	if s.undo.count == 0 { return }
 	back, _ = collections.pop(&s.undo)
-	collections.append(&s.redo, now)
+	_       = collections.append(&s.redo, now)
 	return back, true
 }
 
@@ -52,7 +53,7 @@ undo :: proc(s: ^Stack($T), now: T) -> (back: T, ok: bool) {
 redo :: proc(s: ^Stack($T), now: T) -> (again: T, ok: bool) {
 	if s.redo.count == 0 { return }
 	again, _ = collections.pop(&s.redo)
-	collections.append(&s.undo, now)
+	_        = collections.append(&s.undo, now)
 	return again, true
 }
 
@@ -64,6 +65,7 @@ drop_last :: proc(s: ^Stack($T), free_step: proc(step: ^T)) {
 }
 
 can_undo :: proc(s: ^Stack($T)) -> bool { return s.undo.count > 0 }
+
 can_redo :: proc(s: ^Stack($T)) -> bool { return s.redo.count > 0 }
 
 // Every step freed: the history starts again (another document shown, a text set).

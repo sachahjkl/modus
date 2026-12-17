@@ -3,7 +3,6 @@
 #import "std:testing"
 thread :: #import "std:threads"
 time :: #import "std:temporal"
-#import "std:os"
 
 DAY_MS :: f64(SECS_PER_DAY * MS_PER_S)
 
@@ -44,13 +43,13 @@ an_age_reads_in_one_unit :: proc(t: ^testing.T) {
 // The local clock: the offset added, past midnight either way; 24 or 12 hours, seconds when asked.
 @(test)
 a_clock_reads_on_the_local_time :: proc(t: ^testing.T) {
-	at := 20_000 * DAY_MS + 14 * 3_600_000 + 32 * 60_000 + 5_000   // (14:32:05 UTC)
+	at := 20_000 * DAY_MS + 14 * 3_600_000 + 32 * 60_000 + 5_000 // (14:32:05 UTC)
 	testing.expect_value(t, clock(at, 0), "14:32")
 	testing.expect_value(t, clock(at, 60, {seconds = true}), "15:32:05")
 	testing.expect_value(t, clock(at, 0, {hours12 = true}), "2:32 pm")
 	testing.expect_value(t, clock(at, 0, {hours12 = true, seconds = true}), "2:32:05 pm")
-	testing.expect_value(t, clock(at, 10 * 60), "00:32")   // (the next day)
-	testing.expect_value(t, clock(at, -15 * 60), "23:32")  // (the day before)
+	testing.expect_value(t, clock(at, 10 * 60), "00:32") // (the next day)
+	testing.expect_value(t, clock(at, -15 * 60), "23:32") // (the day before)
 	testing.expect_value(t, clock(at, 10 * 60, {hours12 = true}), "12:32 am")
 	testing.expect_value(t, clock(at - 2 * 3_600_000, 0, {hours12 = true}), "12:32 pm")
 }
@@ -58,7 +57,7 @@ a_clock_reads_on_the_local_time :: proc(t: ^testing.T) {
 // A date on the local clock, and the local day that says whether two times share one.
 @(test)
 a_date_and_its_day_follow_the_offset :: proc(t: ^testing.T) {
-	at := 1794309600000.0   // (2026-11-10 11:20 UTC)
+	at := 1794309600000.0 // (2026-11-10 11:20 UTC)
 	testing.expect_value(t, date(at, 0), "Nov 10")
 	testing.expect_value(t, date(at, 13 * 60), "Nov 11")
 	testing.expect_value(t, date(at, -12 * 60), "Nov 9")
@@ -70,7 +69,7 @@ a_date_and_its_day_follow_the_offset :: proc(t: ^testing.T) {
 // A moment as a list says it: today and yesterday by their names, then the date, the year when it is not this one's.
 @(test)
 a_moment_reads_from_now :: proc(t: ^testing.T) {
-	now := 1794309600000.0   // (2026-11-10 11:20 UTC)
+	now := 1794309600000.0 // (2026-11-10 11:20 UTC)
 	testing.expect_value(t, moment(now - 3_600_000, now, 0), "today 10:20")
 	testing.expect_value(t, moment(now - 3_600_000, now, 0, short = true), "10:20")
 	testing.expect_value(t, moment(now - DAY_MS, now, 0), "yesterday 11:20")
@@ -94,10 +93,12 @@ the_watch_reads_the_machines_offset :: proc(t: ^testing.T) {
 	local_offset_watch()
 	local_offset_watch()
 	end := time.monotonic_advance(time.monotonic_now(), OFFSET_WAIT)
+
 	for !local_offset_read_once() {
-		if time.monotonic_diff(time.monotonic_now(), end) <= 0 { break }
+		if time.monotonic_diff(time.monotonic_now(), end) <= 0 do break
 		thread.yield()
 	}
+
 	if !testing.expect(t, local_offset_read_once(), "the watch read the offset within its bound") { return }
 	got := local_offset_minutes()
 	testing.expect_value(t, got, local_offset_read())
@@ -127,11 +128,11 @@ a_decimal_size_and_a_rate :: proc(t: ^testing.T) {
 	testing.expect_value(t, rate(-5), "0 B/s")
 	testing.expect_value(t, rate(1.5 * 1024 * 1024), "1.5 MB/s")
 	buf: [SIZE_TEXT_MOST]u8
-	testing.expect_value(t, write_size(buf[:], 340 * 1024), "340 KB")
-	testing.expect_value(t, write_rate(buf[:], 2048, {decimal = true}), "2.0 kB/s")
+	testing.expect_value(t, write_size(buf, 340 * 1024), "340 KB")
+	testing.expect_value(t, write_rate(buf, 2048, {decimal = true}), "2.0 kB/s")
 	// (a buffer too small keeps what fits: no overflow, no allocation)
 	small: [3]u8
-	testing.expect_value(t, write_size(small[:], 340 * 1024), "340")
+	testing.expect_value(t, write_size(small, 340 * 1024), "340")
 }
 
 // A stopwatch to the second: minutes and seconds, the hours from one; padded minutes and days when asked.
@@ -150,7 +151,7 @@ a_stopwatch_reads_hours_minutes_seconds :: proc(t: ^testing.T) {
 // The weekday, the ISO date and the date with its year, on the local clock.
 @(test)
 a_weekday_and_an_iso_date :: proc(t: ^testing.T) {
-	at := 1794309600000.0   // (Tuesday 2026-11-10 11:20 UTC)
+	at := 1794309600000.0 // (Tuesday 2026-11-10 11:20 UTC)
 	testing.expect_value(t, weekday(at, 0), "Tuesday")
 	testing.expect_value(t, weekday(at, 13 * 60), "Wednesday")
 	testing.expect_value(t, iso_date(at, 0), "2026-11-10")
@@ -161,7 +162,7 @@ a_weekday_and_an_iso_date :: proc(t: ^testing.T) {
 // A moment names the weekday from 2 to 6 days back when asked; 7 days back, the weekday is today's again: the date.
 @(test)
 a_moment_names_the_weekday_when_asked :: proc(t: ^testing.T) {
-	now := 1794309600000.0   // (Tuesday 2026-11-10 11:20 UTC)
+	now := 1794309600000.0 // (Tuesday 2026-11-10 11:20 UTC)
 	testing.expect_value(t, moment(now - 2 * DAY_MS, now, 0, weekdays = true), "Sunday 11:20")
 	testing.expect_value(t, moment(now - 6 * DAY_MS, now, 0, short = true, weekdays = true), "Wednesday")
 	testing.expect_value(t, moment(now - 7 * DAY_MS, now, 0, short = true, weekdays = true), "Nov 3")

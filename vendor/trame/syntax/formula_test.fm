@@ -1,0 +1,123 @@
+#module syntax
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+
+@(test)
+formula_uses_compiler_token_boundaries :: proc(t: ^testing.T) {
+	source := "#module demo\n@(test, note = check(1, 2))\n" +
+	"#run proc() -> any { bit_field; is; auto_cast; return draw (1e-2, 0h3f80_0000, 0b10_11, 0o17, 0xff, 1..=4, 'é', true) }\n" +
+	"`raw \\` return \"// inside a string\" `/* raw\n#+ raw */`\n" +
+	"/* outer ` /* inner */ éléphant */ #+ build tag\n// done\n@keep nil false context push_context"
+	check_formula_spans(t, source, {
+			{"#module", .Func}, {"@", .Func}, {"test", .Func}, {"note", .Func}, {"check", .Func},
+			{"1", .Type}, {"2", .Type}, {"#run", .Func}, {"proc", .Keyword}, {"any", .Type},
+			{"bit_field", .Keyword}, {"return", .Keyword}, {"draw", .Func}, {"1e-2", .Type},
+			{"0h3f80_0000", .Type}, {"0b10_11", .Type}, {"0o17", .Type}, {"0xff", .Type},
+			{"1", .Type}, {"4", .Type}, {"'é'", .Str}, {"true", .Keyword}, {"`raw \\`", .Str},
+			{"return", .Keyword}, {"\"// inside a string\"", .Str}, {"`/* raw\n#+ raw */`", .Str},
+			{"/* outer ` /* inner */ éléphant */", .Comment}, {"#+ build tag", .Comment}, {"// done", .Comment},
+			{"@", .Func}, {"keep", .Func}, {"nil", .Keyword}, {"false", .Keyword}, {"context", .Keyword}, {"push_context", .Keyword},
+		})
+}
+
+@(test)
+formula_highlights_incomplete_and_invalid_source :: proc(t: ^testing.T) {
+	check_formula_spans(t, "🦊\x00 return 0b102 0x 1e+ \"\\q\" 'ab' #\ncall( /* open /* nested */", {
+			{"return", .Keyword}, {"0b102", .Type}, {"0x", .Type}, {"1e+", .Type}, {"\"\\q\"", .Str},
+			{"'ab'", .Str}, {"#", .Func}, {"call", .Func}, {"/* open /* nested */", .Comment},
+		})
+	check_formula_spans(t, "return \"escaped close \\\" then trailing \\", {
+			{"return", .Keyword}, {"\"escaped close \\\" then trailing \\", .Str},
+		})
+	check_formula_spans(t, "return `/* open\n#+ raw", {{"return", .Keyword}, {"`/* open\n#+ raw", .Str}})
+	check_formula_spans(t, "return '", {{"return", .Keyword}, {"'", .Str}})
+	check_formula_spans(t, "return \\\xff\n@(probe", {{"return", .Keyword}, {"@", .Func}, {"probe", .Func}})
+}
+
+@(test)
+formula_project_override_keeps_its_rules :: proc(t: ^testing.T) {
+	custom := Language {names = {"formula", "fm"}, label = "Formula", highlight = true, keywords = {"probe"}}
+	l, ok  := language("formula", {custom})
+	testing.expect(t, ok)
+	out := collections.array_make(Span, 0, context.temp_allocator)
+	spans("probe return", l, &out)
+	testing.expect_value(t, out.count, 1)
+	if out.count == 1 do testing.expect(t, out.data[0] == Span { 0, 5, .Keyword })
+}
+
+@(test)
+formula_reuses_scratch_and_keeps_offsets_across_ranges :: proc(t: ^testing.T) {
+	indent := strings.repeat(" ", 4096, context.temp_allocator) or_else ""
+	body   := strings.repeat("value += 1\n", 4096, context.temp_allocator) or_else ""
+	source := strings.join({"@(test,", indent, "note = 0)\ncall", indent, "(0)\n/*", body, "*/\n", body, "return"}, "", context.temp_allocator) or_else ""
+	l, _   := language("formula")
+	out    := collections.array_make(Span, 4105, context.allocator)
+	defer collections.array_destroy(&out)
+	tracker := memory.tracking_allocator_make(context.allocator, context.allocator)
+	defer memory.tracking_allocator_destroy(&tracker)
+	ctx := context
+	ctx.allocator = memory.tracking_allocator(&tracker)
+	push_context ctx { spans(source, l, &out) }
+	testing.expect_value(t, tracker.allocation_count, 0)
+	testing.expect_value(t, out.count, 4104)
+	if out.count != 4104 do return
+	testing.expect(t, out.data[2] == Span {len("@(test,") + len(indent), len("@(test,") + len(indent) + 4, .Func})
+	call_start := strings.index_string(source, "call")
+	testing.expect(t, out.data[4] == Span {call_start, call_start + 4, .Func})
+	testing.expect_value(t, out.data[6].end - out.data[6].start, len(body) + 4)
+	testing.expect(t, out.data[out.count - 1] == Span {len(source) - 6, len(source), .Keyword})
+}
+
+@(test)
+formula_releases_long_range_scratch :: proc(t: ^testing.T) {
+	run    := strings.repeat("1+", 4096, context.temp_allocator) or_else ""
+	source := strings.join({run, "2 then return"}, "", context.temp_allocator) or_else ""
+	l, _   := language("formula")
+	out    := collections.array_make(Span, 4098, context.allocator)
+	defer collections.array_destroy(&out)
+	tracker := memory.tracking_allocator_make(context.allocator, context.allocator)
+	defer memory.tracking_allocator_destroy(&tracker)
+	ctx := context
+	ctx.allocator = memory.tracking_allocator(&tracker)
+	push_context ctx { spans(source, l, &out) }
+	testing.expect_value(t, tracker.allocation_count, 1)
+	testing.expect_value(t, tracker.live_bytes, 0)
+	testing.expect_value(t, out.count, 4098)
+	if out.count != 4098 do return
+	testing.expect(t, out.data[4096] == Span {len(run), len(run) + 1, .Type})
+	testing.expect(t, out.data[4097] == Span {len(source) - 6, len(source), .Keyword})
+}
+
+@(private = "file")
+Formula_Expectation :: struct {
+	text:  string,
+	class: Class,
+}
+
+@(private = "file")
+check_formula_spans :: proc(t: ^testing.T, source: string, expected: []Formula_Expectation) {
+	languages      := [3]Language {}
+	languages[0], _ = language("formula")
+	languages[1], _ = language("fm")
+	languages[2], _ = language_of_file("test.FM")
+	out := collections.array_make(Span, 0, context.temp_allocator)
+
+	for l in languages {
+		out.count = 0
+		spans(source, l, &out)
+		testing.expect_value(t, out.count, len(expected))
+		last := 0
+
+		for i in 0..<min(out.count, len(expected)) {
+			got  := out.data[i]
+			want := expected[i]
+			at   := strings.index_string(source[last:], want.text) + last
+			testing.expectf(t, got.start == at && got.end == at + len(want.text) && got.class == want.class,
+				"{:q}: got {}, expected [{}, {}) as {}", want.text, got, at, at + len(want.text), want.class)
+			last = at + len(want.text)
+		}
+	}
+}

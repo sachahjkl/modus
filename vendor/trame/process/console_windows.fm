@@ -4,7 +4,6 @@
 #import "std:sync"
 win :: #import "std:sys/windows"
 base :: #import "../base"
-#import "std:os"
 
 kernel32_ :: #foreign "system:Kernel32.lib"
 
@@ -37,18 +36,18 @@ usable :: proc(h: win.HANDLE) -> bool {
 
 @(private = "file")
 attach_parent_console :: proc() {
-	if !AttachConsole(ATTACH_PARENT_PROCESS) { return }
+	if !AttachConsole(ATTACH_PARENT_PROCESS) do return
 	h := win.CreateFileW(base.utf8_to_wstring("CONOUT$"), win.GENERIC_WRITE, win.FILE_SHARE_WRITE, nil, win.OPEN_EXISTING, 0, nil)
 	if h != win.INVALID_HANDLE_VALUE { console_out = h }
 }
 
 @(private = "file")
 write_std :: proc(which: win.DWORD, text: string) {
-	if text == "" { return }
+	if text == "" do return
 	h := win.GetStdHandle(which)
 	if !usable(h) {
 		sync.once_do(&console_once, attach_parent_console)
-		if console_out == nil { return }
+		if console_out == nil do return
 		h = console_out
 	}
 	if win.GetFileType(h) == win.FILE_TYPE_CHAR {
@@ -57,7 +56,8 @@ write_std :: proc(which: win.DWORD, text: string) {
 		win.WriteConsoleW(h, raw_data(wide_text), win.DWORD(len(wide_text)), &written, nil)
 		return
 	}
-	data := transmute([]byte)text
+	data := transmute([]byte) text
+
 	for len(data) > 0 {
 		written: win.DWORD
 		if !win.WriteFile(h, raw_data(data), win.DWORD(len(data)), &written, nil) || written == 0 { return }

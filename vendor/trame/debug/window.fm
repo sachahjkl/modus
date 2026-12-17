@@ -9,9 +9,6 @@ i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../ui"
 #import "std:collections"
-#import "std:memory"
-#import "std:os"
-#import "std:reflect"
 
 // The window's first width and height, and a pinned panel's, in the program's text sizes.
 @(private) WINDOW_EM :: 24
@@ -28,15 +25,15 @@ window_open :: proc(sf: ^Surface) {
 
 @(private)
 views_register :: proc(vs: ^ui.Views) {
-	if ui.view_registered(vs, DEBUG_VIEW) { return }
-	ui.view_register(vs, DEBUG_VIEW, window_build, ui.View_Options{
-		title = i18n.later("Debug"), home = .Panel, home_place = {edge = .Right}, first = .Internal, float_edge = .Right,
-		width_em = WINDOW_EM, height_em = WINDOW_HEIGHT_EM, extent_em = WINDOW_EM, resizable = true, square = true, dense = true,
-	})
-	ui.view_register(vs, DEBUG_PANEL_VIEW, pinned_build, ui.View_Options{
-		home = .Panel, home_place = {edge = .Right}, first = .Internal, float_edge = .Right,
-		width_em = PINNED_EM, height_em = PINNED_HEIGHT_EM, extent_em = PINNED_EM, resizable = true, square = true, dense = true,
-	})
+	if ui.view_registered(vs, DEBUG_VIEW) do return
+	ui.view_register(vs, DEBUG_VIEW, window_build, ui.View_Options {title = i18n.later("Debug"), home = .Panel, first = .Internal,
+			panel  = {place = {edge = .Right}, extent_em = WINDOW_EM},
+			dialog = {width_em = WINDOW_EM, height_em = WINDOW_HEIGHT_EM, resizable = true},
+			floating = {edge = .Right, square = true, dense = true}})
+	ui.view_register(vs, DEBUG_PANEL_VIEW, pinned_build, ui.View_Options {home = .Panel, first = .Internal,
+			panel  = {place = {edge = .Right}, extent_em = PINNED_EM},
+			dialog = {width_em = PINNED_EM, height_em = PINNED_HEIGHT_EM, resizable = true},
+			floating = {edge = .Right, square = true, dense = true}})
 }
 
 // The State building the debug window of `sf` now: in a view's own window (trame:host gives that window a surface of its
@@ -52,10 +49,12 @@ window_build :: proc(v: ^ui.View, sf: ^Surface) {
 	s := sf.state
 	window_shown_in(sf)
 	vs := ui.state_views(s)
+
 	// (a pinned panel whose view closed is a tab again)
 	for p in collections.to_slice(&sf.panels) {
 		if p.pinned && !ui.view_is_open(vs, DEBUG_PANEL_VIEW, pinned_instance(p)) { p.pinned = false }
 	}
+
 	if s.build_index != sf.frame_build {
 		sf.frame_build = s.build_index
 		ui.value_history_push(&sf.frame_ms, s.dt * 1000)
@@ -63,23 +62,25 @@ window_build :: proc(v: ^ui.View, sf: ^Surface) {
 	if sf.panels.data[clamp(sf.tab, 0, sf.panels.count - 1)].pinned { sf.tab = first_tab(sf) }
 	sf.tab = clamp(sf.tab, 0, sf.panels.count - 1)
 	if ui.dense_scope() {
-		em := ui.font_size()
+		em  := ui.font_size()
 		gap := ui.dense_gap()
-		h := ui.dense_row_height()
+		h   := ui.dense_row_height()
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		if ui.column() {
 			// the tabs, and the pin of the one shown
 			labels := collections.array_make(string, sf.panels.count, context.temp_allocator)
-			at := collections.array_make(int, sf.panels.count, context.temp_allocator)
+			at     := collections.array_make(int, sf.panels.count, context.temp_allocator)
 			chosen := 0
+
 			for p, i in collections.to_slice(&sf.panels) {
-				if p.pinned { continue }
+				if p.pinned do continue
 				if i == sf.tab { chosen = labels.count }
-				collections.append(&labels, i == 0 ? i18n.tr(VIEW_PANEL) : p.name)
-				collections.append(&at, i)
+				_ = collections.append(&labels, i == 0 ?i18n.tr(VIEW_PANEL): p.name)
+				_ = collections.append(&at, i)
 			}
+
 			// (floating, the tabs are its title bar: the header's free part after them moves it, its moves at the end)
-			head := math.round(em * ui.DENSE_HEADER_EM)
+			head    := math.round(em * ui.DENSE_HEADER_EM)
 			in_head := false
 			if v.presentation == .Internal {
 				if ui.view_header_tools(v) { in_head = true; tabs_build(sf, collections.to_slice(&labels), collections.to_slice(&at), &chosen, head, h) }
@@ -106,11 +107,11 @@ tabs_build :: proc(sf: ^Surface, labels: []string, at: []int, chosen: ^int, head
 	if ui.parent(slot) {
 		ui.next({height = ui.px(head)})
 		// (an instrument's tabs: an Underline, tight in its dense scope)
-		if ui.tabs_ex("###debug_tabs", labels, nil, chosen, {style = .Underline}).changed { sf.tab = at[chosen^] }
+		if ui.tabs_ex("###debug_tabs", labels, nil, chosen, { style = .Underline }).changed { sf.tab = at[chosen^] }
 		ui.spacer(ui.fill())
 	}
 	ui.next({width = ui.px(h), height = ui.px(h)})
-	if ui.button("###debug_pin", icon = lucide.PIN, o = {icon_font = ui.lucide_icons(), face = .Ghost, tip = i18n.tr("Pin: this panel in a view of its own")}).clicked {
+	if ui.button("###debug_pin", icon = lucide.PIN, o = { icon_font = ui.lucide_icons(), face = .Ghost, tip = i18n.tr("Pin: this panel in a view of its own") }).clicked {
 		pin(sf, sf.panels.data[sf.tab])
 	}
 }
@@ -131,14 +132,15 @@ filter_row :: proc(sf: ^Surface, id: string, gap, h: f32) -> string {
 }
 
 // The rows of a panel, built by its procedure in the Build pass, inset from the body's sides.
-@(private)
+@(private, requires_active)
 panel_body :: proc(sf: ^Surface, p: ^Panel, filter: string, gap, em: f32) {
+	assert(ui.building(), "debug: a panel needs an open frame")
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
 	if ui.row() {
 		ui.spacer(ui.px(gap * 2))
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
 		if ui.column(id = fmt.temp("###panel_{:x}", p.key)) {
-			pass := Pass{kind = .Build, surface = sf, filter = filter}
+			pass := Pass {kind = .Build, surface = sf, .filter}
 			pass_run(&pass, p)
 			ui.spacer(ui.px(math.round(em * 0.5)))
 		}
@@ -158,14 +160,15 @@ pin :: proc(sf: ^Surface, p: ^Panel) {
 
 @(private)
 first_tab :: proc(sf: ^Surface) -> int {
-	for p, i in collections.to_slice(&sf.panels) { if !p.pinned { return i } }
+	for p, i in collections.to_slice(&sf.panels) { if !p.pinned do return i }
+
 	return 0
 }
 
 @(private)
 pinned_build :: proc(v: ^ui.View, p: ^Panel) {
 	window_shown_in(p.surface)
-	name := p == p.surface.panels.data[0] ? i18n.tr(VIEW_PANEL) : p.name
+	name := p == p.surface.panels.data[0] ?i18n.tr(VIEW_PANEL): p.name
 	ui.view_title(v, name)
 	if ui.dense_scope() {
 		// (its dense header has no title: the panel's name is put there, as the window's tabs)
@@ -182,7 +185,7 @@ pinned_build :: proc(v: ^ui.View, p: ^Panel) {
 // ("View/wireframe").
 @(private)
 view_panel :: proc(sf: ^Surface) {
-	s := sf.state
+	s    := sf.state
 	wire := s.wireframe
 	if toggle("wireframe", &wire) { ui.set_wireframe(s, wire) }
 	exploded := ui.exploded(s)
@@ -199,7 +202,7 @@ view_panel :: proc(sf: ^Surface) {
 	}
 	if section("Input") {
 		focus := fmt.temp("{:x}", u64(ui.focus_key_of(s)))
-		hot := fmt.temp("{:x}", u64(ui.hot_key_of(s)))
+		hot   := fmt.temp("{:x}", u64(ui.hot_key_of(s)))
 		watch("focus", focus)
 		watch("hot", hot)
 	}
@@ -208,7 +211,10 @@ view_panel :: proc(sf: ^Surface) {
 @(private)
 trim :: proc(s: string) -> string {
 	a, b := 0, len(s)
+
 	for a < b && (s[a] == ' ' || s[a] == '\t') { a += 1 }
+
 	for b > a && (s[b - 1] == ' ' || s[b - 1] == '\t') { b -= 1 }
+
 	return s[a:b]
 }

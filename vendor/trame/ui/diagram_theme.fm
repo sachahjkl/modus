@@ -7,4 +7,5 @@ Diagram_Theme :: enum u8 { Program, Light, Dark, Neutral, Forest }
 
 // A program's diagrams in `t`, in every view of the State. The cache lays them out again in it once.
 set_diagram_theme :: proc(s: ^State, t: Diagram_Theme) { s.diagram_theme = t }
+
 diagram_theme :: proc(s: ^State) -> Diagram_Theme { return s.diagram_theme }

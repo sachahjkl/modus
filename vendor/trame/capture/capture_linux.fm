@@ -6,7 +6,6 @@
 // X11. Where the windows are comes, on Wayland, from COSMIC's or KDE's protocol or the
 // compositor's IPC (capture/wm), and from the X server on X11.
 
-#import "base:runtime"
 #import "std:os"
 #import "std:sys/posix"
 time :: #import "std:temporal"
@@ -16,29 +15,29 @@ time :: #import "std:temporal"
 
 @(private = "file")
 Linux_Impl :: struct {
-	wl:       ^Wl_State,       // Wayland's connection, when there is one (also what lists the outputs for the portal)
+	wl:       ^Wl_State, // Wayland's connection, when there is one (also what lists the outputs for the portal)
 	x11:      ^X11_State,
 	portal:   Portal_State,
-	provider: wm.Provider,     // who says where the windows are (Wayland)
+	provider: wm.Provider, // who says where the windows are (Wayland)
 }
 
 @(private)
 platform_open :: proc(s: ^Session) -> Error {
-	impl := (memory.new(Linux_Impl, s.allocator) or_else nil)
+	impl  := (memory.new(Linux_Impl, s.allocator) or_else nil)
 	s.impl = impl
 	if os.get_env("WAYLAND_DISPLAY", context.temp_allocator) != "" {
 		if st, ok := wl_open(s.allocator); ok {
-			impl.wl = st
+			impl.wl       = st
 			impl.provider = wm.detect()
 			switch {
 			case st.copy_manager != nil: s.backend = .Wayland_Image_Copy
-			case st.screencopy != nil:   s.backend = .Wayland_Screencopy
-			case portal_available():     s.backend = .Portal
+			case st.screencopy != nil: s.backend = .Wayland_Screencopy
+			case portal_available(): s.backend = .Portal
 			case:
 				wl_close(st)
 				impl.wl = nil
 			}
-			if s.backend != .None { return .None }
+			if s.backend != .None do return .None
 		}
 		if portal_available() {
 			s.backend = .Portal
@@ -47,7 +46,7 @@ platform_open :: proc(s: ^Session) -> Error {
 	}
 	if os.get_env("DISPLAY", context.temp_allocator) != "" {
 		if st, ok := x11_open(s.allocator); ok {
-			impl.x11 = st
+			impl.x11  = st
 			s.backend = .X11
 			return .None
 		}
@@ -60,7 +59,7 @@ platform_open :: proc(s: ^Session) -> Error {
 @(private)
 platform_close :: proc(s: ^Session) {
 	impl := (^Linux_Impl)(s.impl)
-	if impl == nil { return }
+	if impl == nil do return
 	if impl.wl != nil { wl_close(impl.wl) }
 	if impl.x11 != nil { x11_close(impl.x11) }
 	memory.free(impl, s.allocator)
@@ -73,8 +72,7 @@ platform_close :: proc(s: ^Session) {
 platform_broken :: proc(s: ^Session) -> bool {
 	impl := (^Linux_Impl)(s.impl)
 	if impl.wl != nil && impl.wl.display != nil && (impl.wl.broken || impl.wl.lib.display_get_error(impl.wl.display) != 0) { return true }
-	if impl.x11 != nil && impl.x11.c != nil && impl.x11.lib.connection_has_error(impl.x11.c) != 0 { return true }
-	return false
+	return impl.x11 != nil && impl.x11.c != nil && impl.x11.lib.connection_has_error(impl.x11.c) != 0
 }
 
 @(private)
@@ -102,7 +100,7 @@ platform_windows :: proc(s: ^Session) {
 @(private)
 platform_windows_have_rects :: proc(s: ^Session) -> bool {
 	impl := (^Linux_Impl)(s.impl)
-	if s.backend == .X11 { return true }
+	if s.backend == .X11 do return true
 	return impl != nil && (impl.provider != .None || places_have_rects(impl.wl))
 }
 
@@ -116,11 +114,13 @@ platform_output :: proc(s: ^Session, id: u64, allocator: Allocator) -> (f: Frame
 		// (one picture of the whole desktop, cut to the output)
 		d := platform_desktop(s, allocator) or_return
 		defer frame_destroy(&d)
+
 		for o in outputs(s) {
-			if o.id != id { continue }
+			if o.id != id do continue
 			out, ok := crop(d, o.rect, allocator)
-			return out, ok ? .None : .Failed
+			return out, ok ? .None: .Failed
 		}
+
 		return {}, .Gone
 	case .None, .Windows:
 	}
@@ -154,7 +154,7 @@ platform_desktop :: proc(s: ^Session, allocator: Allocator) -> (f: Frame, err: E
 	case .Portal:
 		places := collections.array_make(Rect, 0, context.temp_allocator)
 		if impl.wl != nil {
-			for o in outputs(s) { collections.append(&places, o.rect) }
+			for o in outputs(s) { _ = collections.append(&places, o.rect) }
 		}
 		return portal_desktop(&impl.portal, collections.to_slice(&places), allocator)
 	case .X11: return x11_desktop(impl.x11, allocator)
@@ -168,10 +168,10 @@ platform_desktop :: proc(s: ^Session, allocator: Allocator) -> (f: Frame, err: E
 @(private)
 platform_pointer :: proc(s: ^Session) -> (at: [2]i32, output: u64, ok: bool) {
 	impl := (^Linux_Impl)(s.impl)
-	if impl == nil { return }
+	if impl == nil do return
 	switch s.backend {
 	case .Wayland_Image_Copy, .Wayland_Screencopy, .Portal:
-		if impl.wl != nil { return wl_pointer(impl.wl) }
+		if impl.wl != nil do return wl_pointer(impl.wl)
 	case .X11: return x11_pointer(impl.x11)
 	case .None, .Windows:
 	}
@@ -185,7 +185,7 @@ platform_stream_open :: proc(s: ^Session, st: ^Stream) -> Error {
 	impl := (^Linux_Impl)(s.impl)
 	switch s.backend {
 	case .Wayland_Image_Copy, .Wayland_Screencopy: return wl_stream_open(impl.wl, st)
-	case .X11:                                     return x11_stream_open(impl.x11, s, st)
+	case .X11: return x11_stream_open(impl.x11, s, st)
 	case .Portal, .None, .Windows:
 	}
 	return .Unsupported
@@ -194,10 +194,10 @@ platform_stream_open :: proc(s: ^Session, st: ^Stream) -> Error {
 @(private)
 platform_stream_next :: proc(st: ^Stream, timeout: time.Duration) -> (f: Stream_Frame, ok: bool, err: Error) {
 	impl := (^Linux_Impl)(st.session.impl)
-	if impl == nil || st.impl == nil { return {}, false, .Failed }
+	if impl == nil || st.impl == nil do return {}, false, .Failed
 	switch st.session.backend {
 	case .Wayland_Image_Copy, .Wayland_Screencopy: return wl_stream_next(impl.wl, st, timeout)
-	case .X11:                                     return x11_stream_next(impl.x11, st, timeout)
+	case .X11: return x11_stream_next(impl.x11, st, timeout)
 	case .Portal, .None, .Windows:
 	}
 	return {}, false, .Unsupported
@@ -207,7 +207,7 @@ platform_stream_next :: proc(st: ^Stream, timeout: time.Duration) -> (f: Stream_
 platform_stream_close :: proc(st: ^Stream) {
 	switch st.session.backend {
 	case .Wayland_Image_Copy, .Wayland_Screencopy: wl_stream_close(st)
-	case .X11:                                     x11_stream_close(st)
+	case .X11: x11_stream_close(st)
 	case .Portal, .None, .Windows:
 	}
 }
