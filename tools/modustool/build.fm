@@ -12,7 +12,7 @@
 
 build :: proc() {
 	workspace := compiler.workspace_create()
-	assert(compiler.workspace_compile(workspace, "main.fm"))
+	assert(compiler.workspace_compile(workspace, "main.fm").ok)
 	#if target.OS == .Windows {
 		assert(pe.write_windows(workspace, "main", pe.SUBSYSTEM_WINDOWS_CUI, nil, "modustool.exe"))
 	} else {

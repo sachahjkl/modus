@@ -45,7 +45,7 @@ register_evaluation :: proc "contextless" (registry: ^Recipe_Registry, output: [
 		spec.entry_names = names
 		return {}, refusal
 	}
-	return recipe_hash, .None
+	return recipe_hash
 }
 
 // recipe_refusal_record gives the error record of a refusal of a recipe,

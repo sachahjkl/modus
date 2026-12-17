@@ -180,7 +180,7 @@ development_start :: proc "contextless" () -> (modules: u64, ok: bool) {
 	if status != .Succeeded {
 		return 0, false
 	}
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	child := (^pr.Development_Console)(address)
 	if !development_context_valid(child) || !development_grants_valid(ctx, child.spec.store_count == 1) {
 		return 0, false

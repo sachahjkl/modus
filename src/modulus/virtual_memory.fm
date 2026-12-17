@@ -512,7 +512,7 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 				}
 			}
 		}
-		return needed, 0, .Succeeded
+		return needed, 0
 	}
 	mapping := object_only_here(process, region_index) or {
 		return 0, 0, .Wrong_State
@@ -575,7 +575,7 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 				}
 			}
 		}
-		return intact, discarded, .Succeeded
+		return intact, discarded
 	}
 	lock_take(region_lock, .Region)
 	defer lock_free(region_lock, .Region)
@@ -671,7 +671,7 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 		if region.reclaimable_pages > 0 && b.live && b.limit > b.reserved {
 			reclaim_queue.push_tail(&reclaim_lru, reclaim_links, region_index)
 		}
-		return changed, 0, .Succeeded
+		return changed, 0
 	}
 	lock_take(&frame_lock, .Frame)
 	defer lock_free(&frame_lock, .Frame)
@@ -713,7 +713,7 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 	}
 	budget_pages_give_back(region.budget, changed)
 	region.committed -= changed
-	return changed, 0, .Succeeded
+	return changed, 0
 }
 
 // commit_continuation_slices_total is the fixed number of 2 MiB slices in one
@@ -1319,7 +1319,7 @@ protect_check :: proc "contextless" (process: ^Process, ranges: []op.Address_Ran
 		}
 	}
 
-	return mappings, .Succeeded
+	return mappings
 }
 
 // protect_entries_change gives the present entries of pages of a mapping
@@ -1591,5 +1591,5 @@ memory_protect :: proc "contextless" (process: ^Process, ranges: []op.Address_Ra
 
 		lock_free(&frame_lock, .Frame)
 	}
-	return changed, .Succeeded
+	return changed
 }

@@ -166,13 +166,13 @@ gpu_scanout_open :: proc "contextless" (ctx: ^system.Context, width, height: int
 	lent, lend_status := system.give(gpu_ring_memory, memory, {.Read})
 	system.close(memory) // The mapping and the handle of the service keep it.
 	if lend_status != .Succeeded {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(lend_status)})
 		return
 	}
 	attached, attached_ok := gpu_call_at_start(.Attach_Framebuffer, {0 = u64(lent), 1 = u64(width), 2 = u64(height), 3 = u64(virtio_gpu.Pixel_Format.B8G8R8X8_Unorm)})
 	if !attached_ok {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(attached.kind)})
 		return
 	}
@@ -290,7 +290,7 @@ gpu_scanout_resize_start :: proc "contextless" (now: u64) {
 	lent, lend_status := system.give(gpu_ring_memory, memory, {.Read})
 	system.close(memory)
 	if lend_status != .Succeeded {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(lend_status)})
 		return
 	}
@@ -300,7 +300,7 @@ gpu_scanout_resize_start :: proc "contextless" (now: u64) {
 			tag    = tag,
 			values = {0 = u64(lent), 1 = u64(width), 2 = u64(height), 3 = u64(virtio_gpu.Pixel_Format.B8G8R8X8_Unorm)},
 		}) {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(virtio_gpu.Service_Status.Device_Error)})
 		return
 	}
@@ -320,7 +320,7 @@ gpu_scanout_resize_finish :: proc "contextless" (resource_id: u64) {
 	new_w := gpu_attach_screen.width
 	new_h := gpu_attach_screen.height
 	if gpu_screen.pixels != nil {
-		system.memory_unmap(gpu_screen.pixels)
+		_ = system.memory_unmap(gpu_screen.pixels)
 	}
 	gpu_screen        = gpu_attach_screen
 	gpu_screen_list   = gpu_attach_list
@@ -392,7 +392,7 @@ gpu_scanout_poll :: proc "contextless" (now: u64) {
 			gpu_attach_in_flight = false
 			if record.kind != u32(virtio_gpu.Service_Status.Ok) {
 				if gpu_attach_screen.pixels != nil {
-					system.memory_unmap(gpu_attach_screen.pixels)
+					_ = system.memory_unmap(gpu_attach_screen.pixels)
 				}
 				gpu_attach_screen = {}
 				gpu_attach_list   = nil
@@ -467,12 +467,12 @@ gpu_scanout_end :: proc "contextless" (status: u64, in_draw: bool) {
 	gpu_pending_resize   = false
 	gpu_waiting = {}
 	if gpu_attach_screen.pixels != nil {
-		system.memory_unmap(gpu_attach_screen.pixels)
+		_ = system.memory_unmap(gpu_attach_screen.pixels)
 		gpu_attach_screen = {}
 		gpu_attach_list   = nil
 	}
 	if gpu_screen.pixels != nil {
-		system.memory_unmap(gpu_screen.pixels)
+		_ = system.memory_unmap(gpu_screen.pixels)
 		gpu_screen      = {}
 		gpu_screen_list = nil
 	}

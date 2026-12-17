@@ -24,11 +24,11 @@ resolve_archive :: proc "contextless" (
 	space, input: []u8,
 ) -> (source_archive.Identity, source_archive.Problem, pr.Recipe_Refusal) {
 	prepared, problem := source_archive.prepare(space, input, nil)
-	if problem != .None do return {}, problem, .None
+	if problem != .None do return {}, problem
 	identity         := source_archive.Identity {bytes = prepared.archive.bytes, tree = prepared.archive.tree}
 	written, refusal := store_archive(state, &prepared, .Archive)
 	if written != .None || refusal != .None do return {}, written, refusal
-	return identity, .None, .None
+	return identity, .None
 }
 
 // Only the trusted service supplies pins.
@@ -39,13 +39,13 @@ import_archive :: proc "contextless" (
 	expected: source_archive.Identity,
 ) -> (source_archive.Problem, pr.Recipe_Refusal) {
 	prepared, problem := source_archive.prepare(space, input, &expected)
-	if problem != .None do return problem, .None
+	if problem != .None do return problem
 	return store_archive(state, &prepared, .Archive)
 }
 
 file_identity :: proc "contextless" (hash: blake3.Hash) -> (source_archive.Identity, pr.Recipe_Refusal) {
 	tree := tree_hash.file_tree(hash) or { return {}, .Hash_Mismatch }
-	return {bytes = hash, tree = tree}, .None
+	return {bytes = hash, tree = tree}
 }
 
 import_file :: proc "contextless" (
@@ -54,7 +54,7 @@ import_file :: proc "contextless" (
 	expected: source_archive.Identity,
 ) -> (source_archive.Problem, pr.Recipe_Refusal) {
 	prepared, problem := source_archive.prepare_file(space, input, expected)
-	if problem != .None do return problem, .None
+	if problem != .None do return problem
 	return store_archive(state, &prepared, .File)
 }
 
@@ -67,11 +67,11 @@ import_git :: proc "contextless" (
 ) -> (blake3.Hash, source_archive.Problem, pr.Recipe_Refusal) {
 	found: source_git.References
 	prepared, problem := source_git.prepare(space, pack, commit, expected, &found if references != nil else nil)
-	if problem != .None do return {}, problem, .None
+	if problem != .None do return {}, problem
 	written, refusal := store_archive(state, &prepared, .Git)
 	if written != .None || refusal != .None do return {}, written, refusal
 	if references != nil do references^ = found
-	return prepared.archive.tree, .None, .None
+	return prepared.archive.tree, .None
 }
 
 git_cached :: proc "contextless" (state: ^Recipes_State, commit: string, tree: blake3.Hash) -> (bool, pr.Recipe_Refusal) {

@@ -159,7 +159,7 @@ fake_budget_read :: proc "contextless" (state: rawptr, budget: op.Handle) -> (am
 		pages     = b.pages_remaining,
 		threads   = b.threads_remaining,
 		processor = b.processor,
-	}, .Succeeded
+	}
 }
 
 @(private = "file")
@@ -201,7 +201,7 @@ fake_memory_create :: proc "contextless" (state: rawptr, page_count: u64, budget
 				uncommitted     = is_uncommitted,
 				list_pages      = is_uncommitted ?upfront: list_cost,
 			}
-			return h, .Succeeded
+			return h
 		}
 	}
 
@@ -219,7 +219,7 @@ fake_memory_map :: proc "contextless" (state: rawptr, memory: op.Handle, _: ^err
 	rt.next_address += uintptr((m.reserved_pages + 2) * op.PAGE_SIZE)
 	m.mapped         = true
 	m.mapped_address = addr
-	return addr, .Succeeded
+	return addr
 }
 
 @(private = "file")
@@ -266,7 +266,7 @@ fake_memory_commit :: proc "contextless" (state: rawptr, memory: op.Handle, budg
 	}
 	b.pages_remaining -= page_count
 	m.committed_pages += page_count
-	return page_count, .Succeeded
+	return page_count
 }
 
 @(private = "file")
@@ -308,7 +308,7 @@ fake_thread_create :: proc "contextless" (state: rawptr, budget: op.Handle, _: p
 			b.threads_remaining -= 1
 			b.pages_remaining   -= work_budget.WORK_THREAD_AREA_PAGES
 			th = {alive = true, handle = h, payer = budget}
-			return h, .Succeeded
+			return h
 		}
 	}
 

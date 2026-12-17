@@ -526,7 +526,7 @@ device_grant_command :: proc "contextless" (caller: ^Started, record: ring.Recor
 		}
 		raw: [rd.DEVICE_GRANT_ENCODED_SIZE]u8
 		intrinsics.mem_copy_non_overlapping(&raw[0], mapped, rd.DEVICE_GRANT_ENCODED_SIZE)
-		system.memory_unmap(mapped)
+		_ = system.memory_unmap(mapped)
 		decoded := rd.device_grant_decode(raw[:]) or dec_ref {
 			return root_ring.refuse(values, .Argument_Refused, kind, .Bad_Value, .Records, 2, i64(dec_ref))
 		}
@@ -673,7 +673,7 @@ start_process_handle_give :: proc "contextless" (asker: ^Started, process: ^Star
 	if status != .Succeeded {
 		return 0, status
 	}
-	return u64(given), .Succeeded
+	return u64(given)
 }
 
 // root_connect runs Connect. The process of the client table connects for
@@ -773,7 +773,7 @@ start_edit_command :: proc "contextless" (item: ^Started, record: ring.Record, s
 	}
 	path_bytes: [root_ring.EDIT_TARGET_PATH_LIMIT]u8
 	intrinsics.mem_copy_non_overlapping(&path_bytes[0], mapped, int(path_count))
-	system.memory_unmap(mapped)
+	_ = system.memory_unmap(mapped)
 	path := string(path_bytes[:int(path_count)])
 	path_refusal, path_offset := root_ring.edit_path_validate(path)
 	switch path_refusal {
@@ -803,6 +803,6 @@ start_edit_command :: proc "contextless" (item: ^Started, record: ring.Record, s
 	target.path_length  = u32(len(path))
 	copy(target.store[:], store_name)
 	copy(target.path[:], path)
-	system.memory_unmap(target_address)
+	_ = system.memory_unmap(target_address)
 	return start("edit", item.principal, item, nil, nil, values, store_override = store_name, store_limit_override = edit_store_limit(store_name), edit_target_page = target_page)
 }

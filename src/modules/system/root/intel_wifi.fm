@@ -81,7 +81,7 @@ wifi_profile_forget :: proc "contextless" () {
 	if wifi_profile_memory == 0 || wifi_diskless() do return
 	if wifi_process != nil do started_process_stop(wifi_process)
 	#secure(^wifi_profile.Profile)(wifi_profile_address)^ = {}
-	system.memory_unmap(wifi_profile_address)
+	_ = system.memory_unmap(wifi_profile_address)
 	system.close(wifi_profile_memory)
 	wifi_profile_memory, wifi_profile_address = 0, nil
 }
@@ -281,7 +281,7 @@ wifi_start :: proc "contextless" (configured: bool) -> (^Started, system.Handle,
 		wifi_control = iwl7265.service_begin(configured, system.time())
 		result      := frames
 		frames       = 0
-		return driver, result, .Succeeded
+		return driver, result
 	}
 
 	return nil, 0, refusal

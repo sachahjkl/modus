@@ -22,7 +22,7 @@ check_stb_vorbis :: proc(file: []u8, base: uintptr, fixture: []u8) {
 	handle := system.memory_create((arena_bytes + sample_bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE) or { fail("create Vorbis memory") }
 	defer system.close(handle)
 	address := system.memory_map(handle) or { fail("map Vorbis memory") }
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	output   := ([^]u8)(address)[arena_bytes:arena_bytes + sample_bytes]
 	output[0] = 91
 	samples  := module.Table_Place {address = u64(uintptr(&output[0])), capacity = 1}

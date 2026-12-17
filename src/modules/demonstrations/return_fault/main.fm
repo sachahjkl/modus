@@ -141,7 +141,7 @@ child_instruction_address :: proc "contextless" (holds_ymm: bool) -> ! {
 	page := ([^]u8)(address)
 	page[system.PAGE_SIZE - 2] = 0x0F // syscall
 	page[system.PAGE_SIZE - 1] = 0x05
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	if _, at_the_end := system.memory_map(memory, { .Execute }, 0, LAST_PAGE); at_the_end != .Succeeded {
 		system.log_fact(.Info, Instruction_Page_Not_Mapped_At_End {status = at_the_end})
 		system.stop(.Failed)

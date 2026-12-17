@@ -366,10 +366,6 @@ validate_browser_machine_config :: proc "contextless" (config: Browser_Machine_C
 		if config.requested_processors > 1 {
 			return {}, .Multi_Worker_Requires_Isolation
 		}
-		processor_count    = 1
-		execution_mode     = .Single_Worker_Fallback
-		uses_shared_memory = false
-		uses_jspi_idle     = true
 	} else {
 		if config.requested_processors > cap {
 			return {}, .Invalid_Processor_Count

@@ -179,7 +179,7 @@ recipes_ingest_object :: proc "contextless" (client: ^storage.Client, sandbox: ^
 		_ = fail("recipes.ingest_tree: cannot map memory for ", name)
 		return {}, false
 	}
-	defer system.memory_unmap(addr)
+	defer _ = system.memory_unmap(addr)
 
 	dst        := ([^]u8)(addr)[:size]
 	offset: i64 = 0
@@ -646,7 +646,7 @@ recipes_fetch_bundle_object :: proc "contextless" (
 		_ = fail("recipes.build_lexicon: cannot map fetched object memory")
 		return false
 	}
-	defer system.memory_unmap(mapped)
+	defer _ = system.memory_unmap(mapped)
 	raw := ([^]u8)(mapped)[:obj_len]
 
 	entry_kind: declaration_eval.Bundle_Entry_Kind
@@ -707,7 +707,7 @@ recipes_bundle_encode_memory :: proc "contextless" (entries: []declaration_eval.
 		return 0, 0, false
 	}
 	written, bundle_ref := declaration_eval.bundle_write(([^]u8)(addr)[:pages * system.PAGE_SIZE], entries, has_here = true, here_hash = here_hash)
-	system.memory_unmap(addr)
+	_ = system.memory_unmap(addr)
 	if bundle_ref != .None {
 		system.close(created)
 		_ = fail("recipes.build_lexicon: cannot encode declaration_eval bundle")
@@ -802,7 +802,7 @@ recipes_load_input :: proc "contextless" (
 		mem, addr, output, evaluated := recipes_evaluate_bundle(entry.content, name, bundle_mem, bundle_len)
 		if !evaluated do return false
 		defer system.close(mem)
-		defer system.memory_unmap(addr)
+		defer _ = system.memory_unmap(addr)
 		pin: lexicon_pins.Pin
 		valid: bool
 		if git {
@@ -856,9 +856,9 @@ Store_Evaluation :: struct {
 
 @(private = "file")
 evaluation_end :: proc "contextless" (evaluation: ^Store_Evaluation) {
-	if evaluation.pins_address != nil do system.memory_unmap(evaluation.pins_address)
+	if evaluation.pins_address != nil do _ = system.memory_unmap(evaluation.pins_address)
 	if evaluation.pins_memory != 0 do system.close(evaluation.pins_memory)
-	if evaluation.address != nil do system.memory_unmap(evaluation.address)
+	if evaluation.address != nil do _ = system.memory_unmap(evaluation.address)
 	if evaluation.memory != 0 do system.close(evaluation.memory)
 }
 
@@ -910,14 +910,14 @@ evaluate_store :: proc "contextless" (lexicon, path: string, here_hash: blake3.H
 		_ = fail("recipes.build_lexicon: cannot create declaration bundle arena")
 		return
 	}
-	defer system.arena_end(&bundle_arena)
+	defer _ = system.arena_end(&bundle_arena)
 
 	table_arena, table_status := system.arena_create(reserve)
 	if table_status != .Succeeded {
 		_ = fail("recipes.build_lexicon: cannot reserve the declaration bundle table")
 		return
 	}
-	defer system.arena_end(&table_arena)
+	defer _ = system.arena_end(&table_arena)
 
 	lexicon_lex := recipes_read_small_store_file(&client, sandbox, root_place, "lexicon.lex", &bundle_arena) or {
 		if !failed {
@@ -962,7 +962,7 @@ evaluate_store :: proc "contextless" (lexicon, path: string, here_hash: blake3.H
 		if !eval_ok do return
 		header, reader, hdr_ref := declaration_eval.output_read_header(round_bytes)
 		if hdr_ref != .None {
-			system.memory_unmap(round_addr)
+			_ = system.memory_unmap(round_addr)
 			system.close(round_mem)
 			_ = fail("recipes.build_lexicon: declaration_eval output header is damaged")
 			return
@@ -984,7 +984,7 @@ evaluate_store :: proc "contextless" (lexicon, path: string, here_hash: blake3.H
 		}
 		if header.failure_kind == .Archive_Absent || header.failure_kind == .Git_Absent {
 			defer system.close(round_mem)
-			defer system.memory_unmap(round_addr)
+			defer _ = system.memory_unmap(round_addr)
 			name, detail_ref := declaration_eval.output_read_string(&reader)
 			if detail_ref != .None || reader.offset != len(round_bytes) || !lexicon_pins.name_valid(name) {
 				_ = fail("recipes.build_lexicon: the source request has no usable input name")
@@ -996,7 +996,7 @@ evaluate_store :: proc "contextless" (lexicon, path: string, here_hash: blake3.H
 		if header.failure_kind == .Tree_Absent {
 			detail, detail_ref  := declaration_eval.output_read_string(&reader)
 			absent_hash, parsed := recipes_parse_blake3_literal(detail)
-			system.memory_unmap(round_addr)
+			_ = system.memory_unmap(round_addr)
 			system.close(round_mem)
 			if detail_ref != .None || !parsed {
 				_ = fail("recipes.build_lexicon: lexicon.lex evaluation reported Tree_Absent without a blake3 hash")
@@ -1021,7 +1021,7 @@ evaluate_store :: proc "contextless" (lexicon, path: string, here_hash: blake3.H
 			}
 			continue
 		}
-		system.memory_unmap(round_addr)
+		_ = system.memory_unmap(round_addr)
 		system.close(round_mem)
 		_ = fail("recipes.build_lexicon: lexicon.lex evaluation refused at line ", i64(header.line), ", column ", i64(header.column))
 		return
@@ -1295,7 +1295,7 @@ recipes_deliver_module_command :: proc "contextless" (arguments: []Value) -> Val
 		return fail("recipes.deliver_module: cannot map output module memory")
 	}
 	valid := module.validate(([^]u8)(addr)[:size_val.integer]) == .None
-	system.memory_unmap(addr)
+	_ = system.memory_unmap(addr)
 	if !valid {
 		return fail("recipes.deliver_module: output bytes are not a valid modus module")
 	}

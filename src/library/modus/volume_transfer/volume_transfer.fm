@@ -98,7 +98,7 @@ attach :: proc "contextless" (link: ^ring.Ring, handle: system.Handle, info: [7]
 				return {link = link, blocks = blocks, buffer = ([^]u8)(address)[:pages * block.BLOCK_SIZE]}, true
 			}
 		}
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		return {}, false
 	}
 

@@ -106,7 +106,7 @@ start_wiring_give :: proc "contextless" (process: Handle, budget: Handle, record
 			close(memory)
 			return status
 		}
-		defer memory_unmap(child_ring_address, process)
+		defer _ = memory_unmap(child_ring_address, process)
 
 		for end in wiring.ends {
 			given := end

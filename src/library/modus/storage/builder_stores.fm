@@ -29,7 +29,7 @@ builder_stores_open :: proc "contextless" (ctx: ^system.Context) -> (input, outp
 	}
 	if output, ok = open_mapped(ctx.handles[builder.GRANT_OUTPUT_RING], ctx.handles[builder.GRANT_OUTPUT_REGION], service, file, no_clock = true); !ok {
 		system.ring_close(&input.calls)
-		system.memory_unmap(raw_data(input.region))
+		_ = system.memory_unmap(raw_data(input.region))
 		return {}, {}, false
 	}
 	return input, output, true

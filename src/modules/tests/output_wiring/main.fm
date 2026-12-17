@@ -329,7 +329,7 @@ budget_settled_wait :: proc "contextless" (wanted: u64, case_name: string) {
 			system.log_fact(.Error, Wrong_Budget_Not_Settled {pages_held = held, pages_wanted = wanted}, case_name)
 			system.stop(.Failed)
 		}
-		root_call(.Grants, {asker_name[0], asker_name[1], asker_name[2], asker_name[3], 0, 0, 0})
+		_, _ = root_call(.Grants, {asker_name[0], asker_name[1], asker_name[2], asker_name[3], 0, 0, 0})
 	}
 }
 
@@ -527,8 +527,8 @@ words_case :: proc "contextless" () {
 	// and never the handle or a mapping of the root service. This process
 	// then ends its own mapping and handle, and takes a new handle of the
 	// same page, as an asker that lost its handle does.
-	system.handle_revoke(first)
-	system.memory_unmap(first_address)
+	_, _ = system.handle_revoke(first)
+	_ = system.memory_unmap(first_address)
 	system.close(first)
 	list_page_take()
 	system.log_fact(.Info, List_Page_Checked {})

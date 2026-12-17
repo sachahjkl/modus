@@ -54,7 +54,7 @@ stage_build: Stage_Build
 // stage_build_end unmaps and closes the memory of the last stage build.
 stage_build_end :: proc "contextless" () {
 	if stage_build.output_address != nil {
-		system.memory_unmap(stage_build.output_address)
+		_ = system.memory_unmap(stage_build.output_address)
 	}
 
 	for handle in (system.Handle.[stage_build.stage_memory, stage_build.text_memory, stage_build.work_memory, stage_build.output_memory]) {
@@ -71,7 +71,7 @@ stage_build_end :: proc "contextless" () {
 @(private = "file")
 stage_object_size :: proc "contextless" (hash: blake3.Hash) -> (size: u64, refusal: pr.Recipe_Refusal) {
 	if bytes, in_image := boot_image_module_of_hash(hash); in_image {
-		return u64(len(bytes)), .None
+		return u64(len(bytes))
 	}
 	name := hash_hex(hash)
 	bytes, status := service_state.store.size(service_state.store.user, string(name[:]))
@@ -81,7 +81,7 @@ stage_object_size :: proc "contextless" (hash: blake3.Hash) -> (size: u64, refus
 	if status != .Ok {
 		return 0, .Store_Failed
 	}
-	return bytes, .None
+	return bytes
 }
 
 // stage_object_read reads an input object into memory of its size, and
@@ -124,7 +124,7 @@ stage_memory_make :: proc "contextless" (size: u64) -> (memory: system.Handle, b
 		system.close(memory)
 		return 0, nil, .Memory_Past_Bound
 	}
-	return memory, ([^]u8)(address)[:pages * system.PAGE_SIZE], .None
+	return memory, ([^]u8)(address)[:pages * system.PAGE_SIZE]
 }
 
 // stage_builder_invoke runs one recipe of the stage builder: the checks of
@@ -161,7 +161,7 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 	if refusal == .None && !is_stage {
 		refusal = .Not_A_Stage
 	}
-	defer system.memory_unmap(raw_data(stage_bytes))
+	defer _ = system.memory_unmap(raw_data(stage_bytes))
 	if refusal != .None {
 		return nil, refusal
 	}
@@ -212,7 +212,7 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 	if stage_build.text_memory, text_bytes, refusal = stage_memory_make(text_size); refusal != .None {
 		return nil, refusal
 	}
-	defer system.memory_unmap(raw_data(text_bytes))
+	defer _ = system.memory_unmap(raw_data(text_bytes))
 	at := u64(0)
 
 	for index in order[:order_count] {
@@ -236,7 +236,7 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 		if stage_build.work_memory, work_bytes, refusal = stage_memory_make(work_capacity); refusal != .None {
 			return nil, refusal
 		}
-		system.memory_unmap(raw_data(work_bytes))
+		_ = system.memory_unmap(raw_data(work_bytes))
 		output_bytes: []u8
 		if stage_build.output_memory, output_bytes, refusal = stage_memory_make(capacity); refusal != .None {
 			return nil, refusal
@@ -248,9 +248,9 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 			return nil, refusal
 		}
 		if needed == 0 && count <= u64(len(output_bytes)) {
-			return output_bytes[:count], .None
+			return output_bytes[:count]
 		}
-		system.memory_unmap(stage_build.output_address)
+		_ = system.memory_unmap(stage_build.output_address)
 		system.close(stage_build.output_memory)
 		system.close(stage_build.work_memory)
 		stage_build.output_address, stage_build.output_memory, stage_build.work_memory = nil, 0, 0
@@ -319,11 +319,11 @@ stage_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, host_file: 
 	_, outcome := system.call_isolated(&connection, stage_file, export, arguments[:], &error, keep_memory_objects = true, deadline = deadline)
 	switch {
 	case outcome == .Succeeded:
-		return arguments[1].table.count, .None
+		return arguments[1].table.count
 	case outcome == .Argument_Refused && error.kind == i64(errors.Kind.Too_Small) && error.unit == i64(errors.Unit.Bytes) &&
 		error.argument == 3 && error.value == i64(len(work)) && error.limit > error.value:
 		needed^ = u64(error.limit)
-		return 0, .None
+		return 0
 	case outcome == .Deadline_Passed_During_The_Call:
 		return 0, .Builder_Timed_Out
 	}

@@ -46,7 +46,7 @@ Backend_Status :: enum u8 {
 }
 
 // Closed set of outcomes returned by immutable tree store operations.
-Tree_Store_Status :: enum u8 {
+@(error) Tree_Store_Status :: enum u8 {
 	Ok     = 0,
 	Absent = 1,
 	Corrupt_Tree      = 2,
@@ -222,7 +222,7 @@ node_write :: proc "contextless" (work: ^Freeze_Work, backend: ^Store_Backend, e
 		}
 		work.stats.trees_written += 1
 	}
-	return node_hash, .Ok
+	return node_hash
 }
 
 // The writer of the nodes of a freeze: it writes each node under its hash,
@@ -327,7 +327,7 @@ freeze_tree :: proc "contextless" (
 			node_hash   := frame_finish(work, frame, backend) or_return
 			frame_depth -= 1
 			if frame_depth < 0 {
-				return node_hash, .Ok
+				return node_hash
 			}
 			parent      := &work.frames[frame_depth]
 			parent_name := format.name_of(&parent.pending_name)
@@ -415,7 +415,7 @@ tree_read :: proc "contextless" (backend: ^Store_Backend, hash: blake3.Hash, buf
 	if refusal != .None || computed_hash != hash {
 		return nil, .Corrupt_Tree
 	}
-	return slice, .Ok
+	return slice
 }
 
 // tree_entry looks up a single entry by name inside the immutable tree root_hash.
@@ -473,7 +473,7 @@ tree_entry :: proc "contextless" (backend: ^Store_Backend, root_hash: blake3.Has
 	if !found {
 		return {}, .Absent
 	}
-	return found_entry, .Ok
+	return found_entry
 }
 
 // tree_walk_path resolves a multi-step path of entry names from root_hash,
@@ -500,7 +500,7 @@ tree_walk_path :: proc "contextless" (
 			return {}, step_status
 		}
 		if step + 1 == len(path) {
-			return found_entry, .Ok
+			return found_entry
 		}
 		if found_entry.kind != .Tree {
 			return {}, .Not_A_Tree

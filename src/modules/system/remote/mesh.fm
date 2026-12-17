@@ -198,7 +198,7 @@ mesh_version_free :: proc "contextless" (version: ^machine_wire.Store_Version, s
 		return
 	}
 	memory, paid_pages := head.memory, head.paid_pages
-	system.memory_unmap(rawptr(head))
+	_ = system.memory_unmap(rawptr(head))
 	system.close(memory)
 	if store != nil {
 		store.memory_pages -= min(store.memory_pages, paid_pages)
@@ -270,7 +270,7 @@ mesh_memory_make :: proc "contextless" (error: ^errors.Error_Record) -> (memory:
 	arenas := [3]^system.Arena {&mesh_object_bytes_arena, &mesh_object_rows_arena, &mesh_store_rows_arena}
 
 	for arena in arenas {
-		system.arena_end(arena)
+		_ = system.arena_end(arena)
 	}
 
 	amounts: system.Budget_Amounts
@@ -285,7 +285,7 @@ mesh_memory_make :: proc "contextless" (error: ^errors.Error_Record) -> (memory:
 		arena^, status = system.arena_create(reserve, error = error)
 		if status != .Succeeded {
 			for other in arenas {
-				system.arena_end(other)
+				_ = system.arena_end(other)
 			}
 
 			return {}, status
@@ -298,7 +298,7 @@ mesh_memory_make :: proc "contextless" (error: ^errors.Error_Record) -> (memory:
 	memory.store_table_grow = mesh_store_table_grow
 	memory.version_grow     = mesh_version_grow
 	memory.version_trim     = mesh_version_trim
-	return memory, .Succeeded
+	return memory
 }
 
 // The answer of one mesh frame, before it goes to the buffer of its stream,
@@ -433,7 +433,7 @@ mesh_role_holder :: proc "contextless" (
 	}
 	mesh_role_calls_served += 1
 	_ = result
-	return call_value, 0, .Succeeded
+	return call_value, 0
 }
 
 // mesh_relay_seal seals plaintext into a relay envelope ciphertext
@@ -490,7 +490,7 @@ mesh_relay_seal :: proc "contextless" (
 		return {}, 0, fail_outcome
 	}
 	copy(out_sealed[:machine_wire.RELAY_NONCE_SIZE], nonce[:])
-	return token, needed, .Succeeded
+	return token, needed
 }
 
 // mesh_relay_open authenticates and decrypts sealed relay envelope bytes
@@ -542,7 +542,7 @@ mesh_relay_open :: proc "contextless" (
 		fail_outcome, _ := call_outcome.fail(error, .Data_Damaged, .Not_Authentic, .Bytes, 3)
 		return 0, fail_outcome
 	}
-	return expected_plain, .Succeeded
+	return expected_plain
 }
 
 // mesh_signature_verify gives the contracts the strict Ed25519 check of the

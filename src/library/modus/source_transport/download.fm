@@ -89,7 +89,7 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 	client := &clients[0]
 	client^ = {}
 	defer system.ring_close(&client.endpoint)
-	defer if len(client.region) != 0 do system.memory_unmap(raw_data(client.region))
+	defer if len(client.region) != 0 do _ = system.memory_unmap(raw_data(client.region))
 	scratch, opened := system.arena_create(work.reserved_pages, work.budget)
 	if opened != .Succeeded do return {}, .Setup
 	defer if system.arena_end(&scratch) != .Succeeded && problem == .None {

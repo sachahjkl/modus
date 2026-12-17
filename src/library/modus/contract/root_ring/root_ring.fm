@@ -1545,7 +1545,7 @@ machine_key_report_of_values :: proc "contextless" (values: [7]u64) -> (report: 
 		report.form = form
 	case .Opened, .New, .Unreadable:
 	}
-	return report, .Succeeded
+	return report
 }
 
 // The state of a principal in the root service.

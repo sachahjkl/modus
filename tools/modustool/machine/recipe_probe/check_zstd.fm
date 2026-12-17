@@ -35,7 +35,7 @@ check_zstd :: proc(file: []u8, base: uintptr) {
 	handle := system.memory_create(arena_bytes / system.PAGE_SIZE) or { fail("create Zstandard arena") }
 	defer system.close(handle)
 	address := system.memory_map(handle) or { fail("map Zstandard arena") }
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	arena  = {address = u64(uintptr(address)), count = arena_bytes, capacity = arena_bytes}
 	answer = compress(&input, &frame, 1, &arena, &error)
 	if answer.outcome != .Succeeded || answer.value != i64(frame.count) || frame.count == 0 || frame.count > frame.capacity do fail("Zstandard compression")

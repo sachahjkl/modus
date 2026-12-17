@@ -612,7 +612,7 @@ disk_processes_budget: system.Handle
 // disk processes, creating it once under apps_budget with reserved = 0.
 disk_processes_budget_get :: proc "contextless" (name: string, floor_pages: u64) -> (budget: system.Handle, status: call_outcome.Call_Outcome) {
 	if disk_processes_budget != 0 {
-		return disk_processes_budget, .Succeeded
+		return disk_processes_budget
 	}
 	parent := apps_budget
 	parent_holds, _ := system.budget_read(parent)
@@ -645,7 +645,7 @@ disk_processes_budget_get :: proc "contextless" (name: string, floor_pages: u64)
 	}
 	disk_processes_budget = budget
 	system.log_fact(.Info, Disk_Processes_Budget_Made {pages = value_kinds.Size_In_Pages(limit), processes = shared.processes, threads = shared.threads})
-	return budget, .Succeeded
+	return budget
 }
 
 // disk_floor_pages gives the pages of the floor of the start of a disk

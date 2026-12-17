@@ -556,7 +556,7 @@ log_fact_check :: proc "contextless" (connection: ^system.Call_Connection, file:
 	if mapped != .Succeeded {
 		return "the page of the test of a fact was not mapped"
 	}
-	defer system.memory_unmap(page_address)
+	defer _ = system.memory_unmap(page_address)
 	last_byte_of_page := u64(uintptr(page_address)) + op.PAGE_SIZE - 1
 
 	log       := u64(system.context_record().handles[op.CONTEXT_LOG])
@@ -795,7 +795,7 @@ log_operation_check :: proc "contextless" (connection: ^system.Call_Connection, 
 	if mapped != .Succeeded {
 		return "the page of the test of Log was not mapped"
 	}
-	defer system.memory_unmap(page_address)
+	defer _ = system.memory_unmap(page_address)
 	last_byte_of_page := u64(uintptr(page_address)) + op.PAGE_SIZE - 1
 	(^u8)(uintptr(last_byte_of_page))^ = 'x'
 

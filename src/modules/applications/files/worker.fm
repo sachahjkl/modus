@@ -399,7 +399,7 @@ worker_open_in_editor :: proc "contextless" (snap: ^core.Explorer_Snapshot) -> c
 		return .Edit_Open_Refused
 	}
 	intrinsics.mem_copy_non_overlapping(mapped, raw_data(object_path), len(object_path))
-	system.memory_unmap(mapped)
+	_ = system.memory_unmap(mapped)
 	given_path, give_status := system.give(worker_root_handle, path_memory, {.Read})
 	system.close(path_memory)
 	if give_status != .Succeeded {

@@ -285,7 +285,7 @@ resolve_development_entry :: proc "contextless" (state: rawptr, recipe: blake3.H
 	arguments      := isolated.Argument.[{text = hex[:]}, {text = transmute([]u8) entry}]
 	request.outcome = resolve_call("resolve_development_module", arguments[:], ([^]u8)(&rows)[:size_of(rows)], request.error)
 	if request.outcome != .Succeeded do return {}, .Path_Absent
-	return blake3.Hash(rows[0].module_hash), .None
+	return blake3.Hash(rows[0].module_hash)
 }
 
 @(private = "file")

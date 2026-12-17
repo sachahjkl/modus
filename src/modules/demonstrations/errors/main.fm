@@ -241,7 +241,7 @@ case_revoked :: proc "contextless" (writer: ^system.Writer) -> bool {
 	memory, _ := system.memory_create(1)
 	defer system.close(memory)
 	copy, _ := system.give(0, memory, {.Read})
-	system.handle_revoke(memory)
+	_, _ = system.handle_revoke(memory)
 	record, right := size_case(writer, copy, .Handle_Ended)
 	return right && errors.End(record.found) == .Revoked
 }
@@ -289,7 +289,7 @@ case_address :: proc "contextless" (writer: ^system.Writer) -> bool {
 // process on the serial port, and the kernel refuses it.
 log_filter_check :: proc "contextless" () {
 	text := "errors: a log line with control bytes: \x1b[2J\r\xc2\x85\xc3( as it must"
-	system.call(.Log, u64(ctx_log), u64(uintptr(raw_data(text))), u64(len(text)), u64(op.Log_Level.Info), 0)
+	_, _ = system.call(.Log, u64(ctx_log), u64(uintptr(raw_data(text))), u64(len(text)), u64(op.Log_Level.Info), 0)
 	name      := "\x1b[2J"
 	_, status := system.call(.Process_Create, u64(system.own_budget()), u64(uintptr(raw_data(name))), u64(len(name)))
 	if status == .Argument_Refused {
@@ -522,9 +522,9 @@ kernel_details_measure :: proc "contextless" () {
 			for _ in 0..<DETAILS_CALLS {
 				details.count = 0
 				if variant < 2 {
-					system.call_with_error_details(&error, table, .Handle_State, budget)
+					_, _ = system.call_with_error_details(&error, table, .Handle_State, budget)
 				} else {
-					system.call_with_error_details(&error, table, .Memory_Create, DETAILS_NO_HANDLE, 1, DETAILS_UNKNOWN_FLAG)
+					_, _ = system.call_with_error_details(&error, table, .Memory_Create, DETAILS_NO_HANDLE, 1, DETAILS_UNKNOWN_FLAG)
 				}
 			}
 
@@ -959,7 +959,7 @@ measure :: proc "contextless" () {
 		start := system.time()
 
 		for _ in 0..<CALLS {
-			system.call(operation, value, 0)
+			_, _ = system.call(operation, value, 0)
 		}
 
 		return (system.time() - start) * 1_000_000 / CALLS
@@ -1023,7 +1023,7 @@ refused_create_ns, refused_create_control, refused_create_frame: u64
 
 lock_takes :: proc "contextless" (machine: system.Handle) -> (control, frame: u64) {
 	report: op.System_Report
-	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
+	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
 	return report.locks[op.Lock_Kind.Control].takes, report.locks[op.Lock_Kind.Frame].takes
 }
 
@@ -1040,7 +1040,7 @@ child :: proc "contextless" (ctx: ^system.Context) -> ! {
 	start := system.time()
 
 	for _ in 0..<REFUSALS {
-		system.call(.Log, log, u64(uintptr(raw_data(text))), 1, u64(op.Log_Level.Debug), 0)
+		_, _ = system.call(.Log, log, u64(uintptr(raw_data(text))), 1, u64(op.Log_Level.Debug), 0)
 	}
 
 	page.log_ns = (system.time() - start) * 1_000_000 / REFUSALS
@@ -1069,7 +1069,7 @@ free_slot_check :: proc "contextless" (slot: u64, serial: u64) {
 
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; system.time() < deadline; {
 		report = {}
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&report)), size_of(report))
+		_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&report)), size_of(report))
 		if report.state == .None || report.process_serial != serial {
 			break
 		}
@@ -1138,7 +1138,7 @@ refusals :: proc "contextless" (ctx: ^system.Context) {
 	start         := system.time()
 
 	for _ in 0..<REFUSALS {
-		system.call(.Memory_Create, u64(budget), 64, 0)
+		_, _ = system.call(.Memory_Create, u64(budget), 64, 0)
 	}
 
 	refused_create_ns = (system.time() - start) * 1_000_000 / REFUSALS

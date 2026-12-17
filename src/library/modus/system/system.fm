@@ -155,7 +155,7 @@ command_call :: proc "contextless" (error: ^errors.Error_Record, command: ring.R
 		}
 		return {}, refused
 	}
-	return completion.values, .Succeeded
+	return completion.values
 }
 
 // commands_call executes a batch of command records of the kernel ring in
@@ -189,7 +189,7 @@ commands_call :: proc "contextless" (commands: []ring.Record, completions: []rin
 	if !kernel_completions_take(&kernel, first_tag, commands, completions, error) {
 		return now, .Answer_Unreadable
 	}
-	return now, .Succeeded
+	return now
 }
 
 // kernel_command_tag is the tag of the last command that commands_call
@@ -249,7 +249,7 @@ kernel_commands_push :: proc "contextless" (kernel: ^ring.Ring, commands: []ring
 		}
 	}
 
-	return first_tag, .Succeeded
+	return first_tag
 }
 
 // kernel_completions_take takes the answer of each command of a batch, in
@@ -877,7 +877,7 @@ memory_size :: proc "contextless" (memory: Handle, error: ^errors.Error_Record =
 	if status != .Succeeded {
 		return 0, status
 	}
-	return results[0], .Succeeded
+	return results[0]
 }
 
 // memory_size_and_flags gives the count of pages of a memory object and the
@@ -889,7 +889,7 @@ memory_size_and_flags :: proc "contextless" (memory: Handle, error: ^errors.Erro
 	if status != .Succeeded {
 		return 0, {}, status
 	}
-	return results[0], transmute(op.Memory_Flags) results[1], .Succeeded
+	return results[0], transmute(op.Memory_Flags) results[1]
 }
 
 // give copies a handle to another process. target is a process handle, or a
@@ -921,15 +921,14 @@ give :: proc "contextless" (target: Handle, handle: Handle, rights: Rights, erro
 memory_read :: proc "contextless" (memory: Handle, offset: u64, into: []u8, error: ^errors.Error_Record = nil) -> (copied: u64, status: call_outcome.Call_Outcome) {
 	for copied < u64(len(into)) {
 		part := min(u64(len(into)) - copied, op.MEMORY_READ_LIMIT)
-		results: [7]u64
-		results, status = call_with_error(error, .Memory_Read, u64(memory), offset + copied, u64(uintptr(&into[copied])), part)
+		_, status = call_with_error(error, .Memory_Read, u64(memory), offset + copied, u64(uintptr(&into[copied])), part)
 		if status != .Succeeded {
 			return copied, status
 		}
 		copied += part
 	}
 
-	return copied, .Succeeded
+	return copied
 }
 
 // handle_state gives the kind of the object of a handle, and the rights of
@@ -1019,7 +1018,7 @@ Lent :: struct ($RIGHTS: Rights) {
 // when no handle and no mapping names it; the mappings that the handle made
 // stay. A handle that names nothing is ignored.
 close :: proc "contextless" (handle: Handle) {
-	call(.Handle_Close, u64(handle))
+	_, _ = call(.Handle_Close, u64(handle))
 }
 
 // ring_create makes the memory of a ring and maps it in this process. The
@@ -1071,11 +1070,11 @@ ring_open :: proc "contextless" (memory: Handle, error: ^errors.Error_Record = n
 	opened := ring.open(address, page_count) or {
 		// ring_pages_refusal took this count, and ring.open reads no byte of
 		// the memory: its one other refusal is an address of no memory.
-		memory_unmap(address)
+		_ = memory_unmap(address)
 		errors.fail(error, 0, .Bad_Address, .None, 1, i64(uintptr(address)))
 		return {}, .Argument_Refused
 	}
-	return opened, .Succeeded
+	return opened
 }
 
 // ring_pages_refusal is the check of the size of the memory of a ring: the
@@ -1098,7 +1097,7 @@ ring_pages_refusal :: proc "contextless" (page_count: u64) -> (refusal: errors.E
 // ring_close unmaps a ring.
 ring_close :: proc "contextless" (mapped: ^ring.Ring) {
 	if mapped.head != nil {
-		memory_unmap(mapped.head)
+		_ = memory_unmap(mapped.head)
 	}
 	mapped^ = {}
 }
@@ -1127,16 +1126,16 @@ shared_open :: proc "contextless" (memory: Handle) -> (mapped: ring.Shared, stat
 	}
 	address := memory_map(memory) or_return
 	opened := ring.shared_open(address, page_count) or {
-		memory_unmap(address)
+		_ = memory_unmap(address)
 		return {}, .Argument_Refused
 	}
-	return opened, .Succeeded
+	return opened
 }
 
 // shared_close unmaps a shared queue.
 shared_close :: proc "contextless" (mapped: ^ring.Shared) {
 	if mapped.head != nil {
-		memory_unmap(mapped.head)
+		_ = memory_unmap(mapped.head)
 	}
 	mapped^ = {}
 }
@@ -1181,11 +1180,11 @@ thread_start :: proc "contextless" (entry: proc "c" (parameter: rawptr) -> !, pa
 	results: [7]u64
 	results, status = call_with_error(error, .Thread_Create, u64(budget == 0 ?own_budget(): budget), u64(uintptr(rawptr(entry))), u64(uintptr(thread.stack)) + stack_pages * PAGE_SIZE, u64(uintptr(parameter)), weight, request)
 	if status != .Succeeded {
-		memory_unmap(thread.stack)
+		_ = memory_unmap(thread.stack)
 		return {}, status
 	}
 	thread.handle = Handle(results[0])
-	return thread, .Succeeded
+	return thread
 }
 
 // thread_schedule_read gives the schedule of a thread: its weight and its
@@ -1334,14 +1333,14 @@ guest_run :: proc "contextless" (process: Handle, registers: ^op.Guest_Registers
 		errors.fail(error, 0, .Bad_Value, .None, 0, i64(results[0]), i64(max(op.Guest_Exit_Kind)))
 		return {}, .Answer_Unreadable
 	}
-	return {kind = kind, a = results[1], b = results[2], c = results[3], next = results[4], code = results[5], information = results[6]}, .Succeeded
+	return {kind = kind, a = results[1], b = results[2], c = results[3], next = results[4], code = results[5], information = results[6]}
 }
 
 // thread_stop ends the thread that calls it. Its stack stays until another
 // thread calls `thread_end` or `thread_wait`. The end of the last thread
 // ends the process with the stop cause Last_Thread_Ended.
 thread_stop :: proc "contextless" () -> ! {
-	call(.Thread_Stop, 0)
+	_, _ = call(.Thread_Stop, 0)
 
 	for {}
 }
@@ -1354,8 +1353,8 @@ thread_stopped :: proc "contextless" (thread: Thread) -> bool {
 
 // thread_end stops a thread if it runs, then frees its stack and its handle.
 thread_end :: proc "contextless" (thread: Thread) {
-	call(.Thread_Stop, u64(thread.handle))
-	memory_unmap(thread.stack)
+	_, _ = call(.Thread_Stop, u64(thread.handle))
+	_ = memory_unmap(thread.stack)
 	close(thread.handle)
 }
 

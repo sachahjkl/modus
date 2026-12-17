@@ -166,7 +166,6 @@ connection_datagram_send :: proc "contextless" (connection: ^Connection, buffer:
 		}
 
 		plan.payload_length += extra
-		position += extra
 	}
 	end := 0
 

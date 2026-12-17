@@ -179,7 +179,7 @@ end_words_write_and_wake :: proc "contextless" (wiring_slot: int, end_word: outp
 	words := (^output.End_Words)(address)
 	output.end_words_write(words, end_word, cause, outcome)
 	system.word_wake(&words.end, system.WAKE_ALL)
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 }
 
 @(private = "file")
@@ -250,8 +250,8 @@ page_write :: proc "contextless" (budget: system.Handle, bytes: []u8, error: ^er
 	if len(bytes) > 0 {
 		intrinsics.mem_copy_non_overlapping(address, raw_data(bytes), len(bytes))
 	}
-	system.memory_unmap(address)
-	return memory, .Succeeded
+	_ = system.memory_unmap(address)
+	return memory
 }
 
 @(private = "file")
@@ -868,7 +868,7 @@ give_child_end_to_core :: proc "contextless" (end: output.Given_End) -> (given: 
 		results[idx]^ = op.Handle(h)
 	}
 
-	return given, .Succeeded
+	return given
 }
 
 @(private = "file")
@@ -1252,7 +1252,7 @@ stall_rings_check :: proc "contextless" () {
 		head  := (^ring.Head)(address)
 		write := intrinsics.atomic_load_explicit(&head.commands.write, .Acquire)
 		read  := intrinsics.atomic_load_explicit(&head.commands.read, .Acquire)
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		ring_full := (write - read) >= capacity
 		wiring_core.wiring_stall_observe(&state, slot, ring_full, read, now_ms)
 	}

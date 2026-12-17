@@ -28,10 +28,8 @@ Module_Define :: module_program.Module_Define
 #import "std:collections"
 #import "std:bytes"
 #import "std:hash/blake3"
-#import "std:format"
 #import "std:memory"
 #import "std:os"
-#import "std:path"
 #import "std:strings"
 
 WORK_ROOT :: "build/tool/work"
@@ -877,7 +875,7 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	kern_obj := join_path(arena, obj_dir, "kernel_formula.o") or { return stats }
 	kernel   := read_file_bytes(arena, kern_obj) or { return stats }
 	inspection: [2][]u8
-	mod_bytes, reason := linker.link([][]u8 {kernel, code}, "entry", memory.arena_allocator(arena), inspection[:])
+	mod_bytes, reason := linker.link([][]u8 {kernel, code}, "entry", inspection[:], memory.arena_allocator(arena))
 	stats.link_ns      = os.monotonic_nanoseconds() - t_link
 	if len(reason) > 0 {
 		err_fmt(arena, "modustool: cannot link the kernel: {}\n", reason)

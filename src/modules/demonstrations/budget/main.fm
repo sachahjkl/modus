@@ -406,7 +406,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if r_arena_b != 0 { system.close(r_arena_b) }
 		if cache_s != 0 { system.close(cache_s) }
 	}
-	if cache_map != nil { system.memory_unmap(cache_map) }
+	if cache_map != nil { _ = system.memory_unmap(cache_map) }
 	if cache_a != 0 { system.close(cache_a) }
 	if r_b != 0 { system.close(r_b) }
 	if r_s != 0 { system.close(r_s) }
@@ -475,7 +475,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			p_ok &&= pressure_seen[0] == u32(op.Memory_Pressure_Level.High) && pressure_seen[1] == u32(op.Memory_Pressure_Level.Critical) && pressure_seen[2] == u32(op.Memory_Pressure_Level.Normal) && intrinsics.atomic_load(&p_page.transitions) >= 3
 		}
 	}
-	if p_ptr != nil { system.memory_unmap(p_ptr) }
+	if p_ptr != nil { _ = system.memory_unmap(p_ptr) }
 	if p_mem != 0 { system.close(p_mem) }
 	if p_arena != 0 { system.close(p_arena) }
 	if p_child != 0 { system.close(p_child) }

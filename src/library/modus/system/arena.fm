@@ -87,7 +87,7 @@ arena_create :: proc "contextless" (reserve_pages: u64, budget: Handle = 0, erro
 	arena        = arena_of_reservation(([^]u8)(address), reserve_pages, arena_kernel_page_change)
 	arena.memory = memory
 	arena.budget = budget
-	return arena, .Succeeded
+	return arena
 }
 
 // arena_of_reservation gives an arena over a reserved range that commits
@@ -183,7 +183,7 @@ arena_push :: proc "contextless" (arena: ^Arena, size: u64, alignment: u64, erro
 		}
 	}
 	arena.used_bytes = end
-	return &arena.base[start], .Succeeded
+	return &arena.base[start]
 }
 
 // arena_take gives count values of T from an arena, zero when the arena
@@ -240,7 +240,7 @@ process_slots_of :: proc "contextless" (machine: Handle) -> u64 {
 // - `No_Budget`: the budget cannot pay the minimum.
 arena_extend_to :: proc "contextless" (arena: ^Arena, minimum_bytes: u64, error: ^errors.Error_Record = nil) -> (bytes: []u8, status: call_outcome.Call_Outcome) {
 	if minimum_bytes <= arena.used_bytes {
-		return arena.base[:arena.used_bytes], .Succeeded
+		return arena.base[:arena.used_bytes]
 	}
 	reserved_bytes := arena.reserved_pages * PAGE_SIZE
 	if minimum_bytes > reserved_bytes {
@@ -258,7 +258,7 @@ arena_extend_to :: proc "contextless" (arena: ^Arena, minimum_bytes: u64, error:
 			return nil, pushed
 		}
 	}
-	return arena.base[:arena.used_bytes], .Succeeded
+	return arena.base[:arena.used_bytes]
 }
 
 // arena_grow is the growth of one buffer of records that an arena holds,

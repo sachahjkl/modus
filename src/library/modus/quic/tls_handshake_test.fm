@@ -247,7 +247,7 @@ pair_make :: proc(pair: ^Test_Pair, client_strength: random.Seed_Strength = .Pro
 	error: errors.Error_Record
 	secret := string(pair.server_configuration.server_private_key[:])
 	result := pair.client_configuration.server_public_key[:]
-	pair.cryptography.ed25519_public_key(&secret, &result, &error)
+	_, _ = pair.cryptography.ed25519_public_key(&secret, &result, &error)
 	pair.client_configuration.server_public_key[0] ~= pinned_key_change
 }
 
@@ -862,7 +862,7 @@ pair_with_client_key :: proc(pair: ^Test_Pair, server_asks: bool, allowed: bool)
 	error: errors.Error_Record
 	secret := string(pair.client_configuration.client_private_key[:])
 	result := client_public_key[:]
-	pair.cryptography.ed25519_public_key(&secret, &result, &error)
+	_, _ = pair.cryptography.ed25519_public_key(&secret, &result, &error)
 	if server_asks {
 		pair.server_configuration.client_key_check = client_key_check_of_the_test
 	}

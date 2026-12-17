@@ -203,7 +203,7 @@ font_measures_of_outline :: proc "contextless" (font: ^Font_File, outline: ^Outl
 	if measures.advance <= 0 || measures.x_height <= 0 || measures.cap_height <= measures.x_height || measures.top <= 0 {
 		return measures, .Unknown_Format
 	}
-	return measures, .None
+	return measures
 }
 
 // font_measures_stated gives the measures of a font that has no outline
@@ -224,7 +224,7 @@ font_measures_stated :: proc "contextless" (font: ^Font_File) -> (measures: Font
 	if measures.advance <= 0 || measures.x_height <= 0 || measures.cap_height <= measures.x_height {
 		return measures, .Unknown_Format
 	}
-	return measures, .None
+	return measures
 }
 
 // glyph_style_of places a font in a cell of cell_width x cell_height pixels:

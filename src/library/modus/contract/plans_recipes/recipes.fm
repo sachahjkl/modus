@@ -165,7 +165,7 @@ entry_name_number :: proc "contextless" (table: ^Entry_Name_Table, name: string)
 
 	for index in 1..=table.count {
 		if known, _ := entry_name_text(table, index); known == name {
-			return index, .None
+			return index
 		}
 	}
 
@@ -190,7 +190,7 @@ entry_name_number :: proc "contextless" (table: ^Entry_Name_Table, name: string)
 	slot^ = {length = u8(len(raw))}
 	copy(slot.bytes[:], raw)
 	table.count += 1
-	return table.count, .None
+	return table.count
 }
 
 // Saved position of an Entry_Name_Table so a border rolls back any inserted
@@ -360,7 +360,7 @@ recipe_input_make :: proc "contextless" (name: string, kind: object_cache.Cache_
 	input.kind        = kind
 	input.source      = .Object
 	input.hash        = hash
-	return input, .None
+	return input
 }
 
 // recipe_entry_input_make constructs the input name that is the file entry
@@ -369,7 +369,7 @@ recipe_entry_input_make :: proc "contextless" (names: ^Entry_Name_Table, name: s
 	input        = recipe_input_make(name, .Blob, recipe) or_return
 	input.entry  = entry_name_number(names, entry) or_return
 	input.source = .Output_Entry
-	return input, .None
+	return input
 }
 
 // recipe_builder_set names the builder of spec: a module file by its hash
@@ -577,7 +577,7 @@ recipe_hash :: proc "contextless" (spec: ^Recipe_Spec) -> (digest: blake3.Hash, 
 
 	hash_u32(&hasher, spec.arguments_length)
 	blake3.hasher_update(&hasher, spec.arguments[:spec.arguments_length])
-	return blake3.hasher_finish(&hasher), .None
+	return blake3.hasher_finish(&hasher)
 }
 
 @(private = "file")
@@ -662,7 +662,7 @@ recipe_object_encode :: proc "contextless" (spec: ^Recipe_Spec, output: []u8) ->
 	if encoder.overflow || encoder.position != size - format_header.HEADER_SIZE {
 		return 0, .Buffer_Too_Small
 	}
-	return size, .None
+	return size
 }
 
 // recipe_object_decode reads a recipe object into spec and gives its recipe
@@ -684,7 +684,7 @@ recipe_object_decode :: proc "contextless" (input: []u8, spec: ^Recipe_Spec) -> 
 		spec.entry_names = names
 		return {}, refusal
 	}
-	return digest, .None
+	return digest
 }
 
 @(private = "file")
@@ -828,7 +828,7 @@ recipe_object_decode_whole :: proc "contextless" (input: []u8, spec: ^Recipe_Spe
 	if validation, _ := recipe_validate(spec); validation != .None {
 		return {}, validation
 	}
-	return blake3.derive_key(RECIPE_HASH_DOMAIN, canonical), .None
+	return blake3.derive_key(RECIPE_HASH_DOMAIN, canonical)
 }
 
 // builder_sandbox_prepare derives the deterministic, zero-network sandbox
@@ -968,7 +968,7 @@ recipe_verify_cache_realisation :: proc "contextless" (
 	)
 	switch object_decision {
 	case .Trust_By_Hash:
-		return realisation.output_hash, .None
+		return realisation.output_hash
 	case .Refuse_Hash_Mismatch:
 		return {}, .Hash_Mismatch
 	case .Refuse_Malformed, .Refuse_Untrusted_Signer, .Refuse_Bad_Signature, .Trust_By_Signer:
@@ -996,12 +996,12 @@ recipe_hash_output :: proc "contextless" (output_kind: object_cache.Cache_Object
 		if u64(len(payload)) > object_cache.MAX_OBJECT_BYTES {
 			return {}, .Malformed_Output
 		}
-		return blake3.hash(payload), .None
+		return blake3.hash(payload)
 	case .Tree:
 		digest := tree_hash.tree_hash(payload) or {
 			return {}, .Malformed_Output
 		}
-		return digest, .None
+		return digest
 	}
 	return {}, .Bad_Output_Kind
 }
@@ -1120,7 +1120,7 @@ ring_recipe_write :: proc "contextless" (spec: ^Recipe_Spec, output: []u8) -> (w
 		copy(output[at + 1:], name)
 	}
 
-	return ring_recipe_bytes(count), .None
+	return ring_recipe_bytes(count)
 }
 
 // ring_recipe_read reads the record of a recipe that the ring gives into

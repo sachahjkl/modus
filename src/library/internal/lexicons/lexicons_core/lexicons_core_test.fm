@@ -138,7 +138,7 @@ resolve_alias :: proc "contextless" (state: rawptr, recipe: blake3.Hash, entry: 
 	if entry != "first" && entry != "other" {
 		return {}, .Path_Absent
 	}
-	return (^blake3.Hash)(state)^, .None
+	return (^blake3.Hash)(state)^
 }
 
 @(test)

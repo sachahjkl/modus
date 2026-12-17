@@ -710,7 +710,7 @@ persisted_table_end :: proc "contextless" (principal: u64) {
 			continue
 		}
 		if principals_process != nil {
-			system.handle_revoke(handle, principals_process.process)
+			_, _ = system.handle_revoke(handle, principals_process.process)
 		}
 		system.close(handle)
 		handle = 0

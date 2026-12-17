@@ -309,7 +309,7 @@ source_request :: proc "contextless" (address: ^string, request: ^Source_Request
 	defer system.close(private_memory)
 	base, mapped := system.memory_map(private_memory, error = error)
 	if mapped != .Succeeded do return system.own_operation_outcome(mapped), 0
-	defer system.memory_unmap(base)
+	defer _ = system.memory_unmap(base)
 	input        := ([^]u8)(base)[:size]
 	copied, read := system.memory_read(transfer, 0, input, error)
 	if read != .Succeeded do return system.own_operation_outcome(read), 0
@@ -351,7 +351,7 @@ import_download :: proc "contextless" (received: []u8, request: ^Source_Request,
 		defer system.close(workspace)
 		start, ready := system.memory_map(workspace, error = error)
 		if ready != .Succeeded do return system.own_operation_outcome(ready), 0
-		defer system.memory_unmap(start)
+		defer _ = system.memory_unmap(start)
 		space := ([^]u8)(start)[:count * system.PAGE_SIZE]
 		identity: source_archive.Identity
 		problem: source_archive.Problem

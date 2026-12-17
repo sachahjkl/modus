@@ -336,7 +336,7 @@ module_space_load :: proc "contextless" (space: ^Module_Space, file: []u8, error
 
 	for &item, number in space.modules {
 		if before[number] == 0 && item.users != 0 {
-			place_remove(space, &item)
+			_ = place_remove(space, &item)
 		} else {
 			item.users   = before[number]
 			item.loading = false
@@ -490,19 +490,19 @@ source_file :: proc "contextless" (source: Load_Source, hash: [32]u8) -> (file: 
 		}
 	}
 	if !found {
-		return nil, .Find, .None
+		return nil, .Find
 	}
 	// The hash before the tables: a file that is not the one of its hash is
 	// not read.
 	if !agrees {
-		return nil, .Read, .None
+		return nil, .Read
 	}
 	// The file comes back with its error, so the caller can name the
 	// version that a file of another version states.
 	if file_error = module.validate(file); file_error != .None {
 		return file, .Read, file_error
 	}
-	return file, .None, .None
+	return file, .None
 }
 
 // first_file_hash gives the hash of the first file of a load. With a
@@ -784,7 +784,7 @@ place_map :: proc "contextless" (space: ^Module_Space, item: ^Placed, head: modu
 		}
 	}
 	if status != .Succeeded {
-		place_unmap(space, item)
+		_ = place_unmap(space, item)
 		stage := module.load_stage_of_word(error.stage) or {
 			error^ = {stage = u32(module.Load_Stage.Map), status = u32(status), module = named_of(space.source, item.hash)}
 			return false
@@ -910,7 +910,7 @@ part_range :: proc "contextless" (file: []u8, part: Module_Part) -> (first, end:
 module_prepare :: proc "contextless" (file: []u8, hash: [32]u8, part: Module_Part, base: u64, budget: Handle, imports: []module.Bound_Import, error: ^module.Load_Error) -> (prepared: Prepared, status: call_outcome.Call_Outcome) {
 	first, end := part_range(file, part)
 	if end == 0 {
-		return {part = part}, .Succeeded
+		return {part = part}
 	}
 	memory := memory_create((end - first) / PAGE_SIZE, budget) or_return
 	address: rawptr
@@ -932,12 +932,12 @@ module_prepare :: proc "contextless" (file: []u8, hash: [32]u8, part: Module_Par
 	// The part Code has no rebase and no import slot: the file checks it (rebase
 	// and bind refuse a location in a segment with no Write).
 	ok := part == .Code || code_ready(file, hash, view, base, imports, error, first, end)
-	memory_unmap(address)
+	_ = memory_unmap(address)
 	if !ok {
 		close(memory)
 		return {}, .Argument_Refused
 	}
-	return {part = part, base = base, first = first, memory = memory, pages = (end - first) / PAGE_SIZE}, .Succeeded
+	return {part = part, base = base, first = first, memory = memory, pages = (end - first) / PAGE_SIZE}
 }
 
 // code_ready rebases and binds the locations of a module from offset first
@@ -993,7 +993,7 @@ prepared_find :: proc "contextless" (table: ^Prepared_Modules, file: []u8, hash:
 	for &item in table.modules {
 		if item.memory != 0 && item.hash == hash && item.part == part && item.base == base && item.binding == binding {
 			item.last_use = table.uses
-			return &item, .Succeeded
+			return &item
 		}
 		if item.memory == 0 && free == nil {
 			free = &item
@@ -1052,7 +1052,7 @@ prepared_find :: proc "contextless" (table: ^Prepared_Modules, file: []u8, hash:
 	}
 	if written.memory == 0 {
 		free^ = {} // No segment: nothing to keep, and the place stays free.
-		return free, .Succeeded
+		return free
 	}
 	defer close(written.memory)
 	// After the preparation, nobody writes the module: the table keeps a
@@ -1068,7 +1068,7 @@ prepared_find :: proc "contextless" (table: ^Prepared_Modules, file: []u8, hash:
 		return nil, given_status
 	}
 	free.memory = given
-	return free, .Succeeded
+	return free
 }
 
 // segments_map maps each segment of a module in a process, with the
@@ -1120,12 +1120,12 @@ segment_copy :: proc "contextless" (file: []u8, hash: [32]u8, segment: module.Se
 		intrinsics.mem_copy_non_overlapping(&view[segment.memory_offset], &file[segment.file_offset], int(segment.file_size))
 	}
 	ok := code_ready(file, hash, view, base, imports, error, segment.memory_offset, end)
-	memory_unmap(address)
+	_ = memory_unmap(address)
 	if !ok {
 		close(memory)
 		return 0, .Argument_Refused
 	}
-	return memory, .Succeeded
+	return memory
 }
 
 // source_closure gives the files that a load of a module reads from a load
@@ -1305,7 +1305,7 @@ process_start :: proc "contextless" (file: []u8, name: string, grants: [op.CONTE
 		}
 	}
 	if status != .Succeeded {
-		process_stop(process)
+		_ = process_stop(process)
 		close(process)
 		if wiring != nil {
 			if wiring.budget != 0 {
@@ -1321,7 +1321,7 @@ process_start :: proc "contextless" (file: []u8, name: string, grants: [op.CONTE
 		}
 		return 0, status
 	}
-	return process, .Succeeded
+	return process
 }
 
 // process_release starts a process that process_start built and held
@@ -1344,7 +1344,7 @@ process_fill :: proc "contextless" (process: Handle, budget: Handle, grants: [op
 	record_memory := memory_create(1, budget) or_return
 	defer close(record_memory)
 	record := (^op.Context)(memory_map(record_memory) or_return)
-	defer memory_unmap(record)
+	defer _ = memory_unmap(record)
 
 	for grant, index in grants {
 		if grant.handle != 0 {
@@ -1726,6 +1726,6 @@ stop_write :: proc "contextless" (writer: ^Writer, cause: op.Stop_Cause, outcome
 // process_stop_report gives where a process stopped on a fault, and the
 // module of the instruction. The handle needs the right Read.
 process_stop_report :: proc "contextless" (process: Handle) -> (report: op.Stop_Report) {
-	call(.Process_State, u64(process), u64(uintptr(&report)))
+	_, _ = call(.Process_State, u64(process), u64(uintptr(&report)))
 	return report
 }

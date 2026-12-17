@@ -50,7 +50,7 @@ register_recipe :: proc "contextless" (registry: ^Recipe_Registry, spec: ^pr.Rec
 
 	for &slot, index in registry.recipes {
 		if slot.active && slot.recipe_hash == recipe_hash {
-			return recipe_hash, .None
+			return recipe_hash
 		}
 		if !slot.active && free < 0 {
 			free = index
@@ -70,7 +70,7 @@ register_recipe :: proc "contextless" (registry: ^Recipe_Registry, spec: ^pr.Rec
 	slot.active = true
 	slot.recipe_hash = recipe_hash
 	slot.spec        = spec^
-	return recipe_hash, .None
+	return recipe_hash
 }
 
 // registered_recipe gives the registered recipe of recipe_hash, or nil.

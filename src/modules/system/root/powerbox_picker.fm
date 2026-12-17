@@ -242,7 +242,7 @@ picker_listing_begin :: proc "contextless" (principal: u64) {
 		// A refusal names no handle, so the powerbox closes none: the
 		// handles given before it are revoked here.
 		for source in sources[:given_count] {
-			system.handle_revoke(source, powerbox_holder.process)
+			_, _ = system.handle_revoke(source, powerbox_holder.process)
 		}
 
 		disconnect(connection)

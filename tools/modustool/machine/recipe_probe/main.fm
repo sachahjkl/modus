@@ -208,7 +208,7 @@ check_output :: proc(output: blake3.Hash, name: string, reference: []u8, out: ^E
 		}
 		if size <= 0 || u64(size) > pages * system.PAGE_SIZE do fail("output size")
 		address := system.memory_map(handle, {}) or { fail("map output") }
-		defer system.memory_unmap(address)
+		defer _ = system.memory_unmap(address)
 		bytes := ([^]u8)(address)[:size]
 		if digest != nil do digest^ = blake3.hash(bytes)
 		if library_name != "" {

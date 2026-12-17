@@ -107,7 +107,7 @@ imports_walk :: proc "contextless" (file: []u8, walked: ^dpc.Machine) {
 @(private = "file")
 lent_release :: proc "contextless" () {
 	if lent_address != nil {
-		system.memory_unmap(lent_address)
+		_ = system.memory_unmap(lent_address)
 		lent_address = nil
 	}
 	if lent_memory != 0 {
@@ -127,7 +127,7 @@ load_release :: proc "contextless" () {
 			system.ring_close(&client.calls)
 		}
 		if client.region != nil {
-			system.memory_unmap(raw_data(client.region))
+			_ = system.memory_unmap(raw_data(client.region))
 		}
 
 		for handle in ([3]system.Handle { client.ring_memory, client.region_memory, client.service }) {

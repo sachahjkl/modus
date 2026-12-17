@@ -13,7 +13,7 @@ op :: #import "modus:contract/operation"
 // that the fact is not known.
 data :: proc "contextless" (result: ^bootscreen.Data, machine: system.Handle) {
 	inspect :: proc "contextless" (machine: system.Handle, kind: op.Inspect_Kind, index: u64, report: ^$T) {
-		system.call(.Inspect, u64(machine), u64(kind), index, u64(uintptr(report)), size_of(T))
+		_, _ = system.call(.Inspect, u64(machine), u64(kind), index, u64(uintptr(report)), size_of(T))
 	}
 	inspect(machine, .Boot, 0, &result.boot)
 	inspect(machine, .System, 0, &result.machine)

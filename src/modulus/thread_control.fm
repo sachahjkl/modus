@@ -566,7 +566,7 @@ thread_schedule_read :: proc "contextless" (thread: ^Thread, by_machine: bool, t
 	if thread_schedule_ends(thread) {
 		return {}, thread_control_ended_refuse(by_machine, target_argument, target_value, can_read_state)
 	}
-	return op.Thread_Schedule {weight = thread.weight, request = thread.request, weight_limit = thread.weight_limit, new_thread_weight_limit = thread.new_thread_weight_limit}, .Succeeded
+	return op.Thread_Schedule {weight = thread.weight, request = thread.request, weight_limit = thread.weight_limit, new_thread_weight_limit = thread.new_thread_weight_limit}
 }
 
 // thread_schedule_write gives a thread a weight and a request, in any state
@@ -650,7 +650,7 @@ thread_placement_read :: proc "contextless" (thread: ^Thread, by_machine: bool, 
 	if thread_schedule_ends(thread) {
 		return {}, thread_control_ended_refuse(by_machine, target_argument, target_value, can_read_state)
 	}
-	return op.Thread_Placement {processors = thread.processors, processors_limit = thread.processors_limit}, .Succeeded
+	return op.Thread_Placement {processors = thread.processors, processors_limit = thread.processors_limit}
 }
 
 // thread_placement_write gives a thread a set of processors, in any state

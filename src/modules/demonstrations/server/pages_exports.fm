@@ -116,7 +116,7 @@ put :: proc "c" (name: ^string, text: ^string, error: ^errors.Error_Record) -> (
 		// that the store and what is served stay the same.
 		pages[place] = {generation = page_generation_new()}
 		arguments   := [2]isolated.Argument {{integer = u64(storage.ROOT)}, {text = name_copy[:name_length]}}
-		storage.call(&store_client, "remove", arguments[:])
+		_, _, _, _ = storage.call(&store_client, "remove", arguments[:])
 		system.log_fact(.Info, Index_Refused {page = page_field(key)})
 		return call_outcome.fail(error, .Callee_Unavailable, .Refused, .Store)
 	}

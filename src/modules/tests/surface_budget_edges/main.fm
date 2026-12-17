@@ -56,7 +56,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// 2. A copy that the window revoked before the record.
 	revoked      := budget_make(pages)
 	revoked_copy := give(revoked, {.Spend, .Read})
-	system.handle_revoke(revoked)
+	_, _ = system.handle_revoke(revoked)
 	system.close(revoked)
 	expect_refused("a copy that the window revoked", revoked_copy, scale)
 	// 3. Read and no Spend.

@@ -56,12 +56,12 @@ entry_harness_fetch :: proc "contextless" (
 	harness := (^Entry_Harness)(user_data)
 	harness.fetches += 1
 	if recipe_hash != harness.fetchable {
-		return false, .None
+		return false
 	}
 	harness.fetch_hits += 1
 	out_realisation^    = {recipe_hash = recipe_hash, output_hash = harness.fetched_output, output_kind = .Tree}
 	out_length^         = harness.fetched_length
-	return true, .None
+	return true
 }
 
 @(private = "file")

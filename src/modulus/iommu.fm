@@ -2104,12 +2104,12 @@ device_slot :: proc "contextless" (requester: u16, group_id: u32, process_index:
 	}
 
 	if matched != IOMMU_DEVICE_CAPACITY {
-		return matched, .Succeeded
+		return matched
 	}
 	if free == IOMMU_DEVICE_CAPACITY {
 		return 0, .Callee_Busy
 	}
-	return free, .Succeeded
+	return free
 }
 
 // table_take takes a zero page for a table of a domain, paid by a budget;
@@ -2319,13 +2319,13 @@ declare_to_device :: proc "contextless" (process_index: u32, requester: u16, gro
 		case writable && region.declared_writable & bit == 0:
 			object_pages_change(slot, region_index, .Allow_Write)
 			region.declared_writable |= bit
-			return .Write_Allowed, false, .Succeeded
+			return .Write_Allowed, false
 		case !write_held && region.declared_writable & bit != 0:
 			object_pages_change(slot, region_index, .Deny_Write)
 			region.declared_writable &~= bit
-			return .Write_Denied, false, .Succeeded
+			return .Write_Denied, false
 		}
-		return .None, false, .Succeeded
+		return .None, false
 	}
 	budget     := &processes[process_index].budget
 	new_domain := device.owner == 0
@@ -2377,9 +2377,9 @@ declare_to_device :: proc "contextless" (process_index: u32, requester: u16, gro
 		}
 		device_entry_write(device.unit, requester, true, device.top, u16(slot + 1))
 		device.present = true
-		return .Mapped, true, .Succeeded
+		return .Mapped, true
 	}
-	return .Mapped, false, .Succeeded
+	return .Mapped, false
 }
 
 // write_deny_for takes the write out of the pages of a memory object in
@@ -2471,7 +2471,7 @@ bridge_domain_check :: proc "contextless" (process: ^Process, requester: u32) ->
 	walk := Bus_Walk {group = requester, holder = process}
 	buses_walk(&walk)
 	if !walk.unheld && walk.member_count != 0 {
-		return walk.member_count, .Succeeded
+		return walk.member_count
 	}
 	if !walk.unheld {
 		return 0, .Wrong_State // The root service numbered the bus again: no function shares it now.
@@ -2563,7 +2563,7 @@ declare :: proc "contextless" (process_index: u32, region_index: u32, writable: 
 		if !region.contiguous {
 			return 0, .Argument_Refused // Its frames come at first use, from anywhere: no one address names them.
 		}
-		return region.physical, .Succeeded
+		return region.physical
 	}
 	process := &processes[process_index]
 	requesters: [IOMMU_DEVICES_OF_A_SERVICE]u32
@@ -2606,7 +2606,7 @@ declare :: proc "contextless" (process_index: u32, region_index: u32, writable: 
 		if !region.contiguous {
 			return 0, .Argument_Refused // No device of the caller has a window for it.
 		}
-		return region.physical, .Succeeded
+		return region.physical
 	}
 
 	// Each unit of the call translates the whole object: the identity pages
@@ -2746,7 +2746,7 @@ declare :: proc "contextless" (process_index: u32, region_index: u32, writable: 
 		log("kernel: IOMMU: the service ", process_name(process), " holds the registers of each of the ", u64(members), " devices that share the requester at bus ", u64(iommu.requester_bus(shared)), ", device ", u64(iommu.requester_device(shared)), ", function ", u64(iommu.requester_function(shared)), " behind a conventional bridge: they have one domain")
 	}
 
-	return device_address(region_index), .Succeeded
+	return device_address(region_index)
 }
 
 // iommu_region_end_held takes the pages of a memory object out of each

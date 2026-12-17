@@ -58,6 +58,6 @@ region_open :: proc "contextless" (user: rawptr, command: frame.Command, word: u
 }
 
 region_close :: proc "contextless" (user: rawptr, mapping: iwl7265.Frame_Mapping) {
-	system.memory_unmap(raw_data(mapping.bytes))
+	_ = system.memory_unmap(raw_data(mapping.bytes))
 	system.close(system.Handle(mapping.handle))
 }

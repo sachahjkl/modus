@@ -197,7 +197,7 @@ output_map :: proc "contextless" (memory: system.Handle, argument: i64, error: ^
 	}
 	// The map took the handle, so the kernel gives its size.
 	pages, _ := system.memory_size(memory)
-	return ([^]u8)(address)[:pages * system.PAGE_SIZE], .Succeeded
+	return ([^]u8)(address)[:pages * system.PAGE_SIZE]
 }
 
 // arena_refusal_give writes a refusal of the arena in the words of the
@@ -205,7 +205,7 @@ output_map :: proc "contextless" (memory: system.Handle, argument: i64, error: ^
 // operation. The arena pays its pages from the budget of the module.
 @(private)
 arena_refusal_give :: proc "contextless" (error: ^errors.Error_Record, refusal: errors.Error_Record) -> call_outcome.Call_Outcome {
-	system.arena_end(&arena)
+	_ = system.arena_end(&arena)
 	if error != nil {
 		error^ = refusal
 		error.operation = 0
@@ -219,7 +219,7 @@ arena_refusal_give :: proc "contextless" (error: ^errors.Error_Record, refusal: 
 // rule of the argument.
 @(private)
 program_refusal_give :: proc "contextless" (error: ^errors.Error_Record, refusal: program_files.Refusal_Record, argument: i64, argument_bytes: u64) -> call_outcome.Call_Outcome {
-	system.arena_end(&arena)
+	_ = system.arena_end(&arena)
 	record := errors.error_make(.Refused, .None, argument)
 	switch refusal.refusal {
 	case .None:
@@ -252,7 +252,7 @@ program_refusal_give :: proc "contextless" (error: ^errors.Error_Record, refusal
 bytes_copy :: proc "contextless" (from: [^]u8, count: u64, zero_after: u64, refusal: ^errors.Error_Record) -> (copied: [^]u8, status: call_outcome.Call_Outcome) {
 	// The arena refuses a push of 0 bytes: an empty list is no bytes.
 	if count + zero_after == 0 {
-		return nil, .Succeeded
+		return nil
 	}
 	address: rawptr
 	address, status = system.arena_push(&arena, count + zero_after, 1, refusal)
@@ -270,7 +270,7 @@ bytes_copy :: proc "contextless" (from: [^]u8, count: u64, zero_after: u64, refu
 		copied[index] = 0
 	}
 
-	return copied, .Succeeded
+	return copied
 }
 
 // unit_program_fill copies the name, the files and the exports of a unit
@@ -397,7 +397,7 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 	// be compiled in part, with no word of it.
 	for index in 0..<int(count) {
 		if source_copy[index] == 0 {
-			system.arena_end(&arena)
+			_ = system.arena_end(&arena)
 			return call_outcome.fail(error, .Argument_Refused, .Bad_Byte, .None, numbers.source, i64(index), 0, 0)
 		}
 	}
@@ -418,7 +418,7 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 		}
 	}
 	if compiler_used {
-		system.arena_end(&arena)
+		_ = system.arena_end(&arena)
 		system.log_fact(.Info, Second_Source_Refused {})
 		// The state of chibicc is the one of its first call: a load of the
 		// module in a new call host starts it again.
@@ -428,17 +428,17 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 	// compiler_used false and changes no state.
 	memory, mapped := output_map(output, numbers.output, error)
 	if mapped != .Succeeded {
-		system.arena_end(&arena)
+		_ = system.arena_end(&arena)
 		return mapped, 0
 	}
-	defer system.memory_unmap(raw_data(memory))
+	defer _ = system.memory_unmap(raw_data(memory))
 	compiler_used  = true
 	memory_refused = false
 
 	word := compile_record_at(uintptr(&call))
 	result := compile_result_of_word(word) or {
 		system.log_fact(.Error, Entry_Word_Refused {word = i64(word)})
-		system.arena_end(&arena)
+		_ = system.arena_end(&arena)
 		return call_outcome.fail(error, .Answer_Unreadable, .Refused, .None, 0, 0, 0, i64(word))
 	}
 	diagnostic_log(call.diagnostic_size)
@@ -452,7 +452,7 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 		if named {
 			named_byte = i64(source_copy[call.error_offset])
 		}
-		system.arena_end(&arena)
+		_ = system.arena_end(&arena)
 		// The compiler ran, so the call host is spent: a refusal past this
 		// point changed state, and a retry in this call host gets Wrong_State.
 		if memory_refused {
@@ -473,12 +473,12 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 	}
 
 	if call.text_size > u64(len(memory)) {
-		system.arena_end(&arena)
+		_ = system.arena_end(&arena)
 		return call_outcome.fail(error, call_outcome.outcome_passed_on(.Argument_Refused, true), .Too_Small, .Bytes, numbers.output, i64(len(memory)), i64(call.text_size))
 	}
 	size := call.text_size
 	intrinsics.mem_copy_non_overlapping(raw_data(memory), call.text, int(size))
-	system.arena_end(&arena)
+	_ = system.arena_end(&arena)
 	system.log_fact(.Info, Text_Written {size = value_kinds.Size_In_Bytes(size)})
 	return .Succeeded, i64(size)
 }

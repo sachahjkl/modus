@@ -64,7 +64,7 @@ stage_inputs_check :: proc "contextless" (sandbox: ^Builder_Sandbox_Spec) -> (st
 	if stage < 0 {
 		return -1, .Not_A_Stage
 	}
-	return stage, .None
+	return stage
 }
 
 // stage_export gives the one export of a module of the stage form: a valid

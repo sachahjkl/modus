@@ -30,7 +30,7 @@ archive_verify :: proc "contextless" (state: ^Recipes_State, hash: blake3.Hash, 
 	}
 
 	if blake3.hasher_finish(&hasher) != hash do return 0, .Store_Damaged
-	return length, .None
+	return length
 }
 
 @(private)
@@ -60,7 +60,7 @@ archive_window :: proc "contextless" (state: ^Recipes_State, cursor: ^Archive_Cu
 		filled += len(bytes)
 	}
 
-	return window[:filled], .None
+	return window[:filled]
 }
 
 archive_cached :: proc "contextless" (state: ^Recipes_State, expected: source_archive.Identity) -> (found: bool, refusal: pr.Recipe_Refusal) {
@@ -91,7 +91,7 @@ source_cached :: proc "contextless" (state: ^Recipes_State, expected: source_arc
 		cursor := &stack[depth - 1]
 		if cursor.offset == 0 {
 			length, check := archive_verify(state, cursor.hash, true)
-			if check == .Input_Absent do return false, .None
+			if check == .Input_Absent do return false
 			if check != .None do return false, check
 			if length < tree_hash.HEADER_SIZE do return false, .Store_Damaged
 			cursor.length   = int(length)
@@ -124,7 +124,7 @@ source_cached :: proc "contextless" (state: ^Recipes_State, expected: source_arc
 		switch entry.kind {
 		case .Object:
 			_, check := archive_verify(state, entry.hash, false)
-			if check == .Input_Absent do return false, .None
+			if check == .Input_Absent do return false
 			if check != .None do return false, check
 		case .Tree, .Part:
 			if depth >= len(stack) do return false, .Input_Too_Large
@@ -133,5 +133,5 @@ source_cached :: proc "contextless" (state: ^Recipes_State, expected: source_arc
 		}
 	}
 
-	return true, .None
+	return true
 }

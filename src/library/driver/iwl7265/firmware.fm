@@ -23,7 +23,7 @@ Start_Refusal :: enum {
 // The service owns the mapping. The section payloads borrow it until
 // the last transfer has completed or the device has stopped.
 close_firmware :: proc "contextless" (firmware: ^Firmware) {
-	if firmware.mapping != nil do system.memory_unmap(firmware.mapping)
+	if firmware.mapping != nil do _ = system.memory_unmap(firmware.mapping)
 	firmware^ = {}
 }
 
@@ -38,10 +38,10 @@ open_firmware :: proc "contextless" (ctx: ^system.Context) -> (firmware: Firmwar
 	// Limit the read-only register view to the page containing CSR_HW_REV.
 	configuration, status := system.memory_map(config, {}, page_count = 1)
 	if status != .Succeeded do return {}, .Map_Refused
-	defer system.memory_unmap(configuration)
+	defer _ = system.memory_unmap(configuration)
 	registers, mapped := system.memory_map(bar, {}, page_count = 1)
 	if mapped != .Succeeded do return {}, .Map_Refused
-	defer system.memory_unmap(registers)
+	defer _ = system.memory_unmap(registers)
 	api, problem := probe(([^]u8)(configuration)[:pci.CONFIGURATION_SIZE], driver_harness.mmio_register_io(registers), system.PAGE_SIZE)
 	if problem != .None do return {}, .Probe_Refused
 
@@ -50,7 +50,7 @@ open_firmware :: proc "contextless" (ctx: ^system.Context) -> (firmware: Firmwar
 	if opened != .Succeeded do return {}, .Map_Refused
 	image, issue := iwl_firmware.load(([^]u8)(address)[:iwl_firmware.BUNDLE_BYTES], api)
 	if issue != .None {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		return {}, .Firmware_Refused
 	}
 	return {api = api, image = image, mapping = address}, .None

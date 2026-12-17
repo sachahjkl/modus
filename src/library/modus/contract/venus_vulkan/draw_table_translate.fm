@@ -156,7 +156,7 @@ target_check :: proc "contextless" (target: Draw_Table_Venus_Target) -> (ids: Dr
 	ids.vertex_buffer = object_of(objects.buffer_base, DRAW_TABLE_VERTEX_BUFFER) or_return
 	ids.index_buffer  = object_of(objects.buffer_base, DRAW_TABLE_INDEX_BUFFER) or_return
 	ids.readback_buffer = object_of(objects.buffer_base, DRAW_TABLE_READBACK_BUFFER) or_return
-	return ids, .None
+	return ids
 }
 
 @(private = "file")
@@ -423,5 +423,5 @@ draw_table_to_venus :: proc "contextless" (
 	record_frame(&encoder, &frame) or write_problem {
 		return {}, .None, write_problem
 	}
-	return Draw_Table_Venus_Result {written = encoder.used_bytes, venus_command_count = encoder.command_count, translation = translation}, .None, .None
+	return Draw_Table_Venus_Result {written = encoder.used_bytes, venus_command_count = encoder.command_count, translation = translation}, .None
 }

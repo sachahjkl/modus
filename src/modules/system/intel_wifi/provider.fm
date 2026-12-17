@@ -20,7 +20,7 @@ join_network :: proc "contextless" (ctx: ^system.Context, session: ^iwl7265.Radi
 	if mapped != .Succeeded do return .Bad_Mapping
 	profile := (^wifi_profile.Profile)(address)^
 	defer { #secure profile = {} }
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	system.close(handle)
 	if !wifi_profile.valid(&profile) do return .Configuration
 	generator: random.Generator

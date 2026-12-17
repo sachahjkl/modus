@@ -110,7 +110,7 @@ nanoseconds :: proc "contextless" (cycles: u64) -> u64 {
 // present_in gives the pages of a range of this process that have a page
 // frame, as the kernel reads them in the page table.
 present_in :: proc "contextless" (address: rawptr, pages: u64) -> (count: u64) {
-	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Mappings), 1, u64(uintptr(&half)), size_of(half))
+	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Mappings), 1, u64(uintptr(&half)), size_of(half))
 	start := u64(uintptr(address))
 	end   := start + pages * system.PAGE_SIZE
 
@@ -128,10 +128,10 @@ present_in :: proc "contextless" (address: rawptr, pages: u64) -> (count: u64) {
 // report_of gives the report of the process that runs with this name.
 report_of :: proc "contextless" (name: string) -> (report: op.Process_Report, found: bool) {
 	machine_report: op.System_Report
-	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&machine_report)), size_of(machine_report))
+	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&machine_report)), size_of(machine_report))
 
 	for slot in u64(1)..<machine_report.process_slots {
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&report)), size_of(report))
+		_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&report)), size_of(report))
 		if report.state != .None && report.state != .Stopped && system.name_of(report.name[:]) == name {
 			return report, true
 		}
@@ -184,7 +184,7 @@ first_use_cases :: proc "contextless" () {
 	memory, _  := system.memory_create(LARGE_PAGES, 0, {.Frames_Now})
 	address, _ := system.memory_map(memory)
 	create_now  = nanoseconds(u64(intrinsics.read_cycle_counter() - start)) / 1000
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	system.close(memory)
 
 	start      = intrinsics.read_cycle_counter()
@@ -214,7 +214,7 @@ first_use_cases :: proc "contextless" () {
 
 	write_present = nanoseconds(u64(intrinsics.read_cycle_counter() - start)) / (LARGE_PAGES - 1)
 	note("write each page", zero && present_in(address, LARGE_PAGES) == LARGE_PAGES, u64(LARGE_PAGES), " page frames, zero before")
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	system.close(memory)
 
 	// The budget refuses at creation, never at an access.
@@ -232,7 +232,7 @@ first_use_cases :: proc "contextless" () {
 	}
 	note("use 99 pages of it, 0 left in it", memory != 0 && left.pages == 0 && present_in(address, count) == count, "each access served")
 	system.close(budget) // This budget pays for the memory now.
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	system.close(memory)
 
 	// One page that two processes use: neither touched it before.
@@ -248,7 +248,7 @@ first_use_cases :: proc "contextless" () {
 
 	note("a twin writes a page that no one used", intrinsics.volatile_load(word) == twins.WORD, "this process reads it")
 	system.close(twin)
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	system.close(page)
 }
 
@@ -326,7 +326,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}); status == .Succeeded {
 		image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	}
-	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Boot), 0, u64(uintptr(&boot)), size_of(boot))
+	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Boot), 0, u64(uintptr(&boot)), size_of(boot))
 
 	first_use_cases()
 	shared_code_cases()

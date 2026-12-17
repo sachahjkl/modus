@@ -76,7 +76,7 @@ process_find :: proc "contextless" (name: ^string, error: ^errors.Error_Record) 
 		outcome, _ = call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Processes, 1)
 		return 0, 0, outcome
 	}
-	return slot, serial, .Succeeded
+	return slot, serial
 }
 
 // mappings gives one row for each mapping of the process with this name, in the order of the addresses: the address, the module and the offset when a module holds it, the pages, the pages with a page frame, the kind, the rights, the memory object and how many handles and mappings name it. The result is the count of rows, or a failure with its call outcome and an error record. The error kinds: No_Grant (the caller does not act for the principal); Absent (no process has this name); Absent (a new process took the slot during the call, three times).

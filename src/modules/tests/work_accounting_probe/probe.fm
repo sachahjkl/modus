@@ -139,7 +139,7 @@ modus_thread_create_on_budget :: proc "contextless" (_: rawptr, budget: op.Handl
 	if call_status != .Succeeded {
 		return 0, call_status
 	}
-	return op.Handle(results[0]), .Succeeded
+	return op.Handle(results[0])
 }
 
 @(private = "file")
@@ -221,12 +221,12 @@ service_find_worker :: proc "contextless" (service: ^Accounted_Service, connecti
 @(private = "file")
 worker_teardown_resources :: proc "contextless" (service: ^Accounted_Service, worker: ^Connection_Worker, close_budget_handle: bool) {
 	if worker.work_thread != 0 {
-		service.ops.thread_stop(service.ops.state, worker.work_thread)
+		_ = service.ops.thread_stop(service.ops.state, worker.work_thread)
 		service.ops.handle_close(service.ops.state, worker.work_thread)
 		worker.work_thread = 0
 	}
 	if worker.scratch_base != nil {
-		service.ops.memory_unmap(service.ops.state, worker.scratch_base)
+		_ = service.ops.memory_unmap(service.ops.state, worker.scratch_base)
 		worker.scratch_base = nil
 	}
 	if worker.scratch_memory != 0 {
@@ -234,7 +234,7 @@ worker_teardown_resources :: proc "contextless" (service: ^Accounted_Service, wo
 		worker.scratch_memory = 0
 	}
 	if worker.stack_base != nil {
-		service.ops.memory_unmap(service.ops.state, worker.stack_base)
+		_ = service.ops.memory_unmap(service.ops.state, worker.stack_base)
 		worker.stack_base = nil
 	}
 	if worker.stack_memory != 0 {

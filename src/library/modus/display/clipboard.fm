@@ -46,20 +46,20 @@ clipboard_request :: proc "contextless" (window: ^Window, action: Clipboard_Acti
 // its error record: Budget_Or_Capacity_Exhausted when the budget cannot pay.
 copy_send :: proc "contextless" (window: ^Window, text: []u8, error: ^errors.Error_Record = nil) -> (problem: Clipboard_Problem, status: call_outcome.Call_Outcome) {
 	if !window.copy_asked {
-		return .Not_Asked, .Succeeded
+		return .Not_Asked
 	}
 	// The ring has one writer, this thread: the room seen here stays for
 	// the record of the answer, so no given handle waits in the table of
 	// the compositor with no record that names it.
 	if ring.count(&window.ring.commands) == ring.capacity(&window.ring.commands) {
-		return .Ring_Full, .Succeeded
+		return .Ring_Full
 	}
 	title  := string(window.title[:window.title_count])
 	problem = clipboard_text_problem(text, CLIPBOARD_TEXT_LIMIT, .Multi_Line)
 	if problem != .None {
 		system.log(.Warning, "display: ", title, ": the copy is refused: ", CLIPBOARD_PROBLEM_SENTENCES[problem])
 		copy_decline(window)
-		return problem, .Succeeded
+		return problem
 	}
 	pages := (u64(len(text)) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	memory: system.Handle
@@ -74,7 +74,7 @@ copy_send :: proc "contextless" (window: ^Window, text: []u8, error: ^errors.Err
 	granted: system.Handle
 	if status == .Succeeded {
 		intrinsics.mem_copy_non_overlapping(address, raw_data(text), len(text))
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		granted, status = system.give(window.ring_memory, memory, {.Read, .Give}, error)
 		// This process keeps no handle: no later write can reach the content.
 		system.close(memory)
@@ -87,7 +87,7 @@ copy_send :: proc "contextless" (window: ^Window, text: []u8, error: ^errors.Err
 	system.send(&window.ring.commands, ring.Record {kind = u32(Command.Copy), values = {0 = u64(granted), 1 = u64(Clipboard_Kind.Text), 2 = u64(len(text)), 3 = window.copy_serial}})
 	window.copy_asked = false
 	system.log(.Info, "display: ", title, ": a copy of ", u64(len(text)), " bytes of text")
-	return .None, .Succeeded
+	return .None
 }
 
 // copy_decline answers Copy_Asked with no content: the window has nothing
@@ -189,7 +189,7 @@ paste_copy :: proc "contextless" (window: ^Window, event: Event, room: []u8, for
 		return 0, .Kernel_Refused
 	}
 	intrinsics.mem_copy_non_overlapping(raw_data(room), address, event.byte_count)
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	refused := clipboard_text_problem(room[:event.byte_count], len(room), form)
 	if refused != .None {
 		return 0, refused

@@ -67,7 +67,7 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 	if budget_status != .Succeeded do return call_outcome.fail(error, system.own_operation_outcome(budget_status), .Refused, .Kernel_Status, 0, 0, 0, i64(budget_status))
 	arena, created := system.arena_create(system.arena_reservation_pages(budget.pages), 0, error)
 	if created != .Succeeded do return created, 0
-	defer system.arena_end(&arena)
+	defer _ = system.arena_end(&arena)
 	name := pr.blob_object_name(digest)
 	data, read, read_status := storage.read_whole(&input, storage.ROOT, pr.private_object_name_text(&name), source_room, &arena, error)
 	switch read {

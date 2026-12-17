@@ -27,7 +27,6 @@
 #module site
 
 #import "std:collections"
-#import "std:format"
 #import "std:media/image/png"
 #import "std:strings"
 #import "foundation"

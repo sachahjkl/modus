@@ -50,7 +50,7 @@ development_blob :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Ha
 	object, kind, refusal := entry_realise(state, recipe, entry, {mode = .Build_Only})
 	if refusal != .None do return {}, refusal
 	if kind != .Blob do return {}, .Entry_Absent
-	return object, .None
+	return object
 }
 
 // entry_realise gives the object of the entry name of the output of the
@@ -110,9 +110,9 @@ entry_realise :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Hash,
 			if tree_hash.tree_entry_name(&entry) == name {
 				switch entry.kind {
 				case .Object:
-					return entry.hash, .Blob, .None
+					return entry.hash, .Blob
 				case .Tree:
-					return entry.hash, .Tree, .None
+					return entry.hash, .Tree
 				case .Part:
 					return {}, {}, .Store_Damaged
 				}

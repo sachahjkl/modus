@@ -3,7 +3,6 @@
 
 #import "module_program"
 #import "std:collections"
-#import "std:format"
 #import "std:memory"
 #import "std:sort"
 #import "std:strings"

@@ -91,7 +91,7 @@ output_disk_hash: blake3.Hash
 // of this process: the caller shares its memory and can change it.
 input_disk_copy :: proc "contextless" (input_disk: ^system.Bytes_To_Read, error: ^errors.Error_Record) -> (memory: guest_regions.Owned_Memory, disk: []u8, outcome: call_outcome.Call_Outcome) {
 	if input_disk == nil {
-		return {}, nil, .Succeeded
+		return {}, nil
 	}
 	count := intrinsics.volatile_load(&input_disk.count)
 	if count > INPUT_DISK_BYTES_MOST {
@@ -99,7 +99,7 @@ input_disk_copy :: proc "contextless" (input_disk: ^system.Bytes_To_Read, error:
 		return {}, nil, outcome
 	}
 	if count == 0 {
-		return {}, nil, .Succeeded
+		return {}, nil
 	}
 	status: call_outcome.Call_Outcome
 	memory, status = guest_regions.owned_memory_make(count)
@@ -108,7 +108,7 @@ input_disk_copy :: proc "contextless" (input_disk: ^system.Bytes_To_Read, error:
 		return {}, nil, outcome
 	}
 	intrinsics.mem_copy_non_overlapping(raw_data(memory.bytes), input_disk.bytes, int(count))
-	return memory, memory.bytes[:count], .Succeeded
+	return memory, memory.bytes[:count]
 }
 
 // output_tree_map maps the caller's lent output memory object for writing.
@@ -128,7 +128,7 @@ output_tree_map :: proc "contextless" (memory: system.Handle, error: ^errors.Err
 		return nil, status
 	}
 	pages, _ := system.memory_size(memory)
-	return ([^]u8)(address)[:pages * system.PAGE_SIZE], .Succeeded
+	return ([^]u8)(address)[:pages * system.PAGE_SIZE]
 }
 
 // write_report records the final state of sandbox_runner into report, and
@@ -329,14 +329,14 @@ build :: proc "c" (
 		return mapped, 0
 	}
 	if tree_written > len(output_memory) {
-		system.memory_unmap(raw_data(output_memory))
+		_ = system.memory_unmap(raw_data(output_memory))
 		sandbox_runner.output_tree_hash = {}
 		sandbox_runner.output_tree_bytes_written = 0
 		write_report(report, .Failed, .Output_Extraction_Failed)
 		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, ARGUMENT_OUTPUT_TREE, i64(len(output_memory)), i64(tree_written))
 	}
 	intrinsics.mem_copy_non_overlapping(raw_data(output_memory), &tree_output_staging[0], tree_written)
-	system.memory_unmap(raw_data(output_memory))
+	_ = system.memory_unmap(raw_data(output_memory))
 
 	write_report(report, .Succeeded, .None)
 	system.log_fact(.Info, Build_Completed {guest_exits = sandbox_runner.guest_exits_handled, tree_bytes = u64(tree_written), output_hash = value_kinds.Hash_Field(output_hash)})

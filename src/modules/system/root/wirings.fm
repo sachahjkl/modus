@@ -165,7 +165,7 @@ wiring_service_start :: proc "contextless" () -> bool {
 	}
 	if status != .Succeeded {
 		if reg_addr != nil {
-			system.memory_unmap(reg_addr)
+			_ = system.memory_unmap(reg_addr)
 		}
 		if stops_opened.head != nil {
 			system.ring_close(&stops_opened)
@@ -216,7 +216,7 @@ wiring_service_end :: proc "contextless" (item: ^Started) {
 		wiring_request_fail(.Callee_Stopped_During_The_Call, errors.ring_fail(u32(wiring_request.root_command), .Callee_Stopped, .Services))
 	}
 	if raw_data(wiring_region) != nil {
-		system.memory_unmap(raw_data(wiring_region))
+		_ = system.memory_unmap(raw_data(wiring_region))
 		wiring_region = nil
 	}
 	if wiring_stops_ring.head != nil {
@@ -487,7 +487,7 @@ list_page_copy :: proc "contextless" (asker: ^Started) -> bool {
 		return false
 	}
 	intrinsics.mem_copy_non_overlapping(&core_list_copy[0], address, output.WIRING_LIST_BYTES_MOST)
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	return true
 }
 

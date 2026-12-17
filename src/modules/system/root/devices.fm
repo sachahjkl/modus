@@ -297,12 +297,12 @@ firmware_bundle_memory_create :: proc "contextless" (
 	}
 	slice        := ([^]u8)(mapped)[:pages * system.PAGE_SIZE]
 	written, ref := rd.firmware_bundle_build(slice, blobs, expected_hashes)
-	system.memory_unmap(mapped)
+	_ = system.memory_unmap(mapped)
 	if ref != .None {
 		system.close(mem)
 		return 0, 0, .Data_Damaged
 	}
-	return mem, written, .Succeeded
+	return mem, written
 }
 
 // device_grant_live_revoke removes serial from principal's Device_Grant_Table,
@@ -334,7 +334,7 @@ device_grant_live_revoke :: proc "contextless" (principal: u64, serial: u64) -> 
 			driver_bus_master_disable(&item)
 		}
 		if actions.stop_process {
-			system.process_stop(item.process)
+			_ = system.process_stop(item.process)
 		}
 		if actions.run_flr {
 			_ = pci.flr_execute(item.device)
@@ -583,7 +583,7 @@ bridge_devices_hold :: proc "contextless" (group: Bridge_Group, place: pci.Place
 		}
 	}
 
-	return handles, count, .Succeeded
+	return handles, count
 }
 
 // driver_start starts the device service of the device at a place of the
@@ -839,7 +839,7 @@ driver_start :: proc "contextless" (
 		system.log_fact(.Info, Bridge_Registers_Held {bus = u64(group.first_bus), other_devices = u64(bridge_device_count), service = module_name_field(kind.name)})
 	}
 	device_arm_keep(driver, &armed)
-	return driver, ring_memory, .Succeeded
+	return driver, ring_memory
 }
 
 // The slots of the context where this service puts a virtio device. A
@@ -1042,7 +1042,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	{
 		address := system.memory_map(copied, {.Write}) or_return
 		([^][pci.CONFIGURATION_SIZE]u8)(address)[0] = bytes
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 	}
 	queue_pages := u64(pci.QUEUE_PAGES)
 	if single_message {
@@ -1057,7 +1057,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	}
 	if intel_xhci {
 		address := system.memory_map(armed.made[2], {.Write}) or_return
-		defer system.memory_unmap(address)
+		defer _ = system.memory_unmap(address)
 		if xhci.take_ownership_and_halt(driver_harness.mmio_register_io(address), armed.bars[0].size, queue_pages = &queue_pages) != .None {
 			usb_startup = .Handoff
 			return armed, .Wrong_State
@@ -1108,7 +1108,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		entry[1] = u32(message[1] >> 32)
 		entry[2] = u32(message[2])
 		entry[3] = 0
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		control := pci.read_16(place, table + 2)
 		pci.write_16(place, table + 2, control &~ (1 << 14) | 1 << 15)
 	}
@@ -1131,7 +1131,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	system.grant_put(context_grants, layout.queues, {armed.queues, {.Read, .Write}})
 	system.grant_put(context_grants, layout.machine, {machine, {.Physical}})
 	succeeded = true
-	return armed, .Succeeded
+	return armed
 }
 
 // virtio_device_reset writes the device status 0 in the common
@@ -1156,7 +1156,7 @@ virtio_device_reset :: proc "contextless" (bars: [pci.BAR_COUNT]pci.Bar, configu
 	if map_status != .Succeeded {
 		return false
 	}
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	device := virtio.Device {common = uintptr(address) + uintptr(start - first_page)}
 	virtio.status_write(&device, 0)
 	return virtio.reset_done(&device)
@@ -1260,13 +1260,13 @@ display_open :: proc "contextless" (framebuffer_address, width, height, pixels_p
 	display_registers := rawptr(uintptr(address) + bochs_display.DISPLAY_REGISTERS_OFFSET)
 	if bochs_display.screen_pages(display_registers, width, height, pixels_per_line) < bochs_display.PAGE_COUNT {
 		system.log_fact(.Info, Standard_Vga_Mode_Unknown {})
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(registers)
 		return 0, 0
 	}
 	pages_memory, _, status = device_handle(.Display_Memory, video_address, (bochs_display.PAGE_COUNT * page_bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
 	if status != .Succeeded {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(registers)
 		return 0, 0
 	}
@@ -1296,7 +1296,7 @@ started_process_stop :: proc "contextless" (item: ^Started) {
 		driver_bus_master_disable(item)
 	}
 	if actions.stop_process {
-		system.process_stop(item.process)
+		_ = system.process_stop(item.process)
 	}
 }
 

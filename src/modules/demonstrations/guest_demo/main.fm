@@ -109,7 +109,7 @@ switching_mapping :: proc "contextless" (guest: system.Handle) {
 		bytes[index] = code_byte
 	}
 
-	system.memory_unmap(page)
+	_ = system.memory_unmap(page)
 	if _, guest_status := system.memory_map(memory, { .Write, .Execute, .No_Access }, guest, SWITCHING_ADDRESS); guest_status != .Succeeded {
 		step_failed("Memory_Map of the switching pages in the guest", guest_status)
 	}
@@ -162,7 +162,7 @@ entry :: proc "c" (_: ^system.Context) -> ! {
 		bytes[index] = code_byte
 	}
 
-	system.memory_unmap(page)
+	_ = system.memory_unmap(page)
 	if _, guest_map_status := system.memory_map(memory, { .Execute }, guest, CODE_ADDRESS); guest_map_status != .Succeeded {
 		step_failed("Memory_Map of the code in the guest", guest_map_status)
 	}

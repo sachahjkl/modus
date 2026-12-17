@@ -354,10 +354,6 @@ l1_cache_store :: proc "contextless" (cache: ^Query_Cache, source: string, tree:
 	h := hash_table.slice_index_hash_word(&cache.l1_index, hash_u64_prefix(src_hash))
 	if !hash_table.slice_index_insert(&cache.l1_index, h, idx, cache, l1_hash_of_ref) {
 		l1_clear(cache)
-		idx  = 0
-		noff = 0
-		eoff = 0
-		ioff = 0
 		copy(cache.l1_nodes[:nc], tree.nodes[:nc])
 		copy(cache.l1_extra[:ec], tree.extra_children[:ec])
 		copy(cache.l1_int_consts[:ic], tree.int_consts[:ic])

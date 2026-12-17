@@ -7,7 +7,7 @@
 // What is not valid in a module file: the result of `header`, `validate` and
 // `rebase`, and `Load_Error.file_error` at the stage `Read`. A loader maps no
 // byte of a file that gives another value than `None`.
-Error :: enum u32 {
+@(error) Error :: enum u32 {
 	None      = 0, // The file is valid for this check.
 	Too_Small = 1, // The file is shorter than a `Header`.
 	Bad_Magic = 2, // The file does not start with the magic of the row Module_File of format_header: it is not a module.
@@ -61,7 +61,7 @@ header :: proc "contextless" (file: []u8) -> (value: Header, error: Error) {
 	case !header_processes_word_valid(&value):
 		return {}, .Unknown_Processes
 	}
-	return value, .None
+	return value
 }
 
 // header_category_words_valid is the border of the category and the subjects of

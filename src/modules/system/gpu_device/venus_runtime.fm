@@ -131,7 +131,7 @@ venus_runtime_init :: proc "contextless" (
 	rt.cache        = cache
 	rt.ring         = ring
 	rt.reply_stream = reply_stream
-	return len(venus_vulkan.encoder_bytes(&enc)), .None
+	return len(venus_vulkan.encoder_bytes(&enc))
 }
 
 // venus_runtime_submit_client validates a copied client Venus stream via
@@ -147,7 +147,7 @@ venus_runtime_submit_client :: proc "contextless" (
 		return .Refused_Client_Stream, 0, 0, validate_prob
 	}
 	if rt == nil || !rt.active {
-		return .Fallback_To_Submit_3d, 0, 0, .None
+		return .Fallback_To_Submit_3d, 0, 0
 	}
 	if rt.fatal {
 		return .Refused_Ring_Fatal, 0, 0, .Ring_Fatal
@@ -178,9 +178,9 @@ venus_runtime_submit_client :: proc "contextless" (
 			return .Refused_Ring_Fatal, 0, 0, enc_prob
 		}
 		rt.notifications += 1
-		return .Submitted_Needs_Notify, written_seqno, len(venus_vulkan.encoder_bytes(&enc)), .None
+		return .Submitted_Needs_Notify, written_seqno, len(venus_vulkan.encoder_bytes(&enc))
 	}
-	return .Submitted, written_seqno, 0, .None
+	return .Submitted, written_seqno, 0
 }
 
 // venus_runtime_submit_with_reply submits one service-owned Venus command
@@ -221,7 +221,7 @@ venus_runtime_submit_with_reply :: proc "contextless" (
 		rt.notifications += 1
 		notify_len        = len(venus_vulkan.encoder_bytes(&enc))
 	}
-	return sub, notify_len, .None
+	return sub, notify_len
 }
 
 // venus_runtime_poll_reply polls the live reply stream for a submitted

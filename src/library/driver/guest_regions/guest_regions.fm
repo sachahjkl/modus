@@ -37,12 +37,12 @@ owned_memory_make :: proc "contextless" (byte_count: u64) -> (memory: Owned_Memo
 		system.close(handle)
 		return {}, status
 	}
-	return {handle = handle, bytes = ([^]u8)(address)[:pages * system.PAGE_SIZE]}, .Succeeded
+	return {handle = handle, bytes = ([^]u8)(address)[:pages * system.PAGE_SIZE]}
 }
 
 owned_memory_end :: proc "contextless" (memory: ^Owned_Memory) {
 	if memory.bytes != nil {
-		system.memory_unmap(raw_data(memory.bytes))
+		_ = system.memory_unmap(raw_data(memory.bytes))
 	}
 	if memory.handle != 0 {
 		system.close(memory.handle)

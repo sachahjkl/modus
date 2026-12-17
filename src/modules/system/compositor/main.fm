@@ -856,7 +856,7 @@ canvas_try_create :: proc "contextless" (width, height: int, budget: system.Hand
 // canvas_free unmaps and closes a picture of canvas_try_create.
 canvas_free :: proc "contextless" (canvas: graphics.Canvas, handle: system.Handle) {
 	if canvas.pixels != nil {
-		system.memory_unmap(canvas.pixels)
+		_ = system.memory_unmap(canvas.pixels)
 	}
 	if handle != 0 {
 		system.close(handle)

@@ -397,7 +397,7 @@ fetch :: proc "contextless" (path: string, name: string, error: ^errors.Error_Re
 	if hash, status = module_files_core.file_stream_end(&stream); status != .Ok {
 		return 0, {}, store_refused(error, &stream.store_error, status, .File, name)
 	}
-	return size, hash, .Succeeded
+	return size, hash
 }
 
 // The staging objects that one pass of staging_objects_remove removes at
@@ -703,7 +703,7 @@ tcp_open :: proc "contextless" (path: string, error: ^errors.Error_Record) -> ca
 	secret: [32]u8
 	random.fill(&process_generator, secret[:])
 	if table_error := tcp.table_init(&table, connections[:], ([^]u8)(buffers)[:BUFFER_PAGES * system.PAGE_SIZE], SEND_SIZE, RECEIVE_SIZE, local_address, secret); table_error.kind != 0 {
-		system.memory_unmap(buffers)
+		_ = system.memory_unmap(buffers)
 		return network_failure(error, .Callee_Unavailable, .Refused, .Connection, path, "the connection table refused its memory")
 	}
 	secret = {}

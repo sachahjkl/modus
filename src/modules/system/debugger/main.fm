@@ -733,7 +733,7 @@ record_keep :: proc "contextless" (record: op.Fault_Record, awaited_step := fals
 		hold.stepping = false
 		if registers, status := system.thread_registers_read(session.process, record.thread); status == .Succeeded {
 			registers.rflags &~= FLAG_TRAP
-			system.thread_registers_write(session.process, record.thread, registers)
+			_ = system.thread_registers_write(session.process, record.thread, registers)
 		}
 	}
 	// The breakpoint of a step over a call, alone: the export waits for it,
@@ -794,7 +794,7 @@ thread_of_argument :: proc "contextless" (thread: i64, stopped: bool, error: ^er
 	if stopped && !thread_stopped(u64(thread)) {
 		return 0, refuse(error, .Nothing_Has_That_Name, .Absent, .Held_Threads, 1)
 	}
-	return u64(thread), .Succeeded
+	return u64(thread)
 }
 
 // thread_release lets a thread run: the answer of its record, and the end
@@ -847,7 +847,7 @@ breaks_apply :: proc "contextless" () -> (status: call_outcome.Call_Outcome) {
 			status = wrote
 		}
 		if !stopped {
-			system.thread_control_resume(session.process, number)
+			_, _ = system.thread_control_resume(session.process, number)
 		}
 	}
 
@@ -1032,7 +1032,7 @@ stack_read :: proc "contextless" (thread: u64) -> (walked: ^Stack, status: call_
 		}
 	}
 	walked.count = debugging.frames_walk(memory_reader(), walked.registers.rip, walked.registers.rbp, walked.registers.rsp, walked.entry, walked.frames[:])
-	return walked, .Succeeded
+	return walked
 }
 
 // frame_registers gives the registers of one frame of a stack, for the

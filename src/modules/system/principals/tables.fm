@@ -120,7 +120,7 @@ table_client_end :: proc "contextless" (client: ^storage.Client, service: system
 		system.ring_close(&client.calls)
 	}
 	if client.region != nil {
-		system.memory_unmap(raw_data(client.region))
+		_ = system.memory_unmap(raw_data(client.region))
 	}
 
 	for handle in ([3]system.Handle { client.ring_memory, client.region_memory, service }) {

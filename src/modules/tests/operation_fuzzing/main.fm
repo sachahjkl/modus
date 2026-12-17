@@ -196,7 +196,7 @@ runner_run :: proc "contextless" (budget: system.Handle, bytes: []u8, results: ^
 	if viewed != .Succeeded {
 		return .Not_Started, .None, .None, viewed
 	}
-	defer system.memory_unmap(view)
+	defer _ = system.memory_unmap(view)
 	load_error: module.Load_Error
 	runner, started := system.process_start(runner_file, operation_sequence.RUNNER_NAME, grants, random.values_with_seed(&generator, values), amounts_with_processor(RUNNER_AMOUNTS), mappings[:2 + sequence.area_count], &prepared, {image = image}, &load_error, budget)
 	if started != .Succeeded {
@@ -226,7 +226,7 @@ runner_run :: proc "contextless" (budget: system.Handle, bytes: []u8, results: ^
 	}
 
 	if outcome == .Hung {
-		system.process_stop(runner)
+		_ = system.process_stop(runner)
 	}
 	_, stop_cause, stop_outcome = system.process_state(runner)
 	system.close(runner)
@@ -237,7 +237,7 @@ runner_run :: proc "contextless" (budget: system.Handle, bytes: []u8, results: ^
 	if outcome == .Stopped && stop_outcome == .Done && end_known && end == .Ran && results.steps_run == u64(sequence.step_count) {
 		outcome = .Ran
 	}
-	return outcome, stop_cause, stop_outcome, .Succeeded
+	return outcome, stop_cause, stop_outcome
 }
 
 // object_with makes a memory object of pages from a budget, and writes
@@ -250,8 +250,8 @@ object_with :: proc "contextless" (budget: system.Handle, pages: u64, bytes: []u
 		return 0, mapped
 	}
 	copy(([^]u8)(address)[:len(bytes)], bytes)
-	system.memory_unmap(address)
-	return memory, .Succeeded
+	_ = system.memory_unmap(address)
+	return memory
 }
 
 // amounts_with_processor gives amounts with the processor limit of the

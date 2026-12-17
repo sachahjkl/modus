@@ -288,7 +288,7 @@ done: bool
 caches: [CACHE_ROWS]op.Processor_Report // The frame caches after the measures.
 
 report :: proc "contextless" () -> (report: op.System_Report) {
-	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
+	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
 	return report
 }
 
@@ -688,7 +688,7 @@ stress :: proc "contextless" (image: []u8, processes_free: u64) {
 			}
 			switch (round + u64(index)) % 3 {
 			case 0:
-				system.process_stop(churner)
+				_ = system.process_stop(churner)
 				stopped += 1
 			case 1:
 				// The other thread stops it while this one closes the handle.
@@ -827,7 +827,7 @@ stopper_run :: proc "c" (parameter: rawptr) -> ! {
 			system.word_wait(&stopper.target, 0, system.time() + 100)
 			continue
 		}
-		system.process_stop(system.Handle(target))
+		_ = system.process_stop(system.Handle(target))
 		intrinsics.atomic_add(&stopper.done, 1)
 	}
 
@@ -945,7 +945,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	for &cache, index in caches {
 		if u64(index) < processor_count {
-			system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), u64(index), u64(uintptr(&cache)), size_of(cache))
+			_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), u64(index), u64(uintptr(&cache)), size_of(cache))
 		}
 	}
 

@@ -16,7 +16,6 @@
 #import "std:hash/blake3"
 #import "std:memory"
 #import "std:os"
-#import "std:strings"
 #import "std:sys/linux"
 
 // Plan value: keep the original half-disk allowance for GPT and the store.

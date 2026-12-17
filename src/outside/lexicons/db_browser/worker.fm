@@ -210,7 +210,7 @@ db_ensure_capacity :: proc "contextless" (needed_bytes: u64) -> bool {
 		copy(new_slice[:db_size], db_bytes[:min(db_size, u64(len(db_bytes)))])
 	}
 	if db_memory != 0 {
-		system.memory_unmap(raw_data(db_bytes))
+		_ = system.memory_unmap(raw_data(db_bytes))
 		system.close(db_memory)
 	}
 	db_memory = new_mem
@@ -258,7 +258,7 @@ sqlite_host_stop :: proc "contextless" () {
 		system.call_connection_end(&sqlite_host.conn)
 	}
 	if sqlite_host.sqlite_file_mem != 0 {
-		system.memory_unmap(raw_data(sqlite_host.sqlite_file))
+		_ = system.memory_unmap(raw_data(sqlite_host.sqlite_file))
 		system.close(sqlite_host.sqlite_file_mem)
 	}
 	sqlite_host = {}
@@ -286,7 +286,7 @@ sqlite_host_start_from_memory :: proc "contextless" (host_module_bytes: []u8, sq
 		hash   = blake3.hash(sqlite_bytes),
 	}
 	copy(entry.name[:], SQLITE_MODULE_NAME)
-	system.memory_unmap(page_addr)
+	_ = system.memory_unmap(page_addr)
 
 	ring_mem, calls, ring_status := system.ring_create()
 	if ring_status != .Succeeded {
@@ -336,7 +336,7 @@ sqlite_host_start_from_memory :: proc "contextless" (host_module_bytes: []u8, sq
 		mappings[:],
 	)
 	if p_status != .Succeeded {
-		system.memory_unmap(reg_addr)
+		_ = system.memory_unmap(reg_addr)
 		system.close(region_mem)
 		system.ring_close(&calls)
 		system.close(ring_mem)
@@ -382,7 +382,7 @@ read_store_object_to_memory :: proc "contextless" (name: string) -> (mem: system
 	for filled < u64(sz) {
 		part, r_st := storage.read_range(&worker_store, worker_store_place, name, filled, mod_buf[filled:])
 		if r_st != .Ok || len(part) == 0 || u64(len(part)) > u64(sz) - filled {
-			system.memory_unmap(mod_addr)
+			_ = system.memory_unmap(mod_addr)
 			system.close(mod_mem)
 			return 0, nil, nil, false
 		}
@@ -390,7 +390,7 @@ read_store_object_to_memory :: proc "contextless" (name: string) -> (mem: system
 	}
 
 	if module.validate(mod_buf) != .None {
-		system.memory_unmap(mod_addr)
+		_ = system.memory_unmap(mod_addr)
 		system.close(mod_mem)
 		return 0, nil, nil, false
 	}
@@ -445,7 +445,7 @@ sqlite_host_start :: proc "contextless" (ctx: ^system.Context) -> bool {
 		host_mem: system.Handle
 		host_addr: rawptr
 		defer if host_mem != 0 {
-			system.memory_unmap(host_addr)
+			_ = system.memory_unmap(host_addr)
 			system.close(host_mem)
 		}
 		if len(host_bytes) == 0 {
@@ -460,7 +460,7 @@ sqlite_host_start :: proc "contextless" (ctx: ^system.Context) -> bool {
 			return false
 		}
 		if !sqlite_host_start_from_memory(host_bytes, mod_mem, mod_buf) {
-			system.memory_unmap(mod_addr)
+			_ = system.memory_unmap(mod_addr)
 			system.close(mod_mem)
 			return false
 		}

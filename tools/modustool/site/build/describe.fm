@@ -4,7 +4,6 @@
 #module build
 
 #import "std:collections"
-#import "std:strings"
 module :: #import "modus:contract/module"
 modus_writer :: #import "std:binary/modus"
 op :: #import "modus:contract/operation"
@@ -979,7 +978,7 @@ struct_record_named_fm :: proc(state: ^Describe_State, key, record_name: string,
 		}
 		item: Field_Description
 		field_size: u32      = 0
-		field_alignment: u32 = 1
+		field_alignment: u32
 		if rights, is_lent, lent_ok := parse_lent_rights(field.type_text); is_lent {
 			if !lent_ok {
 				return 0, true, describe_fail_line(found.path, field.line, foundation.join("the record ", record_name, ": invalid Lent rights"))
@@ -1760,7 +1759,6 @@ describe_file_fm :: proc(pf: Fm_Parsed_Source, list: ^collections.Array(Export_D
 					// Parse optional `-> results`
 					after_p         := rt.fm_next_sig(tokens, close_p + 1)
 					result_text     := ""
-					returns_outcome := false
 					diverging       := false
 					if after_p < n && tokens[after_p].text == "->" {
 						r_idx := rt.fm_next_sig(tokens, after_p + 1)
@@ -1773,14 +1771,12 @@ describe_file_fm :: proc(pf: Fm_Parsed_Source, list: ^collections.Array(Export_D
 								result_text = results[0].type_text
 								if is_contract_type_str(state, result_text, "call_outcome", "Call_Outcome") {
 									result_text     = ""
-									returns_outcome = true
 								}
 							} else if len(results) == 2 {
 								if !is_contract_type_str(state, results[0].type_text, "call_outcome", "Call_Outcome") || results[1].type_text != "i64" {
 									return describe_fail_line(pf.path, decl_line, foundation.join(export_name, ": invalid two-result signature"))
 								}
 								result_text     = "i64"
-								returns_outcome = true
 							}
 						} else if r_idx < n {
 							r_start := tokens[r_idx].offset
@@ -1804,7 +1800,6 @@ describe_file_fm :: proc(pf: Fm_Parsed_Source, list: ^collections.Array(Export_D
 							result_text = rt.str_trim_space(pf.source[r_start:r_end])
 							if is_contract_type_str(state, result_text, "call_outcome", "Call_Outcome") {
 								result_text     = ""
-								returns_outcome = true
 							}
 						}
 					}
@@ -1865,7 +1860,7 @@ describe_file_fm :: proc(pf: Fm_Parsed_Source, list: ^collections.Array(Export_D
 							continue
 						}
 
-						kind: module.Type = .None
+						kind: module.Type
 						detail: u32       = 0
 						direction: module.Direction = .Read
 

@@ -131,7 +131,7 @@ devices_service_start :: proc "contextless" () -> bool {
 	}
 	if status != .Succeeded {
 		if region_address != nil {
-			system.memory_unmap(region_address)
+			_ = system.memory_unmap(region_address)
 		}
 		if ring_opened.head != nil {
 			system.ring_close(&ring_opened)
@@ -170,7 +170,7 @@ devices_service_end :: proc "contextless" (item: ^Started) {
 		return
 	}
 	if raw_data(devices_region) != nil {
-		system.memory_unmap(raw_data(devices_region))
+		_ = system.memory_unmap(raw_data(devices_region))
 		devices_region = nil
 	}
 	if devices_ring.head != nil {

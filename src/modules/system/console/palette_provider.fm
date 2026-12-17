@@ -105,7 +105,7 @@ palette_next_append :: proc "contextless" (count: ^int, entry: palette_table.Ent
 			copy(new_slice[:count^], palette_next_entries[:count^])
 		}
 		if palette_next_handle != 0 {
-			system.memory_unmap(raw_data(palette_next_entries))
+			_ = system.memory_unmap(raw_data(palette_next_entries))
 			system.close(palette_next_handle)
 		}
 		palette_next_handle  = new_handle
@@ -139,7 +139,7 @@ palette_kept_ensure :: proc "contextless" (needed: int) -> bool {
 		copy(new_slice[:palette_entry_count], palette_entries[:palette_entry_count])
 	}
 	if palette_entries_handle != 0 {
-		system.memory_unmap(raw_data(palette_entries))
+		_ = system.memory_unmap(raw_data(palette_entries))
 		system.close(palette_entries_handle)
 	}
 	palette_entries_handle = new_handle
@@ -173,7 +173,7 @@ palette_provider_start :: proc "contextless" () {
 	}
 	opened, ring_status := system.ring_open(palette_ring_handle)
 	if ring_status != .Succeeded {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.log_fact(.Info, Provider_Without_Ring {})
 		return
 	}
@@ -1076,7 +1076,7 @@ palette_table_write :: proc "contextless" (call_getters := false) {
 		number := palette_entries_object_number + 1
 		given, give_status := system.give(palette_ring_handle, new_handle, {.Read})
 		if give_status != .Succeeded {
-			system.memory_unmap(new_addr)
+			_ = system.memory_unmap(new_addr)
 			system.close(new_handle)
 			return
 		}
@@ -1087,14 +1087,14 @@ palette_table_write :: proc "contextless" (call_getters := false) {
 			// Revoke the handle already transferred into the compositor so
 			// neither the handle slot nor the memory object leaks.
 			_, _ = system.handle_revoke(new_handle)
-			system.memory_unmap(new_addr)
+			_ = system.memory_unmap(new_addr)
 			system.close(new_handle)
 			return
 		}
 		// The compositor keeps its copy of the object before: it reads the
 		// place that the header names, and retires the one before itself.
 		if palette_entries_object != nil {
-			system.memory_unmap(raw_data(palette_entries_object))
+			_ = system.memory_unmap(raw_data(palette_entries_object))
 			system.close(palette_entries_object_handle)
 		}
 		palette_entries_object_handle = new_handle

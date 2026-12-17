@@ -2737,7 +2737,7 @@ sessions_load_from_system :: proc "contextless" (ctx: ^system.Context) {
 				if resource := system.image_find(image, SESSIONS_RESOURCE_NAME); len(resource) > 0 {
 					_ = sessions_parse(resource, &sessions)
 				}
-				system.memory_unmap(addr)
+				_ = system.memory_unmap(addr)
 			}
 		}
 	}

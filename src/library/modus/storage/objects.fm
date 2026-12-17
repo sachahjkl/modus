@@ -35,7 +35,7 @@ mapped_object_close :: proc "contextless" (mapped: ^Mapped_Object) {
 		return
 	}
 	if raw_data(mapped.bytes) != nil {
-		system.memory_unmap(raw_data(mapped.bytes))
+		_ = system.memory_unmap(raw_data(mapped.bytes))
 	}
 	if mapped.handle != 0 {
 		system.close(mapped.handle)
@@ -198,7 +198,7 @@ map_object_with_matches :: proc "contextless" (
 		bytes  = ([^]u8)(addr)[:answer.size],
 		hash   = answer.hash,
 		size   = answer.size,
-	}, answer, 0, .Ok, .Succeeded
+	}, answer, 0, .Ok
 }
 
 // pin_object adds one durable pin on (store_index, hash) for the caller's
@@ -223,7 +223,7 @@ pin_object :: proc "contextless" (
 	if status != .Ok {
 		return 0, status, outcome
 	}
-	return u32(value), .Ok, .Succeeded
+	return u32(value), .Ok
 }
 
 // unpin_object decrements one durable pin on (store_index, hash) for the
@@ -248,7 +248,7 @@ unpin_object :: proc "contextless" (
 	if status != .Ok {
 		return 0, status, outcome
 	}
-	return u32(value), .Ok, .Succeeded
+	return u32(value), .Ok
 }
 
 // list_pins lists active durable pins visible to the caller using scratch as
@@ -275,5 +275,5 @@ list_pins :: proc "contextless" (
 	if dec_problem != .None {
 		return 0, 0, .Refused, .Answer_Unreadable
 	}
-	return total, decoded, .Ok, .Succeeded
+	return total, decoded, .Ok
 }

@@ -1,11 +1,9 @@
 #module commands
 
-#import "std:collections"
 #import "std:hash/blake3"
 #import "std:memory"
 #import "std:media/image/png"
 #import "std:os"
-#import "std:strings"
 #import "modus:graphics"
 #import "modus:contract/pointer_pictures"
 #import "modus:contract/scale_factor"

@@ -315,7 +315,7 @@ cache_fetch_release :: proc "contextless" () {
 		cache_fetch.datagrams = {}
 	}
 	if cache_fetch.region != nil {
-		system.memory_unmap(cache_fetch.region)
+		_ = system.memory_unmap(cache_fetch.region)
 		cache_fetch.region = nil
 	}
 	if cache_fetch.ring_memory != 0 {

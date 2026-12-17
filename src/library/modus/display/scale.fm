@@ -530,7 +530,7 @@ rescale_due_run :: proc "contextless" (window: ^Window) {
 @(private)
 rescale_offer_send :: proc "contextless" (window: ^Window) -> (sent: bool) {
 	if window.surface != 0 {
-		system.memory_unmap(rawptr(window.pictures[0].pixels))
+		_ = system.memory_unmap(rawptr(window.pictures[0].pixels))
 		system.close(window.surface)
 		window.surface = 0
 	}
@@ -677,7 +677,7 @@ surface_not_mapped :: proc "contextless" (window: ^Window, serial: u64) -> Resca
 @(private)
 surface_take :: proc "contextless" (window: ^Window, memory: system.Handle, address: rawptr, screen_width, screen_height: int) {
 	if window.surface != 0 {
-		system.memory_unmap(rawptr(window.pictures[0].pixels))
+		_ = system.memory_unmap(rawptr(window.pictures[0].pixels))
 		system.close(window.surface)
 	}
 	window.surface = memory

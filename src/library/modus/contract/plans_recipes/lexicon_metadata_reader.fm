@@ -58,7 +58,7 @@ read_subjects_value :: proc "contextless" (reader: ^declaration_eval.Output_Read
 			detail_set(detail, .Subject_Unknown, field_name)
 			return {}, .Metadata_Refused
 		}
-		return {member}, .None
+		return {member}
 	case .Flag_Set:
 		count := declaration_eval.output_read_u32(reader) or {
 			return {}, .Bad_Evaluation
@@ -76,7 +76,7 @@ read_subjects_value :: proc "contextless" (reader: ^declaration_eval.Output_Read
 			out += {member}
 		}
 
-		return out, .None
+		return out
 	case .Integer, .Integer_Unit, .Boolean, .Text, .Hash, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .List, .Record, .Plan, .Lexicon, .Tree_Ref, .Declaration_Ref, .Entry_Ref, .Described:
 		detail_set(detail, .Field_Type, field_name)
 		return {}, .Metadata_Refused
@@ -129,7 +129,7 @@ read_keywords_list :: proc "contextless" (reader: ^declaration_eval.Output_Reade
 		}
 	}
 
-	return int(n), .None
+	return int(n)
 }
 
 @(private = "file")
@@ -439,7 +439,7 @@ read_vulnerabilities_list :: proc "contextless" (
 		}
 	}
 
-	return int(n), has_affected, .None
+	return int(n), has_affected
 }
 
 // Strings borrow the canonical evaluation. Only dotted paths need new bytes.
@@ -475,7 +475,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 		if search != nil {
 			search.about = val
 		}
-		return true, .None
+		return true
 	case "license":
 		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "license")
@@ -489,7 +489,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 			copy(meta.license_bytes[:], val)
 			meta.license_length = u16(len(val))
 		}
-		return true, .None
+		return true
 	case "documentation":
 		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "documentation")
@@ -503,7 +503,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 			copy(meta.documentation_bytes[:], val)
 			meta.documentation_length = u16(len(val))
 		}
-		return true, .None
+		return true
 	case "changelog":
 		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "changelog")
@@ -517,7 +517,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 			copy(meta.changelog_bytes[:], val)
 			meta.changelog_length = u16(len(val))
 		}
-		return true, .None
+		return true
 	case "home":
 		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "home")
@@ -531,7 +531,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 			copy(meta.home_bytes[:], val)
 			meta.home_length = u16(len(val))
 		}
-		return true, .None
+		return true
 	case "issues":
 		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "issues")
@@ -545,7 +545,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 			copy(meta.issues_bytes[:], val)
 			meta.issues_length = u16(len(val))
 		}
-		return true, .None
+		return true
 	case "security_contact":
 		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "security_contact")
@@ -559,7 +559,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 			copy(meta.security_contact_bytes[:], val)
 			meta.security_contact_length = u16(len(val))
 		}
-		return true, .None
+		return true
 	case "funding":
 		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "funding")
@@ -573,7 +573,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 			copy(meta.funding_bytes[:], val)
 			meta.funding_length = u16(len(val))
 		}
-		return true, .None
+		return true
 	case "mark":
 		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "mark")
@@ -587,7 +587,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 			copy(meta.mark_bytes[:], val)
 			meta.mark_length = u16(len(val))
 		}
-		return true, .None
+		return true
 	case "screenshots":
 		return true, read_screenshots_list(reader, detail)
 	case "subjects":
@@ -600,7 +600,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 		if search != nil {
 			search.subjects = subjects
 		}
-		return true, .None
+		return true
 	case "keywords":
 		entries: []lexicon_metadata.Keyword_Entry
 		if meta != nil {
@@ -612,12 +612,12 @@ lexicon_metadata_field_read :: proc "contextless" (
 		if meta != nil {
 			meta.keyword_count = u8(count)
 		}
-		return true, .None
+		return true
 	case "deprecated":
 		if search != nil do search.deprecated = true
 		return true, read_lexicon_deprecated(reader, meta, detail)
 	}
-	return false, .None
+	return false
 }
 
 // output_description_record_read validates one description record attached by
@@ -792,7 +792,7 @@ output_description_record_read :: proc "contextless" (
 		detail_set(detail, .Output_Without_About, output_name)
 		return 0, .Output_Without_About
 	}
-	return vuln_count, .None
+	return vuln_count
 }
 
 // lexicon_outputs_validate checks that `outputs` is a record where every
@@ -886,10 +886,10 @@ lexicon_outputs_metadata_read :: proc "contextless" (evaluation: []u8, out: []le
 			}
 		}
 
-		return int(ocount), .None
+		return int(ocount)
 	}
 
-	return 0, .None
+	return 0
 }
 
 // lexicon_output_description_read reads the summary and vulnerability
@@ -955,10 +955,10 @@ lexicon_output_description_read :: proc "contextless" (
 			return vc, true, dref
 		}
 
-		return 0, false, .None
+		return 0, false
 	}
 
-	return 0, false, .None
+	return 0, false
 }
 
 Git_Source :: struct {
@@ -1053,7 +1053,7 @@ lexicon_git_source :: proc "contextless" (declaration: ^Lexicon_Declaration, eva
 	}
 	if !lexicon_pins.git_reference_valid(source.reference_kind, reference) do return {}, .Pins_Refused
 	source.reference_length = copy(source.reference[:], reference)
-	return source, .None
+	return source
 }
 
 @(private = "file")
@@ -1073,7 +1073,7 @@ input_source_reader :: proc "contextless" (declaration: ^Lexicon_Declaration, ev
 		// A source is an ordinary record on the wire. Require the exact
 		// canonical shape, including a member rather than a default.
 		if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Record do return {}, .Pins_Refused
-		return reader, .None
+		return reader
 	}
 
 	return {}, .Pin_Not_Found
@@ -1111,7 +1111,7 @@ lexicon_archive_source :: proc "contextless" (declaration: ^Lexicon_Declaration,
 		length, problem := lexicon_pins.github_release_address(buffer[:], repository, tag, file)
 		if problem != "" || string(buffer[:length]) != source do return "", {}, .Pins_Refused
 	}
-	return source, value, .None
+	return source, value
 }
 
 // lexicon_inputs_sources_read reads each input's source kind and declared
@@ -1211,10 +1211,10 @@ lexicon_inputs_sources_read :: proc "contextless" (evaluation: []u8, out: []Lexi
 			}
 		}
 
-		return int(icount), .None
+		return int(icount)
 	}
 
-	return 0, .None
+	return 0
 }
 
 // lexicon_metadata_paths_visit visits every tree-relative path referenced by

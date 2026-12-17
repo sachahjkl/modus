@@ -428,20 +428,20 @@ name_keep :: proc "contextless" (given: string, error: ^errors.Error_Record, arg
 	copied: [format.ENTRY_NAME_CAPACITY + 1]u8
 	count := copy(copied[:], given)
 	if len(given) > format.ENTRY_NAME_CAPACITY {
-		call_outcome.fail_with_value_first(error, .Argument_Refused, .Too_Long, .Bytes, argument, i64(len(given)), format.ENTRY_NAME_CAPACITY)
+		_, _ = call_outcome.fail_with_value_first(error, .Argument_Refused, .Too_Long, .Bytes, argument, i64(len(given)), format.ENTRY_NAME_CAPACITY)
 		return {}, false
 	}
 	name := string(copied[:count])
 	switch refusal, offset, byte := format.name_refusal(name); refusal {
 	case .None:
 	case .Empty:
-		call_outcome.fail_with_value_first(error, .Argument_Refused, .Empty, .Bytes, argument, 0, format.ENTRY_NAME_CAPACITY)
+		_, _ = call_outcome.fail_with_value_first(error, .Argument_Refused, .Empty, .Bytes, argument, 0, format.ENTRY_NAME_CAPACITY)
 		return {}, false
 	case .Too_Long:
-		call_outcome.fail_with_value_first(error, .Argument_Refused, .Too_Long, .Bytes, argument, i64(count), format.ENTRY_NAME_CAPACITY)
+		_, _ = call_outcome.fail_with_value_first(error, .Argument_Refused, .Too_Long, .Bytes, argument, i64(count), format.ENTRY_NAME_CAPACITY)
 		return {}, false
 	case .Bad_Byte:
-		call_outcome.fail_with_value_first(error, .Argument_Refused, .Bad_Byte, .Bytes, argument, i64(offset), 0, i64(byte))
+		_, _ = call_outcome.fail_with_value_first(error, .Argument_Refused, .Bad_Byte, .Bytes, argument, i64(offset), 0, i64(byte))
 		return {}, false
 	}
 	copy(kept.key[:], name)
@@ -518,7 +518,7 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 		plan.share_counted       = share_counted
 		plan_cell().limit        = store.limit
 		removal_stalled[store_index] = false // A change of the store tries a stopped removal again.
-		return store_index, .Succeeded
+		return store_index
 	}
 	if !create {
 		return -1, refuse(error, .Nothing_Has_That_Name, .Absent, .Objects, 2)
@@ -578,7 +578,7 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 	} else {
 		copy(plan_cell().name[:NAME_CAPACITY - 1], store.name)
 	}
-	return store_index, .Succeeded
+	return store_index
 }
 
 // store_flags_set commits updated Store_Block.flags for the caller's own
@@ -662,7 +662,7 @@ quota_refusal :: proc "contextless" (error: ^errors.Error_Record, argument: i64)
 		plan_drop()
 		return true, refuse(error, .Budget_Or_Capacity_Exhausted, .Over_Limit, .Blocks, argument, i64(entry.used) + plan.used_change, i64(entry.limit))
 	}
-	return false, .Succeeded
+	return false
 }
 
 // commit_at_limit thins the oldest versions of the store until the plan
@@ -698,7 +698,7 @@ commit_at_limit :: proc "contextless" (store: Store_Of, error: ^errors.Error_Rec
 			group_batch.stores[group_last_staged_slot].at_limit_thinned = at_limit
 			group_batch.stores[group_last_staged_slot].store_limit      = limit
 		}
-		return generation, .Succeeded
+		return generation
 	}
 	if generation > 0 && at_limit != 0 && !limit_reached[plan.store_index] {
 		// One line for each store and each start of the service: the later
@@ -710,7 +710,7 @@ commit_at_limit :: proc "contextless" (store: Store_Of, error: ^errors.Error_Rec
 			system.log_fact(.Info, Store_At_Limit_Thinned_Versions {limit = blocks_field(limit), generation = u64(generation), thinned = at_limit, store = store_field(store.name)})
 		}
 	}
-	return generation, .Succeeded
+	return generation
 }
 
 limit_reached: [STORE_CAPACITY]bool
@@ -1080,7 +1080,7 @@ versions_erase :: proc "contextless" (store: Store_Of, path: []Entry_Name, name:
 	}
 	if plan.entries[index].before.versions.block == 0 {
 		plan_drop()
-		return {}, .Succeeded
+		return {}
 	}
 	// Refuse to erase versions of an object whose current state or any stored
 	// version holds a durable pin in this store.
@@ -1161,7 +1161,7 @@ versions_erase :: proc "contextless" (store: Store_Of, path: []Entry_Name, name:
 	if damaged != 0 {
 		system.log_fact(.Warning, Erase_Damaged_Left {damaged = damaged, store = store_field(store_name)}, object_name)
 	}
-	return {generation = i64(root.generation), versions = ended, zeroed = i64(zeroed), kept = i64(kept), damaged = i64(damaged)}, .Succeeded
+	return {generation = i64(root.generation), versions = ended, zeroed = i64(zeroed), kept = i64(kept), damaged = i64(damaged)}
 }
 
 // entry_free takes a plan entry out of its tree, and frees what it names:
@@ -1890,7 +1890,7 @@ object_locate :: proc "contextless" (store_name: string, path: []Entry_Name, nam
 	if value.kind != u64(format.Entry_Kind.Object) {
 		return -1, {}, refuse(error, .Nothing_Has_That_Name, .Absent, .Objects, argument)
 	}
-	return store_index, value, .Succeeded
+	return store_index, value
 }
 
 // state_read reads the bytes from `offset` of one state of an object,
@@ -1918,7 +1918,7 @@ state_read :: proc "contextless" (store_index: int, state: State_Of_Object, offs
 		return call_outcome.fail_with_value_first(error, .Data_Damaged, .Damaged, .Objects, argument)
 	case .Good:
 	}
-	return i64(count), .Succeeded
+	return i64(count)
 }
 
 read_room: Block // One block of data of a read.
@@ -1931,7 +1931,7 @@ listed_count: int
 versions_list :: proc "contextless" (store_index: int, object: ^Entry, error: ^errors.Error_Record) -> (value: i64, outcome: call_outcome.Call_Outcome) {
 	listed_count = 0
 	if object.versions.block == 0 {
-		return 0, .Succeeded
+		return 0
 	}
 	scope, crypto_read := store_crypto_enter(store_index)
 	if crypto_read != .Good {
@@ -1985,14 +1985,14 @@ versions_list :: proc "contextless" (store_index: int, object: ^Entry, error: ^e
 		}
 	}
 
-	return i64(listed_count), .Succeeded
+	return i64(listed_count)
 }
 
 // state_at gives the state of an object at a generation: its current
 // version, or the version with that generation.
 state_at :: proc "contextless" (store_index: int, object: ^Entry, generation: i64, argument: i64, error: ^errors.Error_Record) -> (state: State_Of_Object, result: call_outcome.Call_Outcome) {
 	if generation == i64(object.generation) {
-		return current_state(object), .Succeeded
+		return current_state(object)
 	}
 	if _, listed_outcome := versions_list(store_index, object, error); listed_outcome != .Succeeded {
 		return {}, listed_outcome
@@ -2000,7 +2000,7 @@ state_at :: proc "contextless" (store_index: int, object: ^Entry, generation: i6
 
 	for entry in listed[:listed_count] {
 		if i64(entry.generation) == generation {
-			return {generation = entry.generation, size = entry.size, time = entry.time, date = entry.date, root = entry.root, data_check = entry.data_check}, .Succeeded
+			return {generation = entry.generation, size = entry.size, time = entry.time, date = entry.date, root = entry.root, data_check = entry.data_check}
 		}
 	}
 

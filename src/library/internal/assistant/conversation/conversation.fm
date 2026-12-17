@@ -318,7 +318,7 @@ request_keep :: proc "contextless" (conversation: ^Conversation, text: string) -
 text_refusal :: proc "contextless" (error: ^errors.Error_Record, argument: i64, text: string, bound: int) -> (refused: bool, outcome: call_outcome.Call_Outcome) {
 	switch assistant_contract.text_check(text, bound) {
 	case .None:
-		return false, .Succeeded
+		return false
 	case .Empty:
 		return true, text_failure(error, .Argument_Refused, .Empty, .Bytes, argument, 0, i64(bound))
 	case .Too_Long:

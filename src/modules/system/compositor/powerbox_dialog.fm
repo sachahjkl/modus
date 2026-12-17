@@ -222,7 +222,7 @@ plan_difference_push :: proc "contextless" (bytes, alignment: u64) -> (address: 
 plan_difference_memory_step :: proc "contextless" () {
 	plan_difference_reading_step()
 	if !plan_difference_dialog.open && plan_reading_stage() == .Idle && plan_difference_arena.used_bytes > 0 {
-		system.arena_trim(&plan_difference_arena, 0)
+		_ = system.arena_trim(&plan_difference_arena, 0)
 	}
 }
 

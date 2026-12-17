@@ -127,20 +127,20 @@ mock_respond :: proc "contextless" (
 	case .Valid_Tree:
 		n, digest  := pd_make_tree_bytes("canonical-output", out_payload)
 		out_record^ = pd_sign_record(recipe_hash, digest, .Tree, mesh.trusted_priv, mesh.trusted_pub)
-		return n, .Succeeded
+		return n
 	case .Different_Tree:
 		n, digest  := pd_make_tree_bytes("divergent-remote-output", out_payload)
 		out_record^ = pd_sign_record(recipe_hash, digest, .Tree, mesh.trusted_priv, mesh.trusted_pub)
-		return n, .Succeeded
+		return n
 	case .Untrusted_Signer:
 		n, digest  := pd_make_tree_bytes("canonical-output", out_payload)
 		out_record^ = pd_sign_record(recipe_hash, digest, .Tree, mesh.untrusted_priv, mesh.untrusted_pub)
-		return n, .Succeeded
+		return n
 	case .Tampered_Output:
 		n, digest  := pd_make_tree_bytes("canonical-output", out_payload)
 		out_record^ = pd_sign_record(recipe_hash, digest, .Tree, mesh.trusted_priv, mesh.trusted_pub)
 		out_payload[n - 1] ~= 0xFF
-		return n, .Succeeded
+		return n
 	}
 	return 0, .Nothing_Has_That_Name
 }

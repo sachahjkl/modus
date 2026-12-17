@@ -69,7 +69,7 @@ disk_debug_object_forget :: proc "contextless" () {
 // held_object_forget gives back the memory of one object.
 held_object_forget :: proc "contextless" (held: ^Disk_Debug_Object) {
 	if held.object != nil {
-		system.memory_unmap(raw_data(held.object))
+		_ = system.memory_unmap(raw_data(held.object))
 	}
 	if held.memory != 0 {
 		system.close(held.memory)
@@ -158,7 +158,7 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 		if page_kind, _, page_through := system.handle_state(page, requests_memory); page_kind == .Memory && page_through {
 			if address, mapped := system.memory_map(page, {}); mapped == .Succeeded {
 				kept^ = (^disk_process.Kept_Stop_Report)(address)^
-				system.memory_unmap(address)
+				_ = system.memory_unmap(address)
 				report_received = true
 			}
 			system.close(page)
@@ -203,7 +203,7 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 	// this export.
 	defer {
 		system.ring_close(&client.calls)
-		system.memory_unmap(raw_data(client.region))
+		_ = system.memory_unmap(raw_data(client.region))
 		system.close(client.ring_memory)
 		system.close(client.region_memory)
 		system.close(client.service)
@@ -273,7 +273,7 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 			}
 		}
 		if problem != "" {
-			system.memory_unmap(address)
+			_ = system.memory_unmap(address)
 			held_object_forget(into)
 			into.module_hash = module_hash
 			system.log_fact(.Info, Debug_Object_Read_Stopped {debugged_process = value_kinds.module_name_field(name), problem = value_kinds.text_field(problem, READ_PROBLEM_FIELD_BYTES)})
@@ -289,7 +289,7 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 	named, described := debug_object.module_hash_of(bytes)
 	fault := debug_object.check(bytes)
 	if !described || named != module_hash || fault != .None {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		held_object_forget(into)
 		into.module_hash = module_hash
 		debug_object_refused_log(fault, named, module_hash, name)

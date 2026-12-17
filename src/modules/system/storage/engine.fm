@@ -129,7 +129,7 @@ disk_state_advance :: proc "contextless" (event: service_state.Disk_Event) {
 disk_unopened_refusal :: proc "contextless" (error: ^errors.Error_Record) -> (refused: bool, result: call_outcome.Call_Outcome) {
 	outcome, kind, not_ready := service_state.disk_call_refusal(readiness.disk_state)
 	if !not_ready {
-		return false, .Succeeded
+		return false
 	}
 	return true, refuse(error, outcome, kind, .None, 0, 0, 0, 1)
 }
@@ -731,11 +731,11 @@ state_memory_open :: proc "contextless" (disk_blocks: u64) -> bool {
 									return true
 								}
 							}
-							system.memory_unmap(caddr, 0)
+							_ = system.memory_unmap(caddr, 0)
 						}
 						system.close(cmem)
 					}
-					system.memory_unmap(saddr, 0)
+					_ = system.memory_unmap(saddr, 0)
 				}
 				system.close(smem)
 			}
@@ -751,14 +751,14 @@ state_memory_open :: proc "contextless" (disk_blocks: u64) -> bool {
 // state_memory_release frees both state_memory and count_cache_memory.
 state_memory_release :: proc "contextless" () {
 	if count_cache_memory != 0 {
-		system.memory_unmap(count_cache_address, 0)
+		_ = system.memory_unmap(count_cache_address, 0)
 		system.close(count_cache_memory)
 		count_cache_memory, count_cache_address = 0, nil
 		count_cache_mem_pages      = 0
 		count_cache_is_reclaimable = false
 	}
 	if state_memory != 0 {
-		system.memory_unmap(state_memory_address, 0)
+		_ = system.memory_unmap(state_memory_address, 0)
 		system.close(state_memory)
 		state_memory, state_memory_address = 0, nil
 	}
@@ -834,7 +834,7 @@ offline_repair_at_mount :: proc "contextless" (mounted: ^Mount) -> bool {
 						bound = true
 						break
 					}
-					system.memory_unmap(addr, 0)
+					_ = system.memory_unmap(addr, 0)
 				}
 				system.close(mem)
 			}
@@ -848,7 +848,7 @@ offline_repair_at_mount :: proc "contextless" (mounted: ^Mount) -> bool {
 		return false
 	}
 	defer {
-		system.memory_unmap(ws_addr, 0)
+		_ = system.memory_unmap(ws_addr, 0)
 		system.close(ws_memory)
 	}
 	res := storage_mount.offline_repair_build(&opened, &mount_reader, &ws, mounted)
@@ -2746,7 +2746,7 @@ plan_write_with_root :: proc "contextless" (error: ^errors.Error_Record) -> (pla
 		return 0, refuse(error, .Callee_Unavailable, .Device)
 	}
 	roots_refused_in_a_row = 0
-	return place, .Succeeded
+	return place
 }
 
 // plan_commit writes the blocks of the plan, then the root, and gives the
@@ -2823,7 +2823,7 @@ plan_commit :: proc "contextless" (error: ^errors.Error_Record, limit_argument: 
 			return 0, stage_outcome
 		}
 		if staged {
-			return i64(root.generation + 1), .Succeeded
+			return i64(root.generation + 1)
 		}
 	}
 	// The page of the store table, with the count of its cell final.
@@ -2939,7 +2939,7 @@ plan_commit :: proc "contextless" (error: ^errors.Error_Record, limit_argument: 
 		reclaim_stalled_clear(plan.reclaiming ?plan.store_index: -1)
 	}
 	plan_crypto_end()
-	return i64(root.generation), .Succeeded
+	return i64(root.generation)
 }
 
 // root_again writes the root of the last commit again, with the next

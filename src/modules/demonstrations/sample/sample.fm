@@ -98,7 +98,7 @@ bytes_of :: proc "contextless" (memory: system.Handle, flags: op.Map_Flags, argu
 	}
 	// The map took the handle, so the kernel gives its size: a refusal maps no byte.
 	pages, _ := system.memory_size(memory)
-	return ([^]u8)(address)[:pages * system.PAGE_SIZE], .Succeeded
+	return ([^]u8)(address)[:pages * system.PAGE_SIZE]
 }
 
 // fill writes a value in each byte of a memory object, and gives the count
@@ -117,7 +117,7 @@ fill :: proc "c" (memory: system.Lent({ .Read, .Write }), value: i64, error: ^er
 		b = u8(value)
 	}
 
-	system.memory_unmap(raw_data(bytes))
+	_ = system.memory_unmap(raw_data(bytes))
 	return .Succeeded, i64(len(bytes))
 }
 
@@ -137,7 +137,7 @@ total :: proc "c" (memory: system.Lent({ .Read }), error: ^errors.Error_Record) 
 		sum += i64(b)
 	}
 
-	system.memory_unmap(raw_data(bytes))
+	_ = system.memory_unmap(raw_data(bytes))
 	return .Succeeded, sum
 }
 
@@ -159,7 +159,7 @@ span_total :: proc "c" (span: ^Span, error: ^errors.Error_Record) -> (outcome: c
 			sum += i64(b)
 		}
 	}
-	system.memory_unmap(raw_data(bytes))
+	_ = system.memory_unmap(raw_data(bytes))
 	return .Succeeded, sum
 }
 
@@ -176,7 +176,7 @@ spoil :: proc "c" (memory: system.Lent({ .Read })) -> i64 {
 		if pages, _ := system.memory_size(memory.handle); pages > 0 {
 			([^]u8)(address)[0] = 0xFF
 		}
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 	}
 	return i64(status)
 }

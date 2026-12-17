@@ -84,7 +84,7 @@ lexicon_persist :: proc "contextless" (table: ^Loaded_Lexicons, principal: u64, 
 // lexicon that neither holds is Unknown_Lexicon.
 lexicon_of :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_State, principal: u64, name: []u8) -> (lexicon: ^Loaded_Lexicon, refusal: pr.Lexicon_Refusal) {
 	if lexicon = find_loaded(table, principal, name); lexicon != nil {
-		return lexicon, .None
+		return lexicon
 	}
 	if len(name) == 0 || len(name) > pr.MAX_ENTRY_NAME_BYTES {
 		return nil, .Unknown_Lexicon
@@ -110,7 +110,7 @@ lexicon_of :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_Stat
 		}
 		return nil, .Store_Damaged
 	}
-	return find_loaded(table, principal, name), .None
+	return find_loaded(table, principal, name)
 }
 
 // Only a single changed line has a line number and two text ranges.
@@ -234,7 +234,7 @@ lexicon_take :: proc "contextless" (
 	}
 
 	table.loads += 1
-	return pin_count, .None
+	return pin_count
 }
 
 @(private = "file")
@@ -243,7 +243,7 @@ pin_index :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) -> 
 
 	for index in 0..<lexicon.pin_count {
 		name := lexicon_pins.pin_name(&lexicon.pins[index])
-		if name == string(input_name) do return index, .None
+		if name == string(input_name) do return index
 		if name > string(input_name) do return index, .Pin_Not_Found
 	}
 
@@ -270,12 +270,12 @@ archive_target :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8
 	index, refusal = pin_index(lexicon, input_name)
 	if refusal == .Pin_Not_Found {
 		if lexicon.pin_count == len(lexicon.pins) do return "", 0, false, .Pins_Refused
-		return source, index, true, .None
+		return source, index, true
 	}
 	if refusal != .None do return "", 0, false, refusal
 	pin := &lexicon.pins[index]
 	if _, archive := pin.bytes.?; !archive || lexicon_pins.pin_address(pin) != source do return "", 0, false, .Pins_Refused
-	return source, index, false, .None
+	return source, index, false
 }
 
 // The service owns the address until the next change of the loaded lexicon.
@@ -294,7 +294,7 @@ git_target :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) ->
 	index, refusal = pin_index(lexicon, input_name)
 	if refusal == .Pin_Not_Found {
 		if lexicon.pin_count == len(lexicon.pins) do return {}, 0, false, .Pins_Refused
-		return source, index, true, .None
+		return source, index, true
 	}
 	if refusal != .None do return {}, 0, false, refusal
 	pin := &lexicon.pins[index]
@@ -304,7 +304,7 @@ git_target :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) ->
 	lexicon_pins.pin_address(pin) != pr.git_address(&source) || !lexicon_pins.git_reference_matches(pin, source.reference_kind, pr.git_reference(&source)) {
 		return {}, 0, false, .Pins_Refused
 	}
-	return source, index, false, .None
+	return source, index, false
 }
 
 git_pin_source :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_State, principal: u64, name, input_name: []u8) -> (source: pr.Git_Source, refusal: pr.Lexicon_Refusal) {
@@ -487,7 +487,7 @@ publish_pin :: proc "contextless" (
 	outcome.published = pr.pin_row_of_pin(&lexicon.pins[found])
 	table.updates    += 1
 	state.counters.total_updates += 1
-	return outcome, .None
+	return outcome
 }
 
 // inputs_recipe gives the recipe of the inputs tree of the lexicon name of

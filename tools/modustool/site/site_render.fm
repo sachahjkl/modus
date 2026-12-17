@@ -10,7 +10,6 @@
 #import "build"
 #import "checks"
 #import "std:collections"
-#import "std:format"
 #import "std:strings"
 #import "foundation"
 #import "resources"

@@ -116,7 +116,7 @@ revoked_case :: proc "contextless" (display: ^Display) {
 		wrong("the object of the difference does not map; the status word", u64(map_status))
 	}
 	copy(([^]u8)(address)[:added_bytes], added[:added_bytes])
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	given := give(display, memory)
 	result, call, error := ask(display, given, added_bytes, 0)
 	if call != .Succeeded || result <= 0 {

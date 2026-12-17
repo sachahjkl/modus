@@ -505,13 +505,11 @@ handle_getdents64 :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, dirp
 			name_buf[0] = '.'
 			name_len    = 1
 			d_type      = linux_elf.DT_DIR
-			ino         = 1
 		} else if dir.entry_cursor == 1 {
 			name_buf[0] = '.'
 			name_buf[1] = '.'
 			name_len    = 2
 			d_type      = linux_elf.DT_DIR
-			ino         = 1
 		} else {
 			if rt.fs.list_dir == nil {
 				break

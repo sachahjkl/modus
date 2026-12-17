@@ -136,7 +136,7 @@ own_mappings_report: op.Process_Mapping_Report
 // gives it. A second call writes over the first.
 own_mappings :: proc "contextless" () -> ^op.Process_Mapping_Report {
 	report := &own_mappings_report
-	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process_Mappings), self_index, u64(uintptr(report)), size_of(report^))
+	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process_Mappings), self_index, u64(uintptr(report)), size_of(report^))
 	return report
 }
 
@@ -153,7 +153,7 @@ mapping_at :: proc "contextless" (report: ^op.Process_Mapping_Report, address: u
 // find_self finds the slot of this process by its name in the reports.
 find_self :: proc "contextless" () {
 	machine_report: op.System_Report
-	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&machine_report)), size_of(machine_report))
+	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&machine_report)), size_of(machine_report))
 
 	for index in u64(1)..<machine_report.process_slots {
 		report: op.Process_Report
@@ -189,7 +189,7 @@ frame_list_boundaries :: proc "contextless" () {
 		fail("the largest frame list could not be mapped")
 		return
 	}
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	bytes := ([^]u8)(address)
 	ranges: [2 * op.MEMORY_INLINE_PAGES]op.Page_Range
 
@@ -233,7 +233,7 @@ arena :: proc "contextless" () {
 		fail("the arena: no mapping")
 		return
 	}
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	bytes := ([^]u8)(address)
 	ranges: [256]op.Page_Range
 
@@ -283,7 +283,7 @@ sparse :: proc "contextless" () {
 		fail("the sparse table: no mapping")
 		return
 	}
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	words := ([^]u64)(address)
 	pages: [SPARSE_PAGES]u64
 	random := u64(0x9E37_79B9_7F4A_7C15)
@@ -356,7 +356,7 @@ sparse :: proc "contextless" () {
 	}
 	// A page committed again is zero.
 	again := [1]op.Page_Range {{first = pages[7], page_count = 1}}
-	system.memory_commit(memory, again[:])
+	_, _ = system.memory_commit(memory, again[:])
 	recommit_zero = words[pages[7] * 512] == 0
 	if !recommit_zero {
 		fail("a page committed again is not zero")
@@ -393,7 +393,7 @@ protection :: proc "contextless" () {
 		fail("the protection: no mapping")
 		return
 	}
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	bytes := ([^]u8)(address)
 
 	for page in 0..<PROTECT_PAGES {
@@ -456,7 +456,7 @@ child :: proc "contextless" () -> ! {
 	memory, _  := system.memory_create(GUARD_STACK_PAGES)
 	address, _ := system.memory_map(memory, {.Write}, 0, GUARD_ADDRESS)
 	guard      := [1]op.Address_Range {{address = GUARD_ADDRESS, page_count = 1}}
-	system.memory_protect(guard[:], {.No_Access})
+	_, _ = system.memory_protect(guard[:], {.No_Access})
 	bytes := ([^]u8)(address)
 
 	for offset := u64(GUARD_STACK_PAGES * system.PAGE_SIZE) - 8;; offset -= 8 {
@@ -544,7 +544,7 @@ reclaim_across_processes :: proc "contextless" (ctx: ^system.Context) {
 		fail("reclaim: no boot image")
 		return
 	}
-	defer system.memory_unmap(img_addr)
+	defer _ = system.memory_unmap(img_addr)
 	image := ([^]u8)(img_addr)[:image_size]
 
 	RECLAIM_CONTAINER :: u64(3072)
@@ -571,7 +571,7 @@ reclaim_across_processes :: proc "contextless" (ctx: ^system.Context) {
 		fail("reclaim: sync map refused")
 		return
 	}
-	defer system.memory_unmap(sync_ptr)
+	defer _ = system.memory_unmap(sync_ptr)
 	sync_word := (^u32)(sync_ptr)
 	intrinsics.atomic_store(sync_word, 0)
 
@@ -605,7 +605,7 @@ reclaim_across_processes :: proc "contextless" (ctx: ^system.Context) {
 		fail("reclaim: cache map refused")
 		return
 	}
-	defer system.memory_unmap(cache_ptr)
+	defer _ = system.memory_unmap(cache_ptr)
 
 	meta       := op.memory_cost(1024) - 1024
 	fill_pages := (64 - meta) + (RECLAIM_CONTAINER - 2048 - 64)
@@ -684,8 +684,8 @@ large_pages :: proc "contextless" () {
 		fail("the large pages: no mapping")
 		return
 	}
-	defer system.memory_unmap(large)
-	defer system.memory_unmap(small)
+	defer _ = system.memory_unmap(large)
+	defer _ = system.memory_unmap(small)
 	report := own_mappings()
 	large_mapping, small_mapping := mapping_at(report, LARGE_ADDRESS), mapping_at(report, SMALL_ADDRESS)
 	expected_2m      := u64(LARGE_OBJECT_PAGES / op.LARGE_PAGE_PAGES)
@@ -726,7 +726,7 @@ refuse :: proc "contextless" () {
 	plain, _ := system.memory_create(4)
 	defer system.close(plain)
 	address, _ := system.memory_map(plain)
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	record    = {}
 	both     := [1]op.Address_Range {{address = u64(uintptr(address)), page_count = 4}}
 	_, status = system.memory_protect(both[:], {.Write, .Execute}, &record)
@@ -786,11 +786,11 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 		memory, _  := system.memory_create(16, flags = {.Uncommitted})
 		address, _ := system.memory_map(memory)
 		ranges     := [1]op.Page_Range {{first = 3, page_count = 1}}
-		system.memory_commit(memory, ranges[:])
+		_, _ = system.memory_commit(memory, ranges[:])
 		word   := (^u32)(uintptr(address) + 3 * system.PAGE_SIZE + 64)
 		word^   = 7
 		thread := waiter_start(word)
-		system.memory_decommit(memory, ranges[:])
+		_, _ = system.memory_decommit(memory, ranges[:])
 
 		for intrinsics.atomic_load(&waiter.ended) == 0 {
 			system.sleep(system.time() + 1)
@@ -798,7 +798,7 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 
 		system.thread_wait(thread)
 		edge_case_results[4] = waiter.woke_at < waiter.deadline
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(memory)
 	}
 	// One thread waits on a word in the second 4 KiB of a large page; a
@@ -818,7 +818,7 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 		woken := system.word_wake(second)
 		system.thread_wait(thread)
 		edge_case_results[5] = large && wrong == 0 && woken == 1
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(memory)
 	}
 	// A part of a mapping is made No_Access; the object cannot be
@@ -828,19 +828,19 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 		memory, _  := system.memory_create(8)
 		address, _ := system.memory_map(memory)
 		part       := [1]op.Address_Range {{address = u64(uintptr(address)) + system.PAGE_SIZE, page_count = 2}}
-		system.memory_protect(part[:], {.No_Access})
+		_, _ = system.memory_protect(part[:], {.No_Access})
 		record: errors.Error_Record
 		second, refused := system.memory_map(memory, error = &record)
 		if refused == .Succeeded {
-			system.memory_unmap(second)
+			_ = system.memory_unmap(second)
 		}
-		system.memory_protect(part[:], {.Write})
+		_, _ = system.memory_protect(part[:], {.Write})
 		third, allowed := system.memory_map(memory)
 		if allowed == .Succeeded {
-			system.memory_unmap(third)
+			_ = system.memory_unmap(third)
 		}
 		edge_case_results[6] = refused == .Wrong_State && record.kind != i64(errors.Kind.Refused) && allowed == .Succeeded
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(memory)
 	}
 	// A budget with no page cannot hold a slot of the table of memory
@@ -861,11 +861,11 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 		address, _ := system.memory_map(memory)
 		whole      := [1]op.Address_Range {{address = u64(uintptr(address)), page_count = 8}}
 		part       := [1]op.Address_Range {{address = u64(uintptr(address)), page_count = 2}}
-		system.memory_protect(whole[:], {})
+		_, _ = system.memory_protect(whole[:], {})
 		record: errors.Error_Record
 		_, status := system.memory_protect(part[:], {.Write}, &record)
 		edge_case_results[8] = status == .Argument_Refused && record.kind != i64(errors.Kind.Refused)
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(memory)
 	}
 	// A child touches a page of an uncommitted object that is not committed:
@@ -885,10 +885,10 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 	{
 		memory, _ := system.memory_create(1, flags = {.Uncommitted})
 		report: op.System_Report
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
+		_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
 		system.close(memory)
 		after: op.System_Report
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&after)), size_of(after))
+		_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&after)), size_of(after))
 		edge_case_results[0] = report.free_pages - report.reserved_pages == report.budget_pages && after.free_pages - after.reserved_pages == after.budget_pages
 	}
 	// A part of the only mapping gets No_Access, the mapping ends, and
@@ -897,13 +897,13 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 		memory, _  := system.memory_create(8)
 		address, _ := system.memory_map(memory)
 		part       := [1]op.Address_Range {{address = u64(uintptr(address)), page_count = 2}}
-		system.memory_protect(part[:], {.No_Access})
-		system.memory_unmap(address)
+		_, _ = system.memory_protect(part[:], {.No_Access})
+		_ = system.memory_unmap(address)
 		again, status := system.memory_map(memory)
 		if status == .Succeeded {
 			bytes   := ([^]u8)(again)
 			bytes[0] = 1 // The page has no mark: no fault.
-			system.memory_unmap(again)
+			_ = system.memory_unmap(again)
 		}
 		edge_case_results[1] = status == .Succeeded
 		system.close(memory)
@@ -915,7 +915,7 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 		report  := own_mappings()
 		mapping := mapping_at(report, u64(uintptr(address)))
 		edge_case_results[2] = status == .Succeeded && mapping != nil && .Large in mapping.flags && mapping.entries_2m == 1
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(memory)
 	}
 	// One table: the whole mapping read only, and a part of it writable.
@@ -925,7 +925,7 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 		ranges     := [2]op.Address_Range {{address = u64(uintptr(address)), page_count = 8}, {address = u64(uintptr(address)), page_count = 2}}
 		_, status  := system.memory_protect(ranges[:], {.Write})
 		edge_case_results[3] = status == .Argument_Refused
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(memory)
 	}
 	edge_case_results[10] = revocation_wakes_waiter(ctx)
@@ -951,7 +951,7 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 		_, beside      := system.call_with_error(&beside_record, .Memory_Map, u64(memory), 0, 0, 1 << 63 | transmute(u64) op.Map_Flags {.Write}, 0, 0)
 		address, known := system.memory_map(memory, {.Write})
 		edge_case_results[13] = alone == .Argument_Refused && beside == .Argument_Refused && alone_record.kind == i64(errors.Kind.Bad_Flags) && alone_record.argument == 4 && beside_record.kind == i64(errors.Kind.Bad_Flags) && known == .Succeeded
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(memory)
 	}
 
@@ -1005,11 +1005,11 @@ revocation_wakes_waiter :: proc "contextless" (ctx: ^system.Context) -> bool {
 	}
 	defer system.close(object)
 	one := [1]op.Page_Range {{first = REVOCATION_WORD_PAGE, page_count = 1}}
-	system.memory_commit(object, one[:])
+	_, _ = system.memory_commit(object, one[:])
 	board_memory, _ := system.memory_create(1)
 	defer system.close(board_memory)
 	board_address, _ := system.memory_map(board_memory)
-	defer system.memory_unmap(board_address)
+	defer _ = system.memory_unmap(board_address)
 	board := (^Revocation_Board)(board_address)
 	image_address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 	if status != .Succeeded {
@@ -1041,7 +1041,7 @@ revocation_wakes_waiter :: proc "contextless" (ctx: ^system.Context) -> bool {
 	}
 
 	revoke_start := system.nanoseconds()
-	system.handle_revoke(object, process)
+	_, _ = system.handle_revoke(object, process)
 	revoke_time := system.nanoseconds() - revoke_start
 
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; intrinsics.atomic_load(&board.woken) == 0 && system.time() < deadline; {
@@ -1050,7 +1050,7 @@ revocation_wakes_waiter :: proc "contextless" (ctx: ^system.Context) -> bool {
 
 	woke := intrinsics.atomic_load(&board.woken) != 0
 	system.log_fact(.Info, Revocation_Of_Large_Mapping {revocation = value_kinds.Time_In_Microseconds(revoke_time / 1000), waiter = value_kinds.text_field(woke ?"woke": "did not wake", 16)})
-	system.process_stop(process)
+	_ = system.process_stop(process)
 	return woke
 }
 
@@ -1065,7 +1065,7 @@ large_object_ends_quickly :: proc "contextless" () -> bool {
 		return false
 	}
 	first := [1]op.Page_Range {{first = 0, page_count = 4}}
-	system.memory_commit(object, first[:])
+	_, _ = system.memory_commit(object, first[:])
 	address, status := system.memory_map(object)
 	if status != .Succeeded {
 		system.close(object)
@@ -1078,7 +1078,7 @@ large_object_ends_quickly :: proc "contextless" () -> bool {
 	}
 
 	start := system.nanoseconds()
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	system.close(object)
 	ended    := system.nanoseconds() - start
 	after, _ := system.budget_read()
@@ -1162,7 +1162,7 @@ own_handle_stop :: proc "contextless" (ctx: ^system.Context) -> (own_handle_righ
 	}
 	defer system.close(board_memory)
 	board_address, _ := system.memory_map(board_memory)
-	defer system.memory_unmap(board_address)
+	defer _ = system.memory_unmap(board_address)
 	board := (^Own_Handle_Board)(board_address)
 	image_address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 	if status != .Succeeded {
@@ -1456,8 +1456,8 @@ delegation :: proc "contextless" (ctx: ^system.Context) {
 	result = delegation_run(board, 10)
 	made  := result.status == .Succeeded
 	// 5: A revokes the two budget handles of B.
-	system.handle_revoke(child_budget, process)
-	system.handle_revoke(spend_budget, process)
+	_, _ = system.handle_revoke(child_budget, process)
+	_, _ = system.handle_revoke(spend_budget, process)
 	held, _   := system.budget_read(child_budget)
 	result     = delegation_run(board, 5)
 	step_right = result.status == .Argument_Refused && result.record.kind == i64(errors.Kind.Handle_Ended) && held.pages == 0
@@ -1475,7 +1475,7 @@ delegation :: proc "contextless" (ctx: ^system.Context) {
 		system.log_fact(.Info, Delegation_Object_Gone {verdict = delegation_verdict(lives_on)})
 	}
 	// 6: A revokes the object of B (B is unmapped), then decommits.
-	system.handle_revoke(object, process)
+	_, _ = system.handle_revoke(object, process)
 	before, _  := system.budget_read(child_budget)
 	everything := [1]op.Page_Range {{first = 0, page_count = DELEGATION_OBJECT_PAGES}}
 	returned, decommit := system.memory_decommit(object, everything[:])
@@ -1503,8 +1503,8 @@ delegation :: proc "contextless" (ctx: ^system.Context) {
 	}
 	system.close(object)
 	system.close(spend_budget)
-	system.process_stop(process)
-	system.memory_unmap(board_address)
+	_ = system.process_stop(process)
+	_ = system.memory_unmap(board_address)
 	system.close(board_memory)
 }
 
@@ -1525,7 +1525,7 @@ addresses_reused :: proc "contextless" () {
 			fail("the reuse of addresses: a map was refused")
 			return
 		}
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		if round == 0 {
 			first, _         := system.budget_read()
 			reuse_pages_first = first.pages
@@ -1611,7 +1611,7 @@ page_tables_return :: proc "contextless" () {
 			during, _ := system.budget_read()
 			least_paid = min(least_paid, before.pages - during.pages)
 			most_paid  = max(most_paid, before.pages - during.pages)
-			system.memory_unmap(address)
+			_ = system.memory_unmap(address)
 			after, _ := system.budget_read()
 			kept      = max(kept, before.pages - after.pages)
 		}
@@ -1633,7 +1633,7 @@ page_tables_return :: proc "contextless" () {
 		decommitted := mapped
 		if status == .Succeeded {
 			some := [1]op.Page_Range {{first = 500, page_count = 16}}
-			system.memory_commit(memory, some[:])
+			_, _ = system.memory_commit(memory, some[:])
 			bytes := ([^]u8)(address)
 
 			for page in u64(500)..<516 {
@@ -1642,7 +1642,7 @@ page_tables_return :: proc "contextless" () {
 
 			returned, _    = system.memory_decommit(memory, some[:])
 			decommitted, _ = system.budget_read()
-			system.memory_unmap(address)
+			_ = system.memory_unmap(address)
 		}
 		after, _ := system.budget_read()
 		system.close(memory)
@@ -1662,7 +1662,7 @@ page_tables_return :: proc "contextless" () {
 		large   := mapping != nil && .Large in mapping.flags && mapping.entries_2m == 1
 		if status == .Succeeded {
 			intrinsics.volatile_store((^u64)(address), 1)
-			system.memory_unmap(address)
+			_ = system.memory_unmap(address)
 		}
 		after, _ := system.budget_read()
 		system.close(memory)
@@ -1720,8 +1720,8 @@ page_tables_return :: proc "contextless" () {
 			} else {
 				rounds_wrong += 1
 			}
-			system.memory_unmap(near_address)
-			system.memory_unmap(far_address)
+			_ = system.memory_unmap(near_address)
+			_ = system.memory_unmap(far_address)
 		}
 
 		after, _      := system.budget_read()
@@ -1731,7 +1731,7 @@ page_tables_return :: proc "contextless" () {
 			system.thread_wait(thread)
 		}
 		value_right := intrinsics.atomic_load(&neighbour.wrong) == 0 && intrinsics.volatile_load(neighbour.word) == intrinsics.atomic_load(&neighbour.touches)
-		system.memory_unmap(word_address)
+		_ = system.memory_unmap(word_address)
 		system.close(near)
 		system.close(far)
 		system.close(watched)

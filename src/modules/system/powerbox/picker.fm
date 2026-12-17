@@ -244,7 +244,7 @@ stores_call_end :: proc "contextless" (status: powerbox.Service_Ring_Status) {
 		system.ring_close(&client.calls)
 	}
 	if client.region != nil {
-		system.memory_unmap(raw_data(client.region))
+		_ = system.memory_unmap(raw_data(client.region))
 	}
 
 	for handle in ([3]system.Handle { client.ring_memory, client.region_memory, stores_call.service }) {

@@ -1824,15 +1824,15 @@ isolate_from_memory_internal :: proc "contextless" (name: string, memory: system
 	}
 	source_address, source_status := system.memory_map(memory, {})
 	if source_status != .Succeeded {
-		system.memory_unmap(copy_address)
+		_ = system.memory_unmap(copy_address)
 		system.close(copy_memory)
 		return fail("the console cannot map the memory object"), 0
 	}
 	intrinsics.mem_copy_non_overlapping(copy_address, source_address, int(size))
-	system.memory_unmap(source_address)
+	_ = system.memory_unmap(source_address)
 	file := ([^]u8)(copy_address)[:size]
 	copy_end :: proc "contextless" (address: rawptr, memory: system.Handle) {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(memory)
 	}
 
@@ -2013,12 +2013,12 @@ unload_entry_at :: proc "contextless" (index: int, clear_variable: bool) -> (bin
 		sandbox := &sandboxes[item.sandbox - 1]
 		sandbox_end(sandbox)
 		system.ring_close(&sandbox.ring)
-		system.memory_unmap(raw_data(sandbox.region))
+		_ = system.memory_unmap(raw_data(sandbox.region))
 		system.close(sandbox.ring_memory)
 		system.close(sandbox.region_memory)
 		system.close(sandbox.files_memory)
 		if sandbox.module_memory != 0 {
-			system.memory_unmap(sandbox.module_address)
+			_ = system.memory_unmap(sandbox.module_address)
 			system.close(sandbox.module_memory)
 		}
 		sandbox^ = {}
@@ -2503,7 +2503,7 @@ service_disconnect :: proc "contextless" (sandbox: ^Sandbox) {
 		system.ring_close(&sandbox.ring)
 	}
 	if len(sandbox.region) != 0 {
-		system.memory_unmap(raw_data(sandbox.region))
+		_ = system.memory_unmap(raw_data(sandbox.region))
 	}
 	system.close(sandbox.ring_memory)
 	system.close(sandbox.region_memory)
@@ -2820,7 +2820,7 @@ sandbox_create :: proc "contextless" (sandbox: ^Sandbox, file: []u8) -> bool {
 	sandbox.region = ([^]u8)(address)[:isolated.REGION_PAGES * system.PAGE_SIZE]
 	if sandbox_start(sandbox) != .Succeeded {
 		system.ring_close(&sandbox.ring)
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(sandbox.ring_memory)
 		system.close(sandbox.region_memory)
 		system.close(sandbox.files_memory)
@@ -2857,7 +2857,7 @@ sandbox_files :: proc "contextless" (sandbox: ^Sandbox, file: []u8) -> bool {
 		system.close(sandbox.files_memory)
 		return false
 	}
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	page := ([^]u8)(address)[:system.PAGE_SIZE]
 	(^info.Image_Header)(address)^ = info.image_header_of(u32(sandbox.file_count), 0)
 	entries := ([^]info.Image_Entry)(raw_data(page[size_of(info.Image_Header):]))[:sandbox.file_count]
@@ -3732,7 +3732,7 @@ edit_object :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("edit: cannot map memory for the object path: ", call_outcome.CALL_OUTCOME_NAMES[map_status])
 	}
 	intrinsics.mem_copy_non_overlapping(mapped, raw_data(object_path), len(object_path))
-	system.memory_unmap(mapped)
+	_ = system.memory_unmap(mapped)
 	given_path, give_status := system.give(requests_memory, path_memory, {.Read})
 	system.close(path_memory)
 	if give_status != .Succeeded {
@@ -4421,7 +4421,7 @@ buffer_byte :: proc "contextless" (arguments: []Value) -> Value {
 	if status != .Succeeded {
 		return fail("the console cannot map the memory object")
 	}
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	return {kind = .Integer, integer = i64(([^]u8)(address)[arguments[1].integer])}
 }
 
@@ -4454,7 +4454,7 @@ buffer_bytes :: proc "contextless" (arguments: []Value) -> Value {
 	if status != .Succeeded {
 		return fail("the console cannot map the memory object")
 	}
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	copy(copied, ([^]u8)(address)[first:][:count])
 	return {kind = .Bytes, integer = first, record = copied}
 }

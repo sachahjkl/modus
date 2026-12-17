@@ -445,7 +445,7 @@ put_memory :: proc "c" (kind: i64, memory: system.Lent({ .Read }), size: i64, re
 	if map_status != .Succeeded {
 		return call_outcome.fail(error, .Argument_Refused, .Refused, .Kernel_Status, 2, 0, 0, i64(map_status))
 	}
-	defer system.memory_unmap(mapped)
+	defer _ = system.memory_unmap(mapped)
 	src := ([^]u8)(mapped)[:size]
 
 	digest: blake3.Hash
@@ -466,7 +466,7 @@ put_memory :: proc "c" (kind: i64, memory: system.Lent({ .Read }), size: i64, re
 		if priv_map != .Succeeded {
 			return call_outcome.fail(error, system.own_operation_outcome(priv_map), .Refused, .Kernel_Status, 2, 0, 0, i64(priv_map))
 		}
-		defer system.memory_unmap(priv_addr)
+		defer _ = system.memory_unmap(priv_addr)
 		priv_bytes := ([^]u8)(priv_addr)[:size]
 		intrinsics.mem_copy_non_overlapping(raw_data(priv_bytes), raw_data(src), int(size))
 		tree_digest := pr.recipe_hash_output(.Tree, priv_bytes) or hash_refusal {
@@ -584,7 +584,7 @@ read_output :: proc "c" (output_hash_hex: ^system.Bytes_To_Read, entry_name: ^st
 			if tree_map != .Succeeded {
 				return call_outcome.fail(error, system.own_operation_outcome(tree_map), .Refused, .Kernel_Status, 1, 0, 0, i64(tree_map))
 			}
-			defer system.memory_unmap(tree_addr)
+			defer _ = system.memory_unmap(tree_addr)
 			tree_bytes, read_status := pr.private_store_read(&service_state.store, pr.private_object_name_text(&tree_name), ([^]u8)(tree_addr)[:tree_size])
 			if read_status != .Ok || u64(len(tree_bytes)) != tree_size {
 				return call_outcome.fail(error, .Data_Damaged, .Damaged, .Objects, 1)
@@ -624,7 +624,7 @@ read_output :: proc "c" (output_hash_hex: ^system.Bytes_To_Read, entry_name: ^st
 			if out_map != .Succeeded {
 				return call_outcome.fail(error, .Argument_Refused, .Refused, .Kernel_Status, 3, 0, 0, i64(out_map))
 			}
-			defer system.memory_unmap(out_addr)
+			defer _ = system.memory_unmap(out_addr)
 			intrinsics.mem_copy_non_overlapping(out_addr, raw_data(image_bytes), len(image_bytes))
 			return .Succeeded, i64(img_size)
 		}
@@ -649,7 +649,7 @@ read_output :: proc "c" (output_hash_hex: ^system.Bytes_To_Read, entry_name: ^st
 	if out_map != .Succeeded {
 		return call_outcome.fail(error, .Argument_Refused, .Refused, .Kernel_Status, 3, 0, 0, i64(out_map))
 	}
-	defer system.memory_unmap(out_addr)
+	defer _ = system.memory_unmap(out_addr)
 
 	hasher      := blake3.hasher_make()
 	read_offset := u64(0)
@@ -738,7 +738,7 @@ fetch_object :: proc "c" (hash_hex: ^system.Bytes_To_Read, allow_remote: i64, ou
 	if out_map != .Succeeded {
 		return call_outcome.fail(error, .Argument_Refused, .Refused, .Kernel_Status, 3, 0, 0, i64(out_map))
 	}
-	defer system.memory_unmap(out_addr)
+	defer _ = system.memory_unmap(out_addr)
 
 	hasher      := blake3.hasher_make()
 	read_offset := u64(0)
@@ -770,7 +770,7 @@ fetch_object :: proc "c" (hash_hex: ^system.Bytes_To_Read, allow_remote: i64, ou
 		if priv_map != .Succeeded {
 			return call_outcome.fail(error, system.own_operation_outcome(priv_map), .Refused, .Kernel_Status, 1, 0, 0, i64(priv_map))
 		}
-		defer system.memory_unmap(priv_addr)
+		defer _ = system.memory_unmap(priv_addr)
 		tree_bytes, tr_status := pr.private_store_read(&service_state.store, target_text, ([^]u8)(priv_addr)[:target_size])
 		if tr_status != .Ok || u64(len(tree_bytes)) != target_size {
 			return call_outcome.fail(error, .Data_Damaged, .Damaged, .Objects, 1)
@@ -951,13 +951,13 @@ build_c :: proc "c" (source_name: ^string, source: system.Lent({ .Read }), sourc
 	if copy_status != .Succeeded {
 		return call_outcome.fail(error, system.own_operation_outcome(copy_status), .Refused, .Kernel_Status, pr.C_BUILD_ARGUMENT_SOURCE, 0, 0, i64(copy_status))
 	}
-	defer system.memory_unmap(copy_address)
+	defer _ = system.memory_unmap(copy_address)
 	caller_address, caller_status := system.memory_map(source.handle, {})
 	if caller_status != .Succeeded {
 		return call_outcome.fail(error, .Argument_Refused, .Refused, .Kernel_Status, pr.C_BUILD_ARGUMENT_SOURCE, 0, 0, i64(caller_status))
 	}
 	intrinsics.mem_copy_non_overlapping(copy_address, caller_address, int(source_size))
-	system.memory_unmap(caller_address)
+	_ = system.memory_unmap(caller_address)
 	work.source_memory = source_memory
 	work.source        = ([^]u8)(copy_address)[:source_size]
 	pr.c_build_recipe(c_builder.compiler_hash, c_builder.assembler_hash, name, blake3.hash(work.source), &export_spec) or refusal {
@@ -1011,7 +1011,7 @@ build_c :: proc "c" (source_name: ^string, source: system.Lent({ .Read }), sourc
 	// pieces, and out only with the bytes that its output hash names: a
 	// caller that changes its memory during the read gets a refusal.
 	bytes, read_refusal := recipes_core.output_read(&service_state, export_result.output_hash, ([^]u8)(module_address)[:length])
-	system.memory_unmap(module_address)
+	_ = system.memory_unmap(module_address)
 	// The bytes of the store that are not the bytes of the output hash are
 	// a damaged module, which goes out to no caller.
 	if read_refusal == .Store_Damaged {

@@ -514,13 +514,13 @@ stream_end_close :: proc "contextless" (end: ^Stream_End) {
 		}
 	}
 	if end.ring_address != nil {
-		memory_unmap(end.ring_address)
+		_ = memory_unmap(end.ring_address)
 	}
 	if end.end_words != nil {
-		memory_unmap(end.end_words)
+		_ = memory_unmap(end.end_words)
 	}
 	if raw_data(end.description_file) != nil {
-		memory_unmap(raw_data(end.description_file))
+		_ = memory_unmap(raw_data(end.description_file))
 	}
 	handles := [4]Handle {end.ring_memory, end.end_memory, end.description_memory, end.terms_memory}
 
@@ -681,7 +681,7 @@ stream_end_take :: proc "contextless" (given: output.Given_End, record: ring.Rec
 		status = map_status
 		if status == .Succeeded {
 			intrinsics.mem_copy_non_overlapping(&end.condition_bytes[0], address, size_of(output.Writer_Condition))
-			memory_unmap(address)
+			_ = memory_unmap(address)
 			end.condition_given = true
 		}
 		close(Handle(given.condition))
@@ -1710,7 +1710,7 @@ input_source_names :: proc "contextless" (stream: ^Record_Input_With_Terms($Reco
 	if status != .Succeeded {
 		return {}, 0, 0, false
 	}
-	defer memory_unmap(address)
+	defer _ = memory_unmap(address)
 	return output.source_names_of_page(([^]u8)(address)[:output.SOURCE_NAMES_PAGE_BYTES])
 }
 
@@ -1771,7 +1771,7 @@ input_terms :: proc "contextless" (stream: ^Record_Input_With_Terms($Record_Type
 	if status != .Succeeded {
 		return false
 	}
-	defer memory_unmap(address)
+	defer _ = memory_unmap(address)
 	intrinsics.mem_copy_non_overlapping(into, address, size_of(Terms_Type))
 	return true
 }

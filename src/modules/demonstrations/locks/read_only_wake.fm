@@ -38,8 +38,8 @@ read_only_wake_case :: proc "contextless" () {
 	if writable_status != .Succeeded || readable_status != .Succeeded {
 		return
 	}
-	defer system.memory_unmap(writable)
-	defer system.memory_unmap(readable)
+	defer _ = system.memory_unmap(writable)
+	defer _ = system.memory_unmap(readable)
 	read_only_waiter_word = (^u32)(writable)
 	waiter, started      := system.thread_start(read_only_waiter, nil)
 	if started != .Succeeded {

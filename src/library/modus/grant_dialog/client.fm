@@ -84,7 +84,7 @@ ask :: proc "contextless" (client: ^Client, requests: ^ring.Ring, tag: u32, imag
 	bytes := ([^]u8)(address)[:total]
 	copy(bytes, added)
 	copy(bytes[len(added):], removed)
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	connection         := &client.connection
 	given, give_status := system.give(connection.ring_memory, memory, {.Read})
 	if give_status != .Succeeded {
@@ -99,7 +99,7 @@ ask :: proc "contextless" (client: ^Client, requests: ^ring.Ring, tag: u32, imag
 		// The copy is the one holding that came from memory. The display
 		// reads the object by system.memory_read, so a revocation during a
 		// reading is a status there, never a fault.
-		system.handle_revoke(memory)
+		_, _ = system.handle_revoke(memory)
 		if system.connection_to_renew(outcome) {
 			disconnect(client)
 		}

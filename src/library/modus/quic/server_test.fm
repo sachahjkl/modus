@@ -120,7 +120,7 @@ harness_make :: proc(client_count: int, client_address := u32(0), record_count :
 	error: errors.Error_Record
 	secret := string(server_configuration.tls.server_private_key[:])
 	result := harness.client_configuration.tls.server_public_key[:]
-	harness.cryptography.ed25519_public_key(&secret, &result, &error)
+	_, _ = harness.cryptography.ed25519_public_key(&secret, &result, &error)
 	server_init(&harness.server, harness.connections, harness.records, harness.streams, &server_configuration, &harness.cryptography, &harness.server_generator, limits, &error)
 
 	for index in 0..<client_count {

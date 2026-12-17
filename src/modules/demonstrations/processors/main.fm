@@ -253,7 +253,7 @@ spin :: proc "c" (parameter: rawptr) -> ! {
 processors_same :: proc "contextless" () -> (count: u64) {
 	for index in 0..<processor_count {
 		report: op.Processor_Report
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), index, u64(uintptr(&report)), size_of(report))
+		_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), index, u64(uintptr(&report)), size_of(report))
 		count += report.same
 	}
 
@@ -338,13 +338,13 @@ compute :: proc "c" (parameter: rawptr) -> ! {
 load_measure :: proc "contextless" (elapsed: u64) {
 	for &processor, index in processors[:min(processor_count, PROCESSOR_ROWS)] {
 		report: op.Processor_Report
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), u64(index), u64(uintptr(&report)), size_of(report))
+		_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), u64(index), u64(uintptr(&report)), size_of(report))
 		processor.load      = min((report.busy_time - processor.busy_time) * 100 / max(elapsed, 1), 100)
 		processor.busy_time = report.busy_time
 		processor.name      = {}
 		if report.process != 0 {
 			process: op.Process_Report
-			system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), report.process, u64(uintptr(&process)), size_of(process))
+			_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), report.process, u64(uintptr(&process)), size_of(process))
 			processor.name = process.name
 		}
 	}

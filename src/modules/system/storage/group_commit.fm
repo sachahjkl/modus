@@ -139,7 +139,7 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 	if decision == .Flush_First {
 		if group_batch.store_count == 0 {
 			// Single large commit: run normal solo plan_commit directly.
-			return false, false, .Succeeded
+			return false, false
 		}
 		plan_drop()
 		return false, true, .Callee_Busy
@@ -233,7 +233,7 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 		stage_hash_gone[:hash_count],
 	) or {
 		if group_batch.store_count == 0 {
-			return false, false, .Succeeded
+			return false, false
 		}
 		plan_drop()
 		return false, true, .Callee_Busy
@@ -247,7 +247,7 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 	group_participants[slot] = {}
 	group_last_staged_slot   = slot
 	group_call_staged        = true
-	return true, false, .Succeeded
+	return true, false
 }
 
 @(private = "file")

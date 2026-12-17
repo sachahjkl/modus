@@ -259,12 +259,12 @@ fail_gives_the_outcome_and_the_value_0 :: proc(t: ^testing.T) {
 		if fails {
 			return fail_with_value_first(error, .Data_Damaged, .Damaged, .Blocks, 1)
 		}
-		return 7, .Succeeded
+		return 7
 	}
 
 	outer :: proc "contextless" (fails: bool, error: ^errors.Error_Record) -> (value: i64, outcome: Call_Outcome) {
 		inner_value := inner(fails, error) or_return
-		return inner_value * 3, .Succeeded
+		return inner_value * 3
 	}
 	record = {}
 	tripled, passed := outer(true, &record)

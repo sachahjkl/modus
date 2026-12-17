@@ -9,7 +9,6 @@
 #module site
 
 #import "checks"
-#import "std:strings"
 #import "foundation"
 #import "modus:contract/value_kinds"
 #import "rt"

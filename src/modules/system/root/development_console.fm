@@ -185,7 +185,7 @@ development_console_start :: proc "contextless" (caller: ^Started, record: ring.
 	// Reading by handle turns revoked and uncommitted pages into refusals.
 	bytes := ([^]u8)(target)[:size_of(pr.Development_Console)]
 	if _, status := system.memory_read(handle, 0, bytes); status != .Succeeded {
-		system.memory_unmap(target)
+		_ = system.memory_unmap(target)
 		return kernel_refused(values, command, status)
 	}
 	console := (^pr.Development_Console)(target)

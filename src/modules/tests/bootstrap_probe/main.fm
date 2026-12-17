@@ -311,7 +311,7 @@ buffer_alloc :: proc "contextless" (pages: u64) -> Owned_Buffer {
 @(private = "file")
 buffer_free :: proc "contextless" (buf: ^Owned_Buffer) {
 	if raw_data(buf.bytes) != nil {
-		system.memory_unmap(raw_data(buf.bytes))
+		_ = system.memory_unmap(raw_data(buf.bytes))
 	}
 	if buf.handle != 0 {
 		system.close(buf.handle)
@@ -699,7 +699,7 @@ run_chibicc_self_host :: proc "contextless" () {
 		}
 		entry_fn := (proc "c" (record_address: i64) -> i64)(rawptr(exp_addr))
 		word     := entry_fn(i64(uintptr(&call)))
-		system.arena_end(&stage1_arena)
+		_ = system.arena_end(&stage1_arena)
 		_         = system.module_space_release(&space, place, &load_err)
 		diag_len := min(int(call.diagnostic_size), len(stage1_diagnostic))
 		if word != i64(C_Compile_Result.Refused) || !bytes_contains(stage1_diagnostic[:diag_len], "chibicc/broken.c:1:") {
@@ -760,7 +760,7 @@ run_chibicc_self_host :: proc "contextless" () {
 		entry_fn := (proc "c" (record_address: i64) -> i64)(rawptr(exp_addr))
 		word     := entry_fn(i64(uintptr(&call)))
 		if word != i64(C_Compile_Result.Done) || call.text == nil || call.text_size == 0 {
-			system.arena_end(&stage1_arena)
+			_ = system.arena_end(&stage1_arena)
 			_ = system.module_space_release(&space, place, &load_err)
 			buffer_free(&src_buf)
 			wrong("stage 1 compile_record_at failed", u64(index), u64(word))
@@ -769,20 +769,20 @@ run_chibicc_self_host :: proc "contextless" () {
 		expected_span := stage0_spans[index]
 		expected_text := stage0_asm.bytes[expected_span.offset:expected_span.offset + expected_span.length]
 		if !bytes_equal(unit_text, expected_text) {
-			system.arena_end(&stage1_arena)
+			_ = system.arena_end(&stage1_arena)
 			_ = system.module_space_release(&space, place, &load_err)
 			buffer_free(&src_buf)
 			wrong("stage 1 assembly text diverged from stage 0", u64(index), u64(len(unit_text)))
 		}
 		if stage1_asm_used + call.text_size > u64(len(stage1_asm.bytes)) {
-			system.arena_end(&stage1_arena)
+			_ = system.arena_end(&stage1_arena)
 			_ = system.module_space_release(&space, place, &load_err)
 			buffer_free(&src_buf)
 			wrong("stage 1 joined assembly overflow", stage1_asm_used + call.text_size, u64(len(stage1_asm.bytes)))
 		}
 		intrinsics.mem_copy_non_overlapping(&stage1_asm.bytes[stage1_asm_used], call.text, int(call.text_size))
 		stage1_asm_used += call.text_size
-		system.arena_end(&stage1_arena)
+		_ = system.arena_end(&stage1_arena)
 		if !system.module_space_release(&space, place, &load_err) {
 			buffer_free(&src_buf)
 			wrong("stage 1 module_space_release failed", u64(index), 0)

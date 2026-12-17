@@ -1056,7 +1056,7 @@ connection_answer :: proc "contextless" (connection: ^Service_Connection, record
 	region_pages, size_status := system.memory_size(connection.region_memory)
 	if ring_status != .Succeeded || map_status != .Succeeded || size_status != .Succeeded {
 		if map_status == .Succeeded {
-			system.memory_unmap(address)
+			_ = system.memory_unmap(address)
 		}
 		refused := ring_status != .Succeeded ?ring_status: map_status != .Succeeded ?map_status: size_status
 		// Root returned Ok for Connect, so root holds the connection until told.
@@ -1314,7 +1314,7 @@ connection_end :: proc "contextless" (connection: ^Service_Connection, tell: boo
 		system.ring_close(&connection.calls)
 	}
 	if connection.region != nil {
-		system.memory_unmap(raw_data(connection.region))
+		_ = system.memory_unmap(raw_data(connection.region))
 	}
 
 	for handle in ([3]system.Handle { connection.process, connection.ring_memory, connection.region_memory }) {

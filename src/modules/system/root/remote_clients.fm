@@ -513,7 +513,7 @@ client_grant_of :: proc "contextless" (caller: ^Started, row_number: u64, serial
 	if uses, known := remote.client_uses_of_word(row.uses); !known || .Calls not_in uses {
 		return {}, root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Grants, 2)
 	}
-	return {place = place + 1, serial = row.serial, principal = row.principal, key = row.key}, .Succeeded
+	return {place = place + 1, serial = row.serial, principal = row.principal, key = row.key}
 }
 
 // connection_principal gives the principal that the caller of a connection

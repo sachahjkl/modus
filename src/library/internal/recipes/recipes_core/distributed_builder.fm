@@ -274,7 +274,7 @@ remote_build_arguments_write :: proc "contextless" (spec: ^pr.Recipe_Spec, outpu
 	}
 
 	copy(bytes[offset:], spec.arguments[:spec.arguments_length])
-	return bytes, .None
+	return bytes
 }
 
 // remote_build_arguments_read is the border of the arguments of the export
@@ -438,7 +438,7 @@ remote_recipes_serve :: proc "contextless" (host: ^Remote_Recipes_Host, export_w
 	written := object_cache.encode_realisation_record(&record, result) or {
 		return 0, 0, .Callee_Unavailable
 	}
-	return 1, written, .Succeeded
+	return 1, written
 }
 
 // ---- The graph and the pool ----

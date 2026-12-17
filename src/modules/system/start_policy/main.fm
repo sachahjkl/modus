@@ -151,7 +151,7 @@ row_start :: proc "contextless" (index: int) -> bool {
 	}
 	prepared := wiring_rows.row_list_prepare(&list, index, running[:list.row_count], list_page, reader_lend)
 	if prepared.give_back {
-		command_call(.Wire, {0 = u64(root_ring.Wire_Step.Apply)})
+		_, _ = command_call(.Wire, {0 = u64(root_ring.Wire_Step.Apply)})
 	}
 	switch prepared.outcome {
 	case .Reader_Not_Running:

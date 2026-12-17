@@ -54,7 +54,7 @@ the_anchors_and_the_sequences_of_arabic :: proc(t: ^testing.T) {
 	teh, _   := glyph_of(&font, 0x062A)
 	fatha, _ := glyph_of(&font, 0x064E)
 	parts: [SEQUENCE_LIMIT]int
-	script_substitution(&font, arab, {'c', 'c', 'm', 'p'}, teh, parts[:], &test_budget)
+	_, _ = script_substitution(&font, arab, {'c', 'c', 'm', 'p'}, teh, parts[:], &test_budget)
 	_, dy, found, _ := mark_anchor_offset(&font, arab, .Mark, parts[1], fatha, &test_budget)
 	testing.expect(t, found && dy > 0, "the fatha sits above the dots of teh")
 	// No anchor: a body as the mark, which no coverage of marks holds, and

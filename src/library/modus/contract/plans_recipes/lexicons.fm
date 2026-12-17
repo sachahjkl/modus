@@ -53,7 +53,7 @@ Source_Resolver_Status :: enum u8 {
 
 // Closed set of refusal reasons for the pins, source resolution, and the
 // development field of a lexicon.
-Lexicon_Refusal :: enum u8 {
+@(error) Lexicon_Refusal :: enum u8 {
 	None = 0,
 	Invalid_Pin_Name = 1,
 	Zero_Hash        = 2,
@@ -516,7 +516,7 @@ lexicon_development_module_make :: proc "contextless" (name: string, module_hash
 	copy(mod.name_bytes[:len(raw)], raw)
 	mod.name_length = u8(len(raw))
 	mod.module_hash = module_hash
-	return mod, .None
+	return mod
 }
 
 // lexicon_development_store_make constructs a validated Lexicon_Development_Store.
@@ -534,7 +534,7 @@ lexicon_development_store_make :: proc "contextless" (name: string, rights: Plan
 		return {}, .Bad_Store_Rights
 	}
 	store.rights_word = u64(rights)
-	return store, .None
+	return store
 }
 
 // lexicon_development_spec_validate_structure validates the standalone structural
@@ -725,7 +725,7 @@ lexicon_development_spec_hash :: proc "contextless" (spec: ^Lexicon_Development_
 	if enc.overflow {
 		return {}, .Buffer_Too_Small
 	}
-	return blake3.derive_key(LEXICON_DEVELOPMENT_HASH_DOMAIN, buf[:enc.position]), .None
+	return blake3.derive_key(LEXICON_DEVELOPMENT_HASH_DOMAIN, buf[:enc.position])
 }
 
 // lexicon_development_grant_diff computes which module connections and store
@@ -788,7 +788,7 @@ lexicon_development_grant_diff :: proc "contextless" (
 	}
 
 	diff.needs_consent = diff.added_module_count > 0 || diff.added_store_count > 0
-	return diff, .None
+	return diff
 }
 
 @(private)
@@ -896,5 +896,5 @@ lexicon_development_spec_from_declaration :: proc "contextless" (
 	if struct_ref, _ := lexicon_development_spec_validate_structure(&spec); struct_ref != .None {
 		return {}, struct_ref
 	}
-	return spec, .None
+	return spec
 }

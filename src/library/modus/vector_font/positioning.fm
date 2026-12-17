@@ -52,12 +52,12 @@ mark_anchor_offset :: proc "contextless" (font: ^Font_File, script: Feature_Tag,
 			}
 			dx, dy, found = mark_subtable_offset(subtable, attach_to, mark) or_return
 			if found {
-				return dx, dy, true, .None
+				return dx, dy, true
 			}
 		}
 	}
 
-	return 0, 0, false, .None
+	return 0, 0, false
 }
 
 // mark_subtable_offset reads one subtable of format 1 of a lookup of type 4
@@ -87,11 +87,11 @@ mark_subtable_offset :: proc "contextless" (subtable: []u8, attach_to, mark: int
 	}
 	mark_index := coverage_index_of(mark_coverage, mark) or_return
 	if mark_index < 0 {
-		return 0, 0, false, .None
+		return 0, 0, false
 	}
 	base_index := coverage_index_of(base_coverage, attach_to) or_return
 	if base_index < 0 {
-		return 0, 0, false, .None
+		return 0, 0, false
 	}
 	mark_count, mark_count_read := read_u16(mark_array, 0)
 	base_count, base_count_read := read_u16(base_array, 0)
@@ -114,11 +114,11 @@ mark_subtable_offset :: proc "contextless" (subtable: []u8, attach_to, mark: int
 	}
 	// An offset of 0: the glyph has no anchor of this class.
 	if base_anchor_offset == 0 || mark_anchor_offset == 0 {
-		return 0, 0, false, .None
+		return 0, 0, false
 	}
 	mark_x, mark_y := anchor_read(mark_array, mark_anchor_offset) or_return
 	base_x, base_y := anchor_read(base_array, base_anchor_offset) or_return
-	return base_x - mark_x, base_y - mark_y, true, .None
+	return base_x - mark_x, base_y - mark_y, true
 }
 
 // anchor_read reads an anchor of format 1, 2 or 3: its x and its y. The
@@ -137,5 +137,5 @@ anchor_read :: proc "contextless" (array: []u8, offset: int) -> (x, y: int, prob
 	if format < 1 || format > 3 {
 		return 0, 0, .Unknown_Format
 	}
-	return x, y, .None
+	return x, y
 }

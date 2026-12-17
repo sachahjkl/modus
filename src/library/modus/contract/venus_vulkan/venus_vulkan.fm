@@ -461,7 +461,7 @@ Image_Aspect_Flag :: enum u32 {
 Image_Aspects :: bit_set[Image_Aspect_Flag; u32]
 
 // Why an encoder, a decoder, the ring or the translator refused an input.
-Venus_Problem :: enum u8 {
+@(error) Venus_Problem :: enum u8 {
 	None = 0,
 	Buffer_Too_Short,
 	Stream_Empty,
@@ -761,7 +761,7 @@ command_begin :: proc "contextless" (encoder: ^Encoder, command_type: Command_Ty
 	mark = encoder.used_bytes
 	put_u32(encoder, u32(command_type))
 	put_u32(encoder, transmute(u32) flags)
-	return mark, .None
+	return mark
 }
 
 @(private)

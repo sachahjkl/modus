@@ -299,7 +299,7 @@ mesh_client_begin :: proc "contextless" (identity: [32]u8, frame: []u8, error: ^
 	}
 
 	// A place of an ended request that nobody read holds its end.
-	machine_wire.mesh_answer_accept(&link.session, session_identifier, nil)
+	_, _, _, _, _ = machine_wire.mesh_answer_accept(&link.session, session_identifier, nil)
 	return nil, mesh_failed(call_outcome.fail(error, .Callee_Busy, .Full, .Requests, 2, 0, MESH_STREAMS_PER_LINK))
 }
 
@@ -907,7 +907,7 @@ mesh_client_work :: proc "contextless" (now_us: u64) -> (deadline_us: u64) {
 						extra, finished, reset = quic.stream_read(connection, item.stream, probe[:])
 						if extra > 0 {
 							quic.stream_reset(connection, item.stream, u64(remote.Stream_Error.Too_Large))
-							machine_wire.mesh_answer_accept(&link.session, item.session_identifier, nil)
+							_, _, _, _, _ = machine_wire.mesh_answer_accept(&link.session, item.session_identifier, nil)
 							item.phase   = .Ended
 							item.outcome = .Answer_Unreadable
 							mesh_pairing_abandon(&link, item.kind, false)
@@ -917,7 +917,7 @@ mesh_client_work :: proc "contextless" (now_us: u64) -> (deadline_us: u64) {
 					if reset {
 						// The other machine reset the stream after the request
 						// left: it can have run.
-						machine_wire.mesh_answer_accept(&link.session, item.session_identifier, nil)
+						_, _, _, _, _ = machine_wire.mesh_answer_accept(&link.session, item.session_identifier, nil)
 						item.phase   = .Ended
 						item.outcome = .Connection_Ended_During_The_Call
 						mesh_pairing_abandon(&link, item.kind, false)

@@ -567,7 +567,7 @@ continue_all :: proc "c" (result: ^[]Thread_Row, error: ^errors.Error_Record) ->
 	if failure := session_of_caller(error); failure != .Succeeded {
 		return failure, 0
 	}
-	breaks_apply()
+	_ = breaks_apply()
 	first_failure := call_outcome.Call_Outcome.Succeeded
 
 	for number in 0..<u64(THREAD_CAPACITY) {
@@ -727,7 +727,7 @@ frame_of_arguments :: proc "contextless" (thread: i64, frame: i64, needs_object:
 	if needs_object && place.found.object == nil {
 		return {}, refuse(error, .Nothing_Has_That_Name, .Absent, .Debug_Objects, 2)
 	}
-	return place, .Succeeded
+	return place
 }
 
 @(rodata)
@@ -916,7 +916,7 @@ path_value :: proc "contextless" (thread: i64, frame: i64, text: string, argumen
 		// value: the step of the path, from 1; found: why (debugging.Resolve_Problem).
 		return {}, refuse(error, .Argument_Refused, .Bad_Value, .None, argument, i64(step) + 1, i64(path.step_count), i64(resolve_problem))
 	}
-	return {located = located, object = start.object}, .Succeeded
+	return {located = located, object = start.object}
 }
 
 // value gives one variable or one global by a path, as one row for each of its parts: the fields of a record, the elements of an array or of a slice, or one row for a value with no part; each row has the name, the type, the value by its type and the address.
@@ -1158,7 +1158,7 @@ break_at :: proc "c" (place: ^string, result: ^[]Break_Row, error: ^errors.Error
 // its package. A failure gives the result of the export.
 address_of_text :: proc "contextless" (text: string, argument: i64, error: ^errors.Error_Record) -> (address: u64, failure: call_outcome.Call_Outcome) {
 	if parsed, is_address := debugging.address_parse(text); is_address {
-		return parsed, .Succeeded
+		return parsed
 	}
 	named: Named_Value
 	// A variable of a frame has no thread here: -1 names none.
@@ -1169,7 +1169,7 @@ address_of_text :: proc "contextless" (text: string, argument: i64, error: ^erro
 	if !named.located.in_memory {
 		return 0, refuse(error, .Argument_Refused, .Bad_Value, .None, argument)
 	}
-	return named.located.address, .Succeeded
+	return named.located.address
 }
 
 // watch sets a data breakpoint on the bytes that the process writes, and gives one row for each breakpoint of the debugger.
@@ -1288,11 +1288,11 @@ step_one :: proc "contextless" (number: u64, deadline: u64) -> (stepped: bool, a
 
 	for {
 		record := system.fault_record_next(deadline) or {
-			return false, false, .Succeeded
+			return false, false
 		}
 		record_keep(record, record.thread == number)
 		if record.thread == number {
-			return true, record.kind == u64(op.Fault_Kind.Debug) && record.error_code & op.DEBUG_STATUS_BREAKPOINTS != 0, .Succeeded
+			return true, record.kind == u64(op.Fault_Kind.Debug) && record.error_code & op.DEBUG_STATUS_BREAKPOINTS != 0
 		}
 	}
 }
@@ -1466,14 +1466,14 @@ call_run_to_return :: proc "contextless" (number: u64, return_address: u64, stac
 		}
 
 		if place < 0 {
-			return false, false, .Succeeded
+			return false, false
 		}
 		text := "the return of a call, for step_over"
 		session.breaks[place] = {kind = .Execute, address = return_address, place_count = len(text)}
 		copy(session.breaks[place].place[:], text)
 		session.step_over = {active = true, thread = number, place = place, stack = stack_after_return}
 		if status = breaks_apply(); status != .Succeeded {
-			step_over_end()
+			_ = step_over_end()
 			return false, false, status
 		}
 	}
@@ -1485,7 +1485,7 @@ call_run_to_return :: proc "contextless" (number: u64, return_address: u64, stac
 
 		for {
 			record := system.fault_record_next(deadline) or {
-				return false, false, .Succeeded
+				return false, false
 			}
 			record_keep(record, false, record.thread == number ?session.step_over.place: -1)
 			if record.thread == number {

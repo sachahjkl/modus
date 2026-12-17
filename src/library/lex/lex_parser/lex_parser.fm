@@ -1903,7 +1903,7 @@ factor_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
 	text      := parser.tree.text
 	character := peek(parser)
 	start     := parser.position
-	node      := NO_NODE
+	node: Node_Index
 	allows_postfix := false
 	switch {
 	case character == '-':
@@ -2795,7 +2795,7 @@ literal_read :: proc "contextless" (parser: ^Parser, start: int) -> Node_Index {
 				break
 			}
 		}
-		val := NO_NODE
+		val: Node_Index
 		if equal_accept(parser) {
 			field := node_add_raw(parser, {
 					kind     = .Literal_Field,

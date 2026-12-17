@@ -376,7 +376,7 @@ capture_open :: proc "contextless" (index: int, record: ring.Record) {
 		}
 		if give_status != .Succeeded {
 			if map_status == .Succeeded {
-				system.memory_unmap(address)
+				_ = system.memory_unmap(address)
 			}
 			system.close(memory)
 			capture_refuse(client, "the memory does not map")
@@ -432,7 +432,7 @@ capture_pictures_leave :: proc "contextless" () {
 		return
 	}
 	if capture.mapped != nil {
-		system.memory_unmap(capture.mapped)
+		_ = system.memory_unmap(capture.mapped)
 	}
 	if capture.memory != 0 {
 		system.close(capture.memory)
@@ -451,7 +451,7 @@ capture_end :: proc "contextless" (why: string) {
 		return
 	}
 	if capture.mapped != nil {
-		system.memory_unmap(capture.mapped)
+		_ = system.memory_unmap(capture.mapped)
 	}
 	if capture.memory != 0 {
 		system.close(capture.memory)

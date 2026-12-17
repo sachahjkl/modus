@@ -49,7 +49,7 @@ pending :: proc "contextless" (stream: ^Stream) -> bool {
 receive :: proc "contextless" (stream: ^Stream, input: []u8) -> (int, tls.Tls_Error) {
 	if stream == nil || stream.client.phase == .Initial do return 0, .Invalid_Argument
 	if stream.terminal != .None do return 0, stream.terminal
-	if pending(stream) do return 0, .None
+	if pending(stream) do return 0
 	used := 0
 
 	for {
@@ -80,7 +80,7 @@ receive :: proc "contextless" (stream: ^Stream, input: []u8) -> (int, tls.Tls_Er
 		break
 	}
 
-	return used, .None
+	return used
 }
 
 // A zero count with no error means the caller must drain output or
@@ -88,7 +88,7 @@ receive :: proc "contextless" (stream: ^Stream, input: []u8) -> (int, tls.Tls_Er
 send :: proc "contextless" (stream: ^Stream, input: []u8) -> (int, tls.Tls_Error) {
 	if stream == nil || stream.client.phase == .Initial do return 0, .Invalid_Argument
 	if stream.terminal != .None do return 0, stream.terminal
-	if pending(stream) || stream.client.phase != .Connected || len(input) == 0 do return 0, .None
+	if pending(stream) || stream.client.phase != .Connected || len(input) == 0 do return 0
 	count := min(len(input), tls.MAX_PLAINTEXT_SIZE)
 	record, status := tls.client_write_application_data(&stream.client, stream.outgoing[:], input[:count])
 	if status != .None {
@@ -96,7 +96,7 @@ send :: proc "contextless" (stream: ^Stream, input: []u8) -> (int, tls.Tls_Error
 		return 0, status
 	}
 	stream.outbound = record
-	return count, .None
+	return count
 }
 
 // Call only after offering all transport bytes, including the final read.

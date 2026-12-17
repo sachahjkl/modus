@@ -29,7 +29,7 @@ build_target :: #import "base:target"
 // chooses both.
 CFF_COMPILED_IN :: #config(WRITTEN_SHAPING_COMPILED_IN, build_target.OS != .Freestanding && build_target.OS != .Modus)
 
-Font_Problem :: enum u8 {
+@(error) Font_Problem :: enum u8 {
 	None, // No problem.
 	Too_Short, // A read past the end of the file or of a table.
 	Missing_Table, // head, hhea, maxp, hmtx or cmap is not there, or neither glyf with loca nor CFF nor CFF2.
@@ -157,9 +157,9 @@ collection_face_offset :: proc "contextless" (bytes: []u8, face: int) -> (offset
 		place := read_u32(bytes, 12 + 4 * face) or {
 			return 0, .Too_Short
 		}
-		return place, .None
+		return place
 	}
-	return 0, .None
+	return 0
 }
 
 // font_open finds the tables of a font file. directory is the place of the
@@ -294,7 +294,7 @@ font_open :: proc "contextless" (bytes: []u8, directory: int = 0) -> (font: Font
 			return font, .Unknown_Format
 		}
 	}
-	return font, .None
+	return font
 }
 
 // The subtable of format 12: a header of 16 bytes (format, reserved,
@@ -328,7 +328,7 @@ long_map_groups_check :: proc "contextless" (table: []u8) -> (groups: int, probl
 		previous = last
 	}
 
-	return count, .None
+	return count
 }
 
 // The places in a subtable of format 4 of the cmap: the count of segments
@@ -370,7 +370,7 @@ character_map_segments_check :: proc "contextless" (table: []u8) -> (segments: i
 		previous = end
 	}
 
-	return segments, .None
+	return segments
 }
 
 // glyph_of gives the glyph of a character: from the cmap of format 12 when
@@ -420,7 +420,7 @@ glyph_of :: proc "contextless" (font: ^Font_File, character: rune) -> (glyph: in
 		if glyph == 0 || glyph >= font.glyph_count {
 			return 0, .No_Glyph
 		}
-		return glyph, .None
+		return glyph
 	}
 
 	return 0, .No_Glyph
@@ -450,7 +450,7 @@ long_map_glyph_of :: proc "contextless" (font: ^Font_File, character: rune) -> (
 			if glyph <= 0 || glyph >= font.glyph_count {
 				return 0, .No_Glyph
 			}
-			return glyph, .None
+			return glyph
 		}
 	}
 
@@ -488,7 +488,7 @@ glyph_data :: proc "contextless" (font: ^Font_File, glyph: int) -> (data: []u8, 
 	if !ok_start || !ok_end || start > end || end > font.glyf.length {
 		return nil, .Too_Short
 	}
-	return font.bytes[font.glyf.offset + start:][:end - start], .None
+	return font.bytes[font.glyf.offset + start:][:end - start]
 }
 
 // glyph_outline reads the outline of a glyph into the memory of the caller.

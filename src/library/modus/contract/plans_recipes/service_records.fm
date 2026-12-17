@@ -670,7 +670,7 @@ inputs_tree_build :: proc "contextless" (sandbox: ^Builder_Sandbox_Spec, output:
 	encoded := tree_hash.tree_encode(entries[:sandbox.input_count], output) or {
 		return 0, .Malformed_Output
 	}
-	return encoded, .None
+	return encoded
 }
 
 // realisation_row_of gives the row of one realisation and its origin word.

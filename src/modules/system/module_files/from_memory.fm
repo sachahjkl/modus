@@ -26,7 +26,7 @@ nickname_check :: proc "contextless" (nickname: ^string, name_copy: ^[disk_proce
 	name     = string(name_copy[:name_length])
 	refusal := disk_process.nickname_refusal(name, len(nickname_text), 1, use)
 	if refusal.kind == 0 {
-		return name, .Succeeded
+		return name
 	}
 	error^ = refusal
 	switch refusal.kind {
@@ -103,7 +103,7 @@ put :: proc "c" (nickname: ^string, module: system.Lent({ .Read }), size: i64, r
 	count := int(size)
 	stream: module_files_core.File_Stream
 	if status := module_files_core.file_stream_begin(&stream, &client_file_store, name); status != .Ok {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		return store_failure(error, &stream.store_error, status, .File, name)
 	}
 	defer file_stream_abandon_reported(&stream)
@@ -112,12 +112,12 @@ put :: proc "c" (nickname: ^string, module: system.Lent({ .Read }), size: i64, r
 		taken := min(len(piece), count - stream.written)
 		intrinsics.mem_copy_non_overlapping(&piece[0], rawptr(uintptr(address) + uintptr(stream.written)), taken)
 		if status := module_files_core.file_stream_piece(&stream, piece[:taken]); status != .Ok {
-			system.memory_unmap(address)
+			_ = system.memory_unmap(address)
 			return store_failure(error, &stream.store_error, status, .File, name)
 		}
 	}
 
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	hash, status := module_files_core.file_stream_end(&stream)
 	if status != .Ok {
 		return store_failure(error, &stream.store_error, status, .File, name)
@@ -194,13 +194,13 @@ read :: proc "c" (nickname: ^string, module: system.Lent({ .Read, .Write }), err
 		bytes, status := storage.read_range(&store_client, storage.ROOT, name, u64(received), piece[:min(len(piece), count - received)], &store_error)
 		// An answer with no byte before the end would come again for ever.
 		if status != .Ok || len(bytes) == 0 {
-			system.memory_unmap(address)
+			_ = system.memory_unmap(address)
 			return store_failure(error, &store_error, status == .Ok ? .Refused: status, .File, name)
 		}
 		intrinsics.mem_copy_non_overlapping(rawptr(uintptr(address) + uintptr(received)), raw_data(bytes), len(bytes))
 		received += len(bytes)
 	}
 
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	return .Succeeded, i64(count)
 }

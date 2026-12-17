@@ -358,15 +358,15 @@ parse_hex_hash_argument :: proc "contextless" (given: string, error: ^errors.Err
 	copied: [immutable_tree.HASH_HEX_LENGTH + 1]u8
 	count := copy(copied[:], given)
 	if len(given) == 0 {
-		call_outcome.fail_with_value_first(error, .Argument_Refused, .Empty, .Bytes, argument, 0, immutable_tree.HASH_HEX_LENGTH)
+		_, _ = call_outcome.fail_with_value_first(error, .Argument_Refused, .Empty, .Bytes, argument, 0, immutable_tree.HASH_HEX_LENGTH)
 		return {}, false
 	}
 	if len(given) != immutable_tree.HASH_HEX_LENGTH {
-		call_outcome.fail_with_value_first(error, .Argument_Refused, .Bad_Value, .Bytes, argument, i64(len(given)), immutable_tree.HASH_HEX_LENGTH)
+		_, _ = call_outcome.fail_with_value_first(error, .Argument_Refused, .Bad_Value, .Bytes, argument, i64(len(given)), immutable_tree.HASH_HEX_LENGTH)
 		return {}, false
 	}
 	parsed := immutable_tree.hex_to_hash(copied[:count]) or {
-		call_outcome.fail_with_value_first(error, .Argument_Refused, .Bad_Byte, .Bytes, argument)
+		_, _ = call_outcome.fail_with_value_first(error, .Argument_Refused, .Bad_Byte, .Bytes, argument)
 		return {}, false
 	}
 	return parsed, true

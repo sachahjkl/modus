@@ -7,7 +7,6 @@
 #module site
 
 #import "std:collections"
-#import "std:format"
 #import "std:strings"
 #import "modus:contract/errors"
 #import "modus:contract/fixed_addresses"

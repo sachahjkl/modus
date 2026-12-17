@@ -171,7 +171,7 @@ wide_grant_collector_abandon :: proc "contextless" (work: ^Start_Work) {
 @(private = "file")
 collector_link_close :: proc "contextless" (link: ^Collector_Link) {
 	if raw_data(link.region) != nil {
-		system.memory_unmap(raw_data(link.region))
+		_ = system.memory_unmap(raw_data(link.region))
 	}
 	if link.ring.head != nil {
 		system.ring_close(&link.ring)

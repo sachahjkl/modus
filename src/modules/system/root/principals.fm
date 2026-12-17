@@ -914,7 +914,7 @@ principal_lock :: proc "contextless" (completion: ^[7]u64) -> call_outcome.Call_
 	if find("unlock") != nil {
 		return .Succeeded
 	}
-	unlock_start(.Unlock, "")
+	_ = unlock_start(.Unlock, "")
 	return .Succeeded
 }
 

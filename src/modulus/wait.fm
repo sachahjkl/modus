@@ -132,7 +132,7 @@ wait_room_set :: proc "contextless" (thread: ^Thread, process: ^Process, words: 
 	}
 	pages := op.wait_room_pages(words)
 	if pages == u64(thread.wait_room_pages) {
-		return op.wait_room_words(pages), .Succeeded
+		return op.wait_room_words(pages)
 	}
 	room: u64
 	if pages != 0 {
@@ -159,7 +159,7 @@ wait_room_set :: proc "contextless" (thread: ^Thread, process: ^Process, words: 
 	if record := thread.record_in_kernel; record != nil {
 		intrinsics.atomic_store(&record.wait_room_words, u32(op.wait_room_words(pages)))
 	}
-	return op.wait_room_words(pages), .Succeeded
+	return op.wait_room_words(pages)
 }
 
 // wait_room_end gives the pages of the wait room of a thread back to the

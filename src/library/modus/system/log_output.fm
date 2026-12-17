@@ -91,12 +91,12 @@ log_output_open :: proc "contextless" () {
 		return
 	}
 	queue := ring.compartment_open(address, pages, output.compartment_size(size_of(output.Log_Output_Record))) or {
-		memory_unmap(address)
+		_ = memory_unmap(address)
 		return
 	}
 	words, words_status := memory_map(end_memory, {})
 	if words_status != .Succeeded {
-		memory_unmap(address)
+		_ = memory_unmap(address)
 		return
 	}
 	log_output_ring_address, log_output_queue = address, queue
@@ -110,10 +110,10 @@ log_output_open :: proc "contextless" () {
 @(private = "file")
 log_output_close :: proc "contextless" () {
 	if log_output_ring_address != nil {
-		memory_unmap(log_output_ring_address)
+		_ = memory_unmap(log_output_ring_address)
 	}
 	if log_output_end_words != nil {
-		memory_unmap(log_output_end_words)
+		_ = memory_unmap(log_output_end_words)
 	}
 	log_output_ring_address, log_output_end_words = nil, nil
 	log_output_state_set(.Ended)

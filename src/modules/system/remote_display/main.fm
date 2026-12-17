@@ -1402,7 +1402,7 @@ viewer_border_screen :: proc "contextless" (viewer: ^Viewer) -> protocol.Screen 
 // capture_memory_release unmaps and closes the memory of the capture face.
 capture_memory_release :: proc "contextless" () {
 	if capture_mapped != nil {
-		system.memory_unmap(capture_mapped)
+		_ = system.memory_unmap(capture_mapped)
 	}
 	if capture_memory != 0 {
 		system.close(capture_memory)
@@ -1420,7 +1420,7 @@ mirror_pages_of :: proc "contextless" (width, height: u64) -> u64 {
 // size.
 mirror_release :: proc "contextless" () {
 	if mirror != nil {
-		system.memory_unmap(mirror)
+		_ = system.memory_unmap(mirror)
 	}
 	if mirror_memory != 0 {
 		system.close(mirror_memory)

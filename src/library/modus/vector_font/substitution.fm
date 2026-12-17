@@ -121,7 +121,7 @@ script_substitution :: proc "contextless" (font: ^Font_File, script, tag: Featur
 		count  = taken + max(rest, 0)
 	}
 
-	return count, .None
+	return count
 }
 
 // The most glyphs of the sequence of one multiple substitution.
@@ -184,7 +184,7 @@ FEATURE_VARIATION_LIMIT :: 64
 feature_variation_of :: proc "contextless" (table: []u8, feature_index: int, reads: ^int) -> (feature: []u8, substituted: bool, problem: Font_Problem) {
 	variations_offset, has_offset := read_u32(table, 10)
 	if !has_offset || variations_offset == 0 {
-		return nil, false, .None
+		return nil, false
 	}
 	if variations_offset >= len(table) {
 		return nil, false, .Too_Short
@@ -257,13 +257,13 @@ feature_variation_of :: proc "contextless" (table: []u8, feature_index: int, rea
 			if alternate_offset == 0 || alternate_offset >= len(substitution) {
 				return nil, false, .Too_Short
 			}
-			return substitution[alternate_offset:], true, .None
+			return substitution[alternate_offset:], true
 		}
 
-		return nil, false, .None
+		return nil, false
 	}
 
-	return nil, false, .None
+	return nil, false
 }
 
 // The reads of one walk of the scripts, the features and the lookups of a
@@ -474,7 +474,7 @@ gsub_find :: proc "contextless" (font: ^Font_File, script, other_script, tag: Fe
 			if substitute <= 0 || substitute >= font.glyph_count {
 				return 0, .Unknown_Format
 			}
-			return substitute, .None
+			return substitute
 		}
 	}
 
@@ -507,15 +507,15 @@ lookup_subtable :: proc "contextless" (lookup: []u8, number: int, wanted, extens
 			return nil, false, .Unknown_Format
 		}
 		if held_type != wanted {
-			return nil, false, .None
+			return nil, false
 		}
 		subtable, subtable_ok = part_at(subtable, held_offset)
 		if !subtable_ok {
 			return nil, false, .Too_Short
 		}
-		return subtable, true, .None
+		return subtable, true
 	}
-	return subtable, lookup_type == wanted, .None
+	return subtable, lookup_type == wanted
 }
 
 // lookup_multiple_substitution reads one lookup of type 2, or of type 7
@@ -567,10 +567,10 @@ lookup_multiple_substitution :: proc "contextless" (lookup: []u8, glyph: int, ou
 			out[place] = value
 		}
 
-		return glyph_count, true, .None
+		return glyph_count, true
 	}
 
-	return 0, false, .None
+	return 0, false
 }
 
 // lookup_single_substitution reads one lookup: type 1, or type 7 (an
@@ -583,7 +583,7 @@ lookup_single_substitution :: proc "contextless" (lookup: []u8, glyph: int, subs
 		return false, .Too_Short
 	}
 	if lookup_type != 1 && lookup_type != 7 {
-		return false, .None
+		return false
 	}
 
 	for number in 0..<min(subtable_count, SUBSTITUTION_SUBTABLE_LIMIT) {
@@ -628,7 +628,7 @@ lookup_single_substitution :: proc "contextless" (lookup: []u8, glyph: int, subs
 				return false, .Too_Short
 			}
 			substitute^ = (glyph + delta) & 0xFFFF
-			return true, .None
+			return true
 		case 2:
 			glyph_count := read_u16(subtable, 4) or {
 				return false, .Too_Short
@@ -640,13 +640,13 @@ lookup_single_substitution :: proc "contextless" (lookup: []u8, glyph: int, subs
 				return false, .Too_Short
 			}
 			substitute^ = value
-			return true, .None
+			return true
 		case:
 			return false, .Unknown_Format
 		}
 	}
 
-	return false, .None
+	return false
 }
 
 // coverage_index_of gives the index of a glyph in a coverage table, or -1:
@@ -671,7 +671,7 @@ coverage_index_of :: proc "contextless" (coverage: []u8, glyph: int) -> (index: 
 			value  := read_u16(coverage, 4 + 2 * middle) or_else 0
 			switch {
 			case value == glyph:
-				return middle, .None
+				return middle
 			case value < glyph:
 				low = middle + 1
 			case:
@@ -694,11 +694,11 @@ coverage_index_of :: proc "contextless" (coverage: []u8, glyph: int) -> (index: 
 				low = middle + 1
 			case:
 				first_index := read_u16(coverage, 8 + 6 * middle) or_else 0
-				return first_index + glyph - start, .None
+				return first_index + glyph - start
 			}
 		}
 	case:
 		return -1, .Unknown_Format
 	}
-	return -1, .None
+	return -1
 }

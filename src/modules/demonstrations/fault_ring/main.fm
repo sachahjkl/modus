@@ -457,7 +457,7 @@ repairs_handler :: proc "c" (_: rawptr) -> ! {
 		switch {
 		case page >= lazy_base && page < lazy_base + LAZY_PAGES * PAGE:
 			ranges := [1]op.Page_Range {{first = (page - lazy_base) / PAGE, page_count = 1}}
-			system.memory_commit(lazy_memory, ranges[:])
+			_, _ = system.memory_commit(lazy_memory, ranges[:])
 			intrinsics.volatile_store((^u64)(uintptr(page)), SEED_PATTERN + (page - lazy_base) / PAGE)
 			if first {
 				first         = false
@@ -467,16 +467,16 @@ repairs_handler :: proc "c" (_: rawptr) -> ! {
 			}
 		case page == read_only_base:
 			ranges := [1]op.Address_Range {{address = page, page_count = 1}}
-			system.memory_protect(ranges[:], {.Write})
+			_, _ = system.memory_protect(ranges[:], {.Write})
 		case page >= stack_base && page < stack_base + STACK_PAGES * PAGE:
 			ranges := [1]op.Page_Range {{first = (page - stack_base) / PAGE, page_count = 1}}
-			system.memory_commit(stack_memory, ranges[:])
+			_, _ = system.memory_commit(stack_memory, ranges[:])
 			intrinsics.atomic_add(&stack_repairs, 1)
 		case:
-			system.fault_answer(record, .Stop)
+			_ = system.fault_answer(record, .Stop)
 			continue
 		}
-		system.fault_answer(record, .Resume)
+		_ = system.fault_answer(record, .Resume)
 	}
 }
 
@@ -550,7 +550,7 @@ stop_handler :: proc "c" (_: rawptr) -> ! {
 	for {
 		record, ok := system.fault_record_next()
 		if ok {
-			system.fault_answer(record, .Stop)
+			_ = system.fault_answer(record, .Stop)
 		}
 	}
 }
@@ -818,7 +818,7 @@ kinds_handler :: proc "c" (_: rawptr) -> ! {
 		intrinsics.volatile_store(&shared.record_instruction, record.instruction)
 		intrinsics.volatile_store(&shared.records_seen, seen)
 		if seen > 1 {
-			system.fault_answer(record, .Stop)
+			_ = system.fault_answer(record, .Stop)
 			continue
 		}
 		resumed := system.fault_answer(record, .Resume)
@@ -830,9 +830,9 @@ kinds_handler :: proc "c" (_: rawptr) -> ! {
 			registers: op.Thread_Registers
 			if _, read := control(0, record.thread, .Read_Registers, &registers, size_of(registers)); read == .Succeeded {
 				registers.rip += 1
-				control(0, record.thread, .Write_Registers, &registers, size_of(registers))
+				_, _ = control(0, record.thread, .Write_Registers, &registers, size_of(registers))
 			}
-			system.fault_answer(record, .Stop)
+			_ = system.fault_answer(record, .Stop)
 		}
 	}
 }
@@ -1036,8 +1036,8 @@ child_controls :: proc "contextless" () -> ! {
 	system.log_fact(.Info, Register_Written {published_value = value_kinds.Hexadecimal_Sixteen_Digits(intrinsics.atomic_load(&control_cells.value)), verdict = verdict(right)})
 
 	// 22. Frames that a process cannot hold: each refused, nothing changed.
-	control(spinner.handle, 0, .Stop)
-	control(spinner.handle, 0, .Read_Registers, &registers, size_of(registers))
+	_, _ = control(spinner.handle, 0, .Stop)
+	_, _ = control(spinner.handle, 0, .Read_Registers, &registers, size_of(registers))
 	hostile      := [4]op.Thread_Registers {registers, registers, registers, registers}
 	hostile[0].cs = 0x08 // The code selector of the kernel.
 	hostile[1].rflags  |= 0x3000 // The I/O privilege level 3.
@@ -1052,9 +1052,9 @@ child_controls :: proc "contextless" () -> ! {
 	}
 
 	after: op.Thread_Registers
-	control(spinner.handle, 0, .Read_Registers, &after, size_of(after))
+	_, _ = control(spinner.handle, 0, .Read_Registers, &after, size_of(after))
 	unchanged := after.rip == registers.rip && after.cs == registers.cs && after.rflags == registers.rflags
-	control(spinner.handle, 0, .Resume)
+	_, _ = control(spinner.handle, 0, .Resume)
 	ran  := grows(&control_cells.count)
 	right = refused == len(hostile) && unchanged && ran
 	if right {
@@ -1063,7 +1063,7 @@ child_controls :: proc "contextless" () -> ! {
 	system.log_fact(.Info, Hostile_Frame_Refused {refused_writes = refused, writes = u64(len(hostile)), run_after = value_kinds.text_field(ran ?"the thread ran after its Resume": "the thread did not run after its Resume", 40), verdict = verdict(right)})
 
 	// 23. Extended states that the processor refuses.
-	control(spinner.handle, 0, .Stop)
+	_, _ = control(spinner.handle, 0, .Stop)
 	state, _ := system.call(.Thread_State, u64(spinner.handle))
 	layout, layout_known := enum_word.member_of_word(op.Extended_State_Layout, state[4])
 	if !layout_known {
@@ -1089,7 +1089,7 @@ child_controls :: proc "contextless" () -> ! {
 		area_refused += 1
 	}
 	_, area_written := control(spinner.handle, 0, .Write_Extended_State, &extended_state_area, size)
-	control(spinner.handle, 0, .Resume)
+	_, _ = control(spinner.handle, 0, .Resume)
 	ran   = grows(&control_cells.count)
 	right = area_read == .Succeeded && area_refused == asked && area_written == .Succeeded && ran
 	if right {
@@ -1111,13 +1111,13 @@ child_controls :: proc "contextless" () -> ! {
 		system.sleep(system.time() + 1)
 	}
 
-	control(waiter.handle, 0, .Stop)
+	_, _ = control(waiter.handle, 0, .Stop)
 	intrinsics.atomic_store(&waiter_word, 1)
 	woke := system.word_wake(&waiter_word)
 	system.sleep(system.time() + 20)
 	held, _     := system.call(.Thread_State, u64(waiter.handle))
 	did_not_run := intrinsics.atomic_load(&waiter_runs) == 0 && op.Process_State(held[0]) == .Ready && held[1] == 1
-	control(waiter.handle, 0, .Resume)
+	_, _ = control(waiter.handle, 0, .Resume)
 	ran_after := wait_for(&waiter_runs)
 	right      = woke == 1 && did_not_run && ran_after
 	if right {
@@ -1233,7 +1233,7 @@ entries_handler :: proc "c" (_: rawptr) -> ! {
 		}
 		if system.fault_answer(record, .Resume) != .Succeeded {
 			intrinsics.atomic_add(&entry_handler_failures, 1)
-			system.fault_answer(record, .Stop)
+			_ = system.fault_answer(record, .Stop)
 		}
 	}
 }
@@ -1404,7 +1404,7 @@ child :: proc "contextless" (role: Role) -> ! {
 		handler_start(silent_handler)
 
 		for page in 0..<u64(FULL_RING_THREADS) {
-			system.thread_start(fault_on_a_page, rawptr(uintptr(page)), 4)
+			_, _ = system.thread_start(fault_on_a_page, rawptr(uintptr(page)), 4)
 		}
 
 		for {
@@ -1413,7 +1413,7 @@ child :: proc "contextless" (role: Role) -> ! {
 	case .Stop_While_Waiting:
 		lazy_object(1)
 		handler_start(silent_handler)
-		system.thread_start(fault_on_a_page, nil, 4)
+		_, _ = system.thread_start(fault_on_a_page, nil, 4)
 
 		// The stop comes while the thread waits: after its record, which is
 		// published after the thread waits.
@@ -1425,7 +1425,7 @@ child :: proc "contextless" (role: Role) -> ! {
 	case .Handler_Ends:
 		lazy_object(1)
 		handler_start(ending_handler)
-		system.thread_start(fault_on_a_page, nil, 4)
+		_, _ = system.thread_start(fault_on_a_page, nil, 4)
 
 		for {
 			system.sleep(system.time() + 1000)
@@ -1435,7 +1435,7 @@ child :: proc "contextless" (role: Role) -> ! {
 	case .Handler_Changed:
 		lazy_object(1)
 		handler_start(silent_handler)
-		system.thread_start(fault_on_a_page, nil, 4)
+		_, _ = system.thread_start(fault_on_a_page, nil, 4)
 
 		// The record is published after its thread waits.
 		for intrinsics.atomic_load(&handler_record.fault_written) == 0 {
@@ -1444,11 +1444,11 @@ child :: proc "contextless" (role: Role) -> ! {
 
 		// This thread becomes the handler: the ring of the first one, with
 		// the record of the waiting thread, ends.
-		system.fault_handler_set()
+		_ = system.fault_handler_set()
 	case .Foreign_Answer:
 		lazy_object(1)
 		handler_start(foreign_handler)
-		system.thread_start(fault_on_a_page, nil, 4)
+		_, _ = system.thread_start(fault_on_a_page, nil, 4)
 
 		for {
 			system.sleep(system.time() + 1000)
@@ -1512,7 +1512,7 @@ child_run :: proc "contextless" (role: Role, name: string, parent_thread_handle:
 		system.log_fact(.Info, Shared_Page_Failed {call_status = mapped, case_name = value_kinds.text_field(name, 56), failed_call = value_kinds.text_field("memory_map", 16)})
 		return
 	}
-	defer system.memory_unmap(shared_address)
+	defer _ = system.memory_unmap(shared_address)
 	in_parent := (^Shared_Page)(shared_address)
 	mappings  := [1]system.Mapping {{memory = shared_memory, address = SHARED_ADDRESS, flags = {.Write}}}
 	before, _ := system.budget_read()
@@ -1581,7 +1581,7 @@ child_run :: proc "contextless" (role: Role, name: string, parent_thread_handle:
 	// A stop by this process, as a holder, after the child stopped itself:
 	// the first stop keeps its cause and its outcome.
 	if role == .Stop_While_Waiting {
-		system.process_stop(process)
+		_ = system.process_stop(process)
 		_, cause_after_holder_stop, _ = system.process_state(process)
 	}
 	report = system.process_stop_report(process)

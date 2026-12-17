@@ -443,18 +443,18 @@ venus_ring_start :: proc "contextless" () {
 		VENUS_RING_BUFFER_BYTES,
 		create_cmd[:],
 	) or {
-		system.memory_unmap(mapped_addr)
+		_ = system.memory_unmap(mapped_addr)
 		venus_ring_runtime = {}
 		return
 	}
 	header_written := virtio_gpu.submit_3d_header_encode(venus_context_id, create_len, request_buffer[:REQUEST_BUFFER_BYTES]) or {
-		system.memory_unmap(mapped_addr)
+		_ = system.memory_unmap(mapped_addr)
 		venus_ring_runtime = {}
 		return
 	}
 	intrinsics.mem_copy_non_overlapping(&request_buffer[header_written], &create_cmd[0], create_len)
 	if _, ok := control_nodata("SUBMIT_3D", header_written + create_len); !ok {
-		system.memory_unmap(mapped_addr)
+		_ = system.memory_unmap(mapped_addr)
 		venus_ring_runtime = {}
 		return
 	}
@@ -507,7 +507,7 @@ venus_submit :: proc "contextless" (command: ring.Record) -> (status: virtio_gpu
 	}
 	payload := request_buffer[virtio_gpu.SUBMIT_3D_HEADER_SIZE:][:length]
 	intrinsics.mem_copy_non_overlapping(raw_data(payload), rawptr(uintptr(address) + uintptr(offset)), int(length))
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 
 	// A client sends rendering and resource commands only: the ring and the
 	// reply stream of the context belong to this service. When the live Venus
@@ -696,7 +696,7 @@ attach_framebuffer :: proc "contextless" (command: ring.Record) -> (status: virt
 	}
 	mapping_kept := false
 	defer if !mapping_kept {
-		system.memory_unmap(mapping)
+		_ = system.memory_unmap(mapping)
 	}
 
 	// The previous scanout stays on the screen and keeps its memory until
@@ -742,7 +742,7 @@ attach_framebuffer :: proc "contextless" (command: ring.Record) -> (status: virt
 		resource_release(framebuffer_resource_id)
 	}
 	if framebuffer_mapping != nil {
-		system.memory_unmap(framebuffer_mapping)
+		_ = system.memory_unmap(framebuffer_mapping)
 	}
 	if framebuffer_memory != 0 {
 		system.close(framebuffer_memory)

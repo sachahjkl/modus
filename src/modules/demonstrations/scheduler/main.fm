@@ -221,12 +221,12 @@ fail :: proc "contextless" (what: string) {
 }
 
 system_report :: proc "contextless" () -> (report: op.System_Report) {
-	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
+	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
 	return report
 }
 
 processor_report :: proc "contextless" (index: u64) -> (report: op.Processor_Report) {
-	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), index, u64(uintptr(&report)), size_of(report))
+	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), index, u64(uintptr(&report)), size_of(report))
 	return report
 }
 

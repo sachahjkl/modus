@@ -94,7 +94,7 @@ enter_commands_loop :: proc "contextless" (cpu: ^Processor, index: u32, executed
 // (docs/ARCHITECTURE.md, "Locks of the kernel"): it gives Needs_Control
 // before it changes anything, and command_run runs it again with the lock.
 // One value says it, so no path can ask for the lock and still run on.
-Operation_Outcome :: enum u32 {
+@(error) Operation_Outcome :: enum u32 {
 	Succeeded        = u32(call_outcome.Call_Outcome.Succeeded),
 	Argument_Refused = u32(call_outcome.Call_Outcome.Argument_Refused),
 	Nothing_Has_That_Name  = u32(call_outcome.Call_Outcome.Nothing_Has_That_Name),
@@ -318,10 +318,10 @@ require_control :: proc "contextless" () -> Operation_Outcome {
 // control lock when the handle is not 0.
 target_lock :: proc "contextless" (process: ^Process, handle: u64) -> (to: ^Process, taken: bool, status: Operation_Outcome) {
 	if handle == 0 {
-		return process, false, .Succeeded
+		return process, false
 	}
 	slot := handle_find(process, handle, .Process, {.Control}) or_return
-	return &processes[slot.object], process_lock(slot.object), .Succeeded
+	return &processes[slot.object], process_lock(slot.object)
 }
 
 // developer_report_ready checks the memory of a report of a developer tool

@@ -147,7 +147,7 @@ principals_service_start :: proc "contextless" () -> bool {
 	}
 	if status != .Succeeded {
 		if region_address != nil {
-			system.memory_unmap(region_address)
+			_ = system.memory_unmap(region_address)
 		}
 		if ring_opened.head != nil {
 			system.ring_close(&ring_opened)
@@ -187,7 +187,7 @@ principals_service_end :: proc "contextless" (item: ^Started) {
 		return
 	}
 	if raw_data(principals_region) != nil {
-		system.memory_unmap(raw_data(principals_region))
+		_ = system.memory_unmap(raw_data(principals_region))
 		principals_region = nil
 	}
 	if principals_ring.head != nil {

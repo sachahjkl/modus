@@ -187,7 +187,7 @@ debug_store_open_for_report :: proc "contextless" (holder: ^Started, caller: ^St
 		return kernel_refused(values, kind, mapped)
 	}
 	(^disk_process.Kept_Stop_Report)(address)^ = report^
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	given_page, page_status := system.give(holder.requests_memory, page, {.Read})
 	if page_status != .Succeeded {
 		return kernel_refused(values, kind, page_status)
@@ -196,7 +196,7 @@ debug_store_open_for_report :: proc "contextless" (holder: ^Started, caller: ^St
 	if outcome := debug_store_connection_give(holder, principal, &given, values, kind); outcome != .Succeeded {
 		// The page is in the ring memory of the service already: the
 		// service closes a handle that a refusal names in no value.
-		system.handle_revoke(page, holder.process)
+		_, _ = system.handle_revoke(page, holder.process)
 		return outcome
 	}
 	debug_store.report_for     = caller
@@ -247,7 +247,7 @@ debug_store_connection_give :: proc "contextless" (holder: ^Started, principal: 
 		// handles given before the failure are revoked here, as the page
 		// of a report is.
 		for source in sources[:given_count] {
-			system.handle_revoke(source, holder.process)
+			_, _ = system.handle_revoke(source, holder.process)
 		}
 
 		disconnect(connection)

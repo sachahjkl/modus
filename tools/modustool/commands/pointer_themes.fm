@@ -43,7 +43,7 @@ pointer_number :: proc(word: string, decimals: int = 0) -> (u32, bool) {
 
 	if precision < 0 do return 0, false
 
-	for i in 0..<precision do value *= 10
+	for _ in 0..<precision do value *= 10
 
 	return value, true
 }

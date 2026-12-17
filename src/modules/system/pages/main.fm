@@ -426,8 +426,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	logged  := false
 
 	for {
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Mappings), 0, u64(uintptr(&kernel_half)), size_of(op.Mapping_Report))
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Mappings), 1, u64(uintptr(&process_half)), size_of(op.Mapping_Report))
+		_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Mappings), 0, u64(uintptr(&kernel_half)), size_of(op.Mapping_Report))
+		_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Mappings), 1, u64(uintptr(&process_half)), size_of(op.Mapping_Report))
 		frame := interface.window_frame_start(&window_memory, &window)
 		draw(&frame, window.width, window.height)
 		interface.window_frame_end(&window_memory.drawing, &frame, &window)

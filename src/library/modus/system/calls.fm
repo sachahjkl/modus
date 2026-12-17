@@ -135,7 +135,7 @@ call_direct :: proc "contextless" (file: []u8, address: uintptr, function: modul
 	unreadable: errors.Error_Record
 	outcome, unreadable = call_outcome.outcome_of_word(outcome_word)
 	if outcome == .Succeeded {
-		return i64(value), .Succeeded
+		return i64(value)
 	}
 	if unreadable.kind != 0 && error != nil {
 		error^ = unreadable
@@ -279,9 +279,9 @@ call_isolated :: proc "contextless" (connection: ^Call_Connection, file: []u8, e
 			}
 			table, _ := isolated.result_table(connection.region, result_place, u64(value), u64(described.size))
 			copied   := copy(rows, table) / int(described.size)
-			return i64(copied), .Succeeded
+			return i64(copied)
 		}
-		return value, .Succeeded
+		return value
 	}
 }
 
@@ -429,7 +429,7 @@ call_host_start :: proc "contextless" (image: []u8, image_memory: Handle, file: 
 
 	for item, index in files[:count] {
 		if item.offset % PAGE_SIZE != 0 {
-			memory_unmap(page_address)
+			_ = memory_unmap(page_address)
 			return connection, .Argument_Refused
 		}
 		entries[index]        = item^
@@ -439,7 +439,7 @@ call_host_start :: proc "contextless" (image: []u8, image_memory: Handle, file: 
 		offset += pages * PAGE_SIZE
 	}
 
-	memory_unmap(page_address)
+	_ = memory_unmap(page_address)
 	connection.ring_memory, connection.calls = ring_create() or_return
 	connection.region_memory = memory_create(isolated.REGION_PAGES) or_return
 	region_address   := memory_map(connection.region_memory) or_return
@@ -479,7 +479,7 @@ call_host_start :: proc "contextless" (image: []u8, image_memory: Handle, file: 
 	// The first completion says if the call host loaded the module.
 	switch connection_ready_wait(&connection.calls, connection.process) {
 	case .Ready:
-		return connection, .Succeeded
+		return connection
 	case .Load_Failed:
 		loaded: module.Load_Error
 		intrinsics.mem_copy_non_overlapping(&loaded, raw_data(connection.region), size_of(module.Load_Error))
@@ -524,7 +524,7 @@ call_host_start_from_memory :: proc "contextless" (host_file: []u8, module_memor
 		hash   = blake3.hash(module_file),
 	}
 	copy(entry.name[:len(entry.name) - 1], name)
-	memory_unmap(page_address)
+	_ = memory_unmap(page_address)
 
 	module_pages := (u64(len(module_file)) + PAGE_SIZE - 1) / PAGE_SIZE
 	offset       := u64(PAGE_SIZE) + module_pages * PAGE_SIZE
@@ -579,7 +579,7 @@ call_host_start_from_memory :: proc "contextless" (host_file: []u8, module_memor
 	connection.process = process_start(host_file, name, grants, values, {pages = pages, limit_pages = limit_pages, processes = processes, threads = processes, processor = child_processor, log_records = child_log_records}, mappings[:mapping_count], process_flags = process_flags) or_return
 	switch connection_ready_wait(&connection.calls, connection.process, no_clock = child_no_clock) {
 	case .Ready:
-		return connection, .Succeeded
+		return connection
 	case .Load_Failed:
 		loaded: module.Load_Error
 		intrinsics.mem_copy_non_overlapping(&loaded, raw_data(connection.region), size_of(module.Load_Error))
@@ -649,7 +649,7 @@ service_connection :: proc "contextless" (requests: ^ring.Ring, tag: u32, name: 
 		call_connection_end(&connection)
 		return {}, .Callee_Unavailable
 	}
-	return connection, .Succeeded
+	return connection
 }
 
 // service_disconnection asks the root service to end its side of a
@@ -671,7 +671,7 @@ call_connection_end :: proc "contextless" (connection: ^Call_Connection) {
 		ring_close(&connection.calls)
 	}
 	if connection.region != nil {
-		memory_unmap(raw_data(connection.region))
+		_ = memory_unmap(raw_data(connection.region))
 	}
 
 	for handle in ([4]Handle { connection.process, connection.ring_memory, connection.region_memory, connection.files_memory }) {

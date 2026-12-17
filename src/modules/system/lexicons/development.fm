@@ -113,7 +113,7 @@ development_start :: proc "contextless" (link: ^Console_Link, child: ^lexicons_c
 	record.parent_connection = parent_connection
 	record.depth = child.depth
 	record.spec  = spec^
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	given, status := system.give(resolver_root, memory, {.Read})
 	if status != .Succeeded do return 0, system.own_operation_outcome(status)
 	// Reserve the tags used for Recipes Connect and Disconnect.
@@ -146,7 +146,7 @@ development_start :: proc "contextless" (link: ^Console_Link, child: ^lexicons_c
 		system.close(process)
 		return 0, ready
 	}
-	return process, .Succeeded
+	return process
 }
 
 @(export, link_name = "enter")

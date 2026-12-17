@@ -175,7 +175,7 @@ memory_read_tree :: proc "contextless" (hash: blake3.Hash, into: []u8, data: raw
 			source = objects.tree_bytes[(index + 1) % objects.tree_count]
 		}
 		copy(into, source)
-		return into[:len(source)], .None
+		return into[:len(source)]
 	}
 	return nil, .Input_Absent
 }

@@ -999,7 +999,7 @@ encode_realisation_object :: proc "contextless" (record: ^object_cache.Realisati
 	copy(output[place:place + object_cache.SIGNATURE_SIZE], record.signature[:])
 	place += object_cache.SIGNATURE_SIZE
 	byte_order.write_u64_little_endian(output, place, output_length)
-	return REALISATION_OBJECT_HEAD_SIZE, .None
+	return REALISATION_OBJECT_HEAD_SIZE
 }
 
 // decode_realisation_object reads a realisation object of recipe_hash and
@@ -1011,7 +1011,7 @@ decode_realisation_object :: proc "contextless" (input: []u8, recipe_hash: blake
 	if refusal != .None || record.output_kind != expected_kind || record.recipe_hash != recipe_hash {
 		return {}, 0, 0, .Store_Damaged
 	}
-	return record, origin_word, output_length, .None
+	return record, origin_word, output_length
 }
 
 // realisation_object_head_read is the one border of the head of a
@@ -1043,7 +1043,7 @@ realisation_object_head_read :: proc "contextless" (input: []u8) -> (record: obj
 		return {}, 0, 0, .Store_Damaged
 	}
 	record.output_kind = kind
-	return record, origin_word, output_length, .None
+	return record, origin_word, output_length
 }
 
 // encode_lexicon_object writes the lexicon object of a lexicon: its name,

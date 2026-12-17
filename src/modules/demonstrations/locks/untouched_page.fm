@@ -62,7 +62,7 @@ untouched_page_case :: proc "contextless" (image: []u8) {
 	if map_status != .Succeeded {
 		return
 	}
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	board := (^lockers.Board)(address)
 	// The sleeper first: its two threads wait, its waiter on its word.
 	sleeper := untouched_start(image, board_memory, 0, false)
@@ -70,7 +70,7 @@ untouched_page_case :: proc "contextless" (image: []u8) {
 		return
 	}
 	defer system.close(sleeper)
-	defer system.process_stop(sleeper)
+	defer _ = system.process_stop(sleeper)
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
 
 	for untouched_waiting(sleeper) < 2 && system.time() < deadline {
@@ -85,7 +85,7 @@ untouched_page_case :: proc "contextless" (image: []u8) {
 		return
 	}
 	defer system.close(waker)
-	defer system.process_stop(waker)
+	defer _ = system.process_stop(waker)
 
 	for intrinsics.atomic_load(&board.slots[1].done) == 0 && system.time() < deadline {
 		system.word_wait(&board.slots[1].done, 0, deadline)

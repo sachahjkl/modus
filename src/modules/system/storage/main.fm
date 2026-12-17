@@ -265,7 +265,7 @@ place_path :: proc "contextless" (caller: ^Caller, place: i64, path: ^Path, erro
 	index      := int(place & 0xFFFF_FFFF) - 1
 	generation := u32(u64(place) >> 32)
 	if place < 0 || index < 0 || index >= PLACE_CAPACITY || places[index].holder == 0 || places[index].holder != caller.connection.ring_memory || places[index].generation != generation {
-		refuse(error, .Argument_Refused, .Absent, .Places, argument, place)
+		_ = refuse(error, .Argument_Refused, .Absent, .Places, argument, place)
 		return false
 	}
 	item    := &places[index]
@@ -277,7 +277,7 @@ place_path :: proc "contextless" (caller: ^Caller, place: i64, path: ^Path, erro
 		// Another store: its limit is the one of its last grant.
 		store_index := store_find(name)
 		if store_index < 0 {
-			refuse(error, .Argument_Refused, .Absent, .Places, argument, place)
+			_ = refuse(error, .Argument_Refused, .Absent, .Places, argument, place)
 			return false
 		}
 		path.store = {name = name, limit = store_cell(store_index).limit}
@@ -391,7 +391,7 @@ change_refusal :: proc "contextless" (caller: ^Caller, error: ^errors.Error_Reco
 	if caller.read_only {
 		return true, refuse(error, .Grant_Or_Right_Missing, .No_Grant, .Changes)
 	}
-	return false, .Succeeded
+	return false
 }
 
 // The beginning of each export with a place and a name: the caller, the
@@ -816,7 +816,7 @@ share :: proc "c" (place: i64, read_only: i64, block_limit: i64, result: ^[]Shar
 		given_region, give_status = system.give(caller.connection.ring_memory, region_memory, {.Give, .Read, .Write})
 	}
 	if give_status != .Succeeded {
-		system.handle_revoke(ring_memory)
+		_, _ = system.handle_revoke(ring_memory)
 		system.connection_end(&connection)
 		return call_outcome.fail(error, .Callee_Unavailable, .Refused, .None, 0, 0, 0, i64(give_status))
 	}
@@ -837,8 +837,8 @@ share :: proc "c" (place: i64, read_only: i64, block_limit: i64, result: ^[]Shar
 // share_end revokes the handles of a share in each process that has them,
 // and frees it and its places.
 share_end :: proc "contextless" (item: ^Share) {
-	system.handle_revoke(item.connection.ring_memory)
-	system.handle_revoke(item.connection.region_memory)
+	_, _ = system.handle_revoke(item.connection.ring_memory)
+	_, _ = system.handle_revoke(item.connection.region_memory)
 	holder := item.connection.ring_memory
 
 	for &place in places {
@@ -1585,7 +1585,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					attach_ok := give_status == .Succeeded && command(.Attach, {0 = u64(given)}).kind == u32(call_outcome.Call_Outcome.Succeeded)
 					if !attach_ok {
 						if !disk_silent {
-							system.memory_unmap(address)
+							_ = system.memory_unmap(address)
 							system.close(memory)
 							region = nil
 							system.log_fact(.Error, Data_Region_Refused {})

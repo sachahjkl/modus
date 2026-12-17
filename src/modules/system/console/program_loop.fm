@@ -91,7 +91,7 @@ program_memory :: proc "contextless" (pages: u64, bytes: []u8) -> (memory: syste
 			return 0, false
 		}
 		intrinsics.mem_copy_non_overlapping(address, raw_data(bytes), len(bytes))
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 	}
 	return created, true
 }
@@ -159,7 +159,7 @@ program_source_read :: proc "contextless" (place: Value, file: string) -> (memor
 		_ = fail("build: the memory of the source ", file, " does not map")
 		return 0, 0, false
 	}
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	read: i64 = 0
 
 	for read < size {
@@ -263,7 +263,7 @@ run_program :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("run: the memory of the module of ", lexicon, " does not map")
 	}
 	hash := blake3.hash(([^]u8)(address)[:size.integer])
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	digits: [disk_process.HASH_DIGITS]u8
 	disk_process.hash_write(&digits, hash)
 	// The bytes that run reads must be the bytes that the last build of

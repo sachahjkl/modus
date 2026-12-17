@@ -10,7 +10,6 @@
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
-#import "std:path"
 #import "std:strings"
 
 CHANGELOG_FILE :: "CHANGELOG.md"

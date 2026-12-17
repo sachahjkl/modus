@@ -537,7 +537,7 @@ cache_quic_fetch_object_to_store :: proc "contextless" (
 	if existing_size, sz_status := pr.private_store_size(&state.store, obj_name_text); sz_status == .Ok {
 		existing_present = true
 		if stored_output_check(state, expected_hash, kind, existing_size) == .Whole {
-			return existing_size, .None
+			return existing_size
 		}
 	}
 
@@ -574,7 +574,7 @@ cache_quic_fetch_object_to_store :: proc "contextless" (
 		if pr.private_store_write(&state.store, obj_name_text, resp0.payload) != .Ok {
 			return 0, .Store_Failed
 		}
-		return object_size, .None
+		return object_size
 	}
 	if kind != .Blob {
 		return 0, .Malformed_Output
@@ -847,7 +847,7 @@ cache_quic_fetch_object_to_store :: proc "contextless" (
 		_ = pr.private_store_remove(&state.store, FETCH_STAGING_NAME)
 		return 0, .Store_Failed
 	}
-	return object_size, .None
+	return object_size
 }
 
 @(private = "file")
@@ -879,7 +879,7 @@ fetch_frame_with_busy :: proc "contextless" (
 			}
 		}
 		if resp.status != .Busy {
-			return resp, .None
+			return resp
 		}
 		if resp.frame_count == 0 {
 			return {}, .Malformed_Output
@@ -974,7 +974,7 @@ cache_quic_fetch_closure_to_store :: proc "contextless" (
 		}
 	}
 
-	return root_size, .None
+	return root_size
 }
 
 // cache_quic_fetch_realisation_callback is a Recipes_State.remote_cache_fetch
@@ -996,7 +996,7 @@ cache_quic_fetch_realisation :: proc "contextless" (
 ) -> (found: bool, refusal: pr.Recipe_Refusal) {
 	ctx := (^Cache_Quic_Fetch_Context)(user_data)
 	if ctx == nil || ctx.client == nil || !ctx.client.configured || out_realisation == nil || out_length == nil {
-		return false, .None
+		return false
 	}
 
 	req := object_cache.Cache_Request {
@@ -1011,11 +1011,11 @@ cache_quic_fetch_realisation :: proc "contextless" (
 		case .Bad_Response, .Stream_Reset:
 			return false, .Malformed_Output
 		case .None, .Not_Configured, .Start_Failed, .Handshake_Fail, .Timed_Out, .Disconnected, .Bad_Request:
-			return false, .None
+			return false
 		}
 	}
 	if resp.status == .Not_Found {
-		return false, .None
+		return false
 	}
 	if resp.status != .Ok {
 		return false, .Malformed_Output
@@ -1051,7 +1051,7 @@ cache_quic_fetch_realisation :: proc "contextless" (
 	}
 	out_realisation^ = realisation
 	out_length^      = root_size
-	return true, .None
+	return true
 }
 
 // cache_quic_put_object_checked uploads data over QUIC using Put_Object +
@@ -1255,7 +1255,7 @@ store_read_and_validate_tree :: proc "contextless" (
 	if recomputed != expected_hash {
 		return nil, .Hash_Mismatch
 	}
-	return tree_bytes, .None
+	return tree_bytes
 }
 
 // cache_quic_put_store_object verifies one Blob or Tree stored in state.store
@@ -1570,7 +1570,7 @@ load_realisation_for_publish :: proc "contextless" (
 	recipe_hash: blake3.Hash,
 ) -> (record: object_cache.Realisation_Record, refusal: pr.Recipe_Refusal) {
 	if slot := find_local_realisation(state, recipe_hash); slot != nil {
-		return slot.record, .None
+		return slot.record
 	}
 	name := pr.realisation_object_name(recipe_hash)
 	bytes, status := pr.private_store_read(&state.store, pr.private_object_name_text(&name), state.store_head[:])
@@ -1599,7 +1599,7 @@ load_realisation_for_publish :: proc "contextless" (
 	if origin_word != u64(Provenance_Origin.Local_Build) && origin_word != u64(Provenance_Origin.Remote_Cache) {
 		return {}, .Store_Damaged
 	}
-	return record, .None
+	return record
 }
 
 // cache_quic_publish_realisation publishes a locally realised recipe to the

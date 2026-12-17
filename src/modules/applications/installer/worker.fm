@@ -96,7 +96,7 @@ install :: proc "contextless" (layout: gpt_disk.Gpt_Layout) -> string {
 	defer system.close(memory)
 	address, mapped := system.memory_map(memory)
 	if mapped != .Succeeded do return "The installer cannot open the file buffer."
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	scratch := ([^]u8)(address)[:len(transfer.buffer)]
 	if install_esp.preflight(layout.partitions[0], u64(len(target.efi)), u64(len(target.image)), len(scratch)) != .None {
 		return "The EFI partition cannot hold the boot files."

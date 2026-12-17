@@ -53,7 +53,7 @@ proportional_measures :: proc "contextless" (font: ^Font_File, measures: Font_Me
 	if placed.advance <= 0 {
 		return placed, .Unknown_Format
 	}
-	return placed, .None
+	return placed
 }
 
 // stated_heights reads sxHeight and sCapHeight of the table OS/2: 0 and 0
@@ -127,10 +127,10 @@ glyph_render_placed :: proc "contextless" (font: ^Font_File, measures: Font_Meas
 	}
 
 	if last_row < 0 {
-		return {}, .None // No ink: a space.
+		return {} // No ink: a space.
 	}
 	if first_column == 0 || last_column == width - 1 {
 		return {}, .Unknown_Format
 	}
-	return {left = first_column - PLACED_ORIGIN_COLUMN, width = last_column - first_column + 1, first_row = first_row, row_count = last_row - first_row + 1, first_column = first_column}, .None
+	return {left = first_column - PLACED_ORIGIN_COLUMN, width = last_column - first_column + 1, first_row = first_row, row_count = last_row - first_row + 1, first_column = first_column}
 }

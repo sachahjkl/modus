@@ -817,7 +817,7 @@ tables_take :: proc "contextless" () {
 	run_times, run_status := system.arena_take(&tables, u64, slots)
 	logged, logged_status := system.arena_take(&tables, u64, slots)
 	if run_status != .Succeeded || logged_status != .Succeeded {
-		system.arena_end(&tables)
+		_ = system.arena_end(&tables)
 		return
 	}
 	previous_run_time, logged_disk_process = run_times, logged
@@ -899,7 +899,7 @@ sample_collect :: proc "contextless" () {
 
 	for slot in 1..<min(report.process_slots, u64(len(previous_run_time))) {
 		process: op.Process_Report
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&process)), size_of(process))
+		_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&process)), size_of(process))
 		if process.state == .None {
 			previous_run_time[slot] = 0
 			continue

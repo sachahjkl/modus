@@ -58,7 +58,7 @@ fillers: [THREAD_COUNT]Filler
 machine: system.Handle
 
 system_report :: proc "contextless" () -> (report: op.System_Report) {
-	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
+	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
 	return report
 }
 
@@ -81,7 +81,7 @@ start_policy_present :: proc "contextless" () -> bool {
 drains :: proc "contextless" (processors: u64) -> (sum: u64) {
 	for index in 0..<processors {
 		report: op.Processor_Report
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), index, u64(uintptr(&report)), size_of(report))
+		_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), index, u64(uintptr(&report)), size_of(report))
 		sum += report.cache_drains
 	}
 
@@ -216,7 +216,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	for &filler in fillers {
 		for object, index in filler.objects[:filler.count] {
 			if filler.addresses[index] != nil {
-				system.memory_unmap(filler.addresses[index])
+				_ = system.memory_unmap(filler.addresses[index])
 			}
 			system.close(object)
 		}
@@ -250,7 +250,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	} else {
 		system.log_fact(.Info, Wrong {})
 	}
-	system.call(.Machine_Stop, u64(machine), 0)
+	_, _ = system.call(.Machine_Stop, u64(machine), 0)
 
 	for {}
 }

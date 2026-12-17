@@ -201,7 +201,7 @@ build_run :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, out_payload:
 		defer system.close(handle)
 		address, mapped := system.memory_map(handle, {.Write})
 		if mapped != .Succeeded do return 0, .Store_Full
-		defer system.memory_unmap(address)
+		defer _ = system.memory_unmap(address)
 		defer {
 			builder_walk.pending = nil
 			builder_walk.seen    = nil
@@ -309,7 +309,7 @@ hash_hex :: proc "contextless" (hash: blake3.Hash) -> (text: [2 * blake3.HASH_SI
 @(private = "file")
 objects_tree_read :: proc "contextless" (hash: blake3.Hash, into: []u8, data: rawptr) -> (bytes: []u8, refusal: pr.Recipe_Refusal) {
 	if (^Build_Places)(data).image_sources {
-		if node, present := modus_source.find_object(builder_modus_source, .Tree_Node, hash); present do return node, .None
+		if node, present := modus_source.find_object(builder_modus_source, .Tree_Node, hash); present do return node
 	}
 	places    := (^Build_Places)(data)
 	name      := hash_hex(hash)
@@ -323,7 +323,7 @@ objects_tree_read :: proc "contextless" (hash: blake3.Hash, into: []u8, data: ra
 		return nil, .Store_Failed
 	}
 	copy(into, text)
-	return into[:len(text)], .None
+	return into[:len(text)]
 }
 
 boot_input_of_hash :: proc "contextless" (hash: blake3.Hash) -> (bytes: []u8, found: bool) {
@@ -456,7 +456,7 @@ builder_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, file: []u
 image_inputs: []modus_source.Object_Entry
 
 image_inputs_make :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -> (memory: system.Handle, size: u64, refusal: pr.Recipe_Refusal) {
-	if sandbox.builder_hash != pr.module_builder_hash() || len(builder_modus_source) == 0 do return 0, 0, .None
+	if sandbox.builder_hash != pr.module_builder_hash() || len(builder_modus_source) == 0 do return 0, 0
 	header := modus_source.header_read(builder_modus_source) or { return 0, 0, .Store_Damaged }
 	count  := 0
 
@@ -468,7 +468,7 @@ image_inputs_make :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -> (
 		count += 1
 	}
 
-	if count == 0 do return 0, 0, .None
+	if count == 0 do return 0, 0
 	items  := image_inputs[:count]
 	length := modus_source.encoded_size(nil, items) or { return 0, 0, .Store_Full }
 	pages  := (u64(length) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
@@ -477,9 +477,9 @@ image_inputs_make :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -> (
 	defer if refusal != .None do system.close(handle)
 	address, mapped := system.memory_map(handle, {.Write})
 	if mapped != .Succeeded do return 0, 0, .Store_Full
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	_ = modus_source.encode(([^]u8)(address)[:length], sandbox.recipe_hash, nil, items) or { return 0, 0, .Store_Damaged }
-	return handle, u64(length), .None
+	return handle, u64(length)
 }
 
 // builder_run starts the call host with the context of a builder, calls
@@ -562,7 +562,7 @@ builder_run :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, file: []u8
 	}
 	switch {
 	case outcome == .Succeeded:
-		return call_result, .None
+		return call_result
 	case outcome == .Deadline_Passed_During_The_Call:
 		return 0, .Builder_Timed_Out
 	}
@@ -582,7 +582,7 @@ share_end :: proc "contextless" (client: ^storage.Client, shared: ^storage.Clien
 		system.ring_close(&shared.calls)
 	}
 	if shared.region != nil {
-		system.memory_unmap(raw_data(shared.region))
+		_ = system.memory_unmap(raw_data(shared.region))
 	}
 	system.close(shared.ring_memory)
 	system.close(shared.region_memory)
@@ -612,5 +612,5 @@ output_freeze :: proc "contextless" (places: ^Build_Places, out_payload: []u8) -
 	if checked, tree_refusal := tree_hash.tree_hash(bytes); tree_refusal != .None || checked != hash {
 		return 0, .Store_Damaged
 	}
-	return len(bytes), .None
+	return len(bytes)
 }

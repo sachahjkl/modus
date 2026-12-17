@@ -412,7 +412,7 @@ run_hostile :: proc "contextless" () {
 	if encoded && give_status == .Succeeded {
 		refused, refusal = raw_call(&host, scale_index, size)
 	}
-	system.handle_revoke(copy_handle)
+	_, _ = system.handle_revoke(copy_handle)
 	system.close(copy_handle)
 	hostile_add("a Change table lent with Read only", refused == .Grant_Or_Right_Missing && errors.Kind(refusal.kind) == .Handle_Rights && large[63].value == 63, "Handle_Rights; rows unchanged")
 
@@ -428,7 +428,7 @@ run_hostile :: proc "contextless" () {
 	if encoded && budget_status == .Succeeded {
 		refused, refusal = raw_call(&host, index, size)
 	}
-	system.handle_revoke(budget_copy)
+	_, _ = system.handle_revoke(budget_copy)
 	system.close(budget_copy)
 	refusal_add("a budget as the memory of a table", refused == .Argument_Refused && errors.Kind(refusal.kind) == .Handle_Kind, &refusal, "sum_values", "readings", .Budget_As_Table_Memory)
 

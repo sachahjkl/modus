@@ -73,13 +73,13 @@ test_role_holder :: proc "contextless" (role: role_contract.Role, export: u32, a
 			result[index] = arguments[len(arguments) - 1 - index]
 		}
 
-		return i64(len(arguments)), len(arguments), .Succeeded
+		return i64(len(arguments)), len(arguments)
 	case 2:
 		return -1, 0, .Argument_Refused
 	case 3:
 		return 0, 0, .Deadline_Passed_During_The_Call
 	}
-	return 0, len(result) + 1, .Succeeded
+	return 0, len(result) + 1
 }
 
 @(private = "file")

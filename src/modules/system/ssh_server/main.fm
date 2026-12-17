@@ -49,7 +49,7 @@ table: tcp.Table
 identity :: proc "contextless" (ctx: ^system.Context, fact: ^Listening) -> bool {
 	address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 	if status != .Succeeded do return false
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	key   := system.image_resource_find(image, "ssh_authorized")
 	if key == nil || key.size != len(authorized.status) || !system.image_entry_check(image, nil, key) do return false
@@ -217,7 +217,7 @@ exchange :: proc "contextless" (now: u64) -> u64 {
 		// A queued response is not proof that the peer received it.
 		if client.shutdown_pending && connection.send_length == 0 {
 			client.shutdown_pending = false
-			system.call(.Machine_Stop, u64(machine), 0)
+			_, _ = system.call(.Machine_Stop, u64(machine), 0)
 			system.stop(.Failed)
 		}
 		if connection.state == .Established || connection.state == .Close_Wait {

@@ -35,13 +35,13 @@ installed_realise :: proc "contextless" (recipe: blake3.Hash, _: rawptr) -> (obj
 	record, tree, hash := installed_modules.lookup(installed_pack, recipe, installed_key, remote_cache_ed25519_verify) or issue {
 		return {}, nil, issue
 	}
-	if len(tree) == 0 do return {}, nil, .None
+	if len(tree) == 0 do return {}, nil
 	_, present := boot_image_module_of_hash(hash)
 	if !present {
 		kernel := installed_resource("kernel.module")
 		if len(kernel) == 0 || blake3.hash(kernel) != hash do return {}, nil, .Store_Damaged
 	}
-	return record, tree, .None
+	return record, tree
 }
 
 installed_blob :: proc "contextless" (hash: blake3.Hash) -> ([]u8, bool) {

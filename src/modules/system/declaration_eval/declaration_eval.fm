@@ -60,7 +60,7 @@ output_map :: proc "contextless" (memory: system.Handle, error: ^errors.Error_Re
 		return nil, status
 	}
 	pages, _ := system.memory_size(memory)
-	return ([^]u8)(address)[:pages * system.PAGE_SIZE], .Succeeded
+	return ([^]u8)(address)[:pages * system.PAGE_SIZE]
 }
 
 // evaluate parses, compiles, and lazily evaluates a .lex declaration in mode
@@ -117,7 +117,7 @@ evaluate :: proc "c" (
 	if arena_status != .Succeeded {
 		return refusal_give(error, arena_refusal)
 	}
-	defer system.arena_end(&arena)
+	defer _ = system.arena_end(&arena)
 
 	// Copy source into the arena once.
 	source_address, source_status := system.arena_push(&arena, source_count, 1, &arena_refusal)
@@ -143,11 +143,11 @@ evaluate :: proc "c" (
 		}
 		bundle_address, bundle_status := system.arena_push(&arena, bundle_count, 8, &arena_refusal)
 		if bundle_status != .Succeeded {
-			system.memory_unmap(bundle_mapped)
+			_ = system.memory_unmap(bundle_mapped)
 			return refusal_give(error, arena_refusal)
 		}
 		intrinsics.mem_copy_non_overlapping(bundle_address, bundle_mapped, int(bundle_count))
-		system.memory_unmap(bundle_mapped)
+		_ = system.memory_unmap(bundle_mapped)
 		bundle_view = ([^]u8)(bundle_address)[:bundle_count]
 		contract.bundle_validate(bundle_view) or refusal {
 			return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, ARGUMENT_BUNDLE, 0, 0, i64(refusal))
@@ -163,7 +163,7 @@ evaluate :: proc "c" (
 	if map_outcome != .Succeeded {
 		return map_outcome, 0
 	}
-	defer system.memory_unmap(raw_data(memory))
+	defer _ = system.memory_unmap(raw_data(memory))
 
 	output_cap := u64(len(memory))
 	staging_address, staging_status := system.arena_push(&arena, output_cap, 8, &arena_refusal)

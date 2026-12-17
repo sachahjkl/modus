@@ -98,7 +98,7 @@ guest_object_size :: proc "contextless" (hash: blake3.Hash) -> (bytes: u64, refu
 	size, status := pr.private_store_size(&service_state.store, pr.private_object_name_text(&name))
 	switch status {
 	case .Ok:
-		return size, .None
+		return size
 	case .Absent, .Too_Large:
 		system.log_fact(.Info, Guest_Object_Missing {hash = value_kinds.Hash_Field(hash), status = u64(status)})
 		return 0, .Cache_Miss
@@ -160,7 +160,7 @@ guest_prepare :: proc "contextless" (spec: ^gb.Guest_Build_Spec, user_data: rawp
 		found, status := pr.private_store_read(&service_state.store, pr.private_object_name_text(&name), into)
 		switch status {
 		case .Ok:
-			return found, .None
+			return found
 		case .Absent, .Too_Large:
 			return nil, .Cache_Miss // The object changed since its size was read.
 		case .Failed:

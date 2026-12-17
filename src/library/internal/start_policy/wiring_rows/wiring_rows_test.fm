@@ -26,7 +26,7 @@ test_lend :: proc "contextless" (reader_row: int) -> (number: u32, status: call_
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
 	lent_readers[lend_count - 1] = reader_row
-	return u32(10 + lend_count), .Succeeded
+	return u32(10 + lend_count)
 }
 
 @(private = "file")

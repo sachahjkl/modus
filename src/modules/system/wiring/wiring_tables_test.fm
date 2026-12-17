@@ -32,7 +32,7 @@ fake_arena_create :: proc "contextless" (reserve_pages: u64) -> (arena: system.A
 	if fake_creates > fake_creates_before_refusal {
 		return {}, .Budget_Or_Capacity_Exhausted
 	}
-	return system.arena_of_reservation(&fake_bytes[0], reserve_pages, nil), .Succeeded
+	return system.arena_of_reservation(&fake_bytes[0], reserve_pages, nil)
 }
 
 @(private = "file")

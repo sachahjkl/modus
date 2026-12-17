@@ -308,7 +308,7 @@ enter_lexicon :: proc "contextless" (
 	if u64(depth) > state.counters.max_depth_reached {
 		state.counters.max_depth_reached = u64(depth)
 	}
-	return ctx, .None
+	return ctx
 }
 
 // The service owns this receipt. Only the trusted display connection can
@@ -421,7 +421,7 @@ enter_lexicon_session :: proc "contextless" (
 	if u64(depth) > state.counters.max_depth_reached {
 		state.counters.max_depth_reached = u64(depth)
 	}
-	return ctx, diff, .None
+	return ctx, diff
 }
 
 // enter_named_lexicon resolves lexicon_name from the service's registered
@@ -492,7 +492,7 @@ exit_lexicon_with_report :: proc "contextless" (
 	state.counters.total_exits += 1
 	state.counters.total_revoked_modules += u64(report.revoked_module_count)
 	state.counters.total_revoked_stores  += u64(report.revoked_store_count)
-	return report, .None
+	return report
 }
 
 // exit_lexicon closes the ephemeral child console console_id owned by

@@ -148,7 +148,7 @@ Raster_Box :: struct {
 }
 
 // Raster_Problem: why a glyph has no words.
-Raster_Problem :: enum u8 {
+@(error) Raster_Problem :: enum u8 {
 	None,
 	Refused, // The renderer refused the outline, a point is past PLACE_LIMIT, the glyph is wider than WORK_COLUMN_LIMIT or its columns pass an i16 from its origin: a hostile font.
 	Too_Large, // The glyph passes GLYPH_WORDS_LIMIT: it is drawn band by band.
@@ -283,7 +283,7 @@ raster_place :: proc "contextless" (set: ^Font_Set, face: Face, font: Outline_Fo
 		// No ink: a space. A band job of no rows.
 		job.columns = form.proportional ?1: cell_columns(size) * (position == WIDE_CELL_POSITION ?2: 1)
 		job.thirds  = 3 * job.columns + 2 * STRIPE_MARGIN
-		return job, .None
+		return job
 	}
 	job.row_first = int(clamp(floor_divide(low_y, SUBUNITS), 0, i64(rows)))
 	job.row_end   = int(clamp(ceiling_divide(high_y, SUBUNITS), i64(job.row_first), i64(rows)))
@@ -317,7 +317,7 @@ raster_place :: proc "contextless" (set: ^Font_Set, face: Face, font: Outline_Fo
 		return {}, .Refused
 	}
 	job.thirds = 3 * job.columns + 2 * STRIPE_MARGIN
-	return job, .None
+	return job
 }
 
 // place_within says if a place in subunits is inside PLACE_LIMIT, either
@@ -449,7 +449,7 @@ job_raster :: proc "contextless" (job: ^Raster_Job) -> (box: Raster_Box, problem
 		return {}, .Refused // Its first bands are not the glyph.
 	}
 	if last_row < 0 {
-		return {}, .None // No ink.
+		return {} // No ink.
 	}
 	if !job.proportional {
 		first_column, last_column = 0, job.columns - 1
@@ -461,8 +461,7 @@ job_raster :: proc "contextless" (job: ^Raster_Job) -> (box: Raster_Box, problem
 		width      = last_column - first_column + 1,
 		first_word = (first_row - job.row_first) * job.columns + first_column,
 		stride     = job.columns,
-	},
-	.None
+	}
 }
 
 // glyph_bands starts the draw of a glyph band by band: a glyph that is too

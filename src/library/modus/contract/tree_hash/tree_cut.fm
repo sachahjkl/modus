@@ -35,7 +35,7 @@ Node_Writer :: struct {
 }
 
 // Why a cut stops.
-Cut_Refusal :: enum u8 {
+@(error) Cut_Refusal :: enum u8 {
 	None = 0,
 	Writer_Failed   = 1, // The writer of a node answered false: its cause is in the writer.
 	Too_Many_Levels = 2, // More levels of parts than PART_LEVEL_LIMIT: more entries than the format holds.
@@ -78,7 +78,7 @@ node_write :: proc "contextless" (writer: Node_Writer, entries: []Tree_Entry) ->
 	written := writer.write(writer.data, entries) or {
 		return {}, .Writer_Failed
 	}
-	return written, .None
+	return written
 }
 
 // part_add adds a part to a level of a folder. A level that holds a whole
@@ -145,7 +145,7 @@ cut_folder_finish :: proc "contextless" (pools: ^Cut_Pools, folder: ^Cut_Folder,
 	hash  = node_write(writer, node) or_return
 	pools.entry_top = folder.entry_start
 	if folder.level_counts[1] == 0 {
-		return hash, .None
+		return hash
 	}
 	// A folder of several nodes: its last node of entries holds at least
 	// one entry, since a node is written only when one more entry comes.
@@ -167,7 +167,7 @@ cut_folder_finish :: proc "contextless" (pools: ^Cut_Pools, folder: ^Cut_Folder,
 		if !higher {
 			// The root of parts: it holds at least two, the whole node
 			// before and the last one.
-			return hash, .None
+			return hash
 		}
 		part_add(pools, folder, shape, writer, level + 1, upper) or_return
 	}

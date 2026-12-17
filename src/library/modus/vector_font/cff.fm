@@ -113,7 +113,7 @@ cff_index_read :: proc "contextless" (table: []u8, at: int, version: int) -> (in
 		return {}, 0, .Too_Short
 	}
 	if count == 0 {
-		return {}, head, .None
+		return {}, head
 	}
 	if head >= len(table) {
 		return {}, 0, .Too_Short
@@ -132,7 +132,7 @@ cff_index_read :: proc "contextless" (table: []u8, at: int, version: int) -> (in
 	if !last_ok || data_base + last > len(table) {
 		return {}, 0, .Too_Short
 	}
-	return index, data_base + last, .None
+	return index, data_base + last
 }
 
 @(private)
@@ -286,7 +286,7 @@ cff_dict_read :: proc "contextless" (font: ^Font_File, data: []u8) -> (dict: Cff
 		count = 0
 	}
 
-	return dict, .None
+	return dict
 }
 
 // cff_regions_of gives the regions of an item variation data, 0 for one
@@ -317,7 +317,7 @@ cff_private_read :: proc "contextless" (font: ^Font_File, table: []u8, size, off
 	if private.subrs > 0 {
 		local, _ = cff_index_read(table, offset + private.subrs, font.cff.version) or_return
 	}
-	return local, vsindex, .None
+	return local, vsindex
 }
 
 // cff_private_of reads the Private dictionary of the font dictionary
@@ -334,7 +334,7 @@ cff_private_of :: proc "contextless" (font: ^Font_File, table: []u8, number: int
 		size, offset = font_dict.private_size, font_dict.private_offset
 	}
 	if offset < 0 {
-		return {}, 0, .None
+		return {}, 0
 	}
 	return cff_private_read(font, table, size, offset)
 }
@@ -451,7 +451,7 @@ cff_variation_read :: proc "contextless" (font: ^Font_File, table: []u8, at: int
 @(private)
 cff_font_dict_of :: proc "contextless" (font: ^Font_File, table: []u8, glyph: int) -> (number: int, problem: Font_Problem) {
 	if font.cff.fd_select < 0 {
-		return 0, .None
+		return 0
 	}
 	at     := int(font.cff.fd_select)
 	format := int(table[at])
@@ -493,7 +493,7 @@ cff_font_dict_of :: proc "contextless" (font: ^Font_File, table: []u8, glyph: in
 	if number >= font.cff.font_dict_count {
 		return 0, .Unknown_Format
 	}
-	return number, .None
+	return number
 }
 
 // cff_number_at reads a number of 32 bits when wide, else of 16 bits.

@@ -129,7 +129,7 @@ pool_end :: proc "contextless" (pool: ^Pending_Pool) {
 	}
 
 	for &arena in pool.arenas[:pool.arena_count] {
-		system.arena_end(&arena)
+		_ = system.arena_end(&arena)
 	}
 
 	pool^ = {}
@@ -140,7 +140,7 @@ pool_end :: proc "contextless" (pool: ^Pending_Pool) {
 // with the error record when the service has no free pool.
 pool_take :: proc "contextless" (holder: system.Handle, limit: u64, error: ^errors.Error_Record) -> (pool: ^Pending_Pool, outcome: call_outcome.Call_Outcome) {
 	if pool = pool_of(holder); pool != nil {
-		return pool, .Succeeded
+		return pool
 	}
 
 	for attempt in 0..<2 {
@@ -149,7 +149,7 @@ pool_take :: proc "contextless" (holder: system.Handle, limit: u64, error: ^erro
 				continue
 			}
 			free = {holder = holder, limit = limit}
-			return &free, .Succeeded
+			return &free
 		}
 
 		if attempt == 0 {
@@ -229,7 +229,7 @@ pool_mark :: proc "contextless" (pool: ^Pending_Pool) -> Pool_Mark {
 pool_rewind :: proc "contextless" (pool: ^Pending_Pool, mark: Pool_Mark) {
 	for pool.arena_count > max(mark.arena_count, 1) {
 		pool.arena_count -= 1
-		system.arena_end(&pool.arenas[pool.arena_count])
+		_ = system.arena_end(&pool.arenas[pool.arena_count])
 	}
 
 	if pool.arena_count == 0 {
@@ -548,7 +548,7 @@ pending_take :: proc "contextless" (holder: system.Handle, limit: u64, path: ^Pa
 	copy(pending.path[:], path.names[:path.depth])
 	pending.next = pool.objects
 	pool.objects = pending
-	return pending, .Succeeded
+	return pending
 }
 
 // pending_changes gives the pending blocks of a pending object as the
@@ -673,7 +673,7 @@ ranged_size :: proc "contextless" (ranged: ^Ranged) -> u64 {
 ranged_read :: proc "contextless" (ranged: ^Ranged, offset: u64, result: []u8, error: ^errors.Error_Record) -> (value: i64, outcome: call_outcome.Call_Outcome) {
 	size := ranged_size(ranged)
 	if offset >= size {
-		return 0, .Succeeded
+		return 0
 	}
 	count   := min(u64(len(result)), size - offset)
 	pending := ranged.pending
@@ -696,7 +696,7 @@ ranged_read :: proc "contextless" (ranged: ^Ranged, offset: u64, result: []u8, e
 		at += part
 	}
 
-	return i64(count), .Succeeded
+	return i64(count)
 }
 
 // base_read reads bytes of the last commit as the pending changes leave
@@ -705,7 +705,7 @@ base_read :: proc "contextless" (ranged: ^Ranged, at: u64, into: []u8, error: ^e
 	cut := ranged.pending != nil ?ranged.pending.cut: ranged.state.size
 	intrinsics.mem_zero(raw_data(into), len(into))
 	if at >= cut || !ranged.exists {
-		return 0, .Succeeded
+		return 0
 	}
 	kept := min(u64(len(into)), cut - at)
 	return state_read(ranged.store_index, ranged.state, at, into[:kept], error, 2)
@@ -718,7 +718,7 @@ base_read :: proc "contextless" (ranged: ^Ranged, at: u64, into: []u8, error: ^e
 pending_block_take :: proc "contextless" (ranged: ^Ranged, index: u64, error: ^errors.Error_Record) -> (block: ^Pending_Block, result: call_outcome.Call_Outcome) {
 	pending := ranged.pending
 	if block = pending_block_find(pending, index); block != nil {
-		return block, .Succeeded
+		return block
 	}
 	pool := pending.pool
 	if u64(pool.blocks) >= pool.limit {
@@ -751,7 +751,7 @@ pending_block_take :: proc "contextless" (ranged: ^Ranged, index: u64, error: ^e
 	slots_insert(pool, block)
 	pending.blocks += 1
 	pool.blocks    += 1
-	return block, .Succeeded
+	return block
 }
 
 // pending_blocks_cut frees the pending blocks of an object at or past the
@@ -774,7 +774,7 @@ pending_blocks_cut :: proc "contextless" (pending: ^Pending_Object, keep: u64) {
 // the first change.
 ranged_pending :: proc "contextless" (ranged: ^Ranged, error: ^errors.Error_Record) -> (value: i64, outcome: call_outcome.Call_Outcome) {
 	if ranged.pending != nil {
-		return 0, .Succeeded
+		return 0
 	}
 	base: u64
 	if ranged.exists {
@@ -786,7 +786,7 @@ ranged_pending :: proc "contextless" (ranged: ^Ranged, error: ^errors.Error_Reco
 		return 0, result
 	}
 	ranged.pending = pending
-	return 0, .Succeeded
+	return 0
 }
 
 // read_range copies the bytes of the object `name` under a place from `offset` into result, up to its end: as this connection sees it, with its pending changes. A hole reads as zero bytes. The result is the count of bytes (0 at the end), or a failure with its call outcome and an error record.

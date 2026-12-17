@@ -43,7 +43,7 @@ Pair_Table :: struct {
 // font with no kern table gives an empty table and no problem.
 pair_table_open :: proc "contextless" (font: ^Font_File) -> (table: Pair_Table, problem: Font_Problem) {
 	if font.kern.length == 0 {
-		return {}, .None
+		return {}
 	}
 	if font.kern.offset < 0 || font.kern.length < 0 || font.kern.offset + font.kern.length > len(font.bytes) {
 		return {}, .Too_Short
@@ -96,7 +96,7 @@ pair_table_open :: proc "contextless" (font: ^Font_File) -> (table: Pair_Table, 
 		previous = key
 	}
 
-	return {pairs = pairs, count = count}, .None
+	return {pairs = pairs, count = count}
 }
 
 // pair_adjustment gives the adjustment of the advance of the glyph left

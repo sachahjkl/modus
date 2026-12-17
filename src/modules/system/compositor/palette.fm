@@ -111,12 +111,12 @@ palette_list_ensure :: proc "contextless" (slot: u32, provider_needed, total_nee
 	}
 	new_memory := ([^]u8)(address)[:pages * system.PAGE_SIZE]
 	if !palette.list_bind_memory(&palette_lists[slot], new_memory, provider_cap, total_cap) {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(new_handle)
 		return false
 	}
 	if mem.memory != nil {
-		system.memory_unmap(raw_data(mem.memory))
+		_ = system.memory_unmap(raw_data(mem.memory))
 		system.close(mem.handle)
 	}
 	mem^ = {handle = new_handle, memory = new_memory, provider_capacity = provider_cap, total_capacity = total_cap}
@@ -408,7 +408,7 @@ palette_ranking_thread :: proc "c" (parameter: rawptr) -> ! {
 		// reads them anymore).
 		for slot in retired[:retired_count] {
 			if slot.table != nil {
-				system.memory_unmap(raw_data(slot.table))
+				_ = system.memory_unmap(raw_data(slot.table))
 			}
 			if slot.handle != 0 {
 				system.close(slot.handle)

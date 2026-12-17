@@ -149,7 +149,7 @@ guest_queue_place :: proc "contextless" (queue: ^Guest_Queue, principal: u64) ->
 	free.state      = .Waiting
 	free.order      = queue.arrivals
 	queue.arrivals += 1
-	return free, .None
+	return free
 }
 
 // guest_queue_running gives the running build, or nil.

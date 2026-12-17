@@ -292,5 +292,5 @@ layout_feature_indices_walked :: #force_no_inline proc "contextless" (font: ^Fon
 		return nil, 0, .Too_Much_Work
 	}
 	copy(room, lookups.indices[:lookups.count])
-	return room[:lookups.count], lookups.count, .None
+	return room[:lookups.count], lookups.count
 }

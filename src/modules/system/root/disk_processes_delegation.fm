@@ -225,7 +225,7 @@ disk_processes_service_start :: proc "contextless" () -> bool {
 	}
 	if status != .Succeeded {
 		if region_address != nil {
-			system.memory_unmap(region_address)
+			_ = system.memory_unmap(region_address)
 		}
 		if ring_opened.head != nil {
 			system.ring_close(&ring_opened)
@@ -264,7 +264,7 @@ disk_processes_service_end :: proc "contextless" (item: ^Started) {
 	}
 	disk_load_return_end()
 	if raw_data(disk_processes_region) != nil {
-		system.memory_unmap(raw_data(disk_processes_region))
+		_ = system.memory_unmap(raw_data(disk_processes_region))
 	}
 	if disk_processes_ring.head != nil {
 		system.ring_close(&disk_processes_ring)
@@ -325,7 +325,7 @@ storage_handles_release :: proc "contextless" (handles: ^[3]system.Handle) {
 			continue
 		}
 		if disk_processes_process != nil {
-			system.handle_revoke(handle, disk_processes_process.process)
+			_, _ = system.handle_revoke(handle, disk_processes_process.process)
 		}
 		system.close(handle)
 		handle = 0
@@ -341,7 +341,7 @@ cache_handles_release :: proc "contextless" (handles: ^[2]system.Handle) {
 			continue
 		}
 		if disk_processes_process != nil {
-			system.handle_revoke(handle, disk_processes_process.process)
+			_, _ = system.handle_revoke(handle, disk_processes_process.process)
 		}
 		system.close(handle)
 		handle = 0
@@ -356,7 +356,7 @@ store_read_handle_release :: proc "contextless" (handle: ^system.Handle) {
 		return
 	}
 	if disk_processes_process != nil {
-		system.handle_revoke(handle^, disk_processes_process.process)
+		_, _ = system.handle_revoke(handle^, disk_processes_process.process)
 	}
 	system.close(handle^)
 	handle^ = 0
@@ -448,7 +448,7 @@ disk_load_begin :: proc "contextless" (asker: ^Started, tag: u32, name: string, 
 		// A refusal names no handle to the service, so it closes none: the
 		// handles given before the failure are revoked here.
 		for source in sources[:given_count] {
-			system.handle_revoke(source, service_process.process)
+			_, _ = system.handle_revoke(source, service_process.process)
 		}
 
 		for handle in sources {
@@ -480,7 +480,7 @@ disk_load_begin :: proc "contextless" (asker: ^Started, tag: u32, name: string, 
 		storage_handles  = sources,
 		kind = kind,
 	}
-	return .None, .Succeeded
+	return .None
 }
 
 // disk_load_cache_begin starts one QUIC object-cache fetch of a script font
@@ -529,7 +529,7 @@ disk_load_cache_begin :: proc "contextless" (name: string, hash: [disk_process.H
 	}
 	if status != .Succeeded {
 		for source in sources[:given_count] {
-			system.handle_revoke(source, service_process.process)
+			_, _ = system.handle_revoke(source, service_process.process)
 		}
 
 		for handle in sources {
@@ -557,7 +557,7 @@ disk_load_cache_begin :: proc "contextless" (name: string, hash: [disk_process.H
 		cache_endpoint_open = true,
 		kind = .Script_Fonts_Cache,
 	}
-	return .None, .Succeeded
+	return .None
 }
 
 // disk_load_store_begin starts one asynchronous write of an already-verified
@@ -619,7 +619,7 @@ disk_load_store_begin :: proc "contextless" (name: string, hash: [disk_process.H
 	}
 	if status != .Succeeded {
 		for source in sources[:given_count] {
-			system.handle_revoke(source, service_process.process)
+			_, _ = system.handle_revoke(source, service_process.process)
 		}
 
 		for handle in sources {
@@ -648,7 +648,7 @@ disk_load_store_begin :: proc "contextless" (name: string, hash: [disk_process.H
 		store_read_handle = store_read_copy,
 		kind = .Script_Fonts_Store,
 	}
-	return .None, .Succeeded
+	return .None
 }
 
 // disk_load_name_field gives the name of the disk process that the load
@@ -723,10 +723,10 @@ lent_file_take_back :: proc "contextless" (file: ^Lent_File) -> bool {
 @(private = "file")
 lent_file_free :: proc "contextless" (file: ^Lent_File) {
 	if file.memory != 0 && disk_processes_process != nil {
-		system.handle_revoke(file.memory, disk_processes_process.process)
+		_, _ = system.handle_revoke(file.memory, disk_processes_process.process)
 	}
 	if file.bytes != nil {
-		system.memory_unmap(raw_data(file.bytes))
+		_ = system.memory_unmap(raw_data(file.bytes))
 	}
 	if file.memory != 0 {
 		system.close(file.memory)

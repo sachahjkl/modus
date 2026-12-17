@@ -7,7 +7,6 @@
 #import "std:collections"
 #import "std:hash/blake3"
 #import "std:format"
-#import "std:sys/linux"
 #import "std:memory"
 #import "std:os"
 #import "std:path"
@@ -1036,7 +1035,7 @@ run_parallel_tasks :: proc(
 	handles: [32]threads.Thread
 	spawned := 0
 
-	for i in 0..<workers {
+	for _ in 0..<workers {
 		handle, ok := threads.thread_spawn(parallel_worker_entry, rawptr(&state))
 		if ok {
 			handles[spawned] = handle

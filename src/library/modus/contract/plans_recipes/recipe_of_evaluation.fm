@@ -288,7 +288,7 @@ recipe_spec_of_output :: proc "contextless" (output: []u8, spec: ^Recipe_Spec) -
 		spec.entry_names = names
 		return {}, refusal
 	}
-	return hash, .None
+	return hash
 }
 
 @(private = "file")
@@ -350,5 +350,5 @@ spec_of_output :: proc "contextless" (output: []u8, spec: ^Recipe_Spec) -> (hash
 	if hash != written {
 		return {}, .Damaged_Recipe
 	}
-	return hash, .None
+	return hash
 }

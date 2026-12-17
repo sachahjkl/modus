@@ -66,7 +66,7 @@ name_grant_page :: proc "contextless" (grant: datagram.Name_Grant) -> (system.Ha
 		system.close(memory)
 		return 0, status
 	}
-	return memory, .Succeeded
+	return memory
 }
 
 // endpoint_of gives the grant of the endpoint of a process (docs/NETWORK.md):
@@ -130,7 +130,7 @@ network_service :: proc "contextless" (refusal: ^[7]u64) -> (service: ^Started, 
 
 	for &item in started {
 		if item.process != 0 && item.network.head != nil {
-			return &item, .Succeeded
+			return &item
 		}
 	}
 
@@ -149,7 +149,7 @@ network_service :: proc "contextless" (refusal: ^[7]u64) -> (service: ^Started, 
 
 	for &item in started {
 		if item.process != 0 && item.network.head != nil {
-			return &item, .Succeeded
+			return &item
 		}
 	}
 
@@ -277,7 +277,7 @@ endpoint_open :: proc "contextless" (slot: ^Started, name: string, refusal: ^[7]
 	sent   := status == .Succeeded && network_send(service, ring.Record {kind = u32(control), tag = tag, values = {0 = u64(given[0]), 1 = u64(given[1]), 2 = value, 3 = packed[0], 4 = packed[1], 5 = packed[2], 6 = packed[3]}})
 	if !sent {
 		for source, index in sources {
-			if given[index] != 0 do system.handle_revoke(source, service.process)
+			if given[index] != 0 do _, _ = system.handle_revoke(source, service.process)
 		}
 
 		system.close(ring_memory)
@@ -291,7 +291,7 @@ endpoint_open :: proc "contextless" (slot: ^Started, name: string, refusal: ^[7]
 	}
 	slot.endpoint, slot.network_service, slot.endpoint_add_tag = given[0], service, tag
 	if tag != 0 do slot.endpoint_deadline = system.answer_deadline(system.time())
-	return ring_memory, region_memory, .Succeeded
+	return ring_memory, region_memory
 }
 
 // endpoint_close ends the endpoint of a process that stopped.

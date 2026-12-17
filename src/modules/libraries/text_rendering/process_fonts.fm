@@ -94,7 +94,7 @@ process_spacing :: proc "contextless" (face_word, size: i64, error: ^errors.Erro
 	if !spacing_ok {
 		return {}, refuse(error, .Nothing_Has_That_Name, .Absent, .None, 1, i64(text_rendering.face_forms[face].primary))
 	}
-	return spacing, .Succeeded
+	return spacing
 }
 
 // refuse writes the error record of a refusal of a check and gives its
@@ -121,7 +121,7 @@ process_face_and_size_check :: proc "contextless" (face_word, size: i64, error: 
 	case .Too_Large:
 		return .None, refuse(error, .Argument_Refused, .Bad_Value, .None, 2, size, text_rendering.TEXT_SIZE_LIMIT)
 	}
-	return face, .Succeeded
+	return face
 }
 
 // process_text checks a text argument: at most TEXT_LIMIT bytes.
@@ -131,7 +131,7 @@ process_text :: proc "contextless" (text: ^system.Bytes_To_Read, argument: i64, 
 	if count > text_rendering.TEXT_LIMIT {
 		return nil, refuse(error, .Argument_Refused, .Too_Long, .Bytes, argument, i64(min(count, TABLE_LIMIT)), text_rendering.TEXT_LIMIT)
 	}
-	return text.bytes[:count], .Succeeded
+	return text.bytes[:count]
 }
 
 // process_fonts_open opens the fonts of the calling process for the written part, once, from the caller's read-only mapped font outlines and optional script font set, with the caches of the walk of their tables. It records both slices in per-process state for process_fonts_places and appends one record for each font of the script font set when a valid set was given: Open (its measures and its glyph count), Missing, or Refused (its tables of GSUB and GPOS pass the bound of their read). A second call opens nothing and appends the same records; a call while another thread of the process opens them waits for the end of that open, whose reads are bounded. The result is the count of records of the full answer, or a call outcome with an error record: a nil descriptor or non-empty descriptor with a nil pointer (Bad_Address), or a table over 2^40 bytes or records (arguments 1, 2 or 3, Too_Long).

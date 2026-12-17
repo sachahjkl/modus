@@ -210,7 +210,7 @@ surface_make :: proc "contextless" (client: ^Client, budget: system.Handle, scre
 	give_status: call_outcome.Call_Outcome
 	given, give_status = system.give(client.ring_memory, memory, {.Read, .Write})
 	if give_status != .Succeeded {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(memory)
 		return nil, 0, 0, false
 	}
@@ -222,7 +222,7 @@ surface_make :: proc "contextless" (client: ^Client, budget: system.Handle, scre
 // closes it.
 surface_memory_end :: proc "contextless" (pictures: ^[^]graphics.Color, memory: ^system.Handle) {
 	if pictures^ != nil {
-		system.memory_unmap(pictures^)
+		_ = system.memory_unmap(pictures^)
 	}
 	if memory^ != 0 {
 		system.close(memory^)

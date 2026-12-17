@@ -42,7 +42,7 @@ entry_wait_on_word :: proc "c" (_: rawptr) -> ! {
 
 entry_return :: proc "c" (_: rawptr) -> ! {
 	// A thread entry has no caller to return to: the thread ends itself.
-	system.call(.Thread_Stop, 0)
+	_, _ = system.call(.Thread_Stop, 0)
 
 	for {}
 }

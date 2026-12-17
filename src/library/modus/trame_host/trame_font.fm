@@ -156,7 +156,7 @@ modus_glyph_box :: proc(s: ^font.State, f: ^font.Font, gid: u16) -> (font.Glyph_
 @(private = "file")
 modus_scripts :: proc(s: ^font.State, text: string, w: []u16, bytes: []i32, rtl: bool, out: ^collections.Array(font.Script_Item)) -> bool {
 	if len(w) == 0 { return false }
-	collections.append(out, font.Script_Item {
+	_ = collections.append(out, font.Script_Item {
 			start = 0,
 			end   = u32(len(w)),
 			tag   = {'L', 'a', 't', 'n'},
@@ -176,17 +176,17 @@ modus_line_breaks :: proc(s: ^font.State, text: string, out: ^collections.Array(
 	for i := 0; i < n; i += 1 {
 		b := text[i]
 		if b == '\n' {
-			collections.append(out, font.Break_Opportunity {at = i + 1, mandatory = true})
+			_ = collections.append(out, font.Break_Opportunity {at = i + 1, mandatory = true})
 		} else if b == ' ' || b == '\t' {
 			if i + 1 < n && text[i + 1] != ' ' && text[i + 1] != '\t' && text[i + 1] != '\n' {
-				collections.append(out, font.Break_Opportunity {at = i + 1, mandatory = false})
+				_ = collections.append(out, font.Break_Opportunity {at = i + 1, mandatory = false})
 			}
 		}
 	}
 
 	if n > 0 {
 		if out.count == 0 || out.data[out.count - 1].at != n {
-			collections.append(out, font.Break_Opportunity {at = n, mandatory = false})
+			_ = collections.append(out, font.Break_Opportunity {at = n, mandatory = false})
 		}
 	}
 	return true
@@ -216,7 +216,7 @@ modus_shape :: proc(s: ^font.State, req: ^font.Shape_Request, glyphs: ^collectio
 		adv_units := vector_font.glyph_advance(&face.ff, gid) + kern
 		gx        := pen_start + f32(x_units) * k
 		adv       := f32(adv_units) * k
-		collections.append(glyphs, font.Glyph_Pos {
+		_ = collections.append(glyphs, font.Glyph_Pos {
 				face    = req.face_id,
 				id      = u16(gid),
 				rtl     = req.rtl,
@@ -225,7 +225,7 @@ modus_shape :: proc(s: ^font.State, req: ^font.Shape_Request, glyphs: ^collectio
 				advance = adv,
 				cluster = i32(pos) + off,
 			})
-		collections.append(clusters, font.Cluster {
+		_ = collections.append(clusters, font.Cluster {
 				start = i32(pos) + off,
 				end   = i32(pos + step) + off,
 				x0    = gx,

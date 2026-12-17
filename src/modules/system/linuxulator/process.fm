@@ -2,7 +2,6 @@
 // Modus Linuxulator (src/md/features/linuxulator.md).
 #module linuxulator
 
-#import "modus:contract/linux_elf"
 
 // Plan value: bounded processes tracked in one Linuxulator session.
 MAX_PROCESSES :: 8

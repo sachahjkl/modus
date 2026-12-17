@@ -16,7 +16,6 @@
 #import "boot_image"
 module :: #import "modus:contract/module"
 #import "std:collections"
-#import "std:format"
 #import "std:hash/blake3"
 #import "std:memory"
 #import "std:os"

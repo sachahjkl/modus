@@ -69,7 +69,7 @@ venus_capset_decode :: proc "contextless" (data: []u8) -> (capset: Venus_Capset,
 		}
 	}
 
-	return capset, .None
+	return capset
 }
 
 // venus_capset_encode writes the 160 capset bytes as a host does. The tests
@@ -91,5 +91,5 @@ venus_capset_encode :: proc "contextless" (capset: Venus_Capset, destination: []
 	byte_order.write_u32_little_endian(destination, 148, capset.allow_vk_wait_syncs ?1: 0)
 	byte_order.write_u32_little_endian(destination, 152, capset.supports_multiple_timelines ?1: 0)
 	byte_order.write_u32_little_endian(destination, 156, capset.use_guest_vram ?1: 0)
-	return VENUS_CAPSET_BYTES, .None
+	return VENUS_CAPSET_BYTES
 }

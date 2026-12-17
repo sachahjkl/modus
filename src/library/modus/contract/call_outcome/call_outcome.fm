@@ -32,7 +32,7 @@
 //
 // A new member joins the effect group Nothing_Changed only, and names its
 // parent in PARENT_OF (the rule of growth).
-Call_Outcome :: enum u64 {
+@(error) Call_Outcome :: enum u64 {
 	Succeeded        = 0, // The call did all its work: use the value and the results.
 	Argument_Refused = 1, // An argument breaks a rule that the call states for it: fix the argument.
 	Nothing_Has_That_Name  = 2, // A name or a number of the call names nothing that exists: create the thing, or name another one.

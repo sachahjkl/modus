@@ -77,7 +77,7 @@ guest_build_plan :: proc "contextless" (free_pages: u64, reserve_pages: u64, spe
 	each := min(pages_of(INPUT_BUFFER_LEAST_BYTES) + rest / 2, gb.MAX_INPUT_DISK_BYTES / PLAN_PAGE_BYTES)
 	plan.input_disk_bytes    = each * PLAN_PAGE_BYTES
 	plan.input_staging_bytes = each * PLAN_PAGE_BYTES
-	return plan, .None
+	return plan
 }
 
 // guest_build_plan_pages gives the pages of a plan, all buffers and the

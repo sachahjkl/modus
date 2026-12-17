@@ -199,7 +199,7 @@ encode_every_command :: proc(encoder: ^Encoder) -> (count: int, problem: Venus_P
 	encode_seek_reply_command_stream(encoder, 64) or_return
 	encode_notify_ring(encoder, 50, 4) or_return
 	encode_destroy_ring(encoder, 50) or_return
-	return 32, .None
+	return 32
 }
 
 @(test)

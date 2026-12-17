@@ -36,7 +36,6 @@ encoding :: #import "std:encoding/base"
 #import "std:memory"
 net :: #import "std:net/address"
 #import "std:os"
-#import "std:path"
 #import "std:net/socket"
 #import "std:strings"
 #import "std:temporal"
@@ -2451,8 +2450,8 @@ notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_
 	// The compositor can announce the tile before the terminal accepts keys.
 	_ = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "start(\"notes\")") do return false
-	cursor := qemu_session_wait_for(arena, sess, "[notes] #00000000:632fd6", 0, timeout_ms) or { return false }
-	cursor  = qemu_session_wait_for(arena, sess, "[notes] display: notes: the first picture of 764x816", 0, timeout_ms) or { return false }
+	_ = qemu_session_wait_for(arena, sess, "[notes] #00000000:632fd6", 0, timeout_ms) or { return false }
+	cursor := qemu_session_wait_for(arena, sess, "[notes] display: notes: the first picture of 764x816", 0, timeout_ms) or { return false }
 	if !qmp_send_key_name(arena, sess, "f3", false) do return false
 	cursor = qemu_session_wait_for(arena, sess, "[notes] Response measures on", cursor, timeout_ms) or { return false }
 
@@ -3524,7 +3523,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		}
 
 		// Traverse the search field, navigation, appearance and scale choices.
-		for i in 0..<13 {
+		for _ in 0..<13 {
 			if !qmp_tap_keys(arena, &sess, []string { "tab" }) do return false
 		}
 
@@ -3538,7 +3537,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		cursor = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k6f776e6572i6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "b612", "53ccbaa505e259589321e0fb27e08a3e263f2e661769a801dbda287eaec14fa7", nil, timeout_ms) do return false
 
-		for i in 0..<11 {
+		for _ in 0..<11 {
 			if !qmp_send_key_combo(arena, &sess, "shift", "tab") do return false
 		}
 
@@ -3549,7 +3548,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		cursor = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k73797374656dh6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "system", "", files[1].data, timeout_ms) do return false
 		if !qmp_tap_keys(arena, &sess, []string { "up", "ret" }) do return false
-		cursor = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k6f776e6572i6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
+		_ = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k6f776e6572i6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "posy", "", files[0].data, timeout_ms) do return false
 		// Escape must discard the pending Auto choice. Enter applies Light.
 		cursor = len(strings.to_string(&sess.com1_log))
@@ -3567,7 +3566,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if !qmp_send_key_combo(arena, &sess, "ctrl", "k") || !qmp_type_ascii_line(arena, &sess, "appearance") do return false
 		cursor = qemu_session_wait_for(arena, &sess, "73657474696e6773zr6933\r", cursor, timeout_ms) or { return false }
 		if !qmp_tap_keys(arena, &sess, []string { "c", "o", "n", "s", "o", "l", "e", "ret", "tab", "i", "3", "ret" }) do return false
-		cursor = machine_fact(arena, &sess, "[settings] #", "636f6e736f6c65zk6b65707420696e207468652073746f7265", cursor, timeout_ms) or { return false }
+		_ = machine_fact(arena, &sess, "[settings] #", "636f6e736f6c65zk6b65707420696e207468652073746f7265", cursor, timeout_ms) or { return false }
 		if !settings_console_theme(arena, &sess, folder, "console_i3", timeout_ms) do return false
 
 		// Search the shared font picker and keep the module palette.

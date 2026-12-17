@@ -348,7 +348,7 @@ memory_handle_volatile_zero :: proc "contextless" (handle: system.Handle, pages:
 	}
 	if addr, map_status := system.memory_map(handle, { .Write }); map_status == .Succeeded && addr != nil {
 		intrinsics.mem_zero_volatile(addr, int(pages * object_cache.PAGE_SIZE))
-		system.memory_unmap(addr)
+		_ = system.memory_unmap(addr)
 	}
 }
 
@@ -488,7 +488,7 @@ image_object_cached_handle :: proc "contextless" (resolved: image_tree.Resolved_
 	if total_bytes > len(resource_bytes) {
 		intrinsics.mem_zero(raw_data(dst[len(resource_bytes):]), total_bytes - len(resource_bytes))
 	}
-	system.memory_unmap(rw_addr)
+	_ = system.memory_unmap(rw_addr)
 
 	// Strip Write and Execute from storage's retained handle; keep Give and Read
 	// so storage can grant Read-only handles to every future caller.
@@ -739,7 +739,7 @@ private_object_cached_handle :: proc "contextless" (
 		read_count, read_outcome := state_read(int(store_index), state, 0, dst[:state.size], &read_err, 1)
 		if read_outcome != .Succeeded || u64(read_count) != state.size {
 			intrinsics.mem_zero_volatile(rw_addr, total_bytes)
-			system.memory_unmap(rw_addr)
+			_ = system.memory_unmap(rw_addr)
 			system.close(rw_handle)
 			return 0, read_outcome == .Callee_Unavailable ? .Unavailable: .Damaged
 		}
@@ -750,11 +750,11 @@ private_object_cached_handle :: proc "contextless" (
 	actual_hash := state.size == 0 ?blake3.hash(nil): blake3.hash(dst[:state.size])
 	if actual_hash != expected_hash {
 		intrinsics.mem_zero_volatile(rw_addr, total_bytes)
-		system.memory_unmap(rw_addr)
+		_ = system.memory_unmap(rw_addr)
 		system.close(rw_handle)
 		return 0, .Damaged
 	}
-	system.memory_unmap(rw_addr)
+	_ = system.memory_unmap(rw_addr)
 
 	// Clients receive Read-only handles derived from ro_handle, never from
 	// rw_handle. rw_handle stays in private_wipe_handles for volatile-zeroing.

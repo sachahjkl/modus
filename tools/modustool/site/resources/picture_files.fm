@@ -200,7 +200,7 @@ png_encode_with :: proc(width, height, channels: int, pixels: []u8, filter: Png_
 	png_write_raw_chunk(output, &pos, 'I', 'H', 'D', 'R', ihdr[:])
 	png_write_raw_chunk(output, &pos, 'I', 'D', 'A', 'T', compressed)
 	png_write_raw_chunk(output, &pos, 'I', 'E', 'N', 'D', nil)
-	return output[:pos], .None
+	return output[:pos]
 }
 
 // png_encode gives a compressed PNG file of pixels of 8 bits for each channel.

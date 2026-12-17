@@ -219,7 +219,7 @@ measure_binds :: proc "contextless" (space: ^system.Module_Space, place: int) ->
 	}
 	defer system.close(memory_object)
 	address, _ := system.memory_map(memory_object)
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	memory := ([^]u8)(address)[:head.memory_size]
 	module.copy_segments(item.file, memory)
 	imports: [system.IMPORT_CAPACITY]module.Bound_Import
@@ -272,7 +272,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}); status == .Succeeded {
 		image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	}
-	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Boot), 0, u64(uintptr(&boot)), size_of(boot))
+	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Boot), 0, u64(uintptr(&boot)), size_of(boot))
 	agenda  := system.image_find(image, "agenda")
 	fixed   := []module.Replacement {{from = hash_of("calendar"), to = hash_of("calendar_fixed")}}
 	changed := []module.Replacement {{from = hash_of("calendar"), to = hash_of("calendar_changed")}}

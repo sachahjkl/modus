@@ -16,7 +16,7 @@ lookup :: proc "contextless" (
 	data: rawptr = nil,
 ) -> (record: object_cache.Realisation_Record, tree: []u8, module_hash: blake3.Hash, refusal: pr.Recipe_Refusal) {
 	record_hash := modus_source.find_realisation(pack, recipe) or {
-		return {}, nil, {}, .None
+		return {}, nil, {}
 	}
 	wire := modus_source.find_object(pack, .Blob, record_hash) or {
 		return {}, nil, {}, .Store_Damaged
@@ -59,5 +59,5 @@ lookup :: proc "contextless" (
 	!debug_object.describes_module(object, module.hash) {
 		return {}, nil, {}, .Store_Damaged
 	}
-	return record, tree, module.hash, .None
+	return record, tree, module.hash
 }

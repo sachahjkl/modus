@@ -213,7 +213,7 @@ decode_enumerate_physical_devices_reply :: proc "contextless" (decoder: ^Decoder
 	if problem = reply_end(decoder, start); problem != .None {
 		return .Error_Unknown, 0, problem
 	}
-	return result, device_count, .None
+	return result, device_count
 }
 
 // decode_get_physical_device_properties_reply reads VkPhysicalDeviceProperties.

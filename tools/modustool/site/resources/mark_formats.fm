@@ -13,7 +13,6 @@
 #module resources
 
 #import "std:collections"
-#import "std:format"
 #import "std:hash"
 #import "std:memory"
 #import "modus:mark"

@@ -60,14 +60,14 @@ test_processor :: proc(t: ^testing.T) {
 
 	for size in 0..<len(first) {
 		mark := memory.arena_mark(&arena)
-		output, reason := linker.link([][]u8 {first[:size], second}, "entry", memory.arena_allocator(&arena))
+		output, reason := linker.link([][]u8 {first[:size], second}, "entry", nil, memory.arena_allocator(&arena))
 		testing.expect(t, len(output) == 0 && len(reason) > 0, "refuse a truncated ELF object")
 		memory.arena_reset(&arena, mark)
 	}
 
-	duplicate, refusal := linker.link([][]u8 {first, first}, "entry", memory.arena_allocator(&arena))
+	duplicate, refusal := linker.link([][]u8 {first, first}, "entry", nil, memory.arena_allocator(&arena))
 	testing.expect(t, len(duplicate) == 0 && len(refusal) > 0, "refuse two kernel entries")
-	module, reason := linker.link([][]u8 {first, second}, "entry", memory.arena_allocator(&arena))
+	module, reason := linker.link([][]u8 {first, second}, "entry", nil, memory.arena_allocator(&arena))
 	testing.expectf(t, len(module) > 0 && len(reason) == 0, "resolve an external call: {}", reason)
 	testing.expect(t, first[64] == 0xe8 && first[65] == 0, "leave the original displacement untouched")
 }

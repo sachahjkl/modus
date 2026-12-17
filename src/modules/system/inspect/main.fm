@@ -151,7 +151,7 @@ tables_take :: proc "contextless" () {
 	taken_shown, shown_status     := system.arena_take(&tables, int, slots)
 	taken_rows, rows_status       := system.arena_take(&tables, int, slots + 1)
 	if entries_status != .Succeeded || shown_status != .Succeeded || rows_status != .Succeeded {
-		system.arena_end(&tables)
+		_ = system.arena_end(&tables)
 		machine_process_slots = 0
 		return
 	}

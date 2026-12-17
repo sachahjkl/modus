@@ -113,7 +113,7 @@ build :: proc "contextless" (recipe: blake3.Hash, mode: pr.Build_Mode) -> (row: 
 		if count != 1 {
 			wrong("recipes.build gave no row; the count", u64(count))
 		}
-		return rows[0], .None
+		return rows[0]
 	}
 	if system.connection_to_renew(outcome) {
 		wrong("the call of recipes.build did not come back; the call outcome", u64(outcome))

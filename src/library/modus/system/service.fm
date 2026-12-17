@@ -269,7 +269,7 @@ service_control_run :: proc "contextless" (service: ^Service) {
 						service.disconnected(service, &connection)
 					}
 					ring_close(&connection.calls)
-					memory_unmap(raw_data(connection.region))
+					_ = memory_unmap(raw_data(connection.region))
 					close(connection.ring_memory)
 					close(connection.region_memory)
 					connection         = {}
@@ -310,7 +310,7 @@ service_connection_close :: proc "contextless" (service: ^Service, connection: ^
 		service.disconnected(service, connection)
 	}
 	ring_close(&connection.calls)
-	memory_unmap(raw_data(connection.region))
+	_ = memory_unmap(raw_data(connection.region))
 	close(ring_memory)
 	close(region_memory)
 	connection^        = {}
@@ -380,7 +380,7 @@ connection_make :: proc "contextless" (ring_memory, region_memory: Handle, calle
 connection_end :: proc "contextless" (connection: ^Connection) {
 	if connection.calls.head != nil {
 		ring_close(&connection.calls)
-		memory_unmap(raw_data(connection.region))
+		_ = memory_unmap(raw_data(connection.region))
 	}
 	close(connection.ring_memory)
 	close(connection.region_memory)
@@ -555,7 +555,7 @@ export_serve :: proc "contextless" (file: []u8, base: u64, region: []u8, ring_me
 	mapped: [module.PARAMETER_CAPACITY]rawptr
 	defer for address_of_mapping in mapped {
 		if address_of_mapping != nil {
-			memory_unmap(address_of_mapping)
+			_ = memory_unmap(address_of_mapping)
 		}
 	}
 
@@ -655,7 +655,7 @@ lend :: proc "contextless" (file: []u8, function: module.Function, arguments: []
 	lending.count = 0
 	lend_one_handle :: proc "contextless" (ring_memory: Handle, handle: Handle, wanted: Rights, lending: ^Lending) -> (result: Handle, status: call_outcome.Call_Outcome) {
 		if handle == 0 {
-			return 0, .Succeeded
+			return 0
 		}
 		if lending.count == len(lending.copies) {
 			return 0, .Budget_Or_Capacity_Exhausted
@@ -740,7 +740,7 @@ lend :: proc "contextless" (file: []u8, function: module.Function, arguments: []
 // lend_end takes back what lend gave: see lend.
 lend_end :: proc "contextless" (lending: ^Lending) {
 	for copy in lending.copies[:lending.count] {
-		handle_revoke(copy)
+		_, _ = handle_revoke(copy)
 		close(copy)
 	}
 

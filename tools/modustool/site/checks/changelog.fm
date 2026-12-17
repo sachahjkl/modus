@@ -5,7 +5,6 @@
 
 #import "std:collections"
 #import "std:sort"
-#import "std:strings"
 rt :: #import "../rt"
 foundation :: #import "../foundation"
 build :: #import "../build"

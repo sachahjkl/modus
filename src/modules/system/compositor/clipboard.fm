@@ -144,7 +144,7 @@ clipboard_store_local :: proc "contextless" (text: []u8, source: string) -> bool
 		return false
 	}
 	intrinsics.mem_copy_non_overlapping(address, raw_data(text), len(text))
-	system.memory_unmap(address)
+	_ = system.memory_unmap(address)
 	if clipboard_content.memory != 0 {
 		system.close(clipboard_content.memory)
 	}
@@ -180,7 +180,7 @@ clipboard_lend_end :: proc "contextless" () {
 	if clipboard_lend_client < 0 {
 		return
 	}
-	system.handle_revoke(clipboard_lend_handle)
+	_, _ = system.handle_revoke(clipboard_lend_handle)
 	system.close(clipboard_lend_handle)
 	clients[clipboard_lend_client].clipboard.lend_serial = 0
 	clipboard_lend_client, clipboard_lend_handle, clipboard_lend_owner = -1, 0, -1

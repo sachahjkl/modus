@@ -110,7 +110,7 @@ compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool
 	code, issue := assembler.assemble(transmute(string) #load("processor.asm"), memory.arena_allocator(&plan.arena))
 	if len(issue) > 0 do return issue
 	if mismatch := verify(code, #load("processor.asm.o")); len(mismatch) > 0 do return mismatch
-	module, reason := linker.link([][]u8 {bytes, code}, "entry", memory.arena_allocator(&plan.arena))
+	module, reason := linker.link([][]u8 {bytes, code}, "entry", nil, memory.arena_allocator(&plan.arena))
 	plan.kernel     = module
 	if len(reason) > 0 do return reason
 	mismatch := verify(module, #load("kernel.module"))

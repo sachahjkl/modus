@@ -593,7 +593,7 @@ Value_Tag :: enum u8 {
 }
 
 // Why an output buffer is refused by a reader.
-Output_Refusal :: enum u8 {
+@(error) Output_Refusal :: enum u8 {
 	None      = 0,
 	Too_Small = 1,
 	Unknown_Status       = 4,
@@ -795,7 +795,7 @@ output_read_header :: proc "contextless" (bytes: []u8) -> (header: Output_Header
 		line         = byte_order.read_u32_little_endian(bytes, 16),
 		column       = byte_order.read_u32_little_endian(bytes, 20),
 	}
-	return header, {bytes = bytes, offset = OUTPUT_HEADER_BYTES}, .None
+	return header, {bytes = bytes, offset = OUTPUT_HEADER_BYTES}
 }
 
 output_read_u8 :: proc "contextless" (reader: ^Output_Reader) -> (value: u8, refusal: Output_Refusal) {
@@ -804,7 +804,7 @@ output_read_u8 :: proc "contextless" (reader: ^Output_Reader) -> (value: u8, ref
 	}
 	value = reader.bytes[reader.offset]
 	reader.offset += 1
-	return value, .None
+	return value
 }
 
 output_read_u32 :: proc "contextless" (reader: ^Output_Reader) -> (value: u32, refusal: Output_Refusal) {
@@ -813,7 +813,7 @@ output_read_u32 :: proc "contextless" (reader: ^Output_Reader) -> (value: u32, r
 	}
 	value = byte_order.read_u32_little_endian(reader.bytes, reader.offset)
 	reader.offset += 4
-	return value, .None
+	return value
 }
 
 output_read_i64 :: proc "contextless" (reader: ^Output_Reader) -> (value: i64, refusal: Output_Refusal) {
@@ -822,7 +822,7 @@ output_read_i64 :: proc "contextless" (reader: ^Output_Reader) -> (value: i64, r
 	}
 	value = i64(byte_order.read_u64_little_endian(reader.bytes, reader.offset))
 	reader.offset += 8
-	return value, .None
+	return value
 }
 
 output_read_integer_unit :: proc "contextless" (reader: ^Output_Reader) -> (value: i64, unit: value_kinds.Integer_Unit, refusal: Output_Refusal) {
@@ -837,7 +837,7 @@ output_read_integer_unit :: proc "contextless" (reader: ^Output_Reader) -> (valu
 		return 0, {}, .Bad_Integer_Unit
 	}
 	v := output_read_i64(reader) or_return
-	return v, u, .None
+	return v, u
 }
 
 output_read_hash :: proc "contextless" (reader: ^Output_Reader) -> (hash: blake3.Hash, refusal: Output_Refusal) {
@@ -846,7 +846,7 @@ output_read_hash :: proc "contextless" (reader: ^Output_Reader) -> (hash: blake3
 	}
 	copy(hash[:], reader.bytes[reader.offset:reader.offset + blake3.HASH_SIZE])
 	reader.offset += blake3.HASH_SIZE
-	return hash, .None
+	return hash
 }
 
 output_read_string :: proc "contextless" (reader: ^Output_Reader) -> (text: string, refusal: Output_Refusal) {
@@ -859,7 +859,7 @@ output_read_string :: proc "contextless" (reader: ^Output_Reader) -> (text: stri
 	if !text_encoding.text_valid(slice) {
 		return "", .Bad_Text
 	}
-	return string(slice), .None
+	return string(slice)
 }
 
 output_read_tag :: proc "contextless" (reader: ^Output_Reader) -> (tag: Value_Tag, refusal: Output_Refusal) {
@@ -867,7 +867,7 @@ output_read_tag :: proc "contextless" (reader: ^Output_Reader) -> (tag: Value_Ta
 	member := enum_word.member_of_word(Value_Tag, u64(word)) or {
 		return .Integer, .Unknown_Value_Tag
 	}
-	return member, .None
+	return member
 }
 
 // output_validate validates an entire serialized output buffer from header
@@ -900,7 +900,7 @@ output_validate :: proc "contextless" (bytes: []u8) -> (header: Output_Header, r
 	if reader.offset != len(bytes) {
 		return {}, .Trailing_Bytes
 	}
-	return header, .None
+	return header
 }
 
 // output_skip_value reads one whole value at depth past reader, with the

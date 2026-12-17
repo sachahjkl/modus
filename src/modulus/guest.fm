@@ -436,7 +436,7 @@ guest_processor_create :: proc "contextless" (process: ^Process) -> (processor: 
 	}
 	extended_state_start(direct(state_area, Extended_State_Area))
 	guest_control_block_write(control_block, process.table)
-	return {control_block = control_block, state_area = state_area}, .Succeeded
+	return {control_block = control_block, state_area = state_area}
 }
 
 // guest_create makes a process a guest, at its first Guest_Run, with the

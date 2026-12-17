@@ -1146,7 +1146,7 @@ controlled :: proc "contextless" (record: ring.Record) {
 				system.ring_close(&opened)
 			}
 			if region_status == .Succeeded {
-				system.memory_unmap(region_address)
+				_ = system.memory_unmap(region_address)
 			}
 			system.close(handle)
 			system.close(region_handle)
@@ -1251,7 +1251,7 @@ controlled :: proc "contextless" (record: ring.Record) {
 			system.ring_close(&item.datagram_ring)
 			system.close(item.ring_memory)
 			if item.region_memory != 0 {
-				system.memory_unmap(raw_data(item.region))
+				_ = system.memory_unmap(raw_data(item.region))
 				system.close(item.region_memory)
 			}
 			system.log_fact(.Info, Endpoint_Ended {datagrams_sent = item.sent, datagrams_received = item.received, owner = owner_field(item.name)})

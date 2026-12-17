@@ -105,7 +105,7 @@ ring_init :: proc "contextless" (shared: []u8, buffer_size, extra_size: u32) -> 
 		shared[index] = 0
 	}
 
-	return Ring {shared = shared, buffer_size = buffer_size, extra_size = extra_size}, .None
+	return Ring {shared = shared, buffer_size = buffer_size, extra_size = extra_size}
 }
 
 // ring_create_info describes the ring for vkCreateRingMESA, with the ring at
@@ -138,7 +138,7 @@ ring_head :: proc "contextless" (ring: ^Ring) -> (head: u32, problem: Venus_Prob
 	if ring.tail - head > ring.buffer_size {
 		return 0, .Ring_Head_Invalid
 	}
-	return head, .None
+	return head
 }
 
 // ring_status loads the status that the renderer stored.
@@ -147,13 +147,13 @@ ring_status :: proc "contextless" (ring: ^Ring) -> (status: Ring_Status, problem
 	if word & ~RING_STATUS_KNOWN_BITS != 0 {
 		return {}, .Ring_Status_Invalid
 	}
-	return transmute(Ring_Status) word, .None
+	return transmute(Ring_Status) word
 }
 
 // ring_free_bytes is the room for the next write.
 ring_free_bytes :: proc "contextless" (ring: ^Ring) -> (free: u32, problem: Venus_Problem) {
 	head := ring_head(ring) or_return
-	return ring.buffer_size - (ring.tail - head), .None
+	return ring.buffer_size - (ring.tail - head)
 }
 
 // ring_write copies one or more whole commands into the ring and publishes
@@ -190,14 +190,14 @@ ring_write :: proc "contextless" (ring: ^Ring, commands: []u8) -> (seqno: u32, p
 	intrinsics.atomic_thread_fence(.Seq_Cst)
 	intrinsics.atomic_store_explicit(control_word(ring.shared, RING_TAIL_OFFSET), ring.tail, .Release)
 	intrinsics.atomic_thread_fence(.Seq_Cst)
-	return ring.tail, .None
+	return ring.tail
 }
 
 // ring_needs_notify says whether the renderer sleeps: after a write, the
 // driver then sends vkNotifyRingMESA through Submit_3D.
 ring_needs_notify :: proc "contextless" (ring: ^Ring) -> (notify: bool, problem: Venus_Problem) {
 	status := ring_status(ring) or_return
-	return .Idle in status, .None
+	return .Idle in status
 }
 
 // ring_seqno_reached says whether the renderer has read the write whose
@@ -206,9 +206,9 @@ ring_needs_notify :: proc "contextless" (ring: ^Ring) -> (notify: bool, problem:
 ring_seqno_reached :: proc "contextless" (ring: ^Ring, seqno: u32) -> (reached: bool, problem: Venus_Problem) {
 	head := ring_head(ring) or_return
 	if head >= seqno {
-		return ring.tail >= head || ring.tail < seqno, .None
+		return ring.tail >= head || ring.tail < seqno
 	}
-	return ring.tail >= head && ring.tail < seqno, .None
+	return ring.tail >= head && ring.tail < seqno
 }
 
 // ring_reader_init opens the renderer side of a ring that ring_init prepared.
@@ -216,7 +216,7 @@ ring_reader_init :: proc "contextless" (shared: []u8, buffer_size: u32) -> (read
 	if problem = ring_memory_check(shared, buffer_size, 0); problem != .None {
 		return {}, problem
 	}
-	return Ring_Reader {shared = shared, buffer_size = buffer_size}, .None
+	return Ring_Reader {shared = shared, buffer_size = buffer_size}
 }
 
 // ring_reader_read copies the published bytes, at most len(destination)
@@ -224,7 +224,7 @@ ring_reader_init :: proc "contextless" (shared: []u8, buffer_size: u32) -> (read
 ring_reader_read :: proc "contextless" (reader: ^Ring_Reader, destination: []u8) -> (read: int, problem: Venus_Problem) {
 	read = ring_reader_take(reader, destination) or_return
 	ring_reader_release(reader)
-	return read, .None
+	return read
 }
 
 // ring_reader_release stores the head after the renderer ran the commands
@@ -249,7 +249,7 @@ ring_reader_take :: proc "contextless" (reader: ^Ring_Reader, destination: []u8)
 	copy(destination[:first], buffer[offset:offset + first])
 	copy(destination[first:read], buffer[:read - first])
 	reader.head += u32(read)
-	return read, .None
+	return read
 }
 
 // ring_reader_set_status stores the status word of the renderer side.

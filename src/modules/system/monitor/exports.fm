@@ -362,7 +362,7 @@ counts_read :: proc "contextless" (rows: ^[COUNT_CAPACITY]Count) -> (total: int,
 		copy(rows[index].unit[:len(rows[index].unit) - 1], item.unit)
 	}
 
-	return len(items), .Succeeded
+	return len(items)
 }
 
 // served gives what the monitor did as a service: the calls that it executed, the connections that it has now, and the pictures of its window.

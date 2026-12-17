@@ -153,7 +153,7 @@ screen_budget_grow :: proc "contextless" (item: ^Started, width, height: u64, va
 		for handle in ([2]system.Handle { compositor_budget, service_budget }) {
 			if handle != 0 {
 				// A handle that a process holds ends with this one.
-				system.handle_revoke(handle)
+				_, _ = system.handle_revoke(handle)
 				system.close(handle)
 			}
 		}
@@ -184,7 +184,7 @@ grow_give :: proc "contextless" (side: screen_budgets.Side) -> bool {
 // and never learns of it.
 @(private = "file")
 grow_take_back :: proc "contextless" (side: screen_budgets.Side) {
-	system.handle_revoke(grow_gives.budget[side], grow_gives.process[side])
+	_, _ = system.handle_revoke(grow_gives.budget[side], grow_gives.process[side])
 	grow_gives.given[side] = 0
 }
 
@@ -208,7 +208,7 @@ screen_budget_release :: proc "contextless" (side: screen_budgets.Side, growth: 
 		}
 		return false
 	}
-	system.handle_revoke(system.Handle(handle))
+	_, _ = system.handle_revoke(system.Handle(handle))
 	system.log_fact(.Info, Screen_Budget_Released {growth = growth, holder = module_name_field(holder)})
 	screen_budgets_drain()
 	return true

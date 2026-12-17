@@ -57,7 +57,7 @@ check_images :: proc(address: uintptr) {
 	handle := system.memory_create(arena_bytes / system.PAGE_SIZE) or { fail("create PNG arena") }
 	defer system.close(handle)
 	base := system.memory_map(handle) or { fail("map PNG arena") }
-	defer system.memory_unmap(base)
+	defer _ = system.memory_unmap(base)
 
 	for format in Image_Format {
 		file: []u8

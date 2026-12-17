@@ -57,7 +57,7 @@ bytes_of :: proc "contextless" (memory: system.Handle, flags: op.Map_Flags, argu
 	}
 	// The map took the handle, so the kernel gives its size: a refusal maps no byte.
 	pages, _ := system.memory_size(memory)
-	return ([^]u8)(address)[:pages * system.PAGE_SIZE], .Succeeded
+	return ([^]u8)(address)[:pages * system.PAGE_SIZE]
 }
 
 // total adds the bytes of a memory object.
@@ -73,7 +73,7 @@ total :: proc "contextless" (memory: system.Lent({ .Read }), error: ^errors.Erro
 		sum += i64(b)
 	}
 
-	system.memory_unmap(raw_data(bytes))
+	_ = system.memory_unmap(raw_data(bytes))
 	return .Succeeded, sum
 }
 
@@ -95,7 +95,7 @@ keep :: proc "c" (memory: system.Lent({ .Read }), error: ^errors.Error_Record) -
 kept :: proc "c" () -> i64 {
 	bytes, status := bytes_of(held, {})
 	if status == .Succeeded {
-		system.memory_unmap(raw_data(bytes))
+		_ = system.memory_unmap(raw_data(bytes))
 	}
 	return i64(status)
 }

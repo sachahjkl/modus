@@ -378,7 +378,7 @@ send_event :: proc "contextless" (client: ^Client, kind: display.Event_Kind, val
 @(private = "file")
 surface_memory_end :: proc "contextless" (client: ^Client) {
 	if client.pictures != nil {
-		system.memory_unmap(client.pictures)
+		_ = system.memory_unmap(client.pictures)
 	}
 	if client.pictures_memory != 0 {
 		system.close(client.pictures_memory)
@@ -404,7 +404,7 @@ surface_make :: proc "contextless" (client: ^Client, budget: system.Handle, scre
 	give_status: call_outcome.Call_Outcome
 	given, give_status = system.give(client.ring_memory, memory, {.Read, .Write})
 	if give_status != .Succeeded {
-		system.memory_unmap(address)
+		_ = system.memory_unmap(address)
 		system.close(memory)
 		return nil, 0, 0, false
 	}

@@ -39,7 +39,7 @@ log_open :: proc "contextless" (memory: Handle) -> (reader: Log_Reader, status: 
 	address       := memory_map(memory, {}) or_return
 	reader.head    = (^op.Log_Head)(address)
 	reader.records = ([^]op.Log_Record)(rawptr(uintptr(address) + size_of(op.Log_Head)))
-	return reader, .Succeeded
+	return reader
 }
 
 // log_next gives the next record. lost is the count of records that the

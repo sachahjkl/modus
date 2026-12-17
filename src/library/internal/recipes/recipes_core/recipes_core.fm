@@ -318,12 +318,12 @@ realisation_recall :: proc "contextless" (state: ^Recipes_State, recipe_hash: bl
 	switch status {
 	case .Ok:
 	case .Absent:
-		return false, .None
+		return false
 	case .Failed:
 		// A service with no store, or a store that does not answer: the
 		// build goes on as a miss, and the record of its realisation then
 		// fails with Store_Failed.
-		return false, .None
+		return false
 	case .Too_Large:
 		return false, .Store_Damaged
 	}
@@ -343,7 +343,7 @@ realisation_recall :: proc "contextless" (state: ^Recipes_State, recipe_hash: bl
 	}
 	store_local_object(state, record.output_hash, record.output_kind, output_length)
 	store_local_realisation(state, record, origin, false)
-	return true, .None
+	return true
 }
 
 // cache_hit_count returns the builds that a cached realisation answered, from
@@ -514,7 +514,7 @@ retention_fits :: proc "contextless" (state: ^Recipes_State, needed: i64, freed:
 	if needed > share {
 		return false, .Store_Full
 	}
-	return blocks - min(freed, blocks) <= share - needed, .None
+	return blocks - min(freed, blocks) <= share - needed
 }
 
 // retention_protected says if an output is an input of a recipe: of a
@@ -569,7 +569,7 @@ retention_scan :: proc "contextless" (state: ^Recipes_State, oldest: []Retention
 			return 0, 0, .Store_Failed
 		}
 		if len(page) == 0 {
-			return count, removable, .None
+			return count, removable
 		}
 
 		// The names of the page are copied before a read of a head: the
@@ -648,7 +648,7 @@ local_realisation :: proc "contextless" (state: ^Recipes_State, recipe: blake3.H
 	if known != nil {
 		if obj := find_local_object(state, known.record.output_hash); obj != nil {
 			if known.origin != .Boot_Image || stored_output_check(state, obj.hash, obj.kind, obj.length) == .Whole {
-				return known, false, .None
+				return known, false
 			}
 			obj.active = false
 		}
@@ -656,8 +656,8 @@ local_realisation :: proc "contextless" (state: ^Recipes_State, recipe: blake3.H
 	found := realisation_recall(state, recipe, kind) or recall_refusal {
 		return nil, false, recall_refusal
 	}
-	if found do return find_local_realisation(state, recipe), true, .None
-	if kind != .Tree do return nil, false, .None
+	if found do return find_local_realisation(state, recipe), true
+	if kind != .Tree do return nil, false
 	boot, boot_refusal := boot_image_materialise(state, recipe)
 	return boot, false, boot_refusal
 }
@@ -681,10 +681,10 @@ boot_image_materialise :: proc "contextless" (state: ^Recipes_State, recipe_hash
 		}
 	}
 	if state.boot_image_realise == nil {
-		return nil, .None
+		return nil
 	}
 	module_hash := state.boot_image_realise(recipe_hash, state.boot_image_user) or {
-		return nil, .None
+		return nil
 	}
 	entry := tree_hash.tree_entry_make(.Object, "module", module_hash) or {
 		return nil, .Malformed_Output
@@ -715,7 +715,7 @@ boot_tree_store :: proc "contextless" (state: ^Recipes_State, record: object_cac
 	}
 	store_local_object(state, record.output_hash, .Tree, u64(len(tree)))
 	store_local_realisation(state, record, .Boot_Image, false)
-	return find_local_realisation(state, record.recipe_hash), .None
+	return find_local_realisation(state, record.recipe_hash)
 }
 
 // build_recipe executes the full recipes.build pipeline:
@@ -1039,7 +1039,7 @@ output_read :: proc "contextless" (state: ^Recipes_State, hash: blake3.Hash, int
 	if output_refusal != .None || recomputed != hash {
 		return nil, .Store_Damaged
 	}
-	return read, .None
+	return read
 }
 
 // query_provenance returns the locally stored realisation and origin for

@@ -154,7 +154,7 @@ build :: proc "contextless" (recipe: blake3.Hash, mode: pr.Build_Mode) -> (row: 
 		if count != 1 {
 			wrong("recipes.build gave no row; the count", u64(count))
 		}
-		return rows[0], .None
+		return rows[0]
 	}
 	if system.connection_to_renew(outcome) {
 		wrong("the call of recipes.build did not come back; the call outcome", u64(outcome))
@@ -206,7 +206,7 @@ put :: proc "contextless" (name: string) -> (hash: blake3.Hash, size: u64) {
 		wrong("the memory of an object does not map; the outcome", u64(map_status))
 	}
 	bytes := ([^]u8)(address)[:pages * system.PAGE_SIZE]
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	copy(bytes[:size], source_image[entry.offset:][:size])
 	hash       = blake3.hash(bytes[:size])
 	arguments := [3]isolated.Argument {{integer = u64(object_cache.Cache_Object_Kind.Blob)}, {integer = u64(memory)}, {integer = size}}
@@ -812,7 +812,7 @@ output_size :: proc "contextless" (output: blake3.Hash) -> u64 {
 			if map_status != .Succeeded || u64(size) > pages * system.PAGE_SIZE {
 				wrong("the memory of an output does not map; the outcome", u64(map_status))
 			}
-			defer system.memory_unmap(address)
+			defer _ = system.memory_unmap(address)
 			if blake3.hash(([^]u8)(address)[:size]) != output {
 				wrong("the output that recipes keeps is not its hash", 0)
 			}
@@ -869,7 +869,7 @@ chain_read_output :: proc "contextless" (_: rawptr, output_hash: blake3.Hash, bu
 			if map_status != .Succeeded {
 				return nil, false
 			}
-			defer system.memory_unmap(address)
+			defer _ = system.memory_unmap(address)
 			copy(buffer[:size], ([^]u8)(address)[:size])
 			return buffer[:size], true
 		}

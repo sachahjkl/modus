@@ -620,7 +620,7 @@ assign :: proc "contextless" (name: string, value: Value) {
 // variable: a new value replaces it, whole.
 variable_memory_end :: proc "contextless" (slot: ^Variable) {
 	if slot.memory != 0 {
-		system.memory_unmap(raw_data(slot.memory_bytes))
+		_ = system.memory_unmap(raw_data(slot.memory_bytes))
 		system.close(slot.memory)
 	}
 	slot.memory, slot.memory_bytes, slot.list_items, slot.list_item_count = 0, nil, nil, 0

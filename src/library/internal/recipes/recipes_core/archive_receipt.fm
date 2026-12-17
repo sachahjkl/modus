@@ -57,7 +57,7 @@ archive_receipt_read :: proc "contextless" (port: ^pr.Private_Store_Port, text: 
 	buffer: [ARCHIVE_RECEIPT_SIZE]u8
 	bytes, status := pr.private_store_read(port, text, buffer[:])
 	switch status {
-	case .Absent: return {}, false, .None
+	case .Absent: return {}, false
 	case .Failed: return {}, false, .Store_Failed
 	case .Too_Large: return {}, false, .Store_Damaged
 	case .Ok:
@@ -79,7 +79,7 @@ archive_receipt_read :: proc "contextless" (port: ^pr.Private_Store_Port, text: 
 		derived, check := file_identity(pin.bytes)
 		if check != .None || derived != pin do return {}, false, .Store_Damaged
 	}
-	return pin, true, .None
+	return pin, true
 }
 
 @(private)
@@ -90,7 +90,7 @@ archive_receipt_match :: proc "contextless" (state: ^Recipes_State, expected: so
 	pin, found, refusal := archive_receipt_read(&state.store, pr.private_object_name_text(&name), kind)
 	if !found do return false, refusal
 	if pin != expected do return false, .Hash_Mismatch
-	return true, .None
+	return true
 }
 
 @(private)

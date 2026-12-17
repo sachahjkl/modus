@@ -150,7 +150,7 @@ input_resolve :: proc "contextless" (collector: ^Input_Collector, request: ^pr.R
 	if hash_refusal != .None || actual != request.hash {
 		return nil, .Hash_Mismatch
 	}
-	return bytes, .None
+	return bytes
 }
 
 // input_path_join writes prefix, then "/" when prefix is not empty, then
@@ -173,7 +173,7 @@ input_path_join :: proc "contextless" (collector: ^Input_Collector, prefix: []u8
 	}
 	place += copy(arena[place:], name)
 	collector.path_used = place
-	return arena[start:place], .None
+	return arena[start:place]
 }
 
 @(private = "file")
@@ -550,7 +550,7 @@ guest_builder_build :: proc "contextless" (
 			return fail(workspace, .Store_Failed, keep_refusal)
 		}
 	}
-	return tree_written, .None
+	return tree_written
 }
 
 // build_with_builders builds spec in mode, dispatching inputs_tree_builder_hash

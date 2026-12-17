@@ -486,7 +486,7 @@ child_with_page :: proc "contextless" (role: Role, mode: u64, wait_ready: bool, 
 // child_end stops a child that has no end of its own, and closes what the
 // parent holds for it.
 child_end :: proc "contextless" (child: Started_Child) {
-	system.process_stop(child.process)
+	_ = system.process_stop(child.process)
 	system.close(child.process)
 	system.close(child.memory)
 }
@@ -580,12 +580,12 @@ cases_of_one_child :: proc "contextless" () {
 	_, own_held := system.thread_control_stop(own.handle, 0)
 	by_number   := system.thread_breakpoints_write(0, 1, breakpoints)
 	by_handle   := system.thread_breakpoints_write(own.handle, 0, breakpoints)
-	system.thread_control_resume(own.handle, 0)
+	_, _ = system.thread_control_resume(own.handle, 0)
 	system.log_fact(.Info, Own_Thread_Breakpoints_Refused {verdict = verdict(own_held == .Succeeded && by_number == .Argument_Refused && by_handle == .Argument_Refused)})
 
 	// 12. One instruction: the trap flag, then the answer.
 	first: [1]u8
-	system.thread_memory_read(child, 0, target, first[:])
+	_, _ = system.thread_memory_read(child, 0, target, first[:])
 	stepping        := registers
 	stepping.rflags |= FLAG_TRAP
 	step_written    := system.thread_registers_write(child, 0, stepping)
@@ -604,15 +604,15 @@ cases_of_one_child :: proc "contextless" () {
 	}
 	// The thread goes on with no trap flag.
 	after.rflags &~= FLAG_TRAP
-	system.thread_registers_write(child, 0, after)
+	_ = system.thread_registers_write(child, 0, after)
 
 	// 13. A data breakpoint, and no execute breakpoint.
 	data: op.Thread_Breakpoints
 	data.breakpoints[1] = {address = watched, kind = .Write, length = 8}
 	data_written       := system.thread_breakpoints_write(child, 0, data)
-	system.debug_fault_answer(child, step)
+	_ = system.debug_fault_answer(child, step)
 	write, write_came := system.fault_record_next(hang_bound())
-	system.thread_memory_read(child, 0, watched, bytes)
+	_, _ = system.thread_memory_read(child, 0, watched, bytes)
 	system.log_fact(.Info, Data_Breakpoint_Record {record_kind = u64(write.kind), error_code = value_kinds.Hexadecimal_Sixteen_Digits(write.error_code), child_word = u64(value)})
 	system.log_fact(.Info, Data_Breakpoint_Reached {verdict = verdict(data_written == .Succeeded && write_came && write.kind == u64(op.Fault_Kind.Debug) && write.error_code == 2 && value == 1)})
 	if !write_came {
@@ -623,7 +623,7 @@ cases_of_one_child :: proc "contextless" () {
 	none: op.Thread_Breakpoints
 	removed := system.thread_breakpoints_write(child, 0, none)
 	now, _  := system.thread_breakpoints_read(child, 0)
-	system.debug_fault_answer(child, write)
+	_ = system.debug_fault_answer(child, write)
 	clean := wait_for_stop(child, "the child")
 	system.log_fact(.Info, Child_Rounds {rounds = u64(intrinsics.atomic_load(&shared.rounds))})
 	system.log_fact(.Info, Breakpoints_Removed {verdict = verdict(removed == .Succeeded && now == none && clean && intrinsics.atomic_load(&shared.rounds) == CHILD_ROUNDS)})
@@ -729,8 +729,8 @@ cases_of_two_threads :: proc "contextless" () {
 		return
 	}
 	none: op.Thread_Breakpoints
-	system.thread_breakpoints_write(child, 0, none)
-	system.debug_fault_answer(child, record)
+	_ = system.thread_breakpoints_write(child, 0, none)
+	_ = system.debug_fault_answer(child, record)
 
 	// 21. The child stops its second thread itself; the debugger stops it
 	// too, and detaches. The stop of the child stays: its own Resume finds
@@ -788,7 +788,7 @@ cases_of_the_kernel_copy :: proc "contextless" () {
 	for deadline := hang_bound(); system.time() < deadline; {
 		if record, came := system.fault_record_next(system.time() + 1); came {
 			came_to_the_debugger = record.kind == u64(op.Fault_Kind.Debug) && record.error_code & 2 != 0
-			system.debug_fault_answer(child, record)
+			_ = system.debug_fault_answer(child, record)
 		}
 		if intrinsics.atomic_load(&shared.stage) >= 2 {
 			entered = true
@@ -801,7 +801,7 @@ cases_of_the_kernel_copy :: proc "contextless" () {
 	intrinsics.atomic_store(&shared.go, 3)
 	read, read_came := system.fault_record_next(hang_bound())
 	if read_came {
-		system.debug_fault_answer(child, read)
+		_ = system.debug_fault_answer(child, read)
 	}
 	clean := wait_for_stop(child, "the child")
 	system.log_fact(.Info, Kernel_Copy_Detail {log_status = call_outcome.Call_Outcome_Word(logged), error_code = value_kinds.Hexadecimal_Sixteen_Digits(read.error_code)})

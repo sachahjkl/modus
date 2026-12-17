@@ -44,12 +44,12 @@ start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) 
 	if status != .Succeeded || pages != iwl7265.DMA_PAGES do return .Bad_Mapping
 	address, mapped := system.memory_map(queues, {.Write})
 	if mapped != .Succeeded do return .Bad_Mapping
-	defer system.memory_unmap(address)
+	defer _ = system.memory_unmap(address)
 	physical, given := system.memory_physical(ctx.handles[pci.GRANT_MACHINE], queues)
 	if given != .Succeeded do return .Bad_Mapping
 	registers, opened := system.memory_map(ctx.handles[pci.GRANT_BAR], {.Write}, page_count = iwl7265.BAR_BYTES / system.PAGE_SIZE)
 	if opened != .Succeeded do return .Bad_Mapping
-	defer system.memory_unmap(registers)
+	defer _ = system.memory_unmap(registers)
 	dma := driver_harness.Dma_Memory {virt = uintptr(address), phys = physical, size = pages * system.PAGE_SIZE}
 	if !iwl7265.dma_valid(dma) do return .Bad_Mapping
 	control, connected := system.ring_open(ctx.handles[iwl7265.SERVICE_RING])

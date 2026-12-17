@@ -38,7 +38,7 @@ document_arenas_create :: proc "contextless" (arenas: ^Document_Arenas, reserve_
 		if arena, status = system.arena_create(reserve_pages); status != .Succeeded {
 			for &made, before in arenas {
 				if before < part {
-					system.arena_end(&made)
+					_ = system.arena_end(&made)
 				}
 			}
 
@@ -172,6 +172,6 @@ document_memory_trim :: proc "contextless" (arenas: ^Document_Arenas, tree: ^htm
 // arena_trim_to gives back the pages of an arena past twice the entries in
 // use, and gives the entries that it holds after.
 arena_trim_to :: proc "contextless" (arena: ^system.Arena, entry_size, used: int) -> (entries: int) {
-	system.arena_trim(arena, u64(2 * used * entry_size))
+	_ = system.arena_trim(arena, u64(2 * used * entry_size))
 	return int(arena.used_bytes) / entry_size
 }

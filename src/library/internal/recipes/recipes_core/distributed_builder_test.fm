@@ -837,7 +837,7 @@ distributed_graph_refuses_bad_counts_and_checks_the_local_store :: proc(t: ^test
 	// The local store answers with no build when its bytes hash to the
 	// output hash of its realisation.
 	sandbox: pr.Builder_Sandbox_Spec
-	pr.builder_sandbox_prepare(&alpha, &sandbox)
+	_ = pr.builder_sandbox_prepare(&alpha, &sandbox)
 	built, _ := sim_build(&sandbox, local_store_fixture.payload[:], world.laptop)
 	local_store_fixture.length = len(built)
 	output_hash, _ := pr.recipe_hash_output(.Blob, local_store_fixture.payload[:local_store_fixture.length])

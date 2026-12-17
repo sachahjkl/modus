@@ -534,7 +534,6 @@ encode :: proc "contextless" (file: []u8, function: module.Function, arguments: 
 	case .Text:
 		result = {start = next, count = u64(len(region)) - next}
 		store(region, field, result)
-		field += size_of(Slice)
 	case .Table:
 		described := module.record_type(file, function.result_detail) or_return
 		next       = (next + 7) &~ 7
@@ -543,7 +542,6 @@ encode :: proc "contextless" (file: []u8, function: module.Function, arguments: 
 		}
 		result = {start = next, count = (u64(len(region)) - next) / u64(described.size)}
 		store(region, field, result)
-		field += size_of(Slice)
 	case .Record:
 		described := module.record_type(file, function.result_detail) or_return
 		next       = (next + 7) &~ 7

@@ -725,7 +725,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.stop(.Failed)
 	}
 	boot: op.Boot_Report
-	system.call(.Inspect, u64(ctx.handles[system.GRANT_MACHINE]), u64(op.Inspect_Kind.Boot), 0, u64(uintptr(&boot)), size_of(boot))
+	_, _ = system.call(.Inspect, u64(ctx.handles[system.GRANT_MACHINE]), u64(op.Inspect_Kind.Boot), 0, u64(uintptr(&boot)), size_of(boot))
 	cycle_frequency = boot.cycle_frequency
 	ring_memory    := ctx.handles[datagram.GRANT_RING]
 	status: call_outcome.Call_Outcome

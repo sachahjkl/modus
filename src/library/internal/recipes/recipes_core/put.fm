@@ -149,7 +149,7 @@ put_memory_preflight :: proc "contextless" (
 	retention_make_room(state, size) or room_refusal {
 		return {}, room_refusal
 	}
-	return kind, .None
+	return kind
 }
 
 // put_memory_commit records a completed put_memory object in ledger after its
@@ -240,7 +240,7 @@ put_object :: proc "contextless" (state: ^Recipes_State, ledger: ^Put_Ledger, pr
 		window.hashes[window.hash_count] = hash
 		window.hash_count += 1
 	}
-	return hash, .None
+	return hash
 }
 
 // put_hashes gives the objects of the puts of the window of now and of the

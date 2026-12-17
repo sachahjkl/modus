@@ -71,7 +71,7 @@ file_map :: proc "contextless" (memory: system.Handle, error: ^errors.Error_Reco
 	}
 	// The map took the handle, so the kernel gives its size.
 	pages, _ := system.memory_size(memory)
-	return ([^]u8)(address)[:pages * system.PAGE_SIZE], .Succeeded
+	return ([^]u8)(address)[:pages * system.PAGE_SIZE]
 }
 
 // refusal_give writes a refusal of the arena or of the budget in the words
@@ -105,7 +105,7 @@ text_and_workspace_push :: proc "contextless" (arena: ^system.Arena, source: ^sy
 	}
 	// The push gives the size and the alignment that the carve takes.
 	workspace, _ = assembler.workspace_carve(([^]u8)(workspace_address)[:workspace_size], bounds)
-	return string(([^]u8)(copy_address)[:count]), workspace, .Succeeded
+	return string(([^]u8)(copy_address)[:count]), workspace
 }
 
 // assemble_to_file is the work of both exports, and gives their pair. hash
@@ -140,7 +140,7 @@ assemble_to_file :: proc "contextless" (source: ^system.Bytes_To_Read, file: sys
 	if arena_status != .Succeeded {
 		return refusal_give(error, arena_refusal, arena_status)
 	}
-	defer system.arena_end(&arena)
+	defer _ = system.arena_end(&arena)
 
 	// The first scale is the one whose share of text holds the text: a
 	// text of one source takes the scale 0. A table that a text fills
@@ -190,12 +190,12 @@ assemble_to_file :: proc "contextless" (source: ^system.Bytes_To_Read, file: sys
 		return mapped, 0
 	}
 	if size > u64(len(memory)) {
-		system.memory_unmap(raw_data(memory))
+		_ = system.memory_unmap(raw_data(memory))
 		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, ARGUMENT_FILE, i64(len(memory)), i64(size))
 	}
 	written, written_refusal := module.write_checked(parts, memory)
 	if written_refusal.refusal != .None {
-		system.memory_unmap(raw_data(memory))
+		_ = system.memory_unmap(raw_data(memory))
 		system.log_fact(.Error, File_Refused {index = written_refusal.index, writer_refusal = writer_refusal_field(written_refusal.refusal)})
 		// The writer wrote a part of the file into the memory of the caller.
 		return call_outcome.fail(error, .Stopped_After_A_Partial_Change, .Refused, .None, 0, 0, 0, i64(written_refusal.refusal))
@@ -205,7 +205,7 @@ assemble_to_file :: proc "contextless" (source: ^system.Bytes_To_Read, file: sys
 		intrinsics.mem_copy_non_overlapping(&hash.bytes[hash_count], &digest[0], blake3.HASH_SIZE)
 		intrinsics.volatile_store(&hash.count, hash_count + blake3.HASH_SIZE)
 	}
-	system.memory_unmap(raw_data(memory))
+	_ = system.memory_unmap(raw_data(memory))
 	system.log_fact(.Info, Module_File_Written {size = value_kinds.Size_In_Bytes(written), exports = u64(len(parts.exports))})
 	return .Succeeded, i64(written)
 }

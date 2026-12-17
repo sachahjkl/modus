@@ -749,7 +749,7 @@ budget_pressure_region_open :: proc "contextless" (budget_index: u32, payer_budg
 	}
 	if existing := budgets[budget_index].pressure_region; existing != 0 {
 		lock_free(&frame_lock, .Frame)
-		return existing, .Succeeded
+		return existing
 	}
 	lock_free(&frame_lock, .Frame)
 
@@ -768,7 +768,7 @@ budget_pressure_region_open :: proc "contextless" (budget_index: u32, payer_budg
 		lock_free(&frame_lock, .Frame)
 		regions[created].references = 1
 		region_release(created)
-		return existing, .Succeeded
+		return existing
 	}
 	regions[created].references = 1
 	budgets[budget_index].pressure_region   = created
@@ -785,7 +785,7 @@ budget_pressure_region_open :: proc "contextless" (budget_index: u32, payer_budg
 		reclaimable_pages     = node.sub_reclaimable,
 	}
 	lock_free(&frame_lock, .Frame)
-	return created, .Succeeded
+	return created
 }
 
 // budget_pages_check_spend validates spending `count` pages on `index`,
@@ -900,7 +900,7 @@ budget_create :: proc "contextless" (parent: u32, amounts: op.Budget_Amounts) ->
 			}
 			// The count of this second moves with the log records.
 			budget_log_count_to_child(parent, child_index)
-			return child_index, .Succeeded
+			return child_index
 		}
 	}
 
@@ -1122,7 +1122,7 @@ region_create :: proc "contextless" (budget: u32, page_count: u64, contiguous :=
 	if now {
 		region_prefault_range(region, 0, page_count)
 	}
-	return index, .Succeeded
+	return index
 }
 
 region_hint: u32 // Where the search of a free slot starts. Frame lock.
@@ -1529,7 +1529,7 @@ handle_find :: proc "contextless" (process: ^Process, handle: u64, kind: Object_
 	if !(rights <= slot.rights) {
 		return nil, .Grant_Or_Right_Missing
 	}
-	return slot, .Succeeded
+	return slot
 }
 
 // handle_close closes a handle of a process. The caller holds the process
@@ -1795,7 +1795,7 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 	if process.mappings_held > process.mappings_peak {
 		process.mappings_peak = process.mappings_held
 	}
-	return address, .Succeeded
+	return address
 }
 
 // chosen_address gives the lowest address from op.CHOSEN_BASE where count
@@ -2151,7 +2151,7 @@ process_create :: proc "contextless" (budget: u32, name: []u8, no_clock: bool = 
 		process.parent_slot   = parent_slot
 		process.parent_serial = parent_serial
 		process.start_time    = microseconds(cycles_now())
-		return index, .Succeeded
+		return index
 	}
 
 	return 0, .Callee_Busy
@@ -2327,7 +2327,7 @@ thread_create :: proc "contextless" (process_index: u32, budget: u32, entry, sta
 	slot_set.add(&process.thread_areas, number)
 	process.thread_count += 1
 	thread_queue(thread)
-	return index, .Succeeded
+	return index
 }
 
 // thread_stop ends one thread (docs/ARCHITECTURE.md, "The owner of a

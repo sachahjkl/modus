@@ -6,7 +6,6 @@
 #import "std:hash/blake3"
 #import "std:memory"
 #import "std:os"
-#import "std:path"
 #import "std:strings"
 
 WORK_BOOTSTRAP_DIR :: WORK_ROOT + "/bootstrap"
@@ -336,7 +335,6 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 
 	// Warm pass: ZERO compiler invocations allowed!
 	warm_hits   := 0
-	warm_misses := 0
 	t_warm      := os.monotonic_nanoseconds()
 
 	for idx in 0..<len(targets) {
@@ -353,7 +351,6 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 		cache_obj := strings.to_string(&cache_obj_b)
 
 		if !is_regular_file(cache_obj) {
-			warm_misses += 1
 			err_str("modustool: [BOOTSTRAP FAIL] warm Lex cache missed unexpectedly\n")
 			return false
 		}
@@ -370,7 +367,7 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 
 	warm_ns := os.monotonic_nanoseconds() - t_warm
 
-	if cold_hits != 0 || cold_misses != 3 || warm_hits != 3 || warm_misses != 0 {
+	if cold_hits != 0 || cold_misses != 3 || warm_hits != 3 {
 		err_str("modustool: [BOOTSTRAP FAIL] unexpected Lex cache hit/miss counts\n")
 		return false
 	}
