@@ -4,6 +4,7 @@
 // Maps every SSA `Ir_Value` to a WebAssembly local, lays out `Slot`s (and 16-byte vectors) in the shadow stack frame,
 // emits bounds checks (`Ir_Op.Bounds` -> `unreachable`), and lowers every `Ir_Op` to valid WebAssembly bytecode.
 
+#import "std:collections"
 #import "std:memory"
 #import "../../checker"
 #import "../../ir"
@@ -36,8 +37,7 @@ Wasm_Ir_Ctx :: struct {
 	phi_tmp_f64: []u32,
 	phi_tmp_cap: u32,
 	// Enclosing control labels for Ramsey's stackifier.
-	labels:      []Wasm_Label,
-	label_count: u32,
+	labels: collections.Stack(u32),
 }
 
 wasm_ir_valtype :: proc "contextless" (kind: ir.Ir_Type) -> u8 {

@@ -1307,6 +1307,8 @@ Under the heading, a paragraph says what a property, its status and its state ar
 
 Each table is read from the text of the file that defines the thing (`tools/modustool`): the comments of a contract are its documentation, and the compiler drops them. Each row links to its line in the file, at the commit of the build. Under each table, the page names the file. Each reader knows one form; when a file loses it, the command stops with the file and the line.
 
+An enum can carry attributes before its declaration. Put its documentation comment above the attributes.
+
 | Page | Read from | The form |
 |---|---|---|
 | Kernel operations | `Operation` and `Status` in `src/library/modus/contract/operation/operation.fm` | An enumeration: a line `<Name> :: enum <type> {`, one member a line (`<Name> = <decimal>,` or `<Name>,`, with a comment `// ...` or not), a line `}`. A line that is only a comment continues the comment of the member above it. The comment of an operation is `(<parameters>) -> <result>. <text>` or `(<parameters>): <text>`: the parameters and the result exist only as these words, and the table shows them |

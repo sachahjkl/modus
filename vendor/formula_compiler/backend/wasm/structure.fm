@@ -5,6 +5,7 @@
 // `block`/`loop`/`if`/`br`/`br_table` with zero dispatch loop overhead), with an automatic `loop + br_table` state
 // machine fallback for any irreducible multi-entry loop.
 
+#import "std:collections"
 #import "std:memory"
 #import "../../ir"
 
@@ -20,11 +21,6 @@ Wasm_Cfg :: struct {
 	dom_first: []u32,
 	dom_next:  []u32,
 	reducible: bool,
-}
-
-Wasm_Label :: struct {
-	target:  u32, // Block_Id
-	is_loop: bool, // true for `loop` (continue), false for `block` (break forward)
 }
 
 wasm_cfg_dominates :: proc(idom: []u32, rpo_pos: []u32, a: u32, b: u32) -> bool {
@@ -304,18 +300,31 @@ wasm_emit_structured_cfg :: proc(ctx: ^Wasm_Ir_Ctx) {
 		wasm_emit_irreducible_cfg(ctx, &cfg)
 		return
 	}
-	// Label stack tracks enclosing `block`/`loop` frames for relative `br` depth computation.
-	max_labels     := int(cfg.rpo_count) * 2 + 8
-	lbl_raw, _     := memory.arena_allocate_bytes(ctx.mod.arena, max_labels * size_of(Wasm_Label), align_of(Wasm_Label))
-	ctx.labels      = ([^]Wasm_Label)(raw_data(lbl_raw))[:max_labels]
-	ctx.label_count = 0
+	// A switch can open more labels than the CFG has blocks.
+	initial_labels: [16]u32 = ---
+	ctx.labels = collections.stack_make(initial_labels, memory.arena_allocator(ctx.mod.arena))
+	defer collections.stack_release(&ctx.labels)
 	wasm_do_tree(ctx, &cfg, 0)
 }
 
-// Ramsey's `do_tree(b)`: wraps merge children of `b` in nested `block`s (descending RPO so the innermost `block`
-// closes first, letting us emit merge children in ascending RPO), wraps loop header `b` in `loop`, emits `b`, and
-// emits each merge child after its closing `end`.
+wasm_push_label :: proc(ctx: ^Wasm_Ir_Ctx, target: u32) {
+	if !collections.stack_push(&ctx.labels, target) do panic("could not grow the WebAssembly label stack")
+}
+
+wasm_end_label :: proc(ctx: ^Wasm_Ir_Ctx) {
+	wasm_end(&ctx.code)
+	ctx.labels.count -= 1
+}
+
+// Ramsey's `do_tree(b)`: emits `b` then its merge children in ascending RPO.
+// Each child's forward label encloses the earlier children. The loop label encloses them all.
 wasm_do_tree :: proc(ctx: ^Wasm_Ir_Ctx, cfg: ^Wasm_Cfg, b: u32) {
+	// Edges from merge subtrees can still jump back to this header.
+	if cfg.is_loop_header[b] {
+		wasm_loop(&ctx.code)
+		wasm_push_label(ctx, b)
+	}
+
 	// Collect merge children of `b` (already in ascending RPO order via `dom_first`/`dom_next`).
 	merge_count := u32(0)
 
@@ -340,40 +349,27 @@ wasm_do_tree :: proc(ctx: ^Wasm_Ir_Ctx, cfg: ^Wasm_Cfg, b: u32) {
 		for rev := int(merge_count) - 1; rev >= 0; rev -= 1 {
 			m := merges[rev]
 			wasm_block(&ctx.code)
-			ctx.labels[ctx.label_count] = Wasm_Label {target = m, is_loop = false}
-			ctx.label_count += 1
+			wasm_push_label(ctx, m)
 		}
-	}
-
-	// Open `loop` if `b` is a loop header.
-	if cfg.is_loop_header[b] {
-		wasm_loop(&ctx.code)
-		ctx.labels[ctx.label_count] = Wasm_Label {target = b, is_loop = true}
-		ctx.label_count += 1
 	}
 
 	// Emit instructions and terminator of `b`.
 	wasm_emit_block_instructions(ctx, b)
 	wasm_emit_terminator(ctx, cfg, b)
 
-	// Close `loop`.
-	if cfg.is_loop_header[b] {
-		wasm_end(&ctx.code)
-		ctx.label_count -= 1
-	}
-
 	// Close each merge child's `block` and emit that merge child's subtree in ascending RPO order!
 	for i in u32(0)..<merge_count {
-		wasm_end(&ctx.code)
-		ctx.label_count -= 1
+		wasm_end_label(ctx)
 		wasm_do_tree(ctx, cfg, merges[i])
 	}
+
+	if cfg.is_loop_header[b] do wasm_end_label(ctx)
 }
 
 wasm_find_label_depth :: proc(ctx: ^Wasm_Ir_Ctx, target: u32) -> (depth: u32, found: bool) {
-	for i := int(ctx.label_count) - 1; i >= 0; i -= 1 {
-		if ctx.labels[i].target == target {
-			return u32(int(ctx.label_count) - 1 - i), true
+	for index := ctx.labels.count; index > 0; index -= 1 {
+		if ctx.labels.items[index - 1] == target {
+			return ctx.labels.count - index, true
 		}
 	}
 
@@ -391,7 +387,7 @@ wasm_emit_branch_edge :: proc(ctx: ^Wasm_Ir_Ctx, cfg: ^Wasm_Cfg, from: u32, targ
 	if depth, ok := wasm_find_label_depth(ctx, target); ok {
 		wasm_br(&ctx.code, depth)
 	} else {
-		wasm_op(&ctx.code, WASM_OP_UNREACHABLE)
+		panic("WebAssembly branch target is not in scope")
 	}
 }
 
@@ -414,13 +410,11 @@ wasm_emit_terminator :: proc(ctx: ^Wasm_Ir_Ctx, cfg: ^Wasm_Cfg, b: u32) {
 		cond := ir.ir_operand(fn, ir.Value_Id(fn.operand_a[term]))
 		wasm_push_cond_i32(ctx, cond)
 		wasm_if(&ctx.code)
-		ctx.labels[ctx.label_count] = Wasm_Label {target = WASM_NO_IDX, is_loop = false}
-		ctx.label_count += 1
+		wasm_push_label(ctx, WASM_NO_IDX)
 		wasm_emit_branch_edge(ctx, cfg, b, fn.operand_b[term])
 		wasm_else(&ctx.code)
 		wasm_emit_branch_edge(ctx, cfg, b, fn.operand_c[term])
-		wasm_end(&ctx.code)
-		ctx.label_count -= 1
+		wasm_end_label(ctx)
 	case .Switch:
 		scrut   := ir.ir_operand(fn, ir.Value_Id(fn.operand_a[term]))
 		def_blk := fn.operand_b[term]
@@ -435,8 +429,7 @@ wasm_emit_terminator :: proc(ctx: ^Wasm_Ir_Ctx, cfg: ^Wasm_Cfg, b: u32) {
 
 		for _ in u32(0)..<arm_count {
 			wasm_block(&ctx.code)
-			ctx.labels[ctx.label_count] = Wasm_Label {target = WASM_NO_IDX, is_loop = false}
-			ctx.label_count += 1
+			wasm_push_label(ctx, WASM_NO_IDX)
 		}
 
 		// Compute i32 index for `br_table` (clamping >= cnt to default arm index `cnt`).
@@ -462,8 +455,7 @@ wasm_emit_terminator :: proc(ctx: ^Wasm_Ir_Ctx, cfg: ^Wasm_Cfg, b: u32) {
 		wasm_put_u32_leb(&ctx.code, cnt) // default depth
 
 		for i in u32(0)..<arm_count {
-			wasm_end(&ctx.code)
-			ctx.label_count -= 1
+			wasm_end_label(ctx)
 			target := fn.extra.items[targets + 1 + i] if i < cnt else def_blk
 			wasm_emit_branch_edge(ctx, cfg, b, target)
 		}

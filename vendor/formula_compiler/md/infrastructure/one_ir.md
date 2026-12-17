@@ -417,6 +417,18 @@ compile_to_wasm ─▶ wasm_compile_function             (step 6)
 - **`Program.evaluate` is a procedure value that the driver sets.** `ir` imports `checker`, so the checker cannot call `ir` directly.
 - **`const_eval` stays in the checker.** A constant such as `4 * 1024` must not pay a lowering.
 
+## WebAssembly label stack
+
+The reducible CFG emitter keeps one stack entry per open WebAssembly control frame that can enclose an SSA edge.
+Anonymous entries count toward relative branch depth, even when they have no SSA destination.
+A dense switch opens one frame per table entry plus one for the default.
+Many entries can share one SSA destination, so the stack grows with the open frames instead of the SSA block count.
+The irreducible dispatcher computes branch depths from its fixed nesting and does not use this stack.
+
+A loop label encloses the entire dominator subtree of its header, including the header's forward merge children.
+A merge child can lead back to the header, so closing the loop before that child makes a valid back edge unrepresentable.
+A branch to an enclosing forward block can leave the loop directly.
+
 ## Decisions
 
 - When dead code elimination follows folding, resolve replacements while marking live inputs. The sweep already removes discarded instructions. No later pass needs the operands of dead values. If scratch allocation fails, resolve the whole function before continuing without elimination.

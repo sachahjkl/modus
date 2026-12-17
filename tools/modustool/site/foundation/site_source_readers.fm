@@ -177,6 +177,7 @@ enumeration_read :: proc(content, file, enumeration: string) -> (members: []Enum
 	first := -1
 
 	for line, index in lines {
+		line = declaration_line_without_attributes(line)
 		if rt.str_has_prefix(line, start) && rt.str_has_suffix(line, "{") {
 			first = index + 1
 			break
@@ -370,16 +371,51 @@ constants_read :: proc(content, file, first: string, prefixes: []string) -> (con
 	return result, ""
 }
 
-// comment_above_declaration gives the comment lines just above the first line that
-// starts with a prefix ("Operation :: enum"), joined, or "" when there is none.
+// declaration_line_without_attributes returns "" for an attribute-only line.
+@(private = "file")
+declaration_line_without_attributes :: proc(line: string) -> string {
+	if !rt.str_has_prefix(line, "@") {
+		return line
+	}
+	tokens := rt.fm_tokenize(line)
+	index  := 0
+
+	for index < len(tokens) && tokens[index].kind == .Attribute {
+		if tokens[index].text == "@" {
+			open := rt.fm_next_sig(tokens, index + 1)
+			if open >= len(tokens) || tokens[open].text != "(" {
+				return line
+			}
+			close := rt.fm_find_matching(tokens, open, "(", ")")
+			if tokens[close].text != ")" {
+				return line
+			}
+			index = close
+		}
+		index = rt.fm_next_sig(tokens, index + 1)
+	}
+
+	if index == len(tokens) {
+		return ""
+	}
+	return line[tokens[index].offset:]
+}
+
+// comment_above_declaration gives the comment above a declaration and its attributes.
 comment_above_declaration :: proc(content, prefix: string) -> string {
 	lines := lines_of_text(content)
 
 	for line, index in lines {
-		if !rt.str_has_prefix(line, prefix) {
+		if !rt.str_has_prefix(declaration_line_without_attributes(line), prefix) {
 			continue
 		}
-		above := index
+		first := index
+
+		for first > 0 && rt.str_has_prefix(lines[first - 1], "@") && declaration_line_without_attributes(lines[first - 1]) == "" {
+			first -= 1
+		}
+
+		above := first
 
 		for above > 0 && rt.str_has_prefix(rt.str_trim_space(lines[above - 1]), "//") {
 			above -= 1
@@ -387,7 +423,7 @@ comment_above_declaration :: proc(content, prefix: string) -> string {
 
 		comment := ""
 
-		for comment_line in lines[above:index] {
+		for comment_line in lines[above:first] {
 			_, text, _ := markdown_comment_line(comment_line)
 			comment     = markdown_comment_add(comment, text)
 		}

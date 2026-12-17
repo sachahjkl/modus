@@ -8,6 +8,46 @@ rt :: #import "../site/rt"
 #import "std:testing"
 
 @(test)
+test_attributed_enumeration :: proc(test: ^testing.T) {
+	storage: [64 * 1024]u8
+	arena    := memory.arena_make(storage[:])
+	previous := rt.arena_set(&arena)
+	defer _ = rt.arena_set(previous)
+
+	file :: "outcome.fm"
+	prefix :: "Call_Outcome :: enum"
+	missing    := "// Call_Outcome :: enum u64 {\nOther_Outcome :: enum u64 {\n\tRefused = 1,\n}"
+	_, problem := foundation.enumeration_read(missing, file, "Call_Outcome")
+	testing.expect_value(test, problem, `outcome.fm: no line "Call_Outcome :: enum <type> {"`)
+	testing.expect_value(test, foundation.comment_above_declaration(missing, prefix), "")
+
+	undocumented := "// This comment is separated by a blank line.\n\n@(error)\nCall_Outcome :: enum u64 {\n\tRefused = 1,\n}"
+	testing.expect_value(test, foundation.comment_above_declaration(undocumented, prefix), "")
+
+	declarations := []string {
+		"Call_Outcome :: enum u64 {",
+		"@(error) Call_Outcome :: enum u64 {",
+		"@(error)\nCall_Outcome :: enum u64 {",
+		"@(private = \")\") // Attribute comment.\n@(error) Call_Outcome :: enum u64 {",
+		"@(private = \")\") @(error) Call_Outcome :: enum u64 {",
+	}
+
+	for declaration in declarations {
+		source         := foundation.join("// How the call ended.\n//\n// Read the outcome.\n", declaration, "\n\tRefused = 1, // The call changed nothing.\n\t// The caller can try again.\n}")
+		members, issue := foundation.enumeration_read(source, file, "Call_Outcome")
+		testing.expect_value(test, issue, "")
+		testing.expect_value(test, len(members), 1)
+		if len(members) == 1 {
+			testing.expect_value(test, members[0].name, "Refused")
+			testing.expect_value(test, members[0].number, 1)
+			testing.expect_value(test, members[0].comment, "The call changed nothing.\nThe caller can try again.")
+			testing.expect_value(test, members[0].line, 5 + rt.str_count(declaration, "\n"))
+		}
+		testing.expect_value(test, foundation.comment_above_declaration(source, prefix), "How the call ended.\n\nRead the outcome.")
+	}
+}
+
+@(test)
 test_names_table_spacing :: proc(test: ^testing.T) {
 	storage: [64 * 1024]u8
 	arena    := memory.arena_make(storage[:])
