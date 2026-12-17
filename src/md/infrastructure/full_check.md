@@ -129,6 +129,12 @@ The scenario of a part is code of the tool. With one binary of the tool for ever
 
 ## The host tests at once
 
+`modustool test` compiles the source for Linux. The system package binds kernel entry and thread record calls directly to host procedures that trap.
+
+A module suite gets a `host_modules:` collection from the imports in its `module.lex`. The collection points to the same module sources, with test files removed. Host adapters use typed procedure references to the real exports. A missing catalog entry or a missing imported package stops the test. The native module still uses its declared import slots.
+
+A suite whose first line is `// host-assembly: <repository path>` uses the runtime test link path. Formula and NASM emit separate objects. The static link refuses an unresolved symbol. The console uses the System V call routine from `enter.asm` to call a real export in the test. Calls to the host kernel entry and thread record still trap.
+
 What changed: `modustool check` ran the `odin test` of each folder of `HOST_TEST_FOLDERS` one after the other. It now runs them at the same time, each in its own process.
 
 **The pool.** The host tests use the pool of host processes of the parallel build of the modules (`build_host_processes_run`): one worker thread for each host process at once, each takes the next folder of the list, and after a failure no new host process starts while the host processes that run end. The count at once is one for each processor that the check counts on, at least one and no more than the folders: the processors of the host, or `NIX_BUILD_CORES` in the sandbox when it is fewer, as for the parts of the machine test. A host test is a compile, then a test program on its own threads: one host process for each processor keeps the processors busy with no more host processes than they run.

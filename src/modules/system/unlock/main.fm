@@ -118,6 +118,7 @@
 #module unlock
 
 #import "base:intrinsics"
+build_target :: #import "base:target"
 #import "modus:contract/call_outcome"
 #import "modus:contract/errors"
 #import "modus:contract/ring"
@@ -147,26 +148,27 @@ MODULE_START_OBJECTS :: system.Start_Object.[DERIVATION_MEMORY_PAGES]
 // the Argon2id work buffer in MODULE_START_OBJECTS.
 MODULE_BUDGET :: system.Stated_Budget {threads = 2, window_width = WIDTH, window_height = WIFI_HEIGHT}
 
-// The cost record of the export argon2id of the module cryptography: the
-// same fields, in the same order (src/modules/libraries/cryptography).
-Argon2id_Cost :: struct {
-	memory_kibibytes: i64,
-	passes:    i64,
-	lanes:     i64,
-	tag_bytes: i64,
-}
+#if build_target.OS == .Freestanding || build_target.OS == .Modus {
+	// The import record has the same layout as the export record.
+	Argon2id_Cost :: struct {
+		memory_kibibytes: i64,
+		passes:    i64,
+		lanes:     i64,
+		tag_bytes: i64,
+	}
 
-#foreign _ {
-	@(require_results)
-	argon2id :: proc "c" (password, salt: ^string, cost: ^Argon2id_Cost, work: ^system.Bytes_To_Change, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
-	@(require_results)
-	seal_with_chacha20_poly1305 :: proc "c" (key, nonce, additional, text: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
-	@(require_results)
-	open_with_chacha20_poly1305 :: proc "c" (key, nonce, additional, sealed: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
-	@(require_results)
-	x25519 :: proc "c" (scalar, point: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
-	@(require_results)
-	ed25519_public_key :: proc "c" (secret: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
+	#foreign _ {
+		@(require_results)
+		argon2id :: proc "c" (password, salt: ^string, cost: ^Argon2id_Cost, work: ^system.Bytes_To_Change, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
+		@(require_results)
+		seal_with_chacha20_poly1305 :: proc "c" (key, nonce, additional, text: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
+		@(require_results)
+		open_with_chacha20_poly1305 :: proc "c" (key, nonce, additional, sealed: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
+		@(require_results)
+		x25519 :: proc "c" (scalar, point: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
+		@(require_results)
+		ed25519_public_key :: proc "c" (secret: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
+	}
 }
 
 WIDTH :: 580

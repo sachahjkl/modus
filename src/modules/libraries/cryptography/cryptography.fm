@@ -217,8 +217,7 @@ Argon2id_Cost :: struct {
 	tag_bytes: i64, // The bytes of the result: 4 to 64.
 }
 
-// Argon2id stays in the module: no host program calls it, and its cost
-// record is a record of the description of the exports.
+// Argon2id stays next to its cost record in the module description.
 @(private)
 argon2id_run :: #force_no_inline proc "contextless" (password_text, salt_text: string, cost: Argon2id_Cost, work: system.Bytes_To_Change, output: []u8, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	// The context of the code of the origin is all zero: it uses no

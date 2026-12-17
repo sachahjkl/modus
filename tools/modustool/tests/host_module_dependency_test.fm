@@ -1,0 +1,29 @@
+#module modustool_test
+
+#collection modus "../../../src/library/modus"
+#collection driver "../../../src/library/driver"
+#collection lex "../../../src/library/lex"
+#collection internal "../../../src/library/internal"
+#collection sysmod "../../../src/modules/system"
+
+#import "../commands"
+#import "std:os"
+#import "std:testing"
+
+@(test)
+host_module_test_names_a_missing_required_dependency :: proc(t: ^testing.T) {
+	arena := os.arena_reserve(1 * 1024 * 1024) or { testing.expect(t, false); return }
+	defer os.arena_release(arena)
+	modules := [3]commands.Module_Desc {
+		{name = "unlock", source = "src/modules/system/unlock"},
+		{name = "cryptography", source = "src/modules/libraries/cryptography"},
+		{name = "cryptography", source = "src/modules/tests/other_cryptography"},
+	}
+	_, problem := commands.host_module_dependency(&arena, modules[:1], "unlock", "cryptography")
+	testing.expect_value(t, problem, "host module `unlock` requires missing module `cryptography`")
+	_, ambiguous := commands.host_module_dependency(&arena, modules[:], "unlock", "cryptography")
+	testing.expect_value(t, ambiguous, "host module `unlock` requires ambiguous module `cryptography`")
+	dependency, resolved := commands.host_module_dependency(&arena, modules[:2], "unlock", "cryptography")
+	testing.expect_value(t, resolved, "")
+	testing.expect_value(t, dependency.source, "src/modules/libraries/cryptography")
+}

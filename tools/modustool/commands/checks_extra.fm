@@ -444,6 +444,11 @@ check_library_imports_of_source :: proc(
 	import_count = len(imports)
 
 	for imp in imports {
+		if strings.has_prefix(file_path, "src/modules/") &&
+		   strings.has_suffix(file_path, "/imports_on_the_host.fm") &&
+		   strings.has_prefix(source, "#+build !freestanding\n#+build !modus\n") &&
+		   import_has_prefix(imp.path, "host_modules:") &&
+		   !strings.contains(imp.path, "/") && !strings.contains(imp.path, "..") do continue
 		if !library_import_is_allowed(imp.path, form) || library_relative_reaches_kernel(arena, file_path, imp.path, form) {
 			_ = collections.append(&list, Library_Import_Breach {
 					file   = file_path,

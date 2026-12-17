@@ -49,16 +49,16 @@ Context :: op.Context
 PAGE_SIZE :: op.PAGE_SIZE
 WAIT_FOREVER :: op.WAIT_FOREVER
 
-// The procedures in assembly of `runtime`: the instructions that Odin does
-// not give.
+#if build_target.OS == .Freestanding || build_target.OS == .Modus {
+	#foreign _ {
+		// Call enter to count each entry into the kernel.
+		system_enter :: proc "c" (wait: u64) -> u64 ---
+		// The kernel keeps the thread record address in gs.
+		thread_record :: proc "c" () -> ^op.Thread_Record ---
+	}
+}
+
 #foreign _ {
-	// system_enter is the `syscall` instruction: the kernel executes the
-	// commands of the kernel ring, then waits until `wait` when it is not 0,
-	// and gives the time. Call `enter`, which counts it.
-	system_enter :: proc "c" (wait: u64) -> u64 ---
-	// thread_record gives the thread record of the thread that runs: the
-	// kernel keeps its address in the gs register.
-	thread_record :: proc "c" () -> ^op.Thread_Record ---
 	// The `out` and `in` instructions on a port of a device. A thread can use
 	// a port only when its process holds a ports handle that names it
 	// (`Device_Create`); another port faults with General_Protection.

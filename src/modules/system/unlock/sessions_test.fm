@@ -3,7 +3,10 @@
 
 _ft :: #import "std:testing"
 #import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
 #import "modus:display"
+#import "modus:system"
 
 @(test)
 sessions_parse_lex_records :: proc(t: ^testing.T) {
@@ -153,6 +156,22 @@ diskless_session_input :: proc(t: ^testing.T) {
 	typed_count = 0
 }
 
+@(test)
+host_cryptography_refuses_an_empty_salt :: proc(t: ^testing.T) {
+	password := "test password"
+	salt     := ""
+	cost     := Argon2id_Cost {memory_kibibytes = 8, passes = 1, lanes = 1, tag_bytes = 4}
+	work: system.Bytes_To_Change
+	output := u8.[1, 2, 3, 4]
+	result := output[:]
+	error: errors.Error_Record
+	outcome, _ := argon2id(&password, &salt, &cost, &work, &result, &error)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Argument_Refused)
+	testing.expect_value(t, error.kind, i64(errors.Kind.Empty))
+	testing.expect_value(t, error.argument, 2)
+	testing.expect_value(t, output, u8.[1, 2, 3, 4])
+}
+
 run_sessions_test :: proc() -> int {
 	state: _ft.T
 	sessions_parse_lex_records(&state)
@@ -160,5 +179,6 @@ run_sessions_test :: proc() -> int {
 	sessions_default_fallback_and_cycling(&state)
 	unlock_choices_fit(&state)
 	diskless_session_input(&state)
+	host_cryptography_refuses_an_empty_salt(&state)
 	return state.failed
 }

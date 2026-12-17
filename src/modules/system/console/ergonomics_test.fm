@@ -1,3 +1,6 @@
+// host-assembly: src/library/modus/system/enter.asm
+#+build !freestanding
+#+build !modus
 #module console
 
 #import "std:strings"
@@ -981,8 +984,77 @@ download_origin_checks :: proc(t: ^testing.T) {
 	testing.expect(t, download_origin_values(7, 9, "", 0) == [7]u64 {7, 9, 0, 0, 0, 0, 0})
 }
 
+@(private = "file")
+Ergonomics_Integer_Result :: struct {
+	outcome: call_outcome.Call_Outcome,
+	value: i64,
+}
+
+// A two-word C record gives the register pair of a Modus export.
+@(private = "file")
+ergonomics_integer_export :: proc "c" (
+	first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth: i64,
+	error: ^errors.Error_Record,
+) -> Ergonomics_Integer_Result {
+	if error == nil do return {outcome = .Argument_Refused}
+	return {
+		outcome = .Succeeded,
+		value = first + 2 * second + 3 * third + 4 * fourth + 5 * fifth + 6 * sixth +
+			7 * seventh + 8 * eighth + 9 * ninth + 10 * tenth + 11 * eleventh + 12 * twelfth,
+	}
+}
+
+@(test)
+console_calls_an_export_with_register_and_stack_arguments :: proc(t: ^testing.T) {
+	sync.spin_lock_acquire(&ergonomics_test_lock)
+	defer sync.spin_lock_release(&ergonomics_test_lock)
+	ergonomics_reset_state()
+	was_development_console := development_console
+	development_console = true
+	defer { development_console = was_development_console }
+
+	arguments: [12]Value
+	for &argument, index in arguments {
+		argument = {kind = .Integer, integer = i64(index + 1)}
+	}
+	item := Command {
+		name = "integer_export",
+		address = transmute(uintptr) ergonomics_integer_export,
+		result = .Integer,
+		parameter_count = len(arguments),
+		function = {parameter_count = len(arguments), error_record = 1},
+	}
+	result := call_export(&item, arguments[:])
+	testing.expect(t, !failed)
+	testing.expect(t, result.kind == .Integer)
+	testing.expect_value(t, result.integer, 650)
+}
+
+@(private = "file")
+Ergonomics_Float_Result :: struct {
+	first:  f64,
+	second: f64,
+}
+
+@(private = "file")
+ergonomics_float_export :: proc "c" (first, second, third, fourth, fifth, sixth, seventh, eighth: f64) -> Ergonomics_Float_Result {
+	return {first + 2 * second + 3 * third + 4 * fourth, fifth + 6 * sixth + 7 * seventh + 8 * eighth}
+}
+
+@(test)
+export_call_passes_and_returns_float_registers :: proc(t: ^testing.T) {
+	integers: [system.CALL_INTEGERS]u64
+	floats := transmute([system.CALL_FLOATS]u64) f64.[1, 2, 3, 4, 5, 6, 7, 8]
+	results: [system.CALL_RESULTS]u64
+	system.export_call(transmute(uintptr) ergonomics_float_export, &integers, &floats, &results)
+	testing.expect_value(t, transmute(f64) results[2], 30.0)
+	testing.expect_value(t, transmute(f64) results[3], 154.0)
+}
+
 run_ergonomics_tests :: proc() -> int {
 	t: testing.T
+	console_calls_an_export_with_register_and_stack_arguments(&t)
+	export_call_passes_and_returns_float_registers(&t)
 	download_origin_checks(&t)
 	help_accepts_zero_or_one_text_argument_and_refuses_bad_calls(&t)
 	unified_start_refuses_bad_second_argument_and_bad_disk_inputs(&t)

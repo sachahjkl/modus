@@ -1,0 +1,13 @@
+#+build !freestanding
+#+build !modus
+#module unlock
+
+#import "host_modules:cryptography"
+
+Argon2id_Cost :: cryptography.Argon2id_Cost
+argon2id :: cryptography.argon2id_export
+seal_with_chacha20_poly1305 :: cryptography.seal_with_chacha20_poly1305
+open_with_chacha20_poly1305 :: cryptography.open_with_chacha20_poly1305
+x25519 :: cryptography.x25519_export
+ed25519_public_key :: cryptography.ed25519_public_key
+ed25519_verify :: cryptography.ed25519_verify
