@@ -1,0 +1,197 @@
+#module commands
+
+#import "std:devenv/lpf/transport"
+#import "std:devenv/lpf/wire"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:vendor"
+#import "../buildcache"
+#import "../checker"
+
+@(private)
+Lpf_Workspace_Identity :: struct {
+	device: u64,
+	file:   u64,
+}
+
+@(private)
+Lpf_Workspace_Source :: struct {
+	path:     string,
+	doc_id:   u32,
+	revision: u64,
+	file:     checker.File_Id,
+	identity: Lpf_Workspace_Identity,
+	overlay:  bool,
+	editable: bool,
+}
+
+@(private)
+lpf_workspace_overlays :: proc(server: ^Lpf_Server, active: ^transport.Document, targeted := false) -> ([]checker.Source_Override, bool) {
+	allocator := memory.arena_allocator(server.check_arena)
+	root      := server.workspace_root if targeted else server.approved_root
+	sources, source_fault     := memory.make_slice(Lpf_Workspace_Source, int(wire.MAX_DOCS), allocator)
+	overrides, override_fault := memory.make_slice(checker.Source_Override, int(wire.MAX_DOCS), allocator)
+	if source_fault != .None || override_fault != .None do return nil, false
+	source_count, override_count := 0, 0
+
+	for &document in server.store.docs {
+		if !document.active || document.path == "" do continue
+		canonical, fault := os.canonical_path(document.path, allocator)
+		if targeted && strings.has_suffix(document.path, ".fm") && (fault != .None || canonical != document.path) do return nil, false
+		if fault != .None || !vendor.analyzer_inside(canonical, root) do continue
+		path := checker.path_normalize(server.check_arena, canonical)
+		identity, editable := lpf_workspace_file_identity(canonical, allocator)
+		overlay := document.complete && document.lang == active.lang &&
+		document.path == canonical && path == canonical && strings.has_suffix(path, ".fm")
+		if targeted && strings.has_suffix(path, ".fm") {
+			if !overlay do return nil, false
+
+			for previous in sources[:source_count] {
+				if previous.path == path || previous.identity == identity do return nil, false
+			}
+		}
+		sources[source_count] = {
+			.path, doc_id = document.doc_id, revision = document.rev, file = checker.NO_FILE,
+			.identity, .overlay, editable = overlay && editable,
+		}
+		source_count += 1
+		if overlay && document.doc_id != active.doc_id && (targeted || path != server.document_path) {
+			overrides[override_count] = {.path, source = string(transport.store_text(&document))}
+			override_count += 1
+		}
+	}
+
+	server.action_workspace = sources[:source_count]
+	return overrides[:override_count], true
+}
+
+@(private)
+lpf_workspace_bind :: proc(server: ^Lpf_Server, program: ^checker.Program, hash: ^buildcache.Cache_Hash) {
+	for &source in server.action_workspace {
+		for file in u32(0)..<program.file_count {
+			info := &program.files[file]
+			if info.origin_file != checker.File_Id(file) || info.path != source.path do continue
+			source.file = checker.File_Id(file)
+			break
+		}
+
+		if source.file == checker.NO_FILE do continue
+
+		for other in server.action_workspace {
+			if other.doc_id != source.doc_id && other.path == source.path {
+				source.editable = false
+				break
+			}
+		}
+
+		if source.overlay {
+			document := transport.store_get(&server.store, source.doc_id)
+			if string(transport.store_text(document)) != program.files[source.file].ast.source do source.editable = false
+		}
+		buildcache.cache_hash_u64(hash, u64(source.doc_id))
+		buildcache.cache_hash_u64(hash, source.revision)
+		buildcache.cache_hash_u64(hash, u64(source.file))
+		buildcache.cache_hash_u64(hash, source.identity.device)
+		buildcache.cache_hash_u64(hash, source.identity.file)
+		buildcache.cache_hash_u64(hash, u64(int(source.editable)))
+	}
+}
+
+@(private)
+lpf_workspace_available :: proc(server: ^Lpf_Server, document_id: u32) -> bool {
+	for source in server.action_workspace {
+		if source.file == server.checked_target && source.editable && source.doc_id == document_id do return true
+	}
+
+	return false
+}
+
+@(private)
+lpf_workspace_current :: proc "contextless" (server: ^Lpf_Server) -> bool {
+	for source in server.action_workspace {
+		if source.file != checker.NO_FILE && wire.doc_is_stale(server.ch.ctrl, source.doc_id, source.revision) do return false
+	}
+
+	return true
+}
+
+@(private)
+lpf_workspace_plan :: proc(server: ^Lpf_Server, plans: []checker.Document_Plan, allocator: Allocator) -> (documents: []wire.Action_Document, status: wire.Status_Code) {
+	if len(plans) == 0 do return nil, .Internal
+	if len(plans) > wire.MAX_ACTION_DOCUMENTS do return nil, .Unsupported
+	documents, document_fault := memory.make_slice(wire.Action_Document, len(plans), allocator)
+	overrides := server.checked_program.overrides
+	proposed, source_fault := memory.make_slice(checker.Source_Override, len(overrides), allocator)
+	if document_fault != .None || source_fault != .None do return nil, .Internal
+	copy(proposed, overrides)
+	total_edits := 0
+
+	for plan, index in plans {
+		target: ^Lpf_Workspace_Source
+
+		for &source in server.action_workspace {
+			if source.file == plan.file && source.editable {
+				target = &source
+				break
+			}
+		}
+
+		if target == nil do return nil, .Stale
+		document := transport.store_get(&server.store, target.doc_id)
+		if document == nil || !document.complete || document.rev != target.revision ||
+		string(transport.store_text(document)) != server.checked_program.files[plan.file].ast.source do return nil, .Stale
+
+		applied := false
+
+		for &override in proposed {
+			if override.path != target.path do continue
+			override.source = plan.result
+			applied         = true
+			break
+		}
+
+		if !applied do return nil, .Stale
+
+		total_edits += len(plan.edits)
+		if total_edits > wire.MAX_ACTION_EDITS do return nil, .Unsupported
+		edits, allocated := lpf_action_edits(plan.edits, allocator)
+		if !allocated do return nil, .Internal
+		documents[index] = {doc_id = target.doc_id, base_rev = target.revision, .edits}
+	}
+
+	if !lpf_workspace_current(server) do return nil, .Stale
+	// No edited document can disappear from the graph that verifies the plan.
+	program, created := checker.program_create(server.check_arena)
+	if !created do return nil, .Internal
+	defer checker.program_destroy(&program)
+	file := lpf_load_checked(server, &program, server.document_path, proposed[0].source, .Action_Verify, proposed[1:])
+	if file == checker.NO_FILE || program.error_count != 0 || program.table_full do return nil, .Internal
+
+	for plan, index in plans {
+		path     := server.checked_program.files[plan.file].path
+		verified := false
+
+		for target in u32(0)..<program.file_count {
+			info := &program.files[target]
+			if info.origin_file == checker.File_Id(target) && info.path == path && info.ast.source == plan.result {
+				verified = true
+				break
+			}
+		}
+
+		if !verified do return nil, .Internal
+
+		for source in server.action_workspace {
+			if source.doc_id != documents[index].doc_id do continue
+			document := transport.store_get(&server.store, source.doc_id)
+			if document == nil || !provider_document_allowed(server, document.path) do return nil, .Stale
+			identity, editable := lpf_workspace_file_identity(document.path, allocator)
+			if !editable || identity != source.identity do return nil, .Stale
+			break
+		}
+	}
+
+	if !lpf_workspace_current(server) do return nil, .Stale
+	return documents, .Ok
+}

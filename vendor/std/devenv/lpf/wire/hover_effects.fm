@@ -1,0 +1,167 @@
+#module wire
+
+#import "std:bytes"
+#import "std:memory"
+
+Hover_Effect_Kind :: enum u8 { None, Blocking, Filesystem }
+Hover_Effect_Status :: enum u8 { Unknown, Declared, Path, Absent }
+Hover_Effect_Gap :: enum u8 {
+	None, Search_Limit, Body_Unavailable, Generated_Body, Expanded_Body,
+	Indirect_Call, Implicit_Calls, Source_Unavailable, Reply_Limit, Unchecked,
+}
+Hover_Effect_Role :: enum u8 { Call, Declaration, Selection, Binding, Indirect_Call, Implicit_Call }
+
+Hover_Effect_Step :: struct {
+	role: Hover_Effect_Role,
+	module_name, name, path: string,
+	doc_id, start, len, line, column: u32,
+}
+
+Hover_Effect :: struct {
+	kind:       Hover_Effect_Kind,
+	status:     Hover_Effect_Status,
+	gap:        Hover_Effect_Gap,
+	step_count: u32,
+	steps:      [32]Hover_Effect_Step,
+}
+
+@(private)
+valid_hover_ranges :: proc "contextless" (start, length, def_start, def_length: u32, kind: Symbol_Kind) -> bool {
+	return u64(start) + u64(length) <= 0xffff_ffff && u64(def_start) + u64(def_length) <= 0xffff_ffff &&
+	u8(kind) <= u8(Symbol_Kind.Field)
+}
+
+@(private)
+valid_hover_effect :: proc "contextless" (effect: ^Hover_Effect) -> bool {
+	if effect == nil || effect.step_count > 32 || u8(effect.gap) > u8(Hover_Effect_Gap.Unchecked) do return false
+	if effect.kind == .None do return effect.status == .Unknown && effect.gap == .None && effect.step_count == 0
+	if effect.kind != .Blocking && effect.kind != .Filesystem do return false
+	if effect.status == .Unknown do return effect.gap != .None
+	if effect.gap != .None do return false
+	if effect.status == .Absent do return effect.step_count == 0
+	if effect.status == .Declared do return effect.step_count == 1
+	return effect.status == .Path && effect.step_count >= 2
+}
+
+@(private)
+valid_hover_step :: proc "contextless" (effect: ^Hover_Effect, index: int) -> bool {
+	step := &effect.steps[index]
+	if step.path == "" || step.len == 0 || u64(step.start) + u64(step.len) > 0xffff_ffff do return false
+	if u8(step.role) > u8(Hover_Effect_Role.Implicit_Call) do return false
+	if effect.status == .Unknown do return step.role != .Declaration
+	return (step.role == .Declaration) == (index + 1 == int(effect.step_count))
+}
+
+@(private)
+HOVER_STEP_SIZE :: 36
+
+// Request CAP_HOVER and CAP_HOVER_EFFECTS for a blocking record after the hover strings.
+// Add CAP_HOVER_FILESYSTEM for a second record. Check Hello_Ack before reading either record.
+// The reserved byte is 0 for plain hover, 1 for blocking and 2 for both records.
+// A little-endian contract mask precedes the records. Each record starts with four bytes:
+// kind, status, gap and step count. Each step stores nine little-endian u32 values:
+// role, document ID, byte start, byte length, line, column and three string lengths.
+// The module name, procedure name and path follow without padding.
+// Unknown steps locate the search frontier. Only a verified exclusion establishes absence.
+encode_hover_effect :: proc "contextless" (buf: []u8, h: Hover_Input, contracts: u32, effect: ^Hover_Effect, filesystem: ^Hover_Effect = nil) -> ([]u8, bool) {
+	if effect == nil || effect.kind == .Filesystem do return nil, false
+	if !valid_hover_ranges(h.start, h.len, h.def_start, h.def_len, h.symbol_kind) do return nil, false
+	if len(buf) > 0xffff_ffff do return nil, false
+	base, ok := encode_hover(buf, h)
+	if !ok || len(buf) - len(base) < 8 do return nil, false
+	((^Hover_Payload)(raw_data(buf))).reserved = 2 if filesystem != nil else 1
+	bytes.unchecked_put_u32_le(buf[len(base):], contracts)
+	offset := len(base) + 4
+	if !encode_hover_record(buf, &offset, effect) do return nil, false
+	if filesystem != nil {
+		if filesystem.kind != .Filesystem || !encode_hover_record(buf, &offset, filesystem) do return nil, false
+	}
+	return buf[:offset], true
+}
+
+@(private)
+encode_hover_record :: proc "contextless" (buf: []u8, cursor: ^int, effect: ^Hover_Effect) -> bool {
+	if !valid_hover_effect(effect) || len(buf) - cursor^ < 4 do return false
+	header   := buf[cursor^:]
+	header[0] = u8(effect.kind)
+	header[1] = u8(effect.status)
+	header[2] = u8(effect.gap)
+	header[3] = u8(effect.step_count)
+	offset   := cursor^ + 4
+
+	for index in 0..<int(effect.step_count) {
+		step := &effect.steps[index]
+		if !valid_hover_step(effect, index) do return false
+		record := buf[offset:]
+		if len(record) < HOVER_STEP_SIZE + len(step.module_name) + len(step.name) + len(step.path) do return false
+		bytes.unchecked_put_u32_le(record, u32(step.role))
+		bytes.unchecked_put_u32_le(record[4:], step.doc_id)
+		bytes.unchecked_put_u32_le(record[8:], step.start)
+		bytes.unchecked_put_u32_le(record[12:], step.len)
+		bytes.unchecked_put_u32_le(record[16:], step.line)
+		bytes.unchecked_put_u32_le(record[20:], step.column)
+		offset += HOVER_STEP_SIZE
+		texts  := [3]string {step.module_name, step.name, step.path}
+
+		for text, position in texts {
+			bytes.unchecked_put_u32_le(record[24 + 4 * position:], u32(len(text)))
+			_       = memory.bytes_copy(buf[offset:], str_bytes(text))
+			offset += len(text)
+		}
+	}
+
+	cursor^ = offset
+	return true
+}
+
+@(private)
+decode_hover_extension :: proc "contextless" (data: []u8, result: ^Decoded_Hover, filesystem: bool) -> bool {
+	if len(data) < 8 do return false
+	result.contracts = bytes.unchecked_get_u32_le(data)
+	offset := 4
+	if !decode_hover_record(data, &offset, &result.effect) || result.effect.kind == .Filesystem do return false
+	if filesystem {
+		if !decode_hover_record(data, &offset, &result.filesystem) || result.filesystem.kind != .Filesystem do return false
+	}
+	return offset == len(data)
+}
+
+@(private)
+decode_hover_record :: proc "contextless" (data: []u8, cursor: ^int, effect: ^Hover_Effect) -> bool {
+	if len(data) - cursor^ < 4 do return false
+	header       := data[cursor^:]
+	effect.kind   = Hover_Effect_Kind(header[0])
+	effect.status = Hover_Effect_Status(header[1])
+	effect.gap    = Hover_Effect_Gap(header[2])
+	effect.step_count = u32(header[3])
+	if !valid_hover_effect(effect) do return false
+	offset := cursor^ + 4
+
+	for index in 0..<int(effect.step_count) {
+		record := data[offset:]
+		if len(record) < HOVER_STEP_SIZE do return false
+		role := bytes.unchecked_get_u32_le(record)
+		if role > u32(Hover_Effect_Role.Implicit_Call) do return false
+		step       := &effect.steps[index]
+		step.role   = Hover_Effect_Role(role)
+		step.doc_id = bytes.unchecked_get_u32_le(record[4:])
+		step.start  = bytes.unchecked_get_u32_le(record[8:])
+		step.len    = bytes.unchecked_get_u32_le(record[12:])
+		step.line   = bytes.unchecked_get_u32_le(record[16:])
+		step.column = bytes.unchecked_get_u32_le(record[20:])
+		offset     += HOVER_STEP_SIZE
+		fields     := [3]^string {&step.module_name, &step.name, &step.path}
+
+		for field, position in fields {
+			length := int(bytes.unchecked_get_u32_le(record[24 + 4 * position:]))
+			if length > len(data) - offset do return false
+			field^  = string(data[offset:offset + length])
+			offset += length
+		}
+
+		if !valid_hover_step(effect, index) do return false
+	}
+
+	cursor^ = offset
+	return true
+}

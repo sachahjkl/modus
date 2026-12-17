@@ -1,0 +1,372 @@
+#module commands
+
+#import "std:crypto/sha256"
+#import "std:devenv/actions"
+#import "std:devenv/editorconfig"
+#import "std:devenv/lpf/transport"
+#import "std:devenv/lpf/wire"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:vendor"
+#import "../buildcache"
+#import "../checker"
+
+@(private) LPF_RENAME_ID :: "rename.procedure"
+@(private) LPF_RENAME_PARAMETER :: actions.Parameter {id = "name", label = "New name", kind = .Identifier, presence = .Required}
+
+@(private)
+Lpf_Rename_Target :: struct {
+	path:      sha256.Digest,
+	binding:   wire.Action_Target_Document,
+	opening:   bool,
+	from_disk: bool,
+}
+
+// Diagnostics can replace the checked program between the two requests.
+// Retain only values, never views into that program, the store or the receive buffer.
+@(private)
+Lpf_Discovery :: struct {
+	request:     wire.Msg_Header,
+	entry:       wire.Action_Target_Document,
+	expires:     i64,
+	name:        [actions.MAX_VALUE_BYTES]u8,
+	name_length: int,
+	graph:       [buildcache.CACHE_HEX_LEN]u8,
+	targets:     [wire.MAX_ACTION_TARGETS]Lpf_Rename_Target,
+	count:       int,
+}
+
+@(private)
+lpf_analysis_root :: proc(server: ^Lpf_Server) -> bool {
+	root := server.workspace_root
+	if root == "" do return false
+	mark := memory.arena_mark(server.check_arena)
+	defer memory.arena_reset(server.check_arena, mark)
+	allocator   := memory.arena_allocator(server.check_arena)
+	path, fault := os.canonical_path(root, allocator)
+	if fault != .None || path != root do return false
+	identity := lpf_root_identity(path, allocator) or_return
+	server.root_identity = identity
+	return true
+}
+
+@(private)
+lpf_target_editable :: proc(server: ^Lpf_Server, path: string, allocator: Allocator) -> bool {
+	if !vendor.analyzer_inside(path, server.workspace_root) do return false
+	canonical, fault := os.canonical_path(path, allocator)
+	if fault != .None || canonical != path do return false
+	_, editable := lpf_workspace_file_identity(path, allocator)
+	return editable
+}
+
+@(private)
+lpf_expected_transfer :: proc(server: ^Lpf_Server, header: wire.Msg_Header, transfer: wire.Decoded_Doc_Transfer) -> bool {
+	pending := &server.discovery
+	if pending.request.req_id == 0 do return false
+	if transfer.chunk_offset != 0 {
+		document := transport.store_get(&server.store, header.doc_id)
+		return document != nil && !document.complete && document.rev == header.rev
+	}
+	if server.store.docs[wire.doc_id_slot(header.doc_id)].active do return false
+	path := sha256.hash_string(transfer.path)
+
+	for &target in pending.targets[:pending.count] {
+		if target.path != path || !target.opening do continue
+		target.opening = false
+		target.binding = {doc_id = header.doc_id, rev = header.rev}
+		return true
+	}
+
+	return false
+}
+
+@(private)
+lpf_discover_targets :: proc(server: ^Lpf_Server, request: wire.Msg_Header, payload: []u8) {
+	active := lpf_action_document(server, request)
+	if active == nil do return
+	query, decoded := wire.decode_discover_action_targets(payload)
+	if !decoded {
+		lpf_action_error(server, request, .Bad_Request, "Invalid action target request")
+		return
+	}
+	list   := &server.action_list
+	action := query.action
+	if list.request.doc_id != request.doc_id || list.request.rev != request.rev ||
+	list.rename_handle == 0 || action.handle != list.rename_handle || action.owner != "formula" ||
+	action.id != LPF_RENAME_ID || lpf_action_superseded(server, list.request) ||
+	!lpf_ensure_checked(server, active, .Action_Rebind) || server.action_snapshot != list.snapshot {
+		lpf_action_error(server, request, .Stale, "List actions again for this selection")
+		return
+	}
+	if lpf_action_superseded(server, request) do return
+	if query.entry_doc_id == request.doc_id && query.entry_rev != request.rev {
+		lpf_action_error(server, request, .Bad_Request, "The entry and active revisions disagree")
+		return
+	}
+	arguments: [actions.MAX_PARAMETERS]actions.Argument
+
+	for index in 0..<action.value_count {
+		arguments[index], _ = wire.resolve_action_value(action, index)
+	}
+
+	problem := actions.validate_arguments({LPF_RENAME_PARAMETER}, arguments[:action.value_count])
+	if problem.code != .None {
+		lpf_action_resolution_failed(server, request, problem)
+		return
+	}
+	pending      := &server.discovery
+	pending.entry = {doc_id = query.entry_doc_id, rev = query.entry_rev}
+	pending.name_length = copy(pending.name[:], transmute([]u8) arguments[0].value)
+	lpf_run_rename(server, request, active)
+	if pending.request.req_id == 0 do server.discovery = {}
+}
+
+@(private)
+lpf_resolve_targeted :: proc(server: ^Lpf_Server, request: wire.Msg_Header, payload: []u8) {
+	active := lpf_action_document(server, request)
+	if active == nil do return
+	query, decoded := wire.decode_resolve_targeted_action(payload)
+	if !decoded || query.discovery_req_id >= request.req_id {
+		lpf_action_error(server, request, .Bad_Request, "Invalid targeted action request")
+		return
+	}
+	pending := &server.discovery
+	if pending.request.req_id != query.discovery_req_id || pending.request.doc_id != request.doc_id ||
+	pending.request.rev != request.rev || os.monotonic_nanoseconds() >= pending.expires ||
+	wire.req_is_cancelled(server.ch.ctrl, query.discovery_req_id) || lpf_action_superseded(server, server.action_list.request) {
+		lpf_action_error(server, request, .Stale, "The action discovery expired")
+		return
+	}
+	if query.target_count != pending.count {
+		lpf_action_error(server, request, .Bad_Request, "Supply every discovered target")
+		return
+	}
+
+	for target, index in pending.targets[:pending.count] {
+		binding, valid := wire.resolve_targeted_action_document(query, index)
+		if !valid || binding.doc_id == request.doc_id {
+			lpf_action_error(server, request, .Bad_Request, "Invalid secondary target")
+			return
+		}
+		if target.opening || binding != target.binding {
+			lpf_action_error(server, request, .Stale, "The ordered action targets changed")
+			return
+		}
+	}
+
+	lpf_run_rename(server, request, active)
+}
+
+@(private)
+lpf_run_rename :: proc(server: ^Lpf_Server, request: wire.Msg_Header, active: ^transport.Document) {
+	pending  := &server.discovery
+	discover := request.kind == .Discover_Action_Targets
+	refusal  := wire.Status_Code.Unsupported if discover else wire.Status_Code.Stale
+	entry    := transport.store_get(&server.store, pending.entry.doc_id)
+	if entry == nil || !entry.complete || entry.rev != pending.entry.rev || entry.lang != active.lang ||
+	wire.doc_is_stale(server.ch.ctrl, entry.doc_id, entry.rev) {
+		lpf_action_error(server, request, .Stale, "The compilation entry changed")
+		return
+	}
+	mark := memory.arena_mark(server.check_arena)
+	defer memory.arena_reset(server.check_arena, mark)
+	allocator := memory.arena_allocator(server.check_arena)
+	root      := server.workspace_root
+	identity, valid := lpf_root_identity(root, allocator)
+	if !valid || identity != server.root_identity {
+		lpf_action_error(server, request, .Stale, "The analysis root changed")
+		return
+	}
+	previous := server.action_workspace
+	defer server.action_workspace = previous
+	overlays, available := lpf_workspace_overlays(server, entry, true)
+	if !available || !vendor.analyzer_inside(entry.path, root) || !strings.has_suffix(entry.path, ".fm") {
+		lpf_action_error(server, request, refusal, "Cannot establish the compilation entry and synchronized sources")
+		return
+	}
+
+	program, created := checker.program_create(server.check_arena)
+	if !created {
+		lpf_action_error(server, request, .Internal, "Cannot allocate the rename checker")
+		return
+	}
+	defer checker.program_destroy(&program)
+	configuration: editorconfig.Cache
+	defer editorconfig.destroy(&configuration)
+	program.analysis_configuration = &configuration
+	entry_file := lpf_load_checked(server, &program, entry.path, string(transport.store_text(entry)), .Action_Rebind, overlays)
+	if lpf_action_superseded(server, request) do return
+	if entry_file == checker.NO_FILE || program.error_count != 0 || program.table_full {
+		lpf_action_error(server, request, refusal, "Cannot check the complete entry graph")
+		return
+	}
+	hash := buildcache.cache_hash_init()
+	file := checker.NO_FILE
+
+	for index in u32(0)..<program.file_count {
+		source := &program.files[index]
+		if source.origin_file != checker.File_Id(index) || !source.source_input do continue
+		if source.path == active.path do file = checker.File_Id(index)
+		source_identity, _ := lpf_workspace_file_identity(source.path, allocator)
+		buildcache.cache_hash_u64(&hash, source_identity.device)
+		buildcache.cache_hash_u64(&hash, source_identity.file)
+	}
+
+	if file == checker.NO_FILE || program.files[file].ast.source != string(transport.store_text(active)) {
+		lpf_action_error(server, request, refusal, "The entry graph does not include the active source")
+		return
+	}
+	// Newly synchronized targets change the store, not the graph key.
+	bindings := buildcache.cache_hash_init()
+	lpf_workspace_bind(server, &program, &bindings)
+	if !lpf_workspace_current(server) {
+		lpf_action_error(server, request, .Stale, "A synchronized source changed")
+		return
+	}
+	offset := server.action_list.rename_offset
+	name   := string(pending.name[:pending.name_length])
+	if discover {
+		targets, proven := checker.rename_targets(&program, file, offset, allocator)
+		if !proven || len(targets) > wire.MAX_ACTION_DOCUMENTS {
+			lpf_action_error(server, request, .Unsupported, "Cannot prove every reference to this procedure")
+			return
+		}
+	}
+	plans, planned := checker.rename_plan(&program, file, offset, name, allocator)
+	if !planned || len(plans) == 0 {
+		if discover {
+			lpf_action_resolution_failed(server, request, {id = "name", code = .Invalid_Value})
+		} else {
+			lpf_action_error(server, request, .Stale, "The rename binding changed")
+		}
+		return
+	}
+	if len(plans) > wire.MAX_ACTION_DOCUMENTS {
+		lpf_action_error(server, request, refusal, "Too many rename destinations")
+		return
+	}
+	paths: [wire.MAX_ACTION_TARGETS]string
+	documents: [wire.MAX_ACTION_DOCUMENTS]wire.Action_Document
+	count, edit_count := 0, 0
+
+	for plan, index in plans {
+		path := program.files[plan.file].path
+		if !lpf_target_editable(server, path, allocator) {
+			lpf_action_error(server, request, refusal, "A rename target is outside the root, aliased or read-only")
+			return
+		}
+		edit_count += len(plan.edits)
+		if edit_count > wire.MAX_ACTION_EDITS {
+			lpf_action_error(server, request, refusal, "Too many rename edits")
+			return
+		}
+		buildcache.cache_hash_string(&hash, path)
+
+		for edit in plan.edits {
+			buildcache.cache_hash_u64(&hash, u64(edit.offset))
+			buildcache.cache_hash_u64(&hash, u64(edit.length))
+		}
+
+		binding: wire.Action_Target_Document
+		found := false
+
+		for source in server.action_workspace {
+			if source.file != plan.file || !source.editable do continue
+			binding = {doc_id = source.doc_id, rev = source.revision}
+			found   = true
+			break
+		}
+
+		if plan.file != file {
+			if count >= len(paths) {
+				lpf_action_error(server, request, refusal, "Too many secondary targets")
+				return
+			}
+			target := &pending.targets[count]
+			if discover {
+				start := len(root)
+				if root[start - 1] != '/' do start += 1
+				paths[count] = path[start:]
+				target^      = {path = sha256.hash_string(path), .binding, opening = !found, from_disk = !found}
+			} else if count >= pending.count || target.path != sha256.hash_string(path) || target.binding != binding {
+				lpf_action_error(server, request, .Stale, "The ordered rename destinations changed")
+				return
+			} else if target.from_disk {
+				// The new overlay must not hide an external change after loading.
+				bytes, fault := os.read_entire_file(path, allocator)
+				if fault != .None || string(bytes) != program.files[plan.file].ast.source {
+					lpf_action_error(server, request, .Stale, "A loaded target changed on disk")
+					return
+				}
+			}
+			count += 1
+		}
+		if !discover {
+			if !found {
+				lpf_action_error(server, request, .Stale, "A rename destination is no longer synchronized")
+				return
+			}
+			edits, allocated := lpf_action_edits(plan.edits, allocator)
+			if !allocated {
+				lpf_action_error(server, request, .Internal, "Cannot allocate rename edits")
+				return
+			}
+			documents[index] = {doc_id = binding.doc_id, base_rev = binding.rev, .edits}
+		}
+	}
+
+	key := compute_program_content_key(server.check_arena, hash, &program)
+	if len(key) != buildcache.CACHE_HEX_LEN || !discover && (pending.count != count || string(pending.graph[:]) != key) {
+		lpf_action_error(server, request, .Stale, "The checked graph or reference sites changed")
+		return
+	}
+	if lpf_action_superseded(server, request) do return
+	if !lpf_verify_rename(server, &program, file, offset, plans, allocator) {
+		if discover {
+			lpf_action_resolution_failed(server, request, {id = "name", code = .Invalid_Value})
+		} else {
+			lpf_action_error(server, request, .Stale, "The renamed graph changed")
+		}
+		return
+	}
+	if !discover {
+		lpf_action_plan_reply(server, request, documents[:len(plans)])
+		return
+	}
+	payload, encoded := wire.encode_action_targets_result(lpf_action_buffer(server), paths[:count])
+	if !encoded {
+		lpf_action_error(server, request, .Unsupported, "Cannot encode the complete target list")
+		return
+	}
+	if lpf_action_reply(server, request, .Action_Targets_Result, payload) {
+		pending.request = request
+		pending.count   = count
+		pending.expires = os.monotonic_nanoseconds() + 60_000_000_000
+		copy(pending.graph[:], transmute([]u8) key)
+	}
+}
+
+@(private)
+lpf_verify_rename :: proc(server: ^Lpf_Server, original: ^checker.Program, file: checker.File_Id, offset: u32,
+	plans: []checker.Document_Plan, allocator: Allocator) -> bool {
+	proposed, fault := memory.make_slice(checker.Source_Override, len(original.overrides) + len(plans), allocator)
+	if fault != .None do return false
+	count := copy(proposed, original.overrides)
+
+	for plan in plans {
+		path  := original.files[plan.file].path
+		index := 0
+
+		for index < count && proposed[index].path != path do index += 1
+
+		proposed[index] = {.path, source = plan.result}
+		if index == count do count += 1
+	}
+
+	program := checker.program_create(server.check_arena) or_return
+	defer checker.program_destroy(&program)
+	entry := lpf_load_checked(server, &program, proposed[0].path, proposed[0].source, .Action_Verify, proposed[1:count])
+	return entry != checker.NO_FILE && program.error_count == 0 && !program.table_full &&
+	checker.rename_verify(original, &program, file, offset, plans)
+}

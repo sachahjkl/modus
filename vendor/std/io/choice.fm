@@ -1,0 +1,63 @@
+#module io
+
+// A reversible cursor over borrowed bytes. Initialize reader with slice_reader_make.
+// Only the cursor rolls back. Defer other writes until success.
+Cursor :: struct {
+	reader:    Slice_Reader,
+	failure:   Cursor_Failure,
+	committed: bool,
+}
+
+// The furthest failed expectation, in absolute byte offsets.
+Cursor_Failure :: struct {
+	offset:   int,
+	expected: string,
+	recorded: bool,
+}
+
+// Records an expectation at the current position. The first expectation wins a tie.
+// Keep the text alive as long as the diagnostic.
+cursor_expect :: proc "contextless" (cursor: ^Cursor, expected: string) {
+	if !cursor.failure.recorded || cursor.reader.position > cursor.failure.offset {
+		cursor.failure = Cursor_Failure {offset = cursor.reader.position, expected = expected, recorded = true}
+	}
+}
+
+// Commits the current alternative. A subsequent failure stops all enclosing choices.
+// A successful choice consumes its own cut. A nested choice can still try its alternatives.
+cursor_cut :: proc "contextless" (cursor: ^Cursor) {
+	cursor.committed = true
+}
+
+// Tries alternatives in order from the same position. Each returns a value and a success flag.
+// On success, publishes only the winning position and value. On soft failure, restores the
+// position. On committed failure, keeps the failing position. Both failures return a zero
+// value and keep the furthest diagnostic, with the first alternative winning ties.
+cursor_choice :: proc(
+	cursor: ^Cursor,
+	$Value: typeid,
+	alternatives: []proc(^Cursor) -> (Value, bool),
+) -> (Value, bool) {
+	best := Cursor_Failure {offset = cursor.reader.position, recorded = true}
+
+	for index in 0..<len(alternatives) {
+		branch    := Cursor {reader = cursor.reader}
+		value, ok := alternatives[index](&branch)
+		if ok {
+			cursor.reader.position = branch.reader.position
+			cursor.failure         = Cursor_Failure {}
+			return value, true
+		}
+		if !branch.failure.recorded do cursor_expect(&branch, "")
+		if index == 0 || branch.failure.offset > best.offset do best = branch.failure
+		if branch.committed {
+			cursor.reader.position = branch.reader.position
+			cursor.committed       = true
+			break
+		}
+	}
+
+	cursor.failure = best
+	empty: Value
+	return empty, false
+}

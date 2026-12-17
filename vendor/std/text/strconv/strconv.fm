@@ -68,32 +68,32 @@ parse_u64_digits :: proc "contextless" (bytes: []u8, base: int) -> (value: u64, 
 	index := 0
 	radix := base
 	allow_underscores := base == 0
-	saw_prefix := false
+	saw_prefix        := false
 	if radix == 0 {
 		radix = 10
 		if bytes[0] == '0' && len(bytes) >= 2 {
 			prefix := bytes[1]
 			if prefix == 'x' || prefix == 'X' {
-				radix = 16
-				index = 2
+				radix      = 16
+				index      = 2
 				saw_prefix = true
 			} else if prefix == 'b' || prefix == 'B' {
-				radix = 2
-				index = 2
+				radix      = 2
+				index      = 2
 				saw_prefix = true
 			} else if prefix == 'o' || prefix == 'O' {
-				radix = 8
-				index = 2
+				radix      = 8
+				index      = 2
 				saw_prefix = true
 			}
 		}
 	}
 	if index >= len(bytes) do return 0, false
 
-	max_u64 := ~u64(0)
-	u_radix := u64(radix)
+	max_u64     := ~u64(0)
+	u_radix     := u64(radix)
 	accumulator := u64(0)
-	saw_digit := false
+	saw_digit   := false
 	previous_underscore := false
 
 	for index < len(bytes) {
@@ -109,10 +109,11 @@ parse_u64_digits :: proc "contextless" (bytes: []u8, base: int) -> (value: u64, 
 		u_digit := u64(digit)
 		if accumulator > (max_u64 - u_digit) / u_radix do return 0, false
 		accumulator = accumulator * u_radix + u_digit
-		saw_digit = true
+		saw_digit   = true
 		previous_underscore = false
 		index += 1
 	}
+
 	if !saw_digit || previous_underscore do return 0, false
 	return accumulator, true
 }
@@ -121,22 +122,22 @@ parse_u64_digits :: proc "contextless" (bytes: []u8, base: int) -> (value: u64, 
 // for `0x`/`0b`/`0o` prefix detection and `_` digit separators).
 // Rejects signs, whitespace, overflow, and non-digit bytes.
 parse_u64 :: proc "contextless" (text: string, base: int = 0) -> (value: u64, ok: bool) {
-	return parse_u64_digits(transmute([]u8)text, base)
+	return parse_u64_digits(transmute([]u8) text, base)
 }
 
 // Parses a signed 64-bit integer from text in the given radix (2..36, or 0 for
 // `0x`/`0b`/`0o` prefix detection and `_` digit separators).
 // Accepts optional leading `+` or `-` and handles `min(i64)` without overflow.
 parse_i64 :: proc "contextless" (text: string, base: int = 0) -> (value: i64, ok: bool) {
-	bytes := transmute([]u8)text
+	bytes := transmute([]u8) text
 	if len(bytes) == 0 do return 0, false
 	if base != 0 && (base < 2 || base > 36) do return 0, false
 
-	index := 0
+	index    := 0
 	negative := false
 	if bytes[0] == '-' {
 		negative = true
-		index = 1
+		index    = 1
 	} else if bytes[0] == '+' {
 		index = 1
 	}
@@ -182,21 +183,23 @@ parse_int :: proc "contextless" (text: string, base: int = 0) -> (value: int, ok
 // in radix base (2..36) and returns the slice of written ASCII digits.
 format_u64_digits :: proc "contextless" (buffer: ^[64]u8, value: u64, base: int = 10, uppercase: bool = false) -> (digits: []u8, ok: bool) {
 	if buffer == nil || base < 2 || base > 36 do return nil, false
-	alphabet := transmute([]u8)string(DIGITS_LOWER)
-	if uppercase do alphabet = transmute([]u8)string(DIGITS_UPPER)
+	alphabet := transmute([]u8) string(DIGITS_LOWER)
+	if uppercase do alphabet = transmute([]u8) string(DIGITS_UPPER)
 
 	if value == 0 {
 		buffer[63] = '0'
 		return buffer[63:64], true
 	}
-	u_base := u64(base)
+	u_base   := u64(base)
 	position := 64
-	current := value
+	current  := value
+
 	for current > 0 {
-		position -= 1
+		position        -= 1
 		buffer[position] = alphabet[current % u_base]
-		current /= u_base
+		current         /= u_base
 	}
+
 	return buffer[position:64], true
 }
 
@@ -204,11 +207,13 @@ format_u64_digits :: proc "contextless" (buffer: ^[64]u8, value: u64, base: int 
 format_bool :: proc "contextless" (buffer: []u8, value: bool) -> (text: string, ok: bool) {
 	literal := "false"
 	if value do literal = "true"
-	literal_bytes := transmute([]u8)literal
+	literal_bytes := transmute([]u8) literal
 	if len(buffer) < len(literal_bytes) do return "", false
-	for index in 0 ..< len(literal_bytes) {
+
+	for index in 0..<len(literal_bytes) {
 		buffer[index] = literal_bytes[index]
 	}
+
 	return transmute(string)(buffer[:len(literal_bytes)]), true
 }
 
@@ -217,9 +222,11 @@ format_u64 :: proc "contextless" (buffer: []u8, value: u64, base: int = 10, uppe
 	scratch: [64]u8
 	digits, digits_ok := format_u64_digits(&scratch, value, base, uppercase)
 	if !digits_ok || len(digits) > len(buffer) do return "", false
-	for index in 0 ..< len(digits) {
+
+	for index in 0..<len(digits) {
 		buffer[index] = digits[index]
 	}
+
 	return transmute(string)(buffer[:len(digits)]), true
 }
 
@@ -234,12 +241,23 @@ format_i64 :: proc "contextless" (buffer: []u8, value: i64, base: int = 10, uppe
 		digits, digits_ok := format_u64_digits(&scratch, magnitude, base, uppercase)
 		if !digits_ok || 1 + len(digits) > len(buffer) do return "", false
 		buffer[0] = '-'
-		for index in 0 ..< len(digits) {
+
+		for index in 0..<len(digits) {
 			buffer[1 + index] = digits[index]
 		}
+
 		return transmute(string)(buffer[:1 + len(digits)]), true
 	}
 	return format_u64(buffer, u64(value), base, uppercase)
+}
+
+// Writes an integer at the byte cursor. Failure leaves the cursor unchanged.
+write_u64_at :: proc "contextless" (buffer: []u8, cursor: ^int, value: u64, base: int = 10) -> bool {
+	if cursor == nil || cursor^ < 0 || cursor^ > len(buffer) do return false
+	text, ok := format_u64(buffer[cursor^:], value, base)
+	if !ok do return false
+	cursor^ += len(text)
+	return true
 }
 
 // Formats an unsigned platform-width integer in radix base (2..36) into caller-provided buffer.
@@ -255,9 +273,9 @@ format_int :: proc "contextless" (buffer: []u8, value: int, base: int = 10, uppe
 // Formats an IEEE 754 64-bit floating-point number into caller-provided buffer
 // using exact 800-digit multiprecision decimal rounding (round-half-to-even).
 format_f64 :: proc "contextless" (
-	buffer:    []u8,
-	value:     f64,
-	mode:      Float_Mode = .Shortest,
+	buffer: []u8,
+	value: f64,
+	mode: Float_Mode = .Shortest,
 	precision: int = -1,
 	uppercase: bool = false,
 ) -> (text: string, ok: bool) {
@@ -268,9 +286,9 @@ format_f64 :: proc "contextless" (
 // Formats an IEEE 754 32-bit floating-point number into caller-provided buffer
 // using exact multiprecision decimal rounding on the binary32 representation.
 format_f32 :: proc "contextless" (
-	buffer:    []u8,
-	value:     f32,
-	mode:      Float_Mode = .Shortest,
+	buffer: []u8,
+	value: f32,
+	mode: Float_Mode = .Shortest,
 	precision: int = -1,
 	uppercase: bool = false,
 ) -> (text: string, ok: bool) {
@@ -280,7 +298,7 @@ format_f32 :: proc "contextless" (
 
 // Formats a `bool`, integer (`i64`, `int`, `u64`, `uint`), or floating-point
 // (`f32`, `f64`) value into caller-provided `buffer`.
-format :: proc{
+format :: proc {
 	format_bool,
 	format_i64,
 	format_int,

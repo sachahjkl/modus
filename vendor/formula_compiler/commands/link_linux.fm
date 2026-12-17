@@ -1,0 +1,139 @@
+#module commands
+
+#import "std:binary/elf"
+#import "std:binary/image"
+#import "std:bytes"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "../checker"
+#import "../codegen"
+
+FORMULA_LINUX_INTERPRETER :: #config(FORMULA_LINUX_INTERPRETER, "")
+FORMULA_LINUX_LIBRARY_PATH :: #config(FORMULA_LINUX_LIBRARY_PATH, "")
+
+// NixOS can put a diagnostic stub at the conventional interpreter path. Read the system shell without running it.
+linux_interpreter :: proc(allocator: Allocator) -> string {
+	if len(FORMULA_LINUX_INTERPRETER) > 0 do return FORMULA_LINUX_INTERPRETER
+	configured := os.get_env("FORMULA_LINUX_INTERPRETER", allocator)
+	if len(configured) > 0 do return configured
+	standard :: "/lib64/ld-linux-x86-64.so.2"
+	if !os.is_file("/etc/NIXOS") do return standard
+	file, error := os.read_entire_file("/bin/sh", allocator)
+	if error != .None do return ""
+	header, parse_error := elf.parse_header(file)
+	if parse_error != .None do return ""
+
+	for index in 0..<int(header.program_header_count) {
+		segment, segment_error := elf.parse_program_header(file, header, index)
+		if segment_error != .None || segment.kind != elf.PT_INTERP do continue
+		name, name_error := elf.program_header_bytes(file, segment)
+		if name_error == .None && len(name) > 1 && name[len(name) - 1] == 0 do return string(name[:len(name) - 1])
+	}
+
+	return ""
+}
+
+// Read exports instead of loading host code into the compiler. Only defined, visible functions can satisfy a call.
+linux_library_imports :: proc(file: []u8, requested: []string, selected: []string) -> int {
+	header, error := elf.parse_header(file)
+	if error != .None || header.machine != elf.ELF_MACHINE_X86_64 || header.file_type != elf.ELF_TYPE_DYN do return 0
+
+	for index in 0..<int(header.section_header_count) {
+		section, section_error := elf.parse_section_header(file, header, index)
+		if section_error != .None || section.kind != 11 || section.entry_size != 24 do continue // SHT_DYNSYM
+		table, table_error := elf.parse_section_header(file, header, int(section.link))
+		if table_error != .None do return 0
+		names, names_error     := elf.section_header_bytes(file, table)
+		symbols, symbols_error := elf.section_header_bytes(file, section)
+		if names_error != .None || symbols_error != .None do return 0
+		count := 0
+
+		for offset := 0; offset + 24 <= len(symbols); offset += 24 {
+			symbol     := symbols[offset:offset + 24]
+			binding    := symbol[4] >> 4
+			kind       := symbol[4] & 15
+			visibility := symbol[5] & 3
+			if binding != 1 && binding != 2 do continue // global or weak
+			if kind != 2 && kind != 10 do continue // function or GNU indirect function
+			if visibility == 1 || visibility == 2 || bytes.unchecked_get_u16_le(symbol[6:8]) == 0 do continue
+			start := int(bytes.unchecked_get_u32_le(symbol[:4]))
+			if start >= len(names) do continue
+			length := bytes.index_byte(names[start:], 0)
+			if length <= 0 do continue
+			name := string(names[start:start + length])
+
+			for request, position in requested {
+				if request != name do continue
+				selected[count] = request
+				count += 1
+				requested[position] = ""
+			}
+		}
+
+		return count
+	}
+
+	return 0
+}
+
+link_linux_executable :: proc(arena: ^memory.Arena, program: ^checker.Program, output_path: string, record: image.Image) -> bool {
+	allocator   := memory.arena_allocator(arena)
+	interpreter := linux_interpreter(allocator)
+	if !strings.has_prefix(interpreter, "/") || !os.is_file(interpreter) {
+		checker.program_error_named(program, checker.NO_FILE, 0, "cannot link Linux imports: invalid interpreter ", interpreter, "; set FORMULA_LINUX_INTERPRETER to the absolute path of the glibc loader", "E7058")
+		return false
+	}
+	runpath := FORMULA_LINUX_LIBRARY_PATH
+	if len(runpath) == 0 do runpath = os.get_env("FORMULA_LINUX_LIBRARY_PATH", allocator)
+	if len(runpath) == 0 && strings.has_prefix(interpreter, "/nix/store/") do runpath = path.parent(interpreter)
+	search_path := runpath
+	if len(search_path) == 0 do search_path = "/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/lib64:/usr/lib64:/lib:/usr/lib"
+
+	requested, requested_ok := memory.arena_allocate_slice(arena, string, len(record.foreign) + 1)
+	selected, selected_ok   := memory.arena_allocate_slice(arena, string, len(record.foreign) + 1)
+	if !requested_ok || !selected_ok {
+		checker.program_error(program, checker.NO_FILE, 0, "cannot allocate the Linux import table", "E7059")
+		return false
+	}
+	requested[0] = "__libc_start_main"
+
+	for symbol, index in record.foreign do requested[index + 1] = symbol.name
+
+	libraries: [4]elf.Import_Library
+	count := 0
+
+	for name in ([4]string { "libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0" }) {
+		directories := search_path
+
+		for {
+			directory := strings.split_by_byte_iterator(&directories, ':') or_break
+			if len(directory) == 0 do continue
+			filename := strings.concatenate({directory, "/", name}, allocator) or_else ""
+			file     := os.read_entire_file(filename, allocator) or_continue
+			used     := linux_library_imports(file, requested, selected)
+			if used > 0 {
+				libraries[count] = elf.Import_Library {library_name = name, procedures = selected[:used]}
+				selected         = selected[used:]
+				count += 1
+			}
+			break
+		}
+
+		if len(selected) == 0 do break
+	}
+
+	for name in requested {
+		if len(name) == 0 do continue
+		checker.program_error_named(program, checker.NO_FILE, 0, "cannot link Linux imports: no system library exports ", name, "", "E7060")
+		return false
+	}
+
+	file := elf.dynamic_executable_file(record, record.entry, libraries[:count], interpreter, runpath, allocator)
+	if len(file) == 0 {
+		checker.program_error(program, checker.NO_FILE, 0, "`elf.dynamic_executable_file` refused the image of the program", "E7061")
+		return false
+	}
+	return codegen.output_file_write(arena, program, output_path, file, true)
+}

@@ -80,6 +80,9 @@ M :: map[int]int // expected-error: formula has no map type, missing: why // exp
 - **The column**: the `k`-th caret line below a line gives the column of its `k`-th annotation; `^~~~` also gives the span, the bytes that the underline of the error covers. `, column: N` gives a column that a caret cannot reach: the `//` takes two bytes, so a caret stands at column 3 or more. A column counts bytes from 1, as the errors of the compiler do, so a tab is one column.
 - **A note**: `// expected-note: label: text` on a comment-only line right after the line of its error, its caret lines, or another expected note, belongs to the first annotation of that line. The label is `help`, `note` or `expected`, the labels of [../features/diagnostics.md](../features/diagnostics.md); the runner reads the notes of an error as its indented `label: text` lines. A named note must match a note of that error, with the same label and a text that holds it; a note that no annotation names is free. Messages name code between backticks.
 - **Refused forms fail the file before its check**: an annotation on a line of its own (it can match no error), a comment that starts with `expected-` and is not `expected-error:`, `expected-warning:` or `expected-note:`, a caret line or a note that follows no annotated line, a caret line after a note, a comment that starts like a directive of the old form (`run:`, `trap:`, `error:`, `code:`, `host:`, `fault:`), which would check nothing in silence, a caret line and `, column:` on one annotation, `fault` and `missing` on one annotation, a line offset with no sign, an unknown label, an annotation, a note or a reason with no text.
+- **Warnings belong to the module under test.** A dependency can have the same warning in hundreds of
+  callers. Check it when testing its own source. Limit warnings before collecting diagnostics so imported
+  warnings cannot crowd out a local error or its notes. Errors in imported files still require annotations.
 - **An error in another file needs its annotation in that file**: the runner reads the annotations of each file that an error names (`tests/imports/mixed/b.fm` for `tests/error_import_name.fm`). A check that fails with no annotation anywhere prints its whole output.
 - **An error with no place** matches an annotation of any line that states no column; an annotation with a column states a place (`tests/error_import_missing.fm`).
 - **An error at a file with no line**, `path: error: message`, as a fault of the name of a file that the loader does not read, matches an annotation of any line of that file that states no column (`tests/error_file_name_tags.fm`). The expectation stands in the file that the error is about, as for an error in another file.
@@ -141,9 +144,93 @@ procedure :: proc(...) {
 - **A negative test checks each error.** Until 2026-12-09 the old `// error:` passed on the first error of any kind, and 50 of the 80 negative tests no longer produced their error. A test that the compiler fails for a reason of the compiler is a fault, which its marks keep visible, not a stale text to accept.
 - **A known fault stays in `tests/`.** A test that does not run is forgotten; a file with `fault` and `missing` marks runs each time and says when its fault is gone.
 
+## Reusing an executable
+
+Only an explicit `formula test --cache always` can skip emission. Both checks, annotations and IR comparisons still run.
+Key the executable after checking the generated harness. Include its exact source, the file root, compiler identity,
+target, mode, options and the checked program content. Never use a build manifest to skip reading the current inputs.
+Skip programs with compile-time execution or generation directives, resources, used vendor pins, workspaces or diagnostics.
+Only the loader knows which files are source inputs. A leading angle bracket can be part of a real file name.
+Do not publish linked images. An unreadable entry fails verification. Only an absent entry can initialize the cache.
+Keep qualification runs independent. Check the stored image digest before restoring it to the normal job path.
+With `--cache verify`, emit and compare before running. The executable record holds compiler output only.
+Only the separate [closed suite experiment](program_properties.md#5-test-reuse-explain-eligibility-without-suppressing-a-run) can record a complete success.
+The child still sees the current environment, filter and files. A failed test can reuse the same code and fail again.
+
+## Explaining test reuse
+
+`formula test --explain-reuse` reports each file and mode in folder order. It always runs the same jobs.
+Read the checked entry and test table from the generated program. Resolve the runner and wrappers through checked call targets.
+Report three parts: the harness graph, resolved table rows and a dependency graph for each resolved test root.
+The table proves which procedures the normal runner dispatch can select. It does not resolve cleanup or trap child callbacks.
+List checked `@(init)` declarations apart from the runner and tests. Declaration order does not establish startup order.
+The native entry stub and implicit operations remain outside the proof.
+Count listed rows from the table and executed tests from the runner summary.
+Use the normal runner's nonempty `FORMULA_TEST_FILTER` substring to select test rows for detail.
+Match the name in the table, since a wrapper name does not select a test. Keep original row numbers.
+
+Walk checked bodies in breadth-first order. Count each concrete procedure once per root, including recursive procedures.
+Retain the first incoming call edge to show a shortest witness path. Abbreviate long paths and print a shared witness once per image.
+Each fact or gap count records observations in that root's walk, including repeated sites reached through different default omissions.
+Source paths show one witness per category and root. Sharing a witness across roots does not reduce their counts.
+Bound work per graph and per image. Charge local callback proof, default lookup and scalar proof against the traversal budgets.
+Report syntax nodes visited and the total work charged separately. A cut callback proof supplies no local bindings.
+Build detail sections in a fixed byte buffer. If a section does not fit, omit it and all later details.
+Tell the reader to focus the report with `FORMULA_TEST_FILTER` if a test row is missing.
+Keep the init, table and runner counts. Use a byte offset when a source has no line index.
+Report explicit state access, verified host APIs and foreign, assembly or syscall boundaries as facts.
+An API fact describes a reachable call site, not a call that ran or an input that it consumed.
+Keep gaps separate from facts. Use the checked effect resolver to follow direct calls and proven indirect calls.
+A mutable procedure slot does not prove a call target, even with a known initial value.
+Resolve arguments and omitted defaults from the checked call signature. A proven target can have a different signature.
+Walk each omitted default in the file that declares it.
+Skip immediate literal defaults in the dependency report.
+Count each remaining default field once per first omission site in each checked body.
+Distinguish referenced globals without a source initializer, literal scalar initializers and direct procedure relocations.
+The absence of a source initializer does not establish the bytes in the image.
+Other initial data remains unclassified. Compile-time inputs and the relocated image are outside this source walk.
+
+A separate scalar proof covers a restricted set of checked integer and boolean operations with private locals.
+Assignments to these locals do not imply shared state. Check both operands of compound assignments.
+Keep writes through references outside this proof. A successful scalar proof does not close the test image.
+Accept a resolved scalar `testing.expect_value` as an expectation boundary only as a stand-alone statement that discards its result.
+Prove both value arguments in the scalar subset.
+The test state and the reporting code remain outside that proof.
+The dependency graph still follows the actual expectation body. No root classification grants permission to skip an image.
+Write the evidence outside the program arena before the worker resets it. Copy the report into the mode result before the next job.
+A missing summary leaves the invocation count unknown. A job without an image has no result to reuse.
+See [the storage gate](program_properties.md#5-test-reuse-explain-eligibility-without-suppressing-a-run).
+
+## Why the harness has a separate check
+
+The source check owns the annotations, the IR and assembly patterns, and the ordered list of checked tests.
+The harness check adds the generated declarations and runs with the policy of a build.
+If a test does not import `std:testing`, the harness adds its module and dependencies.
+
+Adding the harness before the source check changes name resolution. A source reference to `__fm_test_main` can lose its undeclared-name error.
+Reading only the source declarations also misses tests from an active `#if` branch or from `#insert`.
+
+A trial registered and checked the generated declarations after the source check. It ran the selected tests but accepted an invalid import.
+To reproduce the difference, import a local helper with an unread variable and set `formula_diagnostic.all.severity = error` for the helper.
+The source check limits warnings to the root. The harness check rejects the helper with `A0001`.
+The trial omitted that error because it reused the source check and checked only the new declarations.
+
+Keep the two checks until a shared pipeline preserves both diagnostic policies, import discovery and compile-time execution.
+A test can reach `#run` through an import such as the CRC table builders in `std:hash`.
+`std:testing` now reaches only `std:hash/fnv` through collections.
+
+All jobs of one command can share syntax in a bounded cache. A loader reads each file before looking in the cache.
+It uses the parse only when the path and every byte match, even if the file metadata did not change.
+Each check owns its syntax nodes, annotations, and decisions. The cache keeps read-only snapshots and outlives the workers.
+On a miss, the loader parses normally and publishes a copy of the successful parse before checking.
+Publishing holds the cache lock. Parsing and copying nodes on a hit run outside the lock.
+If the file changes or the cache fills, the loader can parse without adding a snapshot.
+The harness still discovers its own imports, checks its own build tags, and checks diagnostics with the build policy.
+The worker gives the compiler pages back after emission, before it starts the test program.
+
 ## Subtleties
 
-- **A test imports `std:os` through `std:testing`.** The context of a test has the heap allocator. A property of a program without `std:os` needs a program apart: `tests/context_without_allocator.fm` builds `tests/data/allocation_without_os.fm` with `FORMULA_TEST_BIN`, in the mode of the test (`target.DEBUG`), runs it and compares its output.
+- **A test imports `std:os` through `std:testing`.** To exercise hosted defaults without `std:os`, `tests/context_without_allocator.fm` compiles and runs `tests/data/allocation_without_os.fm` separately.
 - **A child runs its test from the start.** The code before the call of `expect_trap` runs again in the child; a test whose code before the call depends on the state of another process is wrong in this form.
 - **A migrated negative test states each error of today.** The old runner accepted extra errors; the migration annotates them and names each one for review. The cascade `undeclared identifier` after a failed declaration (`tests/error_array_literal_index.fm`, `tests/error_array_literal_overflow.fm`) was a fault of the checker, with a `fault` annotation, until the checker declared the name of a failed declaration (2026-12-09). In a file with a `// fault:` line, the migration writes the old lines that the check gives as plain annotations, the others as `missing`, and each other error of today as a `fault` at its exact place.
 - **The tests that measure a program with no import** (`tests/bss_tail_layout.fm`, `tests/c_ffi_elf_and_imports.fm`, `tests/pe_coff_object.fm`) build `tests/data/arithmetic_program.fm` in a workspace: `arithmetic.fm` imports `std:testing`, so its output is larger than 64 KiB and has the foreign procedures of `std:os`, which on Windows are the procedures of kernel32.dll.

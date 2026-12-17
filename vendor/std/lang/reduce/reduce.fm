@@ -21,10 +21,10 @@ Progress :: #type proc(user: rawptr, texts: []string, tries: int)
 
 // What a reduction asks of each candidate, and how far it goes.
 Reducer :: struct {
-	interesting:   Interesting,
+	interesting: Interesting,
 	// nil when the caller shows no progress.
-	progress:      Progress,
-	user:          rawptr,
+	progress: Progress,
+	user:     rawptr,
 	// The most tries: a reduction that does not converge stops there, with the smallest case so far.
 	maximum_tries: int,
 }
@@ -51,9 +51,11 @@ Reduction :: struct {
 line_count :: proc(text: string) -> int {
 	if len(text) == 0 do return 0
 	lines := 1
-	for character in transmute([]u8)text {
+
+	for character in transmute([]u8) text {
 		if character == '\n' do lines += 1
 	}
+
 	if text[len(text) - 1] == '\n' do lines -= 1
 	return lines
 }
@@ -61,33 +63,42 @@ line_count :: proc(text: string) -> int {
 // The lines of all texts.
 lines_of :: proc(texts: []string) -> int {
 	lines := 0
+
 	for text in texts do lines += line_count(text)
+
 	return lines
 }
 
 // Reduces texts in place while `reducer.interesting` holds for them, and returns the tries. Each text is on allocator,
 // and the text that a candidate replaces is freed there, as is each candidate that the reduction refuses.
 reduce :: proc(texts: []string, reducer: Reducer, allocator: Allocator = context.allocator, location := #caller_location) -> (tries: int) {
-	r := Reduction{reducer = reducer, texts = texts, allocator = allocator, location = location, scratch = memory.growing_arena_make(allocator)}
+	r := Reduction {reducer = reducer, texts = texts, allocator = allocator, location = location, scratch = memory.growing_arena_make(allocator)}
 	defer memory.growing_arena_destroy(&r.scratch, location)
-	for file in 0 ..< len(r.texts) {
+
+	for file in 0..<len(r.texts) {
 		_ = reduction_try(&r, file, text_without_comment_lines(r.texts[file], r.allocator, location))
 	}
+
 	for r.tries < r.reducer.maximum_tries {
 		round := false
-		for file in 0 ..< len(r.texts) {
+
+		for file in 0..<len(r.texts) {
 			if reduce_units(&r, file, .Declarations) do round = true
 			if reduce_units(&r, file, .Statements) do round = true
 			if reduce_expressions(&r, file) do round = true
 		}
+
 		if !round do break
 	}
+
 	// The last pass removes the comment lines and the empty lines that the removals leave; it runs past the bound of
 	// tries, one try for each file, so a reduction that reaches the bound still ends clean.
 	r.reducer.maximum_tries = max(r.reducer.maximum_tries, r.tries + len(r.texts))
-	for file in 0 ..< len(r.texts) {
+
+	for file in 0..<len(r.texts) {
 		_ = reduction_try(&r, file, text_without_comment_lines(r.texts[file], r.allocator, location))
 	}
+
 	return r.tries
 }
 
@@ -99,10 +110,10 @@ reduction_try :: proc(r: ^Reduction, file: int, candidate: string) -> bool {
 		text_free(r, candidate)
 		return false
 	}
-	previous := r.texts[file]
+	previous     := r.texts[file]
 	r.texts[file] = candidate
-	r.tries += 1
-	kept := r.reducer.interesting(r.reducer.user, r.texts)
+	r.tries      += 1
+	kept         := r.reducer.interesting(r.reducer.user, r.texts)
 	if kept {
 		text_free(r, previous)
 	} else {
@@ -121,44 +132,54 @@ text_free :: proc(r: ^Reduction, text: string) {
 // The text with the spans whose flag is set in removed cut out; the spans can nest or overlap.
 @(private)
 text_without :: proc(text: string, spans: [][2]int, removed: []bool, allocator: Allocator, location: Source_Place) -> string {
-	builder := strings.builder_make(len(text), allocator, location)
+	builder  := strings.builder_make(len(text), allocator, location)
 	position := 0
+
 	for position < len(text) {
 		// The end of the removed spans that hold position, or position when none does.
 		cut_end := position
+
 		for span, index in spans {
 			if removed[index] && span[0] <= position && position < span[1] do cut_end = max(cut_end, span[1])
 		}
+
 		if cut_end > position {
 			position = cut_end
 			continue
 		}
 		next_start := len(text)
+
 		for span, index in spans {
 			if removed[index] && span[0] > position do next_start = min(next_start, span[0])
 		}
-		_, _ = strings.builder_write_string(&builder, text[position:next_start], location)
+
+		_, _     = strings.builder_write_string(&builder, text[position:next_start], location)
 		position = next_start
 	}
+
 	return strings.to_string(&builder)
 }
 
 // The text with no comment line and no empty line.
 @(private)
 text_without_comment_lines :: proc(text: string, allocator: Allocator, location: Source_Place) -> string {
-	builder := strings.builder_make(len(text), allocator, location)
+	builder  := strings.builder_make(len(text), allocator, location)
 	position := 0
+
 	for position < len(text) {
 		end := position
+
 		for end < len(text) && text[end] != '\n' do end += 1
-		line := text[position:end]
+
+		line    := text[position:end]
 		trimmed := strings.trim_space(line)
 		if len(trimmed) > 0 && !strings.has_prefix(trimmed, "//") {
 			_, _ = strings.builder_write_string(&builder, line, location)
-			_ = strings.builder_write_byte(&builder, '\n', location)
+			_    = strings.builder_write_byte(&builder, '\n', location)
 		}
 		position = end + 1
 	}
+
 	return strings.to_string(&builder)
 }
 
@@ -188,35 +209,39 @@ block_statements_span :: proc(ast: ^parser.Ast, block: u32) -> (start: int, end:
 	statement := ast.nodes[block].a
 	if statement == parser.NO_NODE do return 0, 0, false
 	start, end = statement_span(ast, statement)
+
 	for statement != parser.NO_NODE {
 		first, last := statement_span(ast, statement)
 		if last <= first do return 0, 0, false
-		end = last
+		end       = last
 		statement = ast.nodes[statement].next
 	}
+
 	return start, end, true
 }
 
 // The byte spans of the units of a pass: the declarations of the file, or the statements of each block.
 @(private)
 units_of :: proc(r: ^Reduction, ast: ^parser.Ast, units: Units) -> [][2]int {
-	count := 0
+	count    := 0
 	spans, _ := memory.make_slice([2]int, int(ast.node_count), memory.growing_arena_allocator(&r.scratch), r.location)
 	add :: proc(spans: [][2]int, count: ^int, start: int, end: int) {
 		if end <= start || count^ >= len(spans) do return
-		spans[count^] = [2]int{start, end}
-		count^ += 1
+		spans[count^] = [2]int {start, end}
+		count^       += 1
 	}
 	if units == .Declarations {
 		declaration := ast.nodes[ast.root].a
+
 		for declaration != parser.NO_NODE {
 			add(spans, &count, int(ast.nodes[declaration].span_start), int(ast.nodes[declaration].span_end))
 			declaration = ast.nodes[declaration].next
 		}
 	} else {
-		for node in u32(1) ..< ast.node_count {
+		for node in u32(1)..<ast.node_count {
 			if ast.nodes[node].kind != .Stmt_Block do continue
 			statement := ast.nodes[node].a
+
 			for statement != parser.NO_NODE {
 				start, end := statement_span(ast, statement)
 				add(spans, &count, start, end)
@@ -236,37 +261,45 @@ reduce_units :: proc(r: ^Reduction, file: int, units: Units) -> bool {
 	scratch := memory.growing_arena_allocator(&r.scratch)
 	// Each candidate of the pass cuts spans of this text, and the first one that the reduction keeps frees the text of
 	// the file: the pass reads a copy.
-	base, _ := strings.clone(r.texts[file], scratch, r.location)
+	base, _     := strings.clone(r.texts[file], scratch, r.location)
 	ast, parsed := reduction_parse(r, base)
 	if !parsed do return false
 	spans := units_of(r, &ast, units)
 	if len(spans) == 0 do return false
 	removed, _ := memory.make_slice(bool, len(spans), scratch, r.location)
-	trial, _ := memory.make_slice(bool, len(spans), scratch, r.location)
+	trial, _   := memory.make_slice(bool, len(spans), scratch, r.location)
 	staying, _ := memory.make_slice(int, len(spans), scratch, r.location)
-	changed := false
-	parts := 2
+	changed    := false
+	parts      := 2
+
 	for r.tries < r.reducer.maximum_tries {
 		stay_count := 0
-		for index in 0 ..< len(spans) {
+
+		for index in 0..<len(spans) {
 			if !removed[index] {
 				staying[stay_count] = index
-				stay_count += 1
+				stay_count         += 1
 			}
 		}
+
 		if stay_count == 0 do break
-		parts = min(parts, stay_count)
-		size := (stay_count + parts - 1) / parts
+		parts        = min(parts, stay_count)
+		size        := (stay_count + parts - 1) / parts
 		any_removed := false
+
 		for start := 0; start < stay_count && !any_removed; start += size {
-			for index in 0 ..< len(spans) do trial[index] = removed[index]
-			for k in start ..< min(start + size, stay_count) do trial[staying[k]] = true
+			for index in 0..<len(spans) do trial[index] = removed[index]
+
+			for k in start..<min(start + size, stay_count) do trial[staying[k]] = true
+
 			if reduction_try(r, file, text_without(base, spans, trial, r.allocator, r.location)) {
-				for index in 0 ..< len(spans) do removed[index] = trial[index]
+				for index in 0..<len(spans) do removed[index] = trial[index]
+
 				any_removed = true
-				changed = true
+				changed     = true
 			}
 		}
+
 		if any_removed {
 			parts = max(parts - 1, 2)
 			continue
@@ -274,6 +307,7 @@ reduce_units :: proc(r: ^Reduction, file: int, units: Units) -> bool {
 		if parts >= stay_count do break
 		parts = min(parts * 2, stay_count)
 	}
+
 	return changed
 }
 
@@ -284,22 +318,24 @@ reduce_units :: proc(r: ^Reduction, file: int, units: Units) -> bool {
 @(private)
 reduce_expressions :: proc(r: ^Reduction, file: int) -> bool {
 	Replacement :: struct {
-		start, end:             int,
+		start, end: int,
 		child_start, child_end: int,
 	}
-	changed := false
+	changed    := false
 	size_limit := max(int)
+
 	for r.tries < r.reducer.maximum_tries {
 		mark := memory.growing_arena_mark(&r.scratch)
 		defer memory.growing_arena_reset(&r.scratch, mark)
 		scratch := memory.growing_arena_allocator(&r.scratch)
 		// A kept replacement frees the text of the file: the pass reads a copy.
-		base, _ := strings.clone(r.texts[file], scratch, r.location)
+		base, _     := strings.clone(r.texts[file], scratch, r.location)
 		ast, parsed := reduction_parse(r, base)
 		if !parsed do return changed
 		replacements, _ := memory.make_slice(Replacement, 2 * int(ast.node_count), scratch, r.location)
 		count := 0
-		for node in u32(1) ..< ast.node_count {
+
+		for node in u32(1)..<ast.node_count {
 			n := ast.nodes[node]
 			if n.span_end <= n.span_start || int(n.span_end - n.span_start) > size_limit do continue
 			children: [2]u32 = {parser.NO_NODE, parser.NO_NODE}
@@ -314,35 +350,40 @@ reduce_expressions :: proc(r: ^Reduction, file: int) -> bool {
 				// The statements of the block, with no braces: the parser records no span for a block.
 				start, end, found := block_statements_span(&ast, n.b if n.kind == .Stmt_If else n.d)
 				if found && start >= int(n.span_start) && end <= int(n.span_end) {
-					replacements[count] = Replacement{int(n.span_start), int(n.span_end), start, end}
+					replacements[count] = Replacement {int(n.span_start), int(n.span_end), start, end}
 					count += 1
 				}
 			case .Expr_Call:
 				// The call becomes `0`: no child span.
-				replacements[count] = Replacement{int(n.span_start), int(n.span_end), -1, -1}
+				replacements[count] = Replacement {int(n.span_start), int(n.span_end), -1, -1}
 				count += 1
 			}
+
 			for child in children {
 				if child == parser.NO_NODE || child >= ast.node_count do continue
 				c := ast.nodes[child]
 				if c.span_end <= c.span_start || c.span_start < n.span_start || c.span_end > n.span_end do continue
-				replacements[count] = Replacement{int(n.span_start), int(n.span_end), int(c.span_start), int(c.span_end)}
+				replacements[count] = Replacement {int(n.span_start), int(n.span_end), int(c.span_start), int(c.span_end)}
 				count += 1
 			}
 		}
+
 		// The larger expressions first: one replacement there removes the most.
 		kept := false
+
 		for !kept && r.tries < r.reducer.maximum_tries {
 			best := -1
-			for index in 0 ..< count {
+
+			for index in 0..<count {
 				if replacements[index].end < 0 do continue
 				if best < 0 || replacements[index].end - replacements[index].start > replacements[best].end - replacements[best].start do best = index
 			}
+
 			if best < 0 do return changed
 			replacement := replacements[best]
 			replacements[best].end = -1
 			builder := strings.builder_make(len(base), r.allocator, r.location)
-			_, _ = strings.builder_write_string(&builder, base[:replacement.start], r.location)
+			_, _     = strings.builder_write_string(&builder, base[:replacement.start], r.location)
 			if replacement.child_start < 0 {
 				_, _ = strings.builder_write_string(&builder, "0", r.location)
 			} else {
@@ -350,11 +391,12 @@ reduce_expressions :: proc(r: ^Reduction, file: int) -> bool {
 			}
 			_, _ = strings.builder_write_string(&builder, base[replacement.end:], r.location)
 			if reduction_try(r, file, strings.to_string(&builder)) {
-				kept = true
-				changed = true
+				kept       = true
+				changed    = true
 				size_limit = replacement.end - replacement.start
 			}
 		}
 	}
+
 	return changed
 }

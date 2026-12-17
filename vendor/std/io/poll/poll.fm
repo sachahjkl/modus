@@ -23,6 +23,7 @@ Poll_Entry :: struct {
 }
 
 // Error returned by `poll_wait`.
+@(error)
 Poll_Error :: enum {
 	None,
 	Invalid_Argument,

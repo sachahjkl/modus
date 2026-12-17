@@ -1,0 +1,357 @@
+#module checker
+
+#import "std:collections"
+#import "std:devenv/editorconfig"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:slice"
+#import "std:strings"
+
+Pack :: struct {
+	rules:     []Rule,
+	refactors: []Refactor,
+}
+
+Trigger :: struct {
+	kinds: []parser.Node_Kind,
+}
+
+Refactor :: struct {
+	id:      string,
+	trigger: Trigger,
+	action:  Action,
+}
+
+Rule :: struct {
+	id:   string,
+	name: string,
+	default_severity: Analysis_Severity,
+	trigger: Trigger,
+	check:   proc(batch: ^Batch),
+	actions: []Action,
+}
+
+// The callback receives node indices in AST order.
+// Its scratch storage lasts until the end of the file.
+Batch :: struct {
+	view:     Semantic_View,
+	nodes:    []u32,
+	scratch:  Allocator,
+	reporter: Analysis_Reporter,
+}
+
+Analysis_Reporter :: distinct rawptr
+
+@(private = "file")
+Batch_Report :: struct {
+	found:      ^Found_Diagnostics,
+	file:       File_Id,
+	rule_id:    string,
+	rule_index: int,
+	severity:   Analysis_Severity,
+}
+
+Analysis_Rule :: enum u8 {
+	Unread_Variable,
+	Dead_Write,
+	Unused_Import,
+	Unreachable,
+}
+
+ANALYSIS_RULE_COUNT :: int(Analysis_Rule.Unreachable) + 1
+ANALYSIS_KIND_COUNT :: int(parser.Node_Kind.Expr_Block) + 1
+
+@(private = "file")
+analysis_catalog := [ANALYSIS_RULE_COUNT]Rule {
+	{id = "A0001", name = "unread-variable", default_severity = .Warning},
+	{id = "A0002", name = "dead-write", default_severity = .Warning},
+	{id = "A0003", name = "unused-import", default_severity = .Warning},
+	{id = "A0004", name = "unreachable-statement", default_severity = .Warning},
+}
+
+analysis_rules :: proc() -> []Rule {
+	return analysis_catalog[:]
+}
+
+Analysis_Severity :: enum u8 {
+	Default,
+	None,
+	Silent,
+	Suggestion,
+	Warning,
+	Error,
+}
+
+Warning_Option :: struct {
+	severity: Analysis_Severity,
+	promote:  bool,
+	exempt:   bool,
+}
+
+// The single-letter A prefix is reserved for built-in rules.
+analysis_group :: proc(id: string) -> string {
+	if strings.has_prefix(id, "A1") do return "simplify"
+	if strings.has_prefix(id, "A2") do return "extra"
+	if strings.has_prefix(id, "A3") do return "style"
+	return ""
+}
+
+Analysis_Policy :: struct {
+	all:       Analysis_Severity,
+	style:     Analysis_Severity,
+	options:   []Warning_Option,
+	marks:     [ANALYSIS_RULE_COUNT]Analysis_Severity,
+	rules:     []Rule,
+	refactors: []Refactor,
+	severity:  []Analysis_Severity,
+}
+
+analysis_severity :: proc(policy: ^Analysis_Policy, rule_index: int) -> Analysis_Severity {
+	severity := configured_severity(policy, rule_index)
+	if len(policy.options) == 0 do return severity
+	option := policy.options[rule_index]
+	if option.severity != .Default do severity = option.severity
+	if option.exempt && severity == .Error do return .Warning
+	if option.promote && !option.exempt && severity == .Warning do return .Error
+	return severity
+}
+
+@(private = "file")
+configured_severity :: proc(policy: ^Analysis_Policy, rule_index: int) -> Analysis_Severity {
+	if rule_index < ANALYSIS_RULE_COUNT {
+		return resolve_analysis_severity(policy.marks[rule_index], policy.all, analysis_catalog[rule_index].default_severity)
+	}
+	index      := rule_index - ANALYSIS_RULE_COUNT
+	configured := Analysis_Severity.Default
+	if len(policy.severity) != 0 do configured = policy.severity[index]
+	if configured == .Default && policy.style != .Default && analysis_group(policy.rules[index].id) == "style" do return policy.style
+	return resolve_analysis_severity(configured, policy.all, policy.rules[index].default_severity)
+}
+
+@(private = "file")
+resolve_analysis_severity :: proc(configured, all, default_severity: Analysis_Severity) -> Analysis_Severity {
+	if configured != .Default do return configured
+	if all != .Default do return all
+	return .None if default_severity == .Default else default_severity
+}
+
+analysis_policy :: proc(cache: ^editorconfig.Cache, path: string, allocator: Allocator, pack: Pack = {}, options: []Warning_Option = nil) -> Analysis_Policy {
+	policy := Analysis_Policy {rules = pack.rules, refactors = pack.refactors, .options}
+	prefix :: "formula_diagnostic."
+	suffix :: ".severity"
+
+	for property in editorconfig.resolve(cache, path, allocator) {
+		if len(property.key) <= len(prefix) + len(suffix) ||
+		!strings.has_prefix(property.key, prefix) || !strings.has_suffix(property.key, suffix) do continue
+
+		severity: Analysis_Severity
+		switch {
+		case strings.ascii_equal_fold(property.value, "none"): severity = .None
+		case strings.ascii_equal_fold(property.value, "silent"): severity = .Silent
+		case strings.ascii_equal_fold(property.value, "suggestion"): severity = .Suggestion
+		case strings.ascii_equal_fold(property.value, "warning"): severity = .Warning
+		case strings.ascii_equal_fold(property.value, "error"): severity = .Error
+		case strings.ascii_equal_fold(property.value, "unset"): severity = .Default
+		case: continue
+		}
+
+		id := property.key[len(prefix):len(property.key) - len(suffix)]
+		if strings.ascii_equal_fold(id, "all") {
+			policy.all = severity
+			continue
+		}
+		if strings.ascii_equal_fold(id, "style") {
+			policy.style = severity
+			continue
+		}
+
+		for rule, index in analysis_catalog {
+			if strings.ascii_equal_fold(rule.id, id) do policy.marks[index] = severity
+		}
+
+		for rule, index in pack.rules {
+			if !strings.ascii_equal_fold(rule.id, id) do continue
+			if len(policy.severity) == 0 {
+				if severity == .Default do break
+				failure: memory.Allocator_Error
+				policy.severity, failure = memory.make_slice(Analysis_Severity, len(pack.rules), allocator)
+				if failure != .None do break
+			}
+			policy.severity[index] = severity
+			break
+		}
+	}
+
+	return policy
+}
+
+// A generated source file can belong to the project even though the user cannot edit it.
+analysis_generated :: proc(source: string, tokens: []lexer.Token) -> bool {
+	if len(tokens) == 0 do return true
+	header := source[:int(tokens[0].start)]
+	return strings.contains(header, "DO NOT EDIT") || strings.contains(header, "Code generated") ||
+	strings.contains(header, "@generated") || strings.contains(header, "Generated by")
+}
+
+// A replacement can be empty. Pass a node when an attached action needs the matched syntax.
+// List the IDs of deferred actions available for this diagnostic.
+report :: proc { report_message, report_edit }
+
+report_message :: proc(batch: ^Batch, offset, length: int, message: string, node: u32 = parser.NO_NODE, action_ids: []string = nil) {
+	report_edit(batch, offset, length, message, "", false, node, action_ids)
+}
+
+report_edit :: proc(batch: ^Batch, offset, length: int, message, replacement: string, has_replacement: bool = true,
+	node: u32 = parser.NO_NODE, action_ids: []string = nil) {
+	if batch == nil || batch.reporter == Analysis_Reporter(nil) do return
+	reporter := (^Batch_Report)(rawptr(batch.reporter))
+	program  := reporter.found.program
+	file     := &program.files[reporter.file]
+	ast      := &file.ast
+	source_length := len(ast.source)
+	if offset < 0 || offset > source_length || length < 0 || length > source_length - offset do return
+	if node >= ast.node_count do return
+	allocator := reporter.found.items.allocator
+	saved_message, message_error := strings.clone(message, allocator)
+	if message_error != .None do return
+
+	saved_replacement := ""
+	has_edit := has_replacement
+	if has_edit {
+		replacement_error: memory.Allocator_Error
+		saved_replacement, replacement_error = strings.clone(replacement, allocator)
+		has_edit = replacement_error == .None
+	}
+
+	action_indices := collections.Array(int) {.allocator}
+	if program.retain_actions && len(action_ids) != 0 {
+		for action, index in file.analysis.rules[reporter.rule_index].actions {
+			if !slice.contains(action_ids, action.id) do continue
+			if collections.array_append(&action_indices, index) != .None {
+				action_indices.count = 0
+				break
+			}
+		}
+	}
+
+	_ = collections.array_append(&reporter.found.items, Found_Diagnostic {
+			file_index = reporter.file, offset = u32(offset), length = u32(length), message = saved_message,
+			rule_id = reporter.rule_id, severity = reporter.severity, replacement = saved_replacement, has_replacement = has_edit,
+			.node, rule_index = reporter.rule_index, action_indices = action_indices.data[:action_indices.count],
+		})
+}
+
+@(private = "file")
+Rule_Selection :: struct {
+	rule_index: int,
+	owner:      int,
+	severity:   Analysis_Severity,
+	nodes:      collections.Array(u32),
+}
+
+@(private)
+Trigger_Subscription :: struct {
+	owner: int,
+	next:  int,
+}
+
+// Each kind has a list of subscribers. Zero marks the end of a list.
+@(private)
+Trigger_Index :: struct {
+	heads:         [ANALYSIS_KIND_COUNT]int,
+	subscriptions: collections.Array(Trigger_Subscription),
+}
+
+@(private)
+trigger_subscribe :: proc(index: ^Trigger_Index, trigger: Trigger, owner: int) -> bool {
+	for kind in trigger.kinds {
+		slot := int(kind)
+		if slot == 0 || slot >= len(index.heads) do continue
+		head := index.heads[slot]
+		if head != 0 && index.subscriptions.data[head - 1].owner == owner do continue
+		if collections.array_append(&index.subscriptions, Trigger_Subscription { .owner, next = head }) != .None do return false
+		index.heads[slot] = index.subscriptions.count
+	}
+
+	return true
+}
+
+@(private)
+Deferred_Analysis :: struct {
+	nodes:         []u32,
+	rule_index:    int,
+	severity:      Analysis_Severity,
+	finding_index: int,
+}
+
+// A false result means the file supplied no evidence that the enabled callbacks ran.
+analyze_rules :: proc(found: ^Found_Diagnostics, file_index: File_Id, policy: ^Analysis_Policy, scratch: Allocator, deferred: ^Deferred_Analysis = nil) -> bool {
+	program := found.program
+	file    := &program.files[file_index]
+	ast     := &file.ast
+	if len(file.node_types) < int(ast.node_count) ||
+	len(file.node_symbols) < int(ast.node_count) do return false
+
+	selections := collections.Array(Rule_Selection) {allocator = scratch}
+	triggers   := Trigger_Index {subscriptions = {allocator = scratch}}
+
+	for _, index in policy.rules {
+		severity := analysis_severity(policy, ANALYSIS_RULE_COUNT + index)
+		rule     := &policy.rules[index]
+		if severity == .None || rule.check == nil do continue
+		if selections.count == 0 && analysis_generated(ast.source, ast.tokens) do return false
+
+		selection := selections.count
+		owner     := selection
+		if len(rule.trigger.kinds) != 0 && int(rule.trigger.kinds[0]) < len(triggers.heads) {
+			for current := triggers.heads[int(rule.trigger.kinds[0])]; current != 0; current = triggers.subscriptions.data[current - 1].next {
+				prior := triggers.subscriptions.data[current - 1].owner
+				if slice.equal(policy.rules[selections.data[prior].rule_index].trigger.kinds, rule.trigger.kinds) {
+					owner = prior
+					break
+				}
+			}
+		}
+		if collections.array_append(&selections, Rule_Selection { rule_index = index, .severity, .owner,
+				nodes = {allocator = scratch}}) != .None do return false
+		if owner == selection && !trigger_subscribe(&triggers, rule.trigger, selection) do return false
+		// Workers clear scratch before the main thread can run A2007.
+		if deferred != nil && rule.id == QUALITY_UNUSED_PRIVATE_ID {
+			selections.data[owner].nodes.allocator = found.items.allocator
+		}
+	}
+
+	if selections.count == 0 do return false
+
+	// Visit syntax once so each rule gets only its kinds, in the original node order.
+	for node in u32(1)..<ast.node_count {
+		for current := triggers.heads[int(ast.nodes[node].kind)]; current != 0; current = triggers.subscriptions.data[current - 1].next {
+			selection := triggers.subscriptions.data[current - 1].owner
+			if collections.array_append(&selections.data[selection].nodes, node) != .None do return false
+		}
+	}
+
+	for selection in selections.data[:selections.count] {
+		rule        := &policy.rules[selection.rule_index]
+		nodes       := &selections.data[selection.owner].nodes
+		batch_nodes := nodes.data[:nodes.count]
+		if deferred != nil && rule.id == QUALITY_UNUSED_PRIVATE_ID {
+			deferred^ = {nodes = batch_nodes, rule_index = selection.rule_index, severity = selection.severity,
+				finding_index = found.items.count}
+			continue
+		}
+		analyze_rule(found, file_index, policy, selection.rule_index, selection.severity, batch_nodes, scratch)
+	}
+
+	return true
+}
+
+@(private)
+analyze_rule :: proc(found: ^Found_Diagnostics, file_index: File_Id, policy: ^Analysis_Policy, rule_index: int, severity: Analysis_Severity, nodes: []u32, scratch: Allocator) {
+	rule     := &policy.rules[rule_index]
+	reporter := Batch_Report {.found, file = file_index, rule_id = rule.id, .rule_index, .severity}
+	batch := Batch {view = semantic_view(found.program, file_index), .nodes, .scratch,
+		reporter = Analysis_Reporter(rawptr(&reporter))}
+	rule.check(&batch)
+}

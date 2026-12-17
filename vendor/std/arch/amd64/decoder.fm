@@ -13,24 +13,24 @@ RIP_BASE :: u8(0xFE)
 // The kind of a decoded operand.
 Decoded_Operand_Kind :: enum u8 {
 	None = 0, // no operand
-	General,  // a general register of `size` bytes
-	Vector,   // a vector register of `size` bytes: 16 (xmm), 32 (ymm) or 64 (zmm)
-	Control,  // a control register
-	Debug,    // a debug register
-	Memory,   // `[base + index * scale + displacement]`
+	General, // a general register of `size` bytes
+	Vector, // a vector register of `size` bytes: 16 (xmm), 32 (ymm) or 64 (zmm)
+	Control, // a control register
+	Debug, // a debug register
+	Memory, // `[base + index * scale + displacement]`
 	Immediate,
-	Target,   // the offset of the target of a jump or a call, from the start of the decoded bytes
+	Target, // the offset of the target of a jump or a call, from the start of the decoded bytes
 }
 
 // One operand of a decoded instruction.
 Decoded_Operand :: struct {
 	kind:         Decoded_Operand_Kind,
 	register:     u8,
-	size:         u8,  // the bytes of a register, or of a memory operand whose size the text names; 0 for none
-	base:         u8,  // a general register, `RIP_BASE` or `NO_REGISTER`
-	index:        u8,  // a general register or `NO_REGISTER`
-	scale:        u8,  // 1, 2, 4 or 8
-	segment:      u8,  // 0, `PREFIX_FS` or `PREFIX_GS`
+	size:         u8, // the bytes of a register, or of a memory operand whose size the text names; 0 for none
+	base:         u8, // a general register, `RIP_BASE` or `NO_REGISTER`
+	index:        u8, // a general register or `NO_REGISTER`
+	scale:        u8, // 1, 2, 4 or 8
+	segment:      u8, // 0, `PREFIX_FS` or `PREFIX_GS`
 	displacement: i64,
 	immediate:    i64, // an immediate, or the offset of a target
 }
@@ -48,31 +48,31 @@ Decoded_Instruction :: struct {
 // The state of the decoding of one instruction.
 @(private = "file")
 Decoder :: struct {
-	code:          []u8,
-	start:         u32,
-	at:            u32,
-	failed:        bool,
-	operand_size:  bool, // the prefix 0x66
-	repe:          bool, // the prefix 0xF3
-	repne:         bool, // the prefix 0xF2
-	lock:          bool,
-	segment:       u8,
-	rex:           bool,
-	w:             bool,
-	r:             u8,   // the bits above the 3 of the field `reg`: 8, and 16 with EVEX
-	x:             u8,
-	b:             u8,
-	vex:           bool,
-	evex:          bool,
-	vector_length: u8,   // 16, 32 or 64 bytes
-	vvvv:          u8,   // the extra register of VEX and EVEX, `NO_REGISTER` for none
-	pp:            u8,   // the implied prefix of VEX and EVEX: 0, 0x66, 0xF3 or 0xF2
-	map_select:    u8,   // 1 for 0F, 2 for 0F 38, 3 for 0F 3A
-	modrm_mod:     u8,
-	modrm_reg:     u8,   // with the bits of `r`
-	modrm_rm:      u8,   // with the bits of `b` for a register
-	memory:        Decoded_Operand,
-	instruction:   Decoded_Instruction,
+	code:   []u8,
+	start:  u32,
+	at:     u32,
+	failed: bool,
+	operand_size: bool, // the prefix 0x66
+	repe:         bool, // the prefix 0xF3
+	repne:        bool, // the prefix 0xF2
+	lock:         bool,
+	segment:      u8,
+	rex:  bool,
+	w:    bool,
+	r:    u8, // the bits above the 3 of the field `reg`: 8, and 16 with EVEX
+	x:    u8,
+	b:    u8,
+	vex:  bool,
+	evex: bool,
+	vector_length: u8, // 16, 32 or 64 bytes
+	vvvv:       u8, // the extra register of VEX and EVEX, `NO_REGISTER` for none
+	pp:         u8, // the implied prefix of VEX and EVEX: 0, 0x66, 0xF3 or 0xF2
+	map_select: u8, // 1 for 0F, 2 for 0F 38, 3 for 0F 3A
+	modrm_mod:  u8,
+	modrm_reg:  u8, // with the bits of `r`
+	modrm_rm:   u8, // with the bits of `b` for a register
+	memory:     Decoded_Operand,
+	instruction: Decoded_Instruction,
 }
 
 @(private = "file")
@@ -81,7 +81,7 @@ decoder_byte :: proc(decoder: ^Decoder) -> u8 {
 		decoder.failed = true
 		return 0
 	}
-	value := decoder.code[decoder.at]
+	value      := decoder.code[decoder.at]
 	decoder.at += 1
 	return value
 }
@@ -89,7 +89,9 @@ decoder_byte :: proc(decoder: ^Decoder) -> u8 {
 @(private = "file")
 decoder_signed :: proc(decoder: ^Decoder, bytes: u32) -> i64 {
 	value := u64(0)
-	for index in 0 ..< bytes do value |= u64(decoder_byte(decoder)) << (8 * index)
+
+	for index in 0..<bytes do value |= u64(decoder_byte(decoder)) << (8 * index)
+
 	shift := 64 - 8 * bytes
 	return i64(value << shift) >> shift
 }
@@ -97,7 +99,9 @@ decoder_signed :: proc(decoder: ^Decoder, bytes: u32) -> i64 {
 @(private = "file")
 decoder_unsigned :: proc(decoder: ^Decoder, bytes: u32) -> u64 {
 	value := u64(0)
-	for index in 0 ..< bytes do value |= u64(decoder_byte(decoder)) << (8 * index)
+
+	for index in 0..<bytes do value |= u64(decoder_byte(decoder)) << (8 * index)
+
 	return value
 }
 
@@ -107,18 +111,18 @@ decoder_modrm :: proc(decoder: ^Decoder) {
 	modrm := decoder_byte(decoder)
 	decoder.modrm_mod = modrm >> 6
 	decoder.modrm_reg = ((modrm >> 3) & 7) | decoder.r
-	decoder.modrm_rm = (modrm & 7) | decoder.b
+	decoder.modrm_rm  = (modrm & 7) | decoder.b
 	if decoder.modrm_mod == 3 {
 		// In EVEX, the bit X extends a vector register of `rm` past 15.
 		if decoder.evex do decoder.modrm_rm |= decoder.x << 1
 		return
 	}
-	memory := Decoded_Operand{kind = .Memory, base = NO_REGISTER, index = NO_REGISTER, scale = 1, segment = decoder.segment}
-	rm := modrm & 7
+	memory := Decoded_Operand {kind = .Memory, base = NO_REGISTER, index = NO_REGISTER, scale = 1, segment = decoder.segment}
+	rm     := modrm & 7
 	if rm == 4 {
-		sib := decoder_byte(decoder)
+		sib         := decoder_byte(decoder)
 		memory.scale = u8(1) << (sib >> 6)
-		index := ((sib >> 3) & 7) | decoder.x
+		index       := ((sib >> 3) & 7) | decoder.x
 		if index != 4 do memory.index = index
 		base := sib & 7
 		if base == 5 && decoder.modrm_mod == 0 {
@@ -127,7 +131,7 @@ decoder_modrm :: proc(decoder: ^Decoder) {
 			memory.base = base | decoder.b
 		}
 	} else if rm == 5 && decoder.modrm_mod == 0 {
-		memory.base = RIP_BASE
+		memory.base         = RIP_BASE
 		memory.displacement = decoder_signed(decoder, 4)
 	} else {
 		memory.base = rm | decoder.b
@@ -147,17 +151,17 @@ operand_add :: proc(decoder: ^Decoder, operand: Decoded_Operand) {
 
 @(private = "file")
 general :: proc(register: u8, size: u8) -> Decoded_Operand {
-	return Decoded_Operand{kind = .General, register = register, size = size}
+	return Decoded_Operand {kind = .General, register = register, size = size}
 }
 
 @(private = "file")
 vector :: proc(register: u8, size: u8) -> Decoded_Operand {
-	return Decoded_Operand{kind = .Vector, register = register, size = size}
+	return Decoded_Operand {kind = .Vector, register = register, size = size}
 }
 
 @(private = "file")
 immediate :: proc(value: i64) -> Decoded_Operand {
-	return Decoded_Operand{kind = .Immediate, immediate = value}
+	return Decoded_Operand {kind = .Immediate, immediate = value}
 }
 
 // The operand of the field `rm`: a general register of `size` bytes, or the memory operand, which names its size
@@ -165,7 +169,7 @@ immediate :: proc(value: i64) -> Decoded_Operand {
 @(private = "file")
 rm_general :: proc(decoder: ^Decoder, size: u8, named: u8 = 0) -> Decoded_Operand {
 	if decoder.modrm_mod == 3 do return general(decoder.modrm_rm, size)
-	memory := decoder.memory
+	memory     := decoder.memory
 	memory.size = named
 	return memory
 }
@@ -196,25 +200,25 @@ fail :: proc(decoder: ^Decoder) {
 }
 
 @(private = "file")
-CONDITIONS :: [16]string{"o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"}
+CONDITIONS :: [16]string {"o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"}
 
 @(private = "file")
-JCC_NAMES :: [16]string{"jo", "jno", "jb", "jae", "je", "jne", "jbe", "ja", "js", "jns", "jp", "jnp", "jl", "jge", "jle", "jg"}
+JCC_NAMES :: [16]string {"jo", "jno", "jb", "jae", "je", "jne", "jbe", "ja", "js", "jns", "jp", "jnp", "jl", "jge", "jle", "jg"}
 
 @(private = "file")
-SETCC_NAMES :: [16]string{"seto", "setno", "setb", "setae", "sete", "setne", "setbe", "seta", "sets", "setns", "setp", "setnp", "setl", "setge", "setle", "setg"}
+SETCC_NAMES :: [16]string {"seto", "setno", "setb", "setae", "sete", "setne", "setbe", "seta", "sets", "setns", "setp", "setnp", "setl", "setge", "setle", "setg"}
 
 @(private = "file")
-CMOVCC_NAMES :: [16]string{"cmovo", "cmovno", "cmovb", "cmovae", "cmove", "cmovne", "cmovbe", "cmova", "cmovs", "cmovns", "cmovp", "cmovnp", "cmovl", "cmovge", "cmovle", "cmovg"}
+CMOVCC_NAMES :: [16]string {"cmovo", "cmovno", "cmovb", "cmovae", "cmove", "cmovne", "cmovbe", "cmova", "cmovs", "cmovns", "cmovp", "cmovnp", "cmovl", "cmovge", "cmovle", "cmovg"}
 
 @(private = "file")
-ALU_NAMES :: [8]string{"add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"}
+ALU_NAMES :: [8]string {"add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"}
 
 @(private = "file")
-SHIFT_NAMES :: [8]string{"rol", "ror", "rcl", "rcr", "shl", "shr", "sal", "sar"}
+SHIFT_NAMES :: [8]string {"rol", "ror", "rcl", "rcr", "shl", "shr", "sal", "sar"}
 
 @(private = "file")
-GROUP3_NAMES :: [8]string{"test", "test", "not", "neg", "mul", "imul", "div", "idiv"}
+GROUP3_NAMES :: [8]string {"test", "test", "not", "neg", "mul", "imul", "div", "idiv"}
 
 // Decodes the opcodes of one byte.
 @(private = "file")
@@ -275,7 +279,7 @@ decode_primary :: proc(decoder: ^Decoder, opcode: u8) {
 		names := JCC_NAMES
 		set(decoder, names[opcode & 15])
 		displacement := decoder_signed(decoder, 1)
-		operand_add(decoder, Decoded_Operand{kind = .Target, immediate = i64(decoder.at) + displacement})
+		operand_add(decoder, Decoded_Operand {kind = .Target, immediate = i64(decoder.at) + displacement})
 	case opcode >= 0x80 && opcode <= 0x83 && opcode != 0x82:
 		decoder_modrm(decoder)
 		names := ALU_NAMES
@@ -288,7 +292,7 @@ decode_primary :: proc(decoder: ^Decoder, opcode: u8) {
 			operand_add(decoder, immediate(decoder_signed(decoder, 1 if opcode == 0x83 else (2 if size == 2 else 4))))
 		}
 	case opcode >= 0x84 && opcode <= 0x8B:
-		names := [8]string{"test", "test", "xchg", "xchg", "mov", "mov", "mov", "mov"}
+		names := [8]string {"test", "test", "xchg", "xchg", "mov", "mov", "mov", "mov"}
 		set(decoder, names[opcode - 0x84])
 		bytes := u8(1) if (opcode & 1) == 0 else size
 		decoder_modrm(decoder)
@@ -334,11 +338,11 @@ decode_primary :: proc(decoder: ^Decoder, opcode: u8) {
 		operand_add(decoder, immediate(decoder_signed(decoder, 2 if size == 2 else 4)))
 	case opcode >= 0xA4 && opcode <= 0xAF && opcode != 0xA8 && opcode != 0xA9:
 		// The string instructions, with the letter of their size.
-		bytes_names := [12]string{"movsb", "", "cmpsb", "", "", "", "stosb", "", "lodsb", "", "scasb", ""}
-		quad_names := [12]string{"", "movsq", "", "cmpsq", "", "", "", "stosq", "", "lodsq", "", "scasq"}
-		word_names := [12]string{"", "movsw", "", "cmpsw", "", "", "", "stosw", "", "lodsw", "", "scasw"}
-		double_names := [12]string{"", "movsd", "", "cmpsd", "", "", "", "stosd", "", "lodsd", "", "scasd"}
-		slot := opcode - 0xA4
+		bytes_names  := [12]string {"movsb", "", "cmpsb", "", "", "", "stosb", "", "lodsb", "", "scasb", ""}
+		quad_names   := [12]string {"", "movsq", "", "cmpsq", "", "", "", "stosq", "", "lodsq", "", "scasq"}
+		word_names   := [12]string {"", "movsw", "", "cmpsw", "", "", "", "stosw", "", "lodsw", "", "scasw"}
+		double_names := [12]string {"", "movsd", "", "cmpsd", "", "", "", "stosd", "", "lodsd", "", "scasd"}
+		slot         := opcode - 0xA4
 		if (opcode & 1) == 0 {
 			set(decoder, bytes_names[slot])
 		} else if decoder.w {
@@ -417,11 +421,11 @@ decode_primary :: proc(decoder: ^Decoder, opcode: u8) {
 	case opcode == 0xE8 || opcode == 0xE9:
 		set(decoder, "call" if opcode == 0xE8 else "jmp")
 		displacement := decoder_signed(decoder, 4)
-		operand_add(decoder, Decoded_Operand{kind = .Target, immediate = i64(decoder.at) + displacement})
+		operand_add(decoder, Decoded_Operand {kind = .Target, immediate = i64(decoder.at) + displacement})
 	case opcode == 0xEB:
 		set(decoder, "jmp")
 		displacement := decoder_signed(decoder, 1)
-		operand_add(decoder, Decoded_Operand{kind = .Target, immediate = i64(decoder.at) + displacement})
+		operand_add(decoder, Decoded_Operand {kind = .Target, immediate = i64(decoder.at) + displacement})
 	case opcode == 0xF4:
 		set(decoder, "hlt")
 	case opcode == 0xF6 || opcode == 0xF7:
@@ -434,7 +438,7 @@ decode_primary :: proc(decoder: ^Decoder, opcode: u8) {
 			operand_add(decoder, immediate(i64(decoder_unsigned(decoder, 1)) if bytes == 1 else decoder_signed(decoder, 2 if bytes == 2 else 4)))
 		}
 	case opcode >= 0xFA && opcode <= 0xFD:
-		names := [4]string{"cli", "sti", "cld", "std"}
+		names := [4]string {"cli", "sti", "cld", "std"}
 		set(decoder, names[opcode - 0xFA])
 	case opcode == 0xFE:
 		decoder_modrm(decoder)
@@ -499,7 +503,7 @@ vector_entry_0f :: proc(opcode: u8, prefix: u8, w: bool, register_form: bool) ->
 	case 0x10, 0x11:
 		load := opcode == 0x10
 		switch prefix {
-		case 0:    return "vmovups", .V_W if load else .W_V
+		case 0: return "vmovups", .V_W if load else .W_V
 		case 0x66: return "vmovupd", .V_W if load else .W_V
 		case 0xF3: return "vmovss", .Scalar_Move_Load if load else .Scalar_Move_Store
 		case 0xF2: return "vmovsd", .Scalar_Move_Load if load else .Scalar_Move_Store
@@ -538,8 +542,8 @@ vector_entry_0f :: proc(opcode: u8, prefix: u8, w: bool, register_form: bool) ->
 		if prefix == 0 do return "vmovmskps", .G_U
 		if prefix == 0x66 do return "vmovmskpd", .G_U
 	case 0x51, 0x58, 0x59, 0x5C, 0x5D, 0x5E, 0x5F:
-		roots := [16]string{"vsqrtps", "vsqrtpd", "vsqrtss", "vsqrtsd", "vaddps", "vaddpd", "vaddss", "vaddsd", "vmulps", "vmulpd", "vmulss", "vmulsd", "", "", "", ""}
-		later := [16]string{"vsubps", "vsubpd", "vsubss", "vsubsd", "vminps", "vminpd", "vminss", "vminsd", "vdivps", "vdivpd", "vdivss", "vdivsd", "vmaxps", "vmaxpd", "vmaxss", "vmaxsd"}
+		roots   := [16]string {"vsqrtps", "vsqrtpd", "vsqrtss", "vsqrtsd", "vaddps", "vaddpd", "vaddss", "vaddsd", "vmulps", "vmulpd", "vmulss", "vmulsd", "", "", "", ""}
+		later   := [16]string {"vsubps", "vsubpd", "vsubss", "vsubsd", "vminps", "vminpd", "vminss", "vminsd", "vdivps", "vdivpd", "vdivss", "vdivsd", "vmaxps", "vmaxpd", "vmaxss", "vmaxsd"}
 		variant := 0
 		switch prefix {
 		case 0x66: variant = 1
@@ -551,24 +555,24 @@ vector_entry_0f :: proc(opcode: u8, prefix: u8, w: bool, register_form: bool) ->
 		if opcode == 0x59 do return roots[8 + variant], .V_H_W
 		return later[int(opcode - 0x5C) * 4 + variant], .V_H_W
 	case 0x54, 0x55, 0x56, 0x57:
-		names := [8]string{"vandps", "vandpd", "vandnps", "vandnpd", "vorps", "vorpd", "vxorps", "vxorpd"}
+		names := [8]string {"vandps", "vandpd", "vandnps", "vandnpd", "vorps", "vorpd", "vxorps", "vxorpd"}
 		if prefix == 0 do return names[int(opcode - 0x54) * 2], .V_H_W
 		if prefix == 0x66 do return names[int(opcode - 0x54) * 2 + 1], .V_H_W
 	case 0x5A:
 		switch prefix {
-		case 0:    return "vcvtps2pd", .V_W
+		case 0: return "vcvtps2pd", .V_W
 		case 0x66: return "vcvtpd2ps", .V_W
 		case 0xF3: return "vcvtss2sd", .V_H_W
 		case 0xF2: return "vcvtsd2ss", .V_H_W
 		}
 	case 0x5B:
 		switch prefix {
-		case 0:    return "vcvtdq2ps", .V_W
+		case 0: return "vcvtdq2ps", .V_W
 		case 0x66: return "vcvtps2dq", .V_W
 		case 0xF3: return "vcvttps2dq", .V_W
 		}
-	case 0x60 ..= 0x6D:
-		names := [14]string{"vpunpcklbw", "vpunpcklwd", "vpunpckldq", "vpacksswb", "vpcmpgtb", "vpcmpgtw", "vpcmpgtd", "vpackuswb", "vpunpckhbw", "vpunpckhwd", "vpunpckhdq", "vpackssdw", "vpunpcklqdq", "vpunpckhqdq"}
+	case 0x60..=0x6D:
+		names := [14]string {"vpunpcklbw", "vpunpcklwd", "vpunpckldq", "vpacksswb", "vpcmpgtb", "vpcmpgtw", "vpcmpgtd", "vpackuswb", "vpunpckhbw", "vpunpckhwd", "vpunpckhdq", "vpackssdw", "vpunpcklqdq", "vpunpckhqdq"}
 		if prefix == 0x66 do return names[opcode - 0x60], .V_H_W
 	case 0x6E:
 		if prefix == 0x66 do return "vmovq" if w else "vmovd", .V_E
@@ -581,13 +585,13 @@ vector_entry_0f :: proc(opcode: u8, prefix: u8, w: bool, register_form: bool) ->
 		if prefix == 0xF3 do return "vpshufhw", .V_W_I
 		if prefix == 0xF2 do return "vpshuflw", .V_W_I
 	case 0x74, 0x75, 0x76:
-		names := [3]string{"vpcmpeqb", "vpcmpeqw", "vpcmpeqd"}
+		names := [3]string {"vpcmpeqb", "vpcmpeqw", "vpcmpeqd"}
 		if prefix == 0x66 do return names[opcode - 0x74], .V_H_W
 	case 0x7E:
 		if prefix == 0x66 do return "vmovq" if w else "vmovd", .E_V
 		if prefix == 0xF3 do return "vmovq", .V_W
 	case 0xC2:
-		names := [4]string{"vcmpps", "vcmppd", "vcmpss", "vcmpsd"}
+		names   := [4]string {"vcmpps", "vcmppd", "vcmpss", "vcmpsd"}
 		variant := 0
 		switch prefix {
 		case 0x66: variant = 1
@@ -608,8 +612,8 @@ vector_entry_0f :: proc(opcode: u8, prefix: u8, w: bool, register_form: bool) ->
 		if prefix == 0xF2 do return "vcvtpd2dq", .V_W
 	case 0xE7:
 		if prefix == 0x66 do return "vmovntdq", .W_V
-	case 0xD1 ..= 0xD5, 0xD8 ..= 0xDF, 0xE0 ..= 0xE5, 0xE8 ..= 0xEF, 0xF1 ..= 0xF6, 0xF8 ..= 0xFE:
-		names := [48]string{
+	case 0xD1..=0xD5, 0xD8..=0xDF, 0xE0..=0xE5, 0xE8..=0xEF, 0xF1..=0xF6, 0xF8..=0xFE:
+		names := [48]string {
 			"", "vpsrlw", "vpsrld", "vpsrlq", "vpaddq", "vpmullw", "", "", "vpsubusb", "vpsubusw", "vpminub", "vpand", "vpaddusb", "vpaddusw", "vpmaxub", "vpandn",
 			"vpavgb", "vpsraw", "vpsrad", "vpavgw", "vpmulhuw", "vpmulhw", "", "", "vpsubsb", "vpsubsw", "vpminsw", "vpor", "vpaddsb", "vpaddsw", "vpmaxsw", "vpxor",
 			"", "vpsllw", "vpslld", "vpsllq", "vpmuludq", "vpmaddwd", "vpsadbw", "", "vpsubb", "vpsubw", "vpsubd", "vpsubq", "vpaddb", "vpaddw", "vpaddd", "",
@@ -647,16 +651,16 @@ vector_entry_0f38 :: proc(opcode: u8, w: bool) -> (name: string, form: Vector_Fo
 	case 0x59: return "vpbroadcastq", .V_X
 	case 0x78: return "vpbroadcastb", .V_X
 	case 0x79: return "vpbroadcastw", .V_X
-	case 0x96 ..= 0x9F, 0xA6 ..= 0xAF, 0xB6 ..= 0xBF:
+	case 0x96..=0x9F, 0xA6..=0xAF, 0xB6..=0xBF:
 		// The fused multiply-adds: the order (132, 213, 231) from the high nibble, the operation and its kind from the
 		// low one, the width of the lanes from W.
-		single := [10]string{"vfmaddsub132ps", "vfmsubadd132ps", "vfmadd132ps", "vfmadd132ss", "vfmsub132ps", "vfmsub132ss", "vfnmadd132ps", "vfnmadd132ss", "vfnmsub132ps", "vfnmsub132ss"}
-		double := [10]string{"vfmaddsub132pd", "vfmsubadd132pd", "vfmadd132pd", "vfmadd132sd", "vfmsub132pd", "vfmsub132sd", "vfnmadd132pd", "vfnmadd132sd", "vfnmsub132pd", "vfnmsub132sd"}
-		single_213 := [10]string{"vfmaddsub213ps", "vfmsubadd213ps", "vfmadd213ps", "vfmadd213ss", "vfmsub213ps", "vfmsub213ss", "vfnmadd213ps", "vfnmadd213ss", "vfnmsub213ps", "vfnmsub213ss"}
-		double_213 := [10]string{"vfmaddsub213pd", "vfmsubadd213pd", "vfmadd213pd", "vfmadd213sd", "vfmsub213pd", "vfmsub213sd", "vfnmadd213pd", "vfnmadd213sd", "vfnmsub213pd", "vfnmsub213sd"}
-		single_231 := [10]string{"vfmaddsub231ps", "vfmsubadd231ps", "vfmadd231ps", "vfmadd231ss", "vfmsub231ps", "vfmsub231ss", "vfnmadd231ps", "vfnmadd231ss", "vfnmsub231ps", "vfnmsub231ss"}
-		double_231 := [10]string{"vfmaddsub231pd", "vfmsubadd231pd", "vfmadd231pd", "vfmadd231sd", "vfmsub231pd", "vfmsub231sd", "vfnmadd231pd", "vfnmadd231sd", "vfnmsub231pd", "vfnmsub231sd"}
-		slot := (opcode & 15) - 6
+		single     := [10]string {"vfmaddsub132ps", "vfmsubadd132ps", "vfmadd132ps", "vfmadd132ss", "vfmsub132ps", "vfmsub132ss", "vfnmadd132ps", "vfnmadd132ss", "vfnmsub132ps", "vfnmsub132ss"}
+		double     := [10]string {"vfmaddsub132pd", "vfmsubadd132pd", "vfmadd132pd", "vfmadd132sd", "vfmsub132pd", "vfmsub132sd", "vfnmadd132pd", "vfnmadd132sd", "vfnmsub132pd", "vfnmsub132sd"}
+		single_213 := [10]string {"vfmaddsub213ps", "vfmsubadd213ps", "vfmadd213ps", "vfmadd213ss", "vfmsub213ps", "vfmsub213ss", "vfnmadd213ps", "vfnmadd213ss", "vfnmsub213ps", "vfnmsub213ss"}
+		double_213 := [10]string {"vfmaddsub213pd", "vfmsubadd213pd", "vfmadd213pd", "vfmadd213sd", "vfmsub213pd", "vfmsub213sd", "vfnmadd213pd", "vfnmadd213sd", "vfnmsub213pd", "vfnmsub213sd"}
+		single_231 := [10]string {"vfmaddsub231ps", "vfmsubadd231ps", "vfmadd231ps", "vfmadd231ss", "vfmsub231ps", "vfmsub231ss", "vfnmadd231ps", "vfnmadd231ss", "vfnmsub231ps", "vfnmsub231ss"}
+		double_231 := [10]string {"vfmaddsub231pd", "vfmsubadd231pd", "vfmadd231pd", "vfmadd231sd", "vfmsub231pd", "vfmsub231sd", "vfnmadd231pd", "vfnmadd231sd", "vfnmsub231pd", "vfnmsub231sd"}
+		slot       := (opcode & 15) - 6
 		switch opcode >> 4 {
 		case 0x9: return double[slot] if w else single[slot], .V_H_W
 		case 0xA: return double_213[slot] if w else single_213[slot], .V_H_W
@@ -669,7 +673,7 @@ vector_entry_0f38 :: proc(opcode: u8, w: bool) -> (name: string, form: Vector_Fo
 // Adds the operands of a vector instruction of the form `form`; `size` is the width of its vector registers.
 @(private = "file")
 vector_operands :: proc(decoder: ^Decoder, form: Vector_Form, size: u8) {
-	three := decoder.vex || decoder.evex
+	three        := decoder.vex || decoder.evex
 	general_size := u8(8) if decoder.w else u8(4)
 	switch form {
 	case .None:
@@ -741,10 +745,10 @@ legacy_vector_prefix :: proc(decoder: ^Decoder) -> u8 {
 // Decodes an instruction of SSE of the map 0F, after its ModRM byte.
 @(private = "file")
 decode_legacy_vector :: proc(decoder: ^Decoder, opcode: u8) -> bool {
-	prefix := legacy_vector_prefix(decoder)
+	prefix     := legacy_vector_prefix(decoder)
 	name, form := vector_entry_0f(opcode, prefix, decoder.w, decoder.modrm_mod == 3)
 	if form == .None do return false
-	decoder.repe = false
+	decoder.repe  = false
 	decoder.repne = false
 	set(decoder, name[1:])
 	vector_operands(decoder, form, 16)
@@ -758,7 +762,7 @@ decode_escape :: proc(decoder: ^Decoder, opcode: u8) {
 	switch opcode {
 	case 0x00:
 		decoder_modrm(decoder)
-		names := [8]string{"sldt", "str", "lldt", "ltr", "verr", "verw", "", ""}
+		names := [8]string {"sldt", "str", "lldt", "ltr", "verr", "verw", "", ""}
 		set(decoder, names[decoder.modrm_reg & 7])
 		operand_add(decoder, rm_general(decoder, 2, 2))
 	case 0x01:
@@ -771,13 +775,13 @@ decode_escape :: proc(decoder: ^Decoder, opcode: u8) {
 			case 0xD1: set(decoder, "xsetbv")
 			case 0xF8: set(decoder, "swapgs")
 			case 0xF9: set(decoder, "rdtscp")
-			case:      fail(decoder)
+			case: fail(decoder)
 			}
 			return
 		}
 		decoder.at -= 1
 		decoder_modrm(decoder)
-		names := [8]string{"sgdt", "sidt", "lgdt", "lidt", "smsw", "", "lmsw", "invlpg"}
+		names := [8]string {"sgdt", "sidt", "lgdt", "lidt", "smsw", "", "lmsw", "invlpg"}
 		set(decoder, names[decoder.modrm_reg & 7])
 		operand_add(decoder, decoder.memory)
 	case 0x05: set(decoder, "syscall")
@@ -791,7 +795,7 @@ decode_escape :: proc(decoder: ^Decoder, opcode: u8) {
 	case 0x20, 0x21, 0x22, 0x23:
 		decoder_modrm(decoder)
 		set(decoder, "mov")
-		special := Decoded_Operand{kind = .Control if (opcode & 1) == 0 else .Debug, register = decoder.modrm_reg}
+		special  := Decoded_Operand { kind = .Control if (opcode & 1) == 0 else .Debug, register = decoder.modrm_reg }
 		register := general(decoder.modrm_rm, 8)
 		if opcode < 0x22 {
 			operand_add(decoder, register)
@@ -803,25 +807,25 @@ decode_escape :: proc(decoder: ^Decoder, opcode: u8) {
 	case 0x30: set(decoder, "wrmsr")
 	case 0x31: set(decoder, "rdtsc")
 	case 0x32: set(decoder, "rdmsr")
-	case 0x40 ..= 0x4F:
+	case 0x40..=0x4F:
 		names := CMOVCC_NAMES
 		set(decoder, names[opcode & 15])
 		decoder_modrm(decoder)
 		operand_add(decoder, general(decoder.modrm_reg, size))
 		operand_add(decoder, rm_general(decoder, size))
-	case 0x80 ..= 0x8F:
+	case 0x80..=0x8F:
 		names := JCC_NAMES
 		set(decoder, names[opcode & 15])
 		displacement := decoder_signed(decoder, 4)
-		operand_add(decoder, Decoded_Operand{kind = .Target, immediate = i64(decoder.at) + displacement})
-	case 0x90 ..= 0x9F:
+		operand_add(decoder, Decoded_Operand {kind = .Target, immediate = i64(decoder.at) + displacement})
+	case 0x90..=0x9F:
 		names := SETCC_NAMES
 		set(decoder, names[opcode & 15])
 		decoder_modrm(decoder)
 		operand_add(decoder, rm_general(decoder, 1, 1))
 	case 0xA2: set(decoder, "cpuid")
 	case 0xA3, 0xAB, 0xB3, 0xBB:
-		names := [4]string{"bt", "bts", "btr", "btc"}
+		names := [4]string {"bt", "bts", "btr", "btc"}
 		set(decoder, names[(opcode >> 3) & 3])
 		decoder_modrm(decoder)
 		operand_add(decoder, rm_general(decoder, size))
@@ -843,7 +847,7 @@ decode_escape :: proc(decoder: ^Decoder, opcode: u8) {
 			case 0x1D: set(decoder, "lfence")
 			case 0x1E: set(decoder, "mfence")
 			case 0x1F: set(decoder, "sfence")
-			case:      fail(decoder)
+			case: fail(decoder)
 			}
 			return
 		}
@@ -865,7 +869,7 @@ decode_escape :: proc(decoder: ^Decoder, opcode: u8) {
 			} else {
 				set(decoder, "clflush")
 			}
-		case:   fail(decoder)
+		case: fail(decoder)
 		}
 		operand_add(decoder, decoder.memory)
 	case 0xAF:
@@ -897,7 +901,7 @@ decode_escape :: proc(decoder: ^Decoder, opcode: u8) {
 		operand_add(decoder, rm_general(decoder, size))
 	case 0xBA:
 		decoder_modrm(decoder)
-		names := [8]string{"", "", "", "", "bt", "bts", "btr", "btc"}
+		names := [8]string {"", "", "", "", "bt", "bts", "btr", "btc"}
 		set(decoder, names[decoder.modrm_reg & 7])
 		if (decoder.modrm_reg & 7) < 4 do fail(decoder)
 		operand_add(decoder, rm_general(decoder, size, size))
@@ -918,7 +922,7 @@ decode_escape :: proc(decoder: ^Decoder, opcode: u8) {
 			switch decoder.modrm_reg & 7 {
 			case 6: set(decoder, "rdrand")
 			case 7: set(decoder, "rdseed")
-			case:   fail(decoder)
+			case: fail(decoder)
 			}
 			operand_add(decoder, general(decoder.modrm_rm, size))
 		} else {
@@ -926,7 +930,7 @@ decode_escape :: proc(decoder: ^Decoder, opcode: u8) {
 			set(decoder, "cmpxchg16b" if decoder.w else "cmpxchg8b")
 			operand_add(decoder, decoder.memory)
 		}
-	case 0xC8 ..= 0xCF:
+	case 0xC8..=0xCF:
 		set(decoder, "bswap")
 		operand_add(decoder, general((opcode & 7) | decoder.b, 8 if decoder.w else 4))
 	case 0x71, 0x72, 0x73:
@@ -937,7 +941,7 @@ decode_escape :: proc(decoder: ^Decoder, opcode: u8) {
 			return
 		}
 		decoder.operand_size = false
-		names := [24]string{
+		names := [24]string {
 			"", "", "psrlw", "", "psraw", "", "psllw", "",
 			"", "", "psrld", "", "psrad", "", "pslld", "",
 			"", "", "psrlq", "psrldq", "", "", "psllq", "pslldq",
@@ -1002,7 +1006,7 @@ vector_entry_0f3a :: proc(opcode: u8) -> (name: string, form: Vector_Form) {
 @(private = "file")
 decode_vex :: proc(decoder: ^Decoder) {
 	opcode := decoder_byte(decoder)
-	size := decoder.vector_length
+	size   := decoder.vector_length
 	switch decoder.map_select {
 	case 1:
 		if opcode == 0x77 && !decoder.evex {
@@ -1046,7 +1050,7 @@ decode_vex :: proc(decoder: ^Decoder) {
 				operand_add(decoder, rm_general(decoder, general_size))
 				return
 			case 0xF7:
-				names := [4]string{"bextr", "shlx", "sarx", "shrx"}
+				names   := [4]string {"bextr", "shlx", "sarx", "shrx"}
 				variant := 0
 				switch decoder.pp {
 				case 0x66: variant = 1
@@ -1093,8 +1097,9 @@ decode_vex :: proc(decoder: ^Decoder) {
 // Decodes the instruction at `offset` of `code`. False when the bytes are no encoding that this module writes, or end
 // inside the instruction.
 instruction_decode :: proc(code: []u8, offset: u32) -> (instruction: Decoded_Instruction, ok: bool) {
-	decoder := Decoder{code = code, start = offset, at = offset, vvvv = NO_REGISTER, vector_length = 16}
-	opcode := decoder_byte(&decoder)
+	decoder := Decoder {code = code, start = offset, at = offset, vvvv = NO_REGISTER, vector_length = 16}
+	opcode  := decoder_byte(&decoder)
+
 	// The legacy prefixes, in any order.
 	for !decoder.failed {
 		switch opcode {
@@ -1110,52 +1115,53 @@ instruction_decode :: proc(code: []u8, offset: u32) -> (instruction: Decoded_Ins
 		if opcode != 0x66 && opcode != 0xF3 && opcode != 0xF2 && opcode != 0xF0 && opcode != 0x64 && opcode != 0x65 && opcode != 0x2E && opcode != 0x3E && opcode != 0x26 && opcode != 0x36 do break
 		opcode = decoder_byte(&decoder)
 	}
+
 	if opcode >= 0x40 && opcode <= 0x4F {
 		decoder.rex = true
-		decoder.w = (opcode & 8) != 0
-		decoder.r = 8 if (opcode & 4) != 0 else 0
-		decoder.x = 8 if (opcode & 2) != 0 else 0
-		decoder.b = 8 if (opcode & 1) != 0 else 0
-		opcode = decoder_byte(&decoder)
+		decoder.w   = (opcode & 8) != 0
+		decoder.r   = 8 if (opcode & 4) != 0 else 0
+		decoder.x   = 8 if (opcode & 2) != 0 else 0
+		decoder.b   = 8 if (opcode & 1) != 0 else 0
+		opcode      = decoder_byte(&decoder)
 	}
-	prefixes := [4]u8{0, 0x66, 0xF3, 0xF2}
+	prefixes := [4]u8 {0, 0x66, 0xF3, 0xF2}
 	switch {
 	case decoder.failed:
 	case opcode == 0xC5 && !decoder.rex:
-		byte1 := decoder_byte(&decoder)
-		decoder.vex = true
-		decoder.r = 0 if (byte1 & 0x80) != 0 else 8
+		byte1       := decoder_byte(&decoder)
+		decoder.vex  = true
+		decoder.r    = 0 if (byte1 & 0x80) != 0 else 8
 		decoder.vvvv = (~byte1 >> 3) & 15
 		decoder.vector_length = 32 if (byte1 & 4) != 0 else 16
-		decoder.pp = prefixes[byte1 & 3]
+		decoder.pp         = prefixes[byte1 & 3]
 		decoder.map_select = 1
 		decode_vex(&decoder)
 	case opcode == 0xC4 && !decoder.rex:
-		byte1 := decoder_byte(&decoder)
-		byte2 := decoder_byte(&decoder)
+		byte1      := decoder_byte(&decoder)
+		byte2      := decoder_byte(&decoder)
 		decoder.vex = true
-		decoder.r = 0 if (byte1 & 0x80) != 0 else 8
-		decoder.x = 0 if (byte1 & 0x40) != 0 else 8
-		decoder.b = 0 if (byte1 & 0x20) != 0 else 8
+		decoder.r   = 0 if (byte1 & 0x80) != 0 else 8
+		decoder.x   = 0 if (byte1 & 0x40) != 0 else 8
+		decoder.b   = 0 if (byte1 & 0x20) != 0 else 8
 		decoder.map_select = byte1 & 0x1F
-		decoder.w = (byte2 & 0x80) != 0
+		decoder.w    = (byte2 & 0x80) != 0
 		decoder.vvvv = (~byte2 >> 3) & 15
 		decoder.vector_length = 32 if (byte2 & 4) != 0 else 16
 		decoder.pp = prefixes[byte2 & 3]
 		decode_vex(&decoder)
 	case opcode == 0x62 && !decoder.rex:
-		byte1 := decoder_byte(&decoder)
-		byte2 := decoder_byte(&decoder)
-		byte3 := decoder_byte(&decoder)
+		byte1       := decoder_byte(&decoder)
+		byte2       := decoder_byte(&decoder)
+		byte3       := decoder_byte(&decoder)
 		decoder.evex = true
-		decoder.r = (0 if (byte1 & 0x80) != 0 else 8) | (0 if (byte1 & 0x10) != 0 else 16)
-		decoder.x = 0 if (byte1 & 0x40) != 0 else 8
-		decoder.b = 0 if (byte1 & 0x20) != 0 else 8
+		decoder.r    = (0 if (byte1 & 0x80) != 0 else 8) | (0 if (byte1 & 0x10) != 0 else 16)
+		decoder.x    = 0 if (byte1 & 0x40) != 0 else 8
+		decoder.b    = 0 if (byte1 & 0x20) != 0 else 8
 		decoder.map_select = byte1 & 3
-		decoder.w = (byte2 & 0x80) != 0
+		decoder.w    = (byte2 & 0x80) != 0
 		decoder.vvvv = ((~byte2 >> 3) & 15) | (0 if (byte3 & 0x08) != 0 else 16)
-		decoder.pp = prefixes[byte2 & 3]
-		lengths := [4]u8{16, 32, 64, 0}
+		decoder.pp   = prefixes[byte2 & 3]
+		lengths     := [4]u8 {16, 32, 64, 0}
 		decoder.vector_length = lengths[(byte3 >> 5) & 3]
 		// The decoder knows the unmasked forms that the encoder writes: no mask, no zeroing, no broadcast.
 		if (byte2 & 4) == 0 || (byte3 & 0x97) != 0 || decoder.vector_length == 0 do fail(&decoder)
@@ -1170,11 +1176,11 @@ instruction_decode :: proc(code: []u8, offset: u32) -> (instruction: Decoded_Ins
 	case:
 		decode_primary(&decoder, opcode)
 	}
-	if decoder.failed || len(decoder.instruction.mnemonic) == 0 do return Decoded_Instruction{}, false
+	if decoder.failed || len(decoder.instruction.mnemonic) == 0 do return Decoded_Instruction {}, false
 	result := decoder.instruction
 	// Without REX, the byte registers 4 to 7 are ah, ch, dh and bh.
 	if !decoder.rex && !decoder.vex && !decoder.evex {
-		for index in 0 ..< int(result.operand_count) {
+		for index in 0..<int(result.operand_count) {
 			operand := &result.operands[index]
 			if operand.kind == .General && operand.size == 1 && operand.register >= 4 && operand.register < 8 do operand.register += 12
 		}
@@ -1187,16 +1193,16 @@ instruction_decode :: proc(code: []u8, offset: u32) -> (instruction: Decoded_Ins
 }
 
 @(private = "file")
-GENERAL_NAMES_64 :: [16]string{"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"}
+GENERAL_NAMES_64 :: [16]string {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"}
 
 @(private = "file")
-GENERAL_NAMES_32 :: [16]string{"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d"}
+GENERAL_NAMES_32 :: [16]string {"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d"}
 
 @(private = "file")
-GENERAL_NAMES_16 :: [16]string{"ax", "cx", "dx", "bx", "sp", "bp", "si", "di", "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w"}
+GENERAL_NAMES_16 :: [16]string {"ax", "cx", "dx", "bx", "sp", "bp", "si", "di", "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w"}
 
 @(private = "file")
-GENERAL_NAMES_8 :: [20]string{"al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil", "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b", "ah", "ch", "dh", "bh"}
+GENERAL_NAMES_8 :: [20]string {"al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil", "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b", "ah", "ch", "dh", "bh"}
 
 // The name of the general register `register` of `size` bytes: `rax`, `eax`, `ax`, `al`; 16 to 19 are `ah` to `bh`.
 general_register_name :: proc(register: u8, size: u8) -> string {
@@ -1226,7 +1232,7 @@ number_write :: proc(builder: ^strings.Builder, value: i64, location: Source_Pla
 	}
 	magnitude := u64(value)
 	if value < 0 {
-		_, _ = strings.builder_write_string(builder, "-", location)
+		_, _      = strings.builder_write_string(builder, "-", location)
 		magnitude = u64(0) - u64(value)
 	}
 	_, _ = strings.builder_write_string(builder, "0x", location)
@@ -1272,10 +1278,10 @@ operand_write :: proc(builder: ^strings.Builder, operand: ^Decoded_Operand, loca
 		if operand.segment == PREFIX_GS do _, _ = strings.builder_write_string(builder, "gs: ", location)
 		first := true
 		if operand.base == RIP_BASE {
-			_, _ = strings.builder_write_string(builder, "rip", location)
+			_, _  = strings.builder_write_string(builder, "rip", location)
 			first = false
 		} else if operand.base != NO_REGISTER {
-			_, _ = strings.builder_write_string(builder, general_register_name(operand.base, 8), location)
+			_, _  = strings.builder_write_string(builder, general_register_name(operand.base, 8), location)
 			first = false
 		}
 		if operand.index != NO_REGISTER {
@@ -1306,7 +1312,8 @@ operand_write :: proc(builder: ^strings.Builder, operand: ^Decoded_Operand, loca
 instruction_write :: proc(builder: ^strings.Builder, instruction: ^Decoded_Instruction, location := #caller_location) {
 	_, _ = strings.builder_write_string(builder, instruction.prefix, location)
 	_, _ = strings.builder_write_string(builder, instruction.mnemonic, location)
-	for index in 0 ..< int(instruction.operand_count) {
+
+	for index in 0..<int(instruction.operand_count) {
 		_, _ = strings.builder_write_string(builder, " " if index == 0 else ", ", location)
 		operand_write(builder, &instruction.operands[index], location)
 	}
@@ -1316,22 +1323,26 @@ instruction_write :: proc(builder: ^strings.Builder, instruction: ^Decoded_Instr
 // decode it writes the rest of the bytes and stops; false then.
 disassemble :: proc(code: []u8, builder: ^strings.Builder, location := #caller_location) -> bool {
 	offset := u32(0)
+
 	for int(offset) < len(code) {
 		_, _ = strings.builder_write_hex(builder, u64(offset), 4, location = location)
 		_, _ = strings.builder_write_string(builder, ": ", location)
 		instruction, ok := instruction_decode(code, offset)
 		if !ok {
 			_, _ = strings.builder_write_string(builder, "(bytes", location)
+
 			for index := int(offset); index < len(code); index += 1 {
-				_ = strings.builder_write_byte(builder, ' ', location)
+				_    = strings.builder_write_byte(builder, ' ', location)
 				_, _ = strings.builder_write_hex(builder, u64(code[index]), 2, location = location)
 			}
+
 			_, _ = strings.builder_write_string(builder, ")\n", location)
 			return false
 		}
 		instruction_write(builder, &instruction, location)
-		_ = strings.builder_write_byte(builder, '\n', location)
+		_       = strings.builder_write_byte(builder, '\n', location)
 		offset += instruction.length
 	}
+
 	return true
 }

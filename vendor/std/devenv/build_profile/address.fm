@@ -1,0 +1,42 @@
+#module build_profile
+
+#import "std:sort"
+
+Address_Range :: struct {
+	start, end: int,
+	index:      int,
+	@(private) maximum_end: int,
+}
+
+// Make a half-open range whose end fits in an int. Empty ranges contain no address.
+address_range :: proc "contextless" (start, length, index: int) -> (Address_Range, bool) {
+	if start < 0 || length <= 0 || length > max(int) - start do return {}, false
+	return {.start, end = start + length, .index}, true
+}
+
+@(private = "file")
+address_range_less :: proc(left, right: Address_Range) -> bool {
+	if left.start != right.start do return left.start < right.start
+	if left.end != right.end do return left.end < right.end
+	return left.index < right.index
+}
+
+// Prepare caller storage for lookup. Keep separate indexes for different kinds of range.
+address_index :: proc(ranges: []Address_Range) {
+	sort.sort_slice(ranges, address_range_less)
+	maximum := 0
+
+	for &range in ranges {
+		maximum = max(maximum, range.end)
+		range.maximum_end = maximum
+	}
+}
+
+// Find the first prepared range that contains point, even when ranges overlap.
+address_lookup :: proc(ranges: []Address_Range, point: int) -> (Address_Range, bool) {
+	index := sort.upper_bound(ranges, Address_Range { maximum_end = point }, proc(left, right: Address_Range) -> bool {
+			return left.maximum_end < right.maximum_end
+		})
+	if index == len(ranges) || point < ranges[index].start do return {}, false
+	return ranges[index], true
+}

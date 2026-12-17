@@ -26,16 +26,16 @@
 // }
 // ```
 
-CONTROL_MAGIC       :: u32(0x3146_504C) // "LPF1" little-endian
-MSG_MAGIC           :: u32(0x4D46_504C) // "LPFM" little-endian
-PROTO_MAJOR         :: u16(1)
-PROTO_MINOR         :: u16(0)
-FRAME_ALIGN         :: u32(32)
+CONTROL_MAGIC :: u32(0x3146_504C) // "LPF1" little-endian
+MSG_MAGIC :: u32(0x4D46_504C) // "LPFM" little-endian
+PROTO_MAJOR :: u16(1)
+PROTO_MINOR :: u16(0)
+FRAME_ALIGN :: u32(32)
 CONTROL_HEADER_SIZE :: u32(16384)
-MAX_DOCS            :: u32(1024)
-MAX_QUERY_SLOTS     :: u32(16)
-MIN_RING_CAPACITY   :: u32(4096)
-DEFAULT_RING_CAP    :: u32(2 * 1024 * 1024)
+MAX_DOCS :: u32(1024)
+MAX_QUERY_SLOTS :: u32(16)
+MIN_RING_CAPACITY :: u32(4096)
+DEFAULT_RING_CAP :: u32(2 * 1024 * 1024)
 
 // Pack a recycled slot index (0..1023) and generation counter into a Doc_Id.
 doc_id_make :: proc "contextless" (slot: u16, gen: u16) -> u32 {
@@ -82,28 +82,34 @@ Query_Slot :: enum u32 {
 	Signature  = 4,
 	Symbols    = 5,
 	References = 6,
+	Actions    = 7,
+	Resolve_Action = 8,
 }
 
 Msg_Kind :: enum u16 {
 	// Framing
-	Pad               = 0x0000,
+	Pad = 0x0000,
 
 	// Editor -> Provider
-	Hello             = 0x0100,
-	Shutdown          = 0x0101,
-	Doc_Open          = 0x0102,
-	Doc_Edit          = 0x0103,
-	Doc_Sync          = 0x0104,
-	Doc_Save          = 0x0105,
-	Doc_Close         = 0x0106,
-	Cancel            = 0x0107,
-	Query_Tokens      = 0x0110,
-	Query_Hover       = 0x0111,
-	Query_Definition  = 0x0112,
-	Query_Completion  = 0x0113,
-	Query_Signature   = 0x0114,
-	Query_Symbols     = 0x0115,
-	Query_References  = 0x0116,
+	Hello        = 0x0100,
+	Shutdown     = 0x0101,
+	Doc_Open     = 0x0102,
+	Doc_Edit     = 0x0103,
+	Doc_Sync     = 0x0104,
+	Doc_Save     = 0x0105,
+	Doc_Close    = 0x0106,
+	Cancel       = 0x0107,
+	Query_Tokens = 0x0110,
+	Query_Hover  = 0x0111,
+	Query_Definition = 0x0112,
+	Query_Completion = 0x0113,
+	Query_Signature  = 0x0114,
+	Query_Symbols    = 0x0115,
+	Query_References = 0x0116,
+	Query_Actions    = 0x0117,
+	Resolve_Action   = 0x0118,
+	Discover_Action_Targets = 0x0119,
+	Resolve_Targeted_Action = 0x011A,
 
 	// Provider -> Editor
 	Hello_Ack         = 0x0200,
@@ -115,22 +121,31 @@ Msg_Kind :: enum u16 {
 	Locations_Result  = 0x0213,
 	Completion_Result = 0x0214,
 	Symbols_Result    = 0x0215,
-	Progress          = 0x0216,
-	Signature_Result  = 0x0217,
+	Progress         = 0x0216,
+	Signature_Result = 0x0217,
+	Actions_Result   = 0x0218,
+	Action_Result    = 0x0219,
+	Action_Targets_Result = 0x021A,
 }
 
-FLAG_FINAL     :: u16(1 << 0)
+FLAG_FINAL :: u16(1 << 0)
 FLAG_TRUNCATED :: u16(1 << 1)
-FLAG_PARTIAL   :: u16(1 << 2)
+FLAG_PARTIAL :: u16(1 << 2)
 
 CAP_DIAGNOSTICS :: u32(1 << 0)
-CAP_TOKENS      :: u32(1 << 1)
-CAP_HOVER       :: u32(1 << 2)
-CAP_DEFINITION  :: u32(1 << 3)
-CAP_COMPLETION  :: u32(1 << 4)
-CAP_SIGNATURE   :: u32(1 << 5)
-CAP_SYMBOLS     :: u32(1 << 6)
-CAP_REFERENCES  :: u32(1 << 7)
+CAP_TOKENS :: u32(1 << 1)
+CAP_HOVER :: u32(1 << 2)
+CAP_DEFINITION :: u32(1 << 3)
+CAP_COMPLETION :: u32(1 << 4)
+CAP_SIGNATURE :: u32(1 << 5)
+CAP_SYMBOLS :: u32(1 << 6)
+CAP_REFERENCES :: u32(1 << 7)
+// Bits 8 and 9 identified the previous action payloads.
+CAP_ACTIONS :: u32(1 << 10)
+CAP_ACTION_WORKSPACE :: u32(1 << 11)
+CAP_ACTION_TARGETS :: u32(1 << 12)
+CAP_HOVER_EFFECTS :: u32(1 << 13)
+CAP_HOVER_FILESYSTEM :: u32(1 << 14)
 
 Severity :: enum u8 {
 	Error   = 1,
@@ -160,9 +175,9 @@ Token_Kind :: enum u16 {
 }
 
 TOKEN_MOD_DECLARATION :: u16(1 << 0)
-TOKEN_MOD_DEFINITION  :: u16(1 << 1)
-TOKEN_MOD_READONLY    :: u16(1 << 2)
-TOKEN_MOD_DEPRECATED  :: u16(1 << 3)
+TOKEN_MOD_DEFINITION :: u16(1 << 1)
+TOKEN_MOD_READONLY :: u16(1 << 2)
+TOKEN_MOD_DEPRECATED :: u16(1 << 3)
 
 Completion_Kind :: enum u8 {
 	Text     = 0,
@@ -188,9 +203,9 @@ Symbol_Kind :: enum u8 {
 }
 
 Status_Code :: enum u32 {
-	Ok          = 0,
-	Cancelled   = 1,
-	Stale       = 2,
+	Ok        = 0,
+	Cancelled = 1,
+	Stale     = 2,
 	Unsupported = 3,
 	Bad_Request = 4,
 	Not_Found   = 5,
@@ -225,17 +240,17 @@ Msg_Header :: struct {
 // so producer and consumer do not bounce cache lines on hot edits.
 Control_Header :: struct {
 	// Cache line 0 (bytes 0..64): immutable geometry
-	magic:              u32,
-	version_major:      u16,
-	version_minor:      u16,
-	total_size:         u64,
+	magic:         u32,
+	version_major: u16,
+	version_minor: u16,
+	total_size:    u64,
 	ed_ring_offset:     u32,
 	ed_ring_capacity:   u32,
 	prov_ring_offset:   u32,
 	prov_ring_capacity: u32,
-	max_docs:           u32,
-	flags:              u32,
-	pad_cl0:            [24]u8,
+	max_docs: u32,
+	flags:    u32,
+	pad_cl0:  [24]u8,
 
 	// Cache line 1 (bytes 64..128): host-written atomics
 	host_state:     Atomic(u32),
@@ -280,9 +295,9 @@ Hello_Payload :: struct {
 }
 
 Hello_Ack_Payload :: struct {
-	proto_major:   u16,
-	proto_minor:   u16,
-	caps:          u32,
+	proto_major: u16,
+	proto_minor: u16,
+	caps:        u32,
 	provider_name: Str_Ref,
 }
 
@@ -343,15 +358,18 @@ List_Header :: struct {
 	pool_len: u32,
 }
 
+// The bytes after detail replace the diagnostic span. A zero length deletes the span.
+DIAGNOSTIC_HAS_REPLACEMENT :: u8(1 << 0)
+
 Diagnostic_Record :: struct {
 	start:    u32,
 	len:      u32,
 	severity: Severity,
 	flags:    u8,
-	reserved: u16,
-	code:     Str_Ref,
-	message:  Str_Ref,
-	detail:   Str_Ref,
+	replacement_len: u16,
+	code:    Str_Ref,
+	message: Str_Ref,
+	detail:  Str_Ref,
 }
 
 Tokens_Header :: struct {
@@ -430,7 +448,7 @@ Signature_Payload :: struct {
 	param_count:  u8,
 	active_param: u16,
 	label:        Str_Ref,
-	doc:          Str_Ref,
+	doc: Str_Ref,
 }
 
 // Verify ABI sizes against the wire specification.

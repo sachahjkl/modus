@@ -15,12 +15,12 @@ USE_PTHREAD :: #config(THREADS_PTHREAD, false)
 #if USE_PTHREAD {
 	@(private)
 	#foreign _ {
-		pthread_create            :: proc "c" (thread: ^u64, attr: rawptr, start_routine: proc "c" (arg: rawptr) -> rawptr, arg: rawptr) -> i32 ---
-		pthread_join              :: proc "c" (thread: u64, retval: ^rawptr) -> i32 ---
-		pthread_detach            :: proc "c" (thread: u64) -> i32 ---
-		pthread_attr_init         :: proc "c" (attr: rawptr) -> i32 ---
+		pthread_create :: proc "c" (thread: ^u64, attr: rawptr, start_routine: proc "c" (arg: rawptr) -> rawptr, arg: rawptr) -> i32 ---
+		pthread_join :: proc "c" (thread: u64, retval: ^rawptr) -> i32 ---
+		pthread_detach :: proc "c" (thread: u64) -> i32 ---
+		pthread_attr_init :: proc "c" (attr: rawptr) -> i32 ---
 		pthread_attr_setstacksize :: proc "c" (attr: rawptr, stack_size: uint) -> i32 ---
-		pthread_attr_destroy      :: proc "c" (attr: rawptr) -> i32 ---
+		pthread_attr_destroy :: proc "c" (attr: rawptr) -> i32 ---
 	}
 
 	// The storage of a `pthread_attr_t`: 56 bytes on amd64 glibc, with room to spare.
@@ -39,12 +39,12 @@ USE_PTHREAD :: #config(THREADS_PTHREAD, false)
 	pthread_thread_trampoline :: proc "c" (raw: rawptr) -> rawptr {
 		start := (^Pthread_Thread_Start)(raw)
 		if start != nil {
-			entry := start.entry
+			entry     := start.entry
 			user_data := start.user_data
-			push_context() {
+			push_context () {
 				memory.free(start, os.heap_allocator())
 				if entry != nil {
-					push_context(allocator = os.heap_allocator(), temp_allocator = os.temp_allocator()) {
+					push_context (allocator = os.heap_allocator(), temp_allocator = os.temp_allocator()) {
 						entry(user_data)
 						os.temp_allocator_destroy_thread()
 					}
@@ -73,22 +73,22 @@ thread_local_block_size: int
 
 	@(private)
 	LINUX_THREAD_CLONE_FLAGS :: linux.CLONE_VM |
-		linux.CLONE_FS |
-		linux.CLONE_FILES |
-		linux.CLONE_SIGHAND |
-		linux.CLONE_THREAD |
-		linux.CLONE_SYSVSEM |
-		linux.CLONE_PARENT_SETTID |
-		linux.CLONE_CHILD_CLEARTID
+	linux.CLONE_FS |
+	linux.CLONE_FILES |
+	linux.CLONE_SIGHAND |
+	linux.CLONE_THREAD |
+	linux.CLONE_SYSVSEM |
+	linux.CLONE_PARENT_SETTID |
+	linux.CLONE_CHILD_CLEARTID
 
 	@(private)
 	Linux_Clone_Procedure :: #type proc "c" (
-		flags:          u64,
-		stack_top:      uintptr,
-		parent_tid:     ^u32,
-		child_tid:      ^u32,
-		entry:          rawptr,
-		user_data:      rawptr,
+		flags: u64,
+		stack_top: uintptr,
+		parent_tid: ^u32,
+		child_tid: ^u32,
+		entry: rawptr,
+		user_data: rawptr,
 		thread_pointer: uintptr,
 	) -> i64
 
@@ -113,7 +113,7 @@ thread_local_block_size: int
 	// .Lparent:
 	//   ret
 	@(private)
-	LINUX_CLONE_TRAMPOLINE :: [49]u8{
+	LINUX_CLONE_TRAMPOLINE :: [49]u8 {
 		0x48, 0x83, 0xEE, 0x10,
 		0x4C, 0x89, 0x06,
 		0x4C, 0x89, 0x4E, 0x08,
@@ -142,9 +142,11 @@ set_current_thread_name :: proc "contextless" (name: string) {
 	buffer: [16]u8
 	limit := len(name)
 	if limit > 15 do limit = 15
-	for index in 0 ..< limit {
+
+	for index in 0..<limit {
 		buffer[index] = name[index]
 	}
+
 	buffer[limit] = 0
 	_ = linux.prctl(linux.PR_SET_NAME, uint(uintptr(&buffer[0])), 0, 0, 0)
 }
@@ -158,7 +160,7 @@ thread_spawn :: proc(entry: Thread_Entry, user_data: rawptr, stack_size: int = T
 	#if USE_PTHREAD {
 		start, alloc_err := memory.new(Pthread_Thread_Start, os.heap_allocator(), location)
 		if alloc_err != .None || start == nil do return {}, false
-		start.entry = entry
+		start.entry     = entry
 		start.user_data = user_data
 		tid := u64(0)
 		attributes: Pthread_Attributes
@@ -171,22 +173,24 @@ thread_spawn :: proc(entry: Thread_Entry, user_data: rawptr, stack_size: int = T
 			memory.free(start, os.heap_allocator(), location)
 			return {}, false
 		}
-		return Thread{
+		return Thread {
 			handle = rawptr(uintptr(tid)),
 		}, true
 	} else #if target.ARCH == .amd64 {
 		pages := (stack_size + LINUX_THREAD_PAGE_SIZE - 1) / LINUX_THREAD_PAGE_SIZE
 		// The block of the thread-local variables and the 64 bytes of its thread pointer take pages of their own.
-		block := thread_local_block_size
+		block       := thread_local_block_size
 		block_pages := (block + 64 + LINUX_THREAD_PAGE_SIZE - 1) / LINUX_THREAD_PAGE_SIZE if block > 0 else 0
 		region, alloc_ok := linux.memory_allocate(LINUX_THREAD_PAGE_SIZE + (pages + block_pages) * LINUX_THREAD_PAGE_SIZE, linux.MAP_NORESERVE)
 		if !alloc_ok do return {}, false
 
 		// Page 0 holds the read-execute clone trampoline (W^X compliant and acts as stack guard).
 		trampoline := LINUX_CLONE_TRAMPOLINE
-		for index in 0 ..< len(trampoline) {
+
+		for index in 0..<len(trampoline) {
 			region[index] = trampoline[index]
 		}
+
 		if !linux.memory_protect(region[:LINUX_THREAD_PAGE_SIZE], linux.PROT_READ | linux.PROT_EXEC) {
 			_ = linux.memory_free(region)
 			return {}, false
@@ -195,8 +199,8 @@ thread_spawn :: proc(entry: Thread_Entry, user_data: rawptr, stack_size: int = T
 		// Place Thread_Control at the top 64 bytes of the mapping so its address stays
 		// stable even when the returned `Thread` value is copied or moved.
 		control_offset := len(region) - 64
-		stack_top := uintptr(raw_data(region)) + uintptr(control_offset)
-		control := (^Linux_Thread_Control)(stack_top)
+		stack_top      := uintptr(raw_data(region)) + uintptr(control_offset)
+		control        := (^Linux_Thread_Control)(stack_top)
 		control.tid.store(1, .Release)
 		tid_ptr := (^u32)(rawptr(&control.tid))
 
@@ -208,7 +212,7 @@ thread_spawn :: proc(entry: Thread_Entry, user_data: rawptr, stack_size: int = T
 			thread_pointer = stack_top - 64
 			(^uintptr)(rawptr(thread_pointer))^ = thread_pointer
 			stack_top = thread_pointer - uintptr(block)
-			flags |= linux.CLONE_SETTLS
+			flags    |= linux.CLONE_SETTLS
 		}
 
 		clone_fn := transmute(Linux_Clone_Procedure)(raw_data(region))
@@ -217,7 +221,7 @@ thread_spawn :: proc(entry: Thread_Entry, user_data: rawptr, stack_size: int = T
 			stack_top,
 			tid_ptr,
 			tid_ptr,
-			transmute(rawptr)entry,
+			transmute(rawptr) entry,
 			user_data,
 			thread_pointer,
 		)
@@ -225,7 +229,7 @@ thread_spawn :: proc(entry: Thread_Entry, user_data: rawptr, stack_size: int = T
 			_ = linux.memory_free(region)
 			return {}, false
 		}
-		return Thread{
+		return Thread {
 			handle  = rawptr(control),
 			backing = region,
 		}, true
@@ -239,38 +243,43 @@ thread_spawn :: proc(entry: Thread_Entry, user_data: rawptr, stack_size: int = T
 
 // Blocks until `thread` finishes executing, releases its OS resources and stack,
 // and resets `thread` to the zero value.
+@(contract = "blocking")
 thread_join :: proc(thread: ^Thread) -> bool {
 	if thread == nil || thread.handle == nil do return false
 	#if USE_PTHREAD {
-		tid := u64(uintptr(thread.handle))
+		tid    := u64(uintptr(thread.handle))
 		joined := pthread_join(tid, nil) == 0
-		thread.handle = nil
+		thread.handle  = nil
 		thread.backing = nil
 		return joined
 	} else {
 		control := (^Linux_Thread_Control)(thread.handle)
 		tid_ptr := (^u32)(rawptr(&control.tid))
+
 		for {
 			current := control.tid.load(.Acquire)
 			if current == 0 do break
 			_ = linux.futex_wait(tid_ptr, current)
 		}
-		freed := linux.memory_free(thread.backing)
-		thread.handle = nil
+
+		freed         := linux.memory_free(thread.backing)
+		thread.handle  = nil
 		thread.backing = nil
 		return freed
 	}
 }
 
 // Suspends execution of the calling thread for at least `duration`.
+@(contract = "blocking")
 sleep :: proc "contextless" (duration: temporal.Duration) {
 	nanoseconds := i64(duration)
 	if nanoseconds <= 0 do return
-	requested := linux.Time_Spec{
+	requested := linux.Time_Spec {
 		time_sec  = uint(nanoseconds / temporal.NANOSECONDS_PER_SECOND),
 		time_nsec = uint(nanoseconds % temporal.NANOSECONDS_PER_SECOND),
 	}
 	remaining: linux.Time_Spec
+
 	for linux.nanosleep(&requested, &remaining) == .EINTR {
 		requested = remaining
 		remaining = {}
@@ -301,10 +310,12 @@ detached_reap_list: [DETACHED_REAP_CAPACITY]Detached_Linux_Stack
 detached_reap_count: int
 
 @(private)
+@(contract = "blocking")
 detached_reap_lock_acquire :: proc "contextless" () {
 	for {
 		_, acquired := detached_reap_lock.compare_exchange(0, 1, .Acquire, .Relaxed)
 		if acquired do return
+
 		for detached_reap_lock.load(.Relaxed) != 0 {
 			intrinsics.cpu_relax()
 		}
@@ -319,14 +330,15 @@ detached_reap_lock_release :: proc "contextless" () {
 @(private)
 detached_reap_sweep_locked :: proc() {
 	index := 0
+
 	for index < detached_reap_count {
-		entry := detached_reap_list[index]
+		entry   := detached_reap_list[index]
 		control := (^Linux_Thread_Control)(entry.control)
 		if control == nil || control.tid.load(.Acquire) == 0 {
 			if len(entry.backing) > 0 {
 				_ = linux.memory_free(entry.backing)
 			}
-			detached_reap_count -= 1
+			detached_reap_count      -= 1
 			detached_reap_list[index] = detached_reap_list[detached_reap_count]
 			detached_reap_list[detached_reap_count] = {}
 			continue
@@ -353,11 +365,12 @@ detached_release :: proc(handle: rawptr, backing: []u8) {
 		}
 	} else {
 		if len(backing) == 0 do return
+
 		for {
 			detached_reap_lock_acquire()
 			detached_reap_sweep_locked()
 			if detached_reap_count < DETACHED_REAP_CAPACITY {
-				detached_reap_list[detached_reap_count] = Detached_Linux_Stack{
+				detached_reap_list[detached_reap_count] = Detached_Linux_Stack {
 					control = handle,
 					backing = backing,
 				}

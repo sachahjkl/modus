@@ -1,0 +1,19 @@
+#+build !linux
+#module vulkan
+
+vk :: #import "bindings"
+#import "std:render/device"
+
+@(private) Window :: struct {}
+
+@(private) supports_window :: proc(r: ^Renderer, extensions: []cstring) -> bool { return false }
+
+@(private) supports_swapchain :: proc(r: ^Renderer, adapter: vk.PhysicalDevice) -> bool { return false }
+
+@(private) attach :: proc(handle: rawptr, surface: device.Surface) -> bool { return false }
+
+@(private) detach :: proc(r: ^Renderer) {}
+
+@(private) acquire :: proc(r: ^Renderer, target: ^Target) -> bool { return false }
+
+@(private) show :: proc(r: ^Renderer) -> bool { return false }

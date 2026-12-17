@@ -21,7 +21,7 @@
 // A write of a variable: the target of an assignment, or a declaration with a value.
 Flow_Write :: struct {
 	// The name that the write writes, in the file of the body; `parser.NO_NODE` for a write in another file.
-	node:     u32,
+	node: u32,
 	// The value of a declaration, or `parser.NO_NODE`: a dead write of a value that is zero gives no warning.
 	value:    u32,
 	local_id: u32,
@@ -100,18 +100,18 @@ Flow_Turn :: struct {
 
 // The state of the walk of the writes of one body, in its `Body_Checker`.
 Body_Flow :: struct {
-	writes:      collections.Stack(Flow_Write),
+	writes: collections.Stack(Flow_Write),
 	// The writes pending at the end of a turn of a loop: the end of the body reads the loop for those still unread.
-	turns:       collections.Stack(Flow_Turn),
+	turns:        collections.Stack(Flow_Turn),
 	declarations: collections.Stack(Flow_Declaration),
-	journal:     collections.Stack(Flow_Entry),
-	entries:     collections.Stack(Flow_Entry),
-	links:       collections.Stack(Flow_Link),
-	targets:     collections.Stack(Flow_Target),
+	journal:      collections.Stack(Flow_Entry),
+	entries:      collections.Stack(Flow_Entry),
+	links:        collections.Stack(Flow_Link),
+	targets:      collections.Stack(Flow_Target),
 	// The branches, loops and switches that the walk is in: with none, no end reads the journal.
-	nesting:     u32,
-	file:        File_Id, // the file of the body: a write elsewhere (`#insert`) gives no warning
-	label:       string,  // the label of the next loop or switch
+	nesting: u32,
+	file:    File_Id, // the file of the body: a write elsewhere (`#insert`) gives no warning
+	label:   string, // the label of the next loop or switch
 	// The first local of the body after its parameters, its named results and its captures: the walk follows the
 	// variables from it. A named result is read by `return`, a parameter by the caller.
 	first_local: u32,
@@ -120,7 +120,7 @@ Body_Flow :: struct {
 	skip_writes: u32,
 	reachable:   bool,
 	// The walk follows the body: its module gets warnings, and it met no construct that the walk does not follow.
-	on:          bool,
+	on: bool,
 }
 
 // The capacity of the stacks of a body in `Flow_Storage`, past which they grow in the arena of the program.
@@ -142,23 +142,23 @@ Flow_Storage :: struct {
 // Starts the walk of the writes of the body that `bc` checks, after its parameters, with the first items of its stacks
 // in `storage`, which lives to the end of the check of the body.
 flow_begin :: proc(bc: ^Body_Checker, storage: ^Flow_Storage) {
-	flow := &bc.flow
+	flow   := &bc.flow
 	stacks := bc.check_levels.allocator
 	// Write 0, declaration 0, entry 0 and link 0 are none: a list ends at 0.
-	flow.writes = {items = &storage.writes[0], count = 1, capacity = FLOW_INLINE, allocator = stacks}
-	flow.turns = {items = &storage.turns[0], count = 0, capacity = 8, allocator = stacks}
+	flow.writes       = {items = &storage.writes[0], count = 1, capacity = FLOW_INLINE, allocator = stacks}
+	flow.turns        = {items = &storage.turns[0], count = 0, capacity = 8, allocator = stacks}
 	flow.declarations = {items = &storage.declarations[0], count = 1, capacity = FLOW_INLINE, allocator = stacks}
-	flow.journal = {items = &storage.journal[0], count = 0, capacity = FLOW_INLINE, allocator = stacks}
-	flow.entries = {items = &storage.entries[0], count = 1, capacity = FLOW_INLINE, allocator = stacks}
-	flow.links = {items = &storage.links[0], count = 1, capacity = FLOW_INLINE, allocator = stacks}
-	flow.targets = {items = &storage.targets[0], count = 0, capacity = 8, allocator = stacks}
-	flow.nesting = 0
-	flow.file = bc.file_index
-	flow.first_local = bc.program.local_count
-	flow.label = ""
-	flow.defer_depth = 0
-	flow.skip_writes = 0
-	flow.reachable = true
+	flow.journal      = {items = &storage.journal[0], count = 0, capacity = FLOW_INLINE, allocator = stacks}
+	flow.entries      = {items = &storage.entries[0], count = 1, capacity = FLOW_INLINE, allocator = stacks}
+	flow.links        = {items = &storage.links[0], count = 1, capacity = FLOW_INLINE, allocator = stacks}
+	flow.targets      = {items = &storage.targets[0], count = 0, capacity = 8, allocator = stacks}
+	flow.nesting      = 0
+	flow.file         = bc.file_index
+	flow.first_local  = bc.program.local_count
+	flow.label        = ""
+	flow.defer_depth  = 0
+	flow.skip_writes  = 0
+	flow.reachable    = true
 	flow.on = true
 }
 
@@ -183,22 +183,22 @@ flow_set_grow :: proc(bc: ^Body_Checker, index: u32, binding: ^Scope_Binding, va
 		flow.on = false
 		return
 	}
-	flow.journal.items[flow.journal.count] = Flow_Entry{binding = index, local_id = binding.local_id, value = flow_value(binding)}
+	flow.journal.items[flow.journal.count] = Flow_Entry {binding = index, local_id = binding.local_id, value = flow_value(binding)}
 	flow.journal.count += 1
-	binding.value = value
+	binding.value       = value
 	if value != 0 do binding.marks |= BINDING_PENDING
 	else do binding.marks &= ~BINDING_PENDING
 }
 
 flow_set :: proc(bc: ^Body_Checker, index: u32, value: u32) #no_bounds_check {
-	flow := &bc.flow
+	flow    := &bc.flow
 	binding := &body_bindings(bc)[index]
 	if flow.nesting > 0 {
 		if #unlikely(flow.journal.count == flow.journal.capacity) {
 			flow_set_grow(bc, index, binding, value)
 			return
 		}
-		flow.journal.items[flow.journal.count] = Flow_Entry{binding = index, local_id = binding.local_id, value = flow_value(binding)}
+		flow.journal.items[flow.journal.count] = Flow_Entry {binding = index, local_id = binding.local_id, value = flow_value(binding)}
 		flow.journal.count += 1
 	}
 	binding.value = value
@@ -220,8 +220,8 @@ flow_write_slow :: proc(bc: ^Body_Checker, index: u32, binding: ^Scope_Binding, 
 		return
 	}
 	write := flow.writes.count
-	flow.writes.items[write] = Flow_Write{node = node if bc.file_index == flow.file else parser.NO_NODE, value = value, local_id = binding.local_id, compound = compound}
-	flow.writes.count += 1
+	flow.writes.items[write] = Flow_Write { node = node if bc.file_index == flow.file else parser.NO_NODE, .value, local_id = binding.local_id, .compound }
+	flow.writes.count       += 1
 	replaced := flow_value(binding)
 	if replaced & FLOW_FRESH != 0 do replaced = flow_materialize(bc, replaced)
 	if flow.nesting > 0 {
@@ -229,10 +229,10 @@ flow_write_slow :: proc(bc: ^Body_Checker, index: u32, binding: ^Scope_Binding, 
 			flow.on = false
 			return
 		}
-		flow.journal.items[flow.journal.count] = Flow_Entry{binding = index, local_id = binding.local_id, value = replaced}
+		flow.journal.items[flow.journal.count] = Flow_Entry {binding = index, local_id = binding.local_id, value = replaced}
 		flow.journal.count += 1
 	}
-	binding.value = write
+	binding.value  = write
 	binding.marks |= BINDING_PENDING
 }
 
@@ -250,25 +250,25 @@ flow_write :: proc(bc: ^Body_Checker, index: u32, node: u32, value: u32 = parser
 		return
 	}
 	write := flow.writes.count
-	flow.writes.items[write] = Flow_Write{node = node if bc.file_index == flow.file else parser.NO_NODE, value = value, local_id = binding.local_id, compound = compound}
-	flow.writes.count = write + 1
+	flow.writes.items[write] = Flow_Write { node = node if bc.file_index == flow.file else parser.NO_NODE, .value, local_id = binding.local_id, .compound }
+	flow.writes.count        = write + 1
 	if flow.nesting > 0 {
 		j := flow.journal.count
-		flow.journal.items[j] = Flow_Entry{binding = index, local_id = binding.local_id, value = replaced}
-		flow.journal.count = j + 1
+		flow.journal.items[j] = Flow_Entry {binding = index, local_id = binding.local_id, value = replaced}
+		flow.journal.count    = j + 1
 	}
-	binding.value = write
+	binding.value  = write
 	binding.marks |= BINDING_PENDING
 }
 
 // The write of the declaration of `value` (`FLOW_FRESH`), made once.
 @(private = "file")
 flow_materialize :: proc(bc: ^Body_Checker, value: u32) -> u32 #no_bounds_check {
-	flow := &bc.flow
+	flow        := &bc.flow
 	declaration := &flow.declarations.items[value & ~FLOW_FRESH]
 	if declaration.write != 0 do return declaration.write
 	write := flow.writes.count
-	if !collections.stack_push(&flow.writes, Flow_Write{node = declaration.node, value = declaration.value, local_id = declaration.local_id}) {
+	if !collections.stack_push(&flow.writes, Flow_Write { node = declaration.node, value = declaration.value, local_id = declaration.local_id }) {
 		flow.on = false
 		return 0
 	}
@@ -282,18 +282,21 @@ flow_binding_of :: proc(bc: ^Body_Checker, symbol: u32) -> u32 #no_bounds_check 
 	if symbol < LOCAL_SYMBOL_BASE do return FLOW_NO_BINDING
 	local_id := symbol - LOCAL_SYMBOL_BASE
 	bindings := body_bindings(bc)
+
 	for index := int(bc.scope_count) - 1; index >= 0; index -= 1 {
 		if bindings[index].local_id == local_id do return u32(index)
 	}
+
 	return FLOW_NO_BINDING
 }
 
 // The writes of an assignment, after the check of its values: the targets from `target` on, whose variables are the
 // bindings of `written`. `x += 1` (`compound`) reads the old value of `x` first.
 flow_assignment :: proc(bc: ^Body_Checker, target: u32, written: ^[4]u32, count: int, compound: bool) #no_bounds_check {
-	f := &bc.program.files[bc.file_index]
+	f      := &bc.program.files[bc.file_index]
 	target := target
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		if written[index] != FLOW_NO_BINDING {
 			if compound && written[index] < bc.scope_count {
 				binding := &body_bindings(bc)[written[index]]
@@ -315,9 +318,9 @@ flow_declare_grow :: proc(bc: ^Body_Checker, binding: ^Scope_Binding, local_id: 
 		return
 	}
 	declaration := flow.declarations.count
-	flow.declarations.items[declaration] = Flow_Declaration{node = node if bc.file_index == flow.file else parser.NO_NODE, value = value, local_id = local_id}
+	flow.declarations.items[declaration] = Flow_Declaration { node = node if bc.file_index == flow.file else parser.NO_NODE, .value, .local_id }
 	flow.declarations.count = declaration + 1
-	binding.value = FLOW_FRESH | declaration
+	binding.value  = FLOW_FRESH | declaration
 	binding.marks |= BINDING_PENDING
 }
 
@@ -333,9 +336,9 @@ flow_declare :: proc(bc: ^Body_Checker, local_id: u32, node: u32, value: u32) #n
 		return
 	}
 	declaration := flow.declarations.count
-	flow.declarations.items[declaration] = Flow_Declaration{node = node if bc.file_index == flow.file else parser.NO_NODE, value = value, local_id = local_id}
+	flow.declarations.items[declaration] = Flow_Declaration { node = node if bc.file_index == flow.file else parser.NO_NODE, .value, .local_id }
 	flow.declarations.count = declaration + 1
-	binding.value = FLOW_FRESH | declaration
+	binding.value  = FLOW_FRESH | declaration
 	binding.marks |= BINDING_PENDING
 }
 
@@ -353,6 +356,7 @@ flow_mark_read :: proc(bc: ^Body_Checker, value: u32) #no_bounds_check {
 		flow.writes.items[value].read = true
 		return
 	}
+
 	for link := value & ~FLOW_SET; link != 0; link = flow.links.items[link].next do flow.writes.items[flow.links.items[link].write].read = true
 }
 
@@ -371,9 +375,9 @@ flow_read :: proc(bc: ^Body_Checker, binding: ^Scope_Binding) #no_bounds_check {
 // A new entry of the binding `index` with `value` before the list `head`.
 @(private = "file")
 flow_entry_add :: proc(bc: ^Body_Checker, index: u32, local_id: u32, value: u32, head: ^u32) {
-	flow := &bc.flow
+	flow  := &bc.flow
 	entry := flow.entries.count
-	if !collections.stack_push(&flow.entries, Flow_Entry{binding = index, local_id = local_id, value = value, next = head^}) {
+	if !collections.stack_push(&flow.entries, Flow_Entry { binding = index, .local_id, .value, next = head^ }) {
 		flow.on = false
 		return
 	}
@@ -383,10 +387,11 @@ flow_entry_add :: proc(bc: ^Body_Checker, index: u32, local_id: u32, value: u32,
 // Adds the values of the bindings that the journal names from `start` to the list `head`, once each.
 @(private = "file")
 flow_snapshot :: proc(bc: ^Body_Checker, start: u32, head: ^u32) #no_bounds_check {
-	flow := &bc.flow
+	flow     := &bc.flow
 	bindings := body_bindings(bc)
+
 	// The first entry of a binding marks it, so a later one adds nothing; the marks go after.
-	for index in start ..< flow.journal.count {
+	for index in start..<flow.journal.count {
 		entry := &flow.journal.items[index]
 		if !flow_entry_live(bc, entry) do continue
 		binding := &bindings[entry.binding]
@@ -394,7 +399,8 @@ flow_snapshot :: proc(bc: ^Body_Checker, start: u32, head: ^u32) #no_bounds_chec
 		binding.marks |= BINDING_SEEN
 		flow_entry_add(bc, entry.binding, entry.local_id, flow_value(binding), head)
 	}
-	for index in start ..< flow.journal.count {
+
+	for index in start..<flow.journal.count {
 		entry := &flow.journal.items[index]
 		if entry.binding < bc.scope_count do bindings[entry.binding].marks &= ~BINDING_SEEN
 	}
@@ -402,13 +408,14 @@ flow_snapshot :: proc(bc: ^Body_Checker, start: u32, head: ^u32) #no_bounds_chec
 
 // Undoes the journal down to `start`: each binding takes back its value at that point.
 flow_undo :: proc(bc: ^Body_Checker, start: u32) #no_bounds_check {
-	flow := &bc.flow
+	flow     := &bc.flow
 	bindings := body_bindings(bc)
+
 	for flow.journal.count > start {
 		flow.journal.count -= 1
 		entry := &flow.journal.items[flow.journal.count]
 		if !flow_entry_live(bc, entry) do continue
-		binding := &bindings[entry.binding]
+		binding      := &bindings[entry.binding]
 		binding.value = entry.value
 		if entry.value != 0 do binding.marks |= BINDING_PENDING
 		else do binding.marks &= ~BINDING_PENDING
@@ -436,7 +443,9 @@ flow_union :: proc(bc: ^Body_Checker, a: u32, b: u32) -> u32 #no_bounds_check {
 	flow := &bc.flow
 	head := b & ~FLOW_SET if b & FLOW_SET != 0 else flow_link_add(bc, b, 0)
 	if a & FLOW_SET == 0 do return flow_link_add(bc, a, head) | FLOW_SET
+
 	for link := a & ~FLOW_SET; link != 0; link = flow.links.items[link].next do head = flow_link_add(bc, flow.links.items[link].write, head)
+
 	return head | FLOW_SET
 }
 
@@ -448,8 +457,8 @@ flow_link_add :: proc(bc: ^Body_Checker, write: u32, next: u32) -> u32 #no_bound
 		return 0
 	}
 	link := flow.links.count
-	flow.links.items[link] = Flow_Link{write = write, next = next}
-	flow.links.count += 1
+	flow.links.items[link] = Flow_Link {.write, .next}
+	flow.links.count      += 1
 	return link
 }
 
@@ -458,28 +467,33 @@ flow_link_add :: proc(bc: ^Body_Checker, write: u32, next: u32) -> u32 #no_bound
 // write it (`with_start`, or fewer than `written` ends name it). The lists are short: the branches of one statement.
 @(private = "file")
 flow_merge :: proc(bc: ^Body_Checker, ends: u32, written: u32, with_start: bool) #no_bounds_check {
-	flow := &bc.flow
+	flow     := &bc.flow
 	bindings := body_bindings(bc)
+
 	for link := ends; link != 0; link = flow.entries.items[link].next {
 		entry := &flow.entries.items[link]
 		if !flow_entry_live(bc, entry) do continue
 		// The first entry of the binding in the list joins the others.
 		first := true
+
 		for earlier := ends; earlier != link; earlier = flow.entries.items[earlier].next {
 			if flow.entries.items[earlier].binding == entry.binding {
 				first = false
 				break
 			}
 		}
+
 		if !first do continue
 		value := entry.value
 		count := u32(1)
+
 		for later := entry.next; later != 0; later = flow.entries.items[later].next {
 			other := &flow.entries.items[later]
 			if other.binding != entry.binding do continue
-			value = flow_union(bc, value, other.value)
+			value  = flow_union(bc, value, other.value)
 			count += 1
 		}
+
 		binding := &bindings[entry.binding]
 		if with_start || count < written do value = flow_union(bc, value, flow_value(binding))
 		flow_set(bc, entry.binding, value)
@@ -516,8 +530,8 @@ flow_branches_end :: proc(bc: ^Body_Checker, branches: ^Flow_Branches, exhaustiv
 
 // A loop or a switch starts at `node`, after the expressions that run once before it.
 flow_target_begin :: proc(bc: ^Body_Checker, node: u32, kind: Flow_Target_Kind) {
-	flow := &bc.flow
-	label := flow.label
+	flow      := &bc.flow
+	label     := flow.label
 	flow.label = ""
 	if !flow.on do return
 	if flow.targets.count == flow.targets.capacity && !collections.stack_grow(&flow.targets) {
@@ -525,7 +539,7 @@ flow_target_begin :: proc(bc: ^Body_Checker, node: u32, kind: Flow_Target_Kind) 
 		return
 	}
 	flow.nesting += 1
-	flow.targets.items[flow.targets.count] = Flow_Target{label = label, journal = flow.journal.count, node = node, file = bc.file_index, kind = kind, reachable = flow.reachable}
+	flow.targets.items[flow.targets.count] = Flow_Target {.label, journal = flow.journal.count, .node, file = bc.file_index, .kind, reachable = flow.reachable}
 	flow.targets.count += 1
 }
 
@@ -537,17 +551,18 @@ flow_loop_end :: proc(bc: ^Body_Checker) #no_bounds_check {
 	if !flow.on || flow.targets.count == 0 do return
 	target := flow.targets.items[flow.targets.count - 1]
 	flow.targets.count -= 1
-	flow.nesting -= 1
+	flow.nesting       -= 1
 	if flow.journal.count == target.journal && target.jumps == 0 {
 		flow.reachable = target.reachable || flow.reachable
 		return
 	}
-	ends := target.continues
+	ends    := target.continues
 	written := target.jumps
 	if flow.reachable && flow.journal.count > target.journal {
 		flow_snapshot(bc, target.journal, &ends)
 		written += 1
 	}
+
 	for link := ends; link != 0; link = flow.entries.items[link].next {
 		entry := &flow.entries.items[link]
 		if entry.value == 0 || !flow_entry_live(bc, entry) do continue
@@ -555,10 +570,11 @@ flow_loop_end :: proc(bc: ^Body_Checker) #no_bounds_check {
 		// `x += 1` at the end of a turn reads the value of the turn before.
 		if flow_has_compound(bc, entry.value) {
 			flow_mark_read(bc, entry.value)
-		} else if !collections.stack_push(&flow.turns, Flow_Turn{value = entry.value, local_id = entry.local_id, node = target.node, file = target.file}) {
+		} else if !collections.stack_push(&flow.turns, Flow_Turn { value = entry.value, local_id = entry.local_id, node = target.node, file = target.file }) {
 			flow.on = false
 		}
 	}
+
 	flow_undo(bc, target.journal)
 	// The values before the loop go on: a loop can run no turn.
 	flow_merge(bc, ends, written, true)
@@ -572,7 +588,7 @@ flow_switch_end :: proc(bc: ^Body_Checker) {
 	if !flow.on || flow.targets.count == 0 do return
 	target := flow.targets.items[flow.targets.count - 1]
 	flow.targets.count -= 1
-	flow.nesting -= 1
+	flow.nesting       -= 1
 	if target.breaks == 0 do return
 	flow_merge(bc, target.breaks, target.jumps, true)
 	flow.reachable = true
@@ -585,6 +601,7 @@ flow_jump :: proc(bc: ^Body_Checker, is_continue: bool, label_token: u32, ends_p
 	if !flow.on do return
 	label := ""
 	if label_token != 0 do label = node_tok_text(bc.program, bc.file_index, label_token - 1)
+
 	for index := int(flow.targets.count) - 1; index >= 0; index -= 1 {
 		target := &flow.targets.items[index]
 		if is_continue && target.kind == .Switch do continue
@@ -601,6 +618,7 @@ flow_jump :: proc(bc: ^Body_Checker, is_continue: bool, label_token: u32, ends_p
 		if ends_path do flow.reachable = false
 		return
 	}
+
 	// A target that the walk does not hold: a label of a block, or a jump out of an `#if` of `#for`.
 	flow.on = false
 }
@@ -611,7 +629,8 @@ flow_defer_enter :: proc(bc: ^Body_Checker) #no_bounds_check {
 	if !bc.flow.on do return
 	bc.flow.defer_depth += 1
 	bindings := body_bindings(bc)
-	for index in 0 ..< bc.scope_count do bindings[index].marks |= BINDING_PROBE
+
+	for index in 0..<bc.scope_count do bindings[index].marks |= BINDING_PROBE
 }
 
 flow_defer_exit :: proc(bc: ^Body_Checker) {
@@ -622,23 +641,26 @@ flow_defer_exit :: proc(bc: ^Body_Checker) {
 // that no expression reads gets the warning of a variable that nothing reads instead, and a value that is zero is no
 // choice of the program. True when there is one.
 flow_dead_writes :: proc(bc: ^Body_Checker) -> bool #no_bounds_check {
-	flow := &bc.flow
-	p := bc.program
+	flow  := &bc.flow
+	p     := bc.program
 	found := false
+
 	// A write still unread at the end of a turn of a loop: the next turn reads it when the loop names its variable.
-	for index in 0 ..< flow.turns.count {
+	for index in 0..<flow.turns.count {
 		turn := flow.turns.items[index]
 		if !flow_all_read(bc, turn.value) do flow_loop_reads(bc, turn)
 	}
-	for index in 1 ..< flow.writes.count {
+
+	for index in 1..<flow.writes.count {
 		write := &flow.writes.items[index]
 		if write.read || write.node == parser.NO_NODE do continue
 		local := &p.locals[write.local_id]
-		if local.unread || local.dead_write != 0 do continue
+		if .Unread in local.flags || local.dead_write != 0 do continue
 		if write.value != parser.NO_NODE && expr_is_zero_value(p, flow.file, write.value) do continue
 		local.dead_write = write.node
 		found = true
 	}
+
 	return found
 }
 
@@ -647,9 +669,11 @@ flow_dead_writes :: proc(bc: ^Body_Checker) -> bool #no_bounds_check {
 flow_all_read :: proc(bc: ^Body_Checker, value: u32) -> bool #no_bounds_check {
 	flow := &bc.flow
 	if value & FLOW_SET == 0 do return flow.writes.items[value].read
+
 	for link := value & ~FLOW_SET; link != 0; link = flow.links.items[link].next {
 		if !flow.writes.items[flow.links.items[link].write].read do return false
 	}
+
 	return true
 }
 
@@ -663,13 +687,16 @@ flow_loop_reads :: proc(bc: ^Body_Checker, turn: Flow_Turn) #no_bounds_check {
 	n := &f.ast.nodes[turn.node]
 	// The parser makes the node of a loop after each node of its parts, so they lie between the lowest node of its parts
 	// and the loop: the lowest node of an expression is its leftmost operand.
-	low := turn.node
-	parts := [4]u32{n.a, n.b, n.c, n.d}
+	low   := turn.node
+	parts := [4]u32 {n.a, n.b, n.c, n.d}
+
 	for part in parts {
 		for current := part; current != parser.NO_NODE && current < low; current = f.ast.nodes[current].a do low = current
 	}
+
 	symbol := LOCAL_SYMBOL_BASE + local_id
-	for current in low ..< turn.node {
+
+	for current in low..<turn.node {
 		if f.node_symbols[current] != symbol || f.ast.nodes[current].kind != .Expr_Ident || flow_writes_only(bc, value, current) do continue
 		flow_mark_read(bc, value)
 		return
@@ -681,9 +708,11 @@ flow_loop_reads :: proc(bc: ^Body_Checker, turn: Flow_Turn) #no_bounds_check {
 flow_has_compound :: proc(bc: ^Body_Checker, value: u32) -> bool #no_bounds_check {
 	flow := &bc.flow
 	if value & FLOW_SET == 0 do return flow.writes.items[value].compound
+
 	for link := value & ~FLOW_SET; link != 0; link = flow.links.items[link].next {
 		if flow.writes.items[flow.links.items[link].write].compound do return true
 	}
+
 	return false
 }
 
@@ -695,10 +724,12 @@ flow_writes_only :: proc(bc: ^Body_Checker, value: u32, node: u32) -> bool #no_b
 		write := &flow.writes.items[value]
 		return write.node == node && !write.compound
 	}
+
 	for link := value & ~FLOW_SET; link != 0; link = flow.links.items[link].next {
 		write := &flow.writes.items[flow.links.items[link].write]
 		if write.node == node && !write.compound do return true
 	}
+
 	return false
 }
 
@@ -707,15 +738,17 @@ flow_writes_only :: proc(bc: ^Body_Checker, value: u32, node: u32) -> bool #no_b
 // A pointer can then read a write of it. The text, not the names: a variable of the same name elsewhere in the body
 // also counts.
 variable_address_taken :: proc(file: ^Source_File, name: string, start: u32, end: u32) -> bool #no_bounds_check {
-	tokens := file.ast.tokens
+	tokens       := file.ast.tokens
 	by_reference := false
 	// The first token of the body.
 	low, high := 0, len(tokens)
+
 	for low < high {
 		middle := (low + high) / 2
 		if tokens[middle].start < start do low = middle + 1
 		else do high = middle
 	}
+
 	for index := low; index + 1 < len(tokens); index += 1 {
 		token := tokens[index]
 		if token.start >= end do break
@@ -729,6 +762,7 @@ variable_address_taken :: proc(file: ^Source_File, name: string, start: u32, end
 		case .Identifier:
 			if tokens[index + 1].kind != .Left_Bracket || !token_names(file, token, name) do continue
 			depth := 0
+
 			for inner := index + 1; inner < len(tokens) && tokens[inner].start < end; inner += 1 {
 				kind := tokens[inner].kind
 				if kind == .Left_Bracket || kind == .Left_Paren || kind == .Left_Brace do depth += 1
@@ -738,6 +772,7 @@ variable_address_taken :: proc(file: ^Source_File, name: string, start: u32, end
 			}
 		}
 	}
+
 	return false
 }
 
@@ -762,7 +797,7 @@ expr_is_zero_value :: proc(p: ^Program, file_index: File_Id, node: u32) -> bool 
 		if symbol != 0 && symbol < COMPTIME_SYMBOL_BASE && symbol < p.symbol_count {
 			constant := &p.symbols[symbol]
 			if constant.kind == .Const {
-				return constant.const_evaluated && !constant.const_is_string && !constant.const_is_float && !constant.const_is_array && !constant.const_is_load && !constant.const_is_code && !constant.const_is_procedure && constant.const_value == 0
+				return constant.const_evaluated && !constant.const_is_string && !constant.const_is_float && !constant.const_is_array && !constant.const_is_load && !constant.const_is_code && !constant.const_is_procedure && constant.kind_data.constant.value == 0
 			}
 		}
 		// A member of an enumeration: `.None`, `Error.None`.
@@ -781,11 +816,13 @@ expr_is_zero_value :: proc(p: ^Program, file_index: File_Id, node: u32) -> bool 
 		return f.ast.tokens[n.token].length == 2
 	case .Expr_Int, .Expr_Float:
 		text := node_tok_text(p, file_index, n.token)
-		for character, index in transmute([]u8)text {
+
+		for character, index in transmute([]u8) text {
 			if character == '0' || character == '_' || character == '.' do continue
 			if index == 1 && (character == 'x' || character == 'b' || character == 'o') do continue
 			return false
 		}
+
 		return true
 	case .Expr_Cast:
 		return n.b != parser.NO_NODE && expr_is_zero_value(p, file_index, n.b)

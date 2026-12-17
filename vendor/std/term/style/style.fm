@@ -43,10 +43,10 @@ Background :: enum u8 {
 // What an output stream can show. The zero value is a pipe: no color, no
 // escape sequence, no width limit.
 Capabilities :: struct {
-	terminal:   bool,        // a terminal that reads VT sequences: cursor moves and attributes work
+	terminal:   bool, // a terminal that reads VT sequences: cursor moves and attributes work
 	colors:     Color_Level, // the colors that the stream shows
-	width:      int,         // the count of columns; 0 when unknown, which sets no limit
-	background: Background,  // chooses the color of an adaptive pair
+	width:      int, // the count of columns; 0 when unknown, which sets no limit
+	background: Background, // chooses the color of an adaptive pair
 }
 
 // A color named in 24 bits (0xRRGGBB), with one value for a dark and one for
@@ -59,12 +59,12 @@ Color :: struct {
 
 // Returns the color 0xRRGGBB on any background.
 rgb :: proc "contextless" (value: u32) -> Color {
-	return Color{dark = value & 0xFFFFFF, light = value & 0xFFFFFF, defined = true}
+	return Color {dark = value & 0xFFFFFF, light = value & 0xFFFFFF, defined = true}
 }
 
 // Returns a color with one value for a light and one for a dark background.
 adaptive :: proc "contextless" (light: u32, dark: u32) -> Color {
-	return Color{dark = dark & 0xFFFFFF, light = light & 0xFFFFFF, defined = true}
+	return Color {dark = dark & 0xFFFFFF, light = light & 0xFFFFFF, defined = true}
 }
 
 // A text attribute that the terminal draws.
@@ -133,15 +133,15 @@ Overflow :: enum u8 {
 // `Style{foreground = rgb(0x7AA2F7), attributes = {.Bold}, padding = {0, 1, 0, 1}}`.
 Style :: struct {
 	foreground:    Color,
-	background:    Color,      // fills the padding too
+	background:    Color, // fills the padding too
 	attributes:    Attributes,
-	padding:       Edges,      // inside the border, with the background
-	margin:        Edges,      // outside the border, with no color
+	padding:       Edges, // inside the border, with the background
+	margin:        Edges, // outside the border, with no color
 	border:        Border_Kind,
-	border_sides:  Sides,      // the sides that the border draws; empty for all four
+	border_sides:  Sides, // the sides that the border draws; empty for all four
 	border_color:  Color,
-	width:         int,        // the width of the text area; 0 for the widest line
-	maximum_width: int,        // the most columns of the whole block, margins included; 0 for no limit
+	width:         int, // the width of the text area; 0 for the widest line
+	maximum_width: int, // the most columns of the whole block, margins included; 0 for no limit
 	alignment:     Alignment,
 	overflow:      Overflow,
 }
@@ -177,6 +177,7 @@ output_write :: proc(output: ^Output, text: string) {
 // Writes count spaces.
 output_spaces :: proc(output: ^Output, count: int) {
 	remaining := count
+
 	for remaining > 0 && output.error == .None {
 		chunk := remaining
 		if chunk > len(SPACES) do chunk = len(SPACES)
@@ -187,7 +188,7 @@ output_spaces :: proc(output: ^Output, count: int) {
 
 // Writes text count times.
 output_repeat :: proc(output: ^Output, text: string, count: int) {
-	for _ in 0 ..< count {
+	for _ in 0..<count {
 		if output.error != .None do return
 		output_write(output, text)
 	}
@@ -225,14 +226,16 @@ sequence_add_byte :: proc "contextless" (sequence: ^Sequence, value: u8) {
 sequence_add_number :: proc "contextless" (sequence: ^Sequence, value: int) {
 	if sequence.length > 2 do sequence_add_byte(sequence, ';')
 	digits: [4]u8
-	count := 0
+	count     := 0
 	remaining := value
+
 	for {
 		digits[count] = u8('0' + remaining % 10)
-		count += 1
-		remaining /= 10
+		count        += 1
+		remaining    /= 10
 		if remaining == 0 || count == len(digits) do break
 	}
+
 	for count > 0 {
 		count -= 1
 		sequence_add_byte(sequence, digits[count])
@@ -243,9 +246,9 @@ sequence_add_number :: proc "contextless" (sequence: ^Sequence, value: int) {
 sequence_add_color :: proc "contextless" (sequence: ^Sequence, color: Color, capabilities: Capabilities, background: bool) {
 	if !color.defined do return
 	value := color.light if capabilities.background == .Light else color.dark
-	red := int((value >> 16) & 0xFF)
+	red   := int((value >> 16) & 0xFF)
 	green := int((value >> 8) & 0xFF)
-	blue := int(value & 0xFF)
+	blue  := int(value & 0xFF)
 	switch capabilities.colors {
 	case .None:
 		return
@@ -261,9 +264,9 @@ sequence_add_color :: proc "contextless" (sequence: ^Sequence, color: Color, cap
 		sequence_add_number(sequence, palette_256_index(value))
 	case .Ansi_16:
 		index := palette_16_index(value)
-		base := 40 if background else 30
+		base  := 40 if background else 30
 		if index >= 8 {
-			base = 100 if background else 90
+			base   = 100 if background else 90
 			index -= 8
 		}
 		sequence_add_number(sequence, base + index)
@@ -299,7 +302,7 @@ sequence_make :: proc "contextless" (sequence: ^Sequence, foreground: Color, bac
 // frame (no padding, margin, border or width): the inline form, for one part
 // of a line.
 span :: proc(span_style: Style, text: string, capabilities: Capabilities, writer: io.Writer) -> io.Error {
-	output := Output{writer = writer}
+	output := Output {writer = writer}
 	output_span(&output, span_style, text, capabilities)
 	return output.error
 }
@@ -327,7 +330,7 @@ Builder :: struct {
 
 // Returns an empty builder whose spans follow capabilities.
 builder_make :: proc(capabilities: Capabilities, allocator: Allocator = context.allocator, location := #caller_location) -> Builder {
-	return Builder{text = strings.builder_make(0, allocator, location), capabilities = capabilities}
+	return Builder {text = strings.builder_make(0, allocator, location), capabilities = capabilities}
 }
 
 // Adds text with the colors and attributes of span_style.

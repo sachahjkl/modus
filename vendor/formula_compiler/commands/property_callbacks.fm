@@ -1,0 +1,130 @@
+#module commands
+
+#import "std:collections"
+#import "../checker"
+
+@(private)
+Property_Visit_Key :: struct {
+	target, callbacks: u32,
+	failures_only:     bool,
+}
+
+@(private)
+Property_Calls :: struct {
+	query:    ^Property_Query,
+	visit:    Property_Visit,
+	bindings: checker.Effect_Bindings,
+	bindings_checked: bool,
+}
+
+@(private)
+Property_Frames :: struct {
+	arguments:    collections.Stack(Property_Argument),
+	argument_ids: collections.Map(Property_Argument, u32),
+}
+
+@(private)
+Property_Targets :: struct {
+	symbols:    [16]u32,
+	count:      int,
+	incomplete: bool,
+}
+
+// Intern a list of concrete arguments. Recursive forwarding of the same values
+// then returns to the same visit, regardless of the path to the call.
+@(private)
+Property_Argument :: struct {
+	parameter, next: u32,
+	targets:         Property_Targets,
+}
+
+@(private = "file")
+property_merge_targets :: proc(result: ^Property_Targets, other: Property_Targets) {
+	result.incomplete |= other.incomplete
+
+	for symbol in other.symbols[:other.count] {
+		duplicate := false
+
+		for previous in result.symbols[:result.count] do if previous == symbol do duplicate = true
+
+		if duplicate do continue
+		if result.count == len(result.symbols) {
+			result.incomplete = true
+			return
+		}
+		result.symbols[result.count] = symbol
+		result.count += 1
+	}
+}
+
+@(private = "file")
+property_callback_targets :: proc(body: ^Property_Calls, place: checker.Effect_Place, work: ^int) -> (Property_Targets, bool) {
+	p := body.query.program
+	if !body.bindings_checked {
+		bindings, failure := checker.callback_bindings(p, body.visit.step.target, context.temp_allocator, work)
+		if failure != .None do return {}, false
+		// An exhausted success proof cannot invalidate evidence in the main walk.
+		if work^ < 0 do return { incomplete = true }, true
+		body.bindings         = bindings
+		body.bindings_checked = true
+	}
+	proven := checker.callback_targets(p, place, body.bindings, work)
+	result := Property_Targets {proven.symbols, proven.count, proven.incomplete}
+
+	for parameter in proven.parameters[:proven.parameter_count] {
+		current := body.visit.step.callbacks
+
+		for current != 0 {
+			if !checker.effect_spend_work(work) do return { incomplete = true }, true
+			argument := &body.query.frames.arguments.items[current - 1]
+			if argument.parameter == parameter {
+				property_merge_targets(&result, argument.targets)
+				break
+			}
+			current = argument.next
+		}
+
+		if current == 0 do result.incomplete = true
+	}
+
+	return result, true
+}
+
+@(private)
+property_call_targets :: proc(body: ^Property_Calls, call: checker.Effect_Place, work: ^int) -> (Property_Targets, bool) {
+	p := body.query.program
+	// A replacement can bind the invocation directly even when its spelling is a parameter.
+	resolution := checker.effect_call_target(p, call, body.bindings)
+	if resolution.symbol != 0 do return { symbols = { resolution.symbol }, count = 1 }, true
+	if !resolution.indirect do return {}, true
+	node := checker.semantic_node(checker.semantic_view(p, call.file), call.node)
+	return property_callback_targets(body, {call.file, node.a}, work)
+}
+
+@(private)
+property_call_arguments :: proc(body: ^Property_Calls, call: checker.Effect_Place, target: u32, work: ^int) -> (u32, bool) {
+	p         := body.query.program
+	frames    := body.query.frames
+	signature := &p.types[p.symbols[target].type_id]
+	callbacks := u32(0)
+
+	for parameter in u32(0)..<signature.field_count {
+		if !checker.effect_spend_work(work) do break
+		field := &p.fields[signature.first_field + parameter]
+		kind  := p.types[checker.type_unwrap_distinct(p, field.type_id)].kind
+		if kind != .Proc && kind != .Closure do continue
+		place   := checker.callback_argument(p, call, target, parameter, work) or_continue
+		targets := property_callback_targets(body, place, work) or_return
+		if targets.count == 0 do continue
+		argument := Property_Argument {parameter, callbacks, targets}
+		if previous, found := collections.map_get(&frames.argument_ids, argument); found {
+			callbacks = previous
+			continue
+		}
+		if !collections.stack_push(&frames.arguments, argument) do return 0, false
+		callbacks = frames.arguments.count
+		if collections.map_set(&frames.argument_ids, argument, callbacks) != .None do return 0, false
+	}
+
+	return callbacks, true
+}

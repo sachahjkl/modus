@@ -45,20 +45,20 @@ Slot :: struct {
 	generation:         u32,
 	dense_index:        u32,
 	next_free_plus_one: u32,
-	occupied:           bool,
+	occupied: bool,
 }
 
 // Dense-packed generational storage pool backed by an explicit `Allocator`.
 // Zero-initialized `Pool` is valid and empty; assign `allocator` or use `pool_make`.
-Pool :: struct($Element: typeid) {
-	allocator:          Allocator,
-	elements:           []Element,
-	dense_to_slot:      []u32,
-	slots:              []Slot,
-	count:              int,
-	slot_count:         u32,
+Pool :: struct ($Element: typeid) {
+	allocator:     Allocator,
+	elements:      []Element,
+	dense_to_slot: []u32,
+	slots:         []Slot,
+	count:         int,
+	slot_count:    u32,
 	free_head_plus_one: u32,
-	fixed:              bool,
+	fixed: bool,
 }
 
 // Reports whether handle has a non-zero generation.
@@ -80,15 +80,15 @@ next_generation :: proc "contextless" (generation: u32) -> u32 {
 
 // Creates a growable `Pool` backed by `allocator`, optionally reserving `initial_capacity` slots.
 pool_make :: proc(
-	$Element:         typeid,
+	$Element: typeid,
 	initial_capacity: int = 0,
-	allocator:        Allocator = context.allocator,
+	allocator: Allocator = context.allocator,
 	location := #caller_location,
 ) -> (pool: Pool(Element), ok: bool) {
-	if initial_capacity < 0 do return Pool(Element){}, false
-	created := Pool(Element){allocator = allocator}
+	if initial_capacity < 0 do return Pool(Element) {}, false
+	created := Pool(Element) {allocator = allocator}
 	if initial_capacity > 0 {
-		if !pool_reserve(&created, initial_capacity, location) do return Pool(Element){}, false
+		if !pool_reserve(&created, initial_capacity, location) do return Pool(Element) {}, false
 	}
 	return created, true
 }
@@ -96,14 +96,14 @@ pool_make :: proc(
 // Creates a fixed-capacity `Pool` allocated once using `allocator`.
 // Insertions fail cleanly once capacity live elements are reached.
 pool_make_fixed :: proc(
-	$Element:  typeid,
-	capacity:  int,
+	$Element: typeid,
+	capacity: int,
 	allocator: Allocator = context.allocator,
 	location := #caller_location,
 ) -> (pool: Pool(Element), ok: bool) {
-	if allocator.procedure == nil || capacity <= 0 do return Pool(Element){}, false
-	created := Pool(Element){allocator = allocator, fixed = true}
-	if !pool_allocate_capacity(&created, capacity, location) do return Pool(Element){}, false
+	if allocator.procedure == nil || capacity <= 0 do return Pool(Element) {}, false
+	created := Pool(Element) {allocator = allocator, fixed = true}
+	if !pool_allocate_capacity(&created, capacity, location) do return Pool(Element) {}, false
 	return created, true
 }
 
@@ -115,7 +115,7 @@ pool_destroy :: proc(pool: ^Pool($Element), location := #caller_location) {
 		memory.free_slice(pool.dense_to_slot, pool.allocator, location)
 		memory.free_slice(pool.elements, pool.allocator, location)
 	}
-	pool^ = Pool(Element){}
+	pool^ = Pool(Element) {}
 }
 
 @(private)
@@ -135,11 +135,12 @@ pool_allocate_capacity :: proc(pool: ^Pool($Element), new_capacity: int, locatio
 		return false
 	}
 
-	for index in 0 ..< pool.count {
-		new_elements[index] = pool.elements[index]
+	for index in 0..<pool.count {
+		new_elements[index]      = pool.elements[index]
 		new_dense_to_slot[index] = pool.dense_to_slot[index]
 	}
-	for index in 0 ..< int(pool.slot_count) {
+
+	for index in 0..<int(pool.slot_count) {
 		new_slots[index] = pool.slots[index]
 	}
 
@@ -147,9 +148,9 @@ pool_allocate_capacity :: proc(pool: ^Pool($Element), new_capacity: int, locatio
 	memory.free_slice(pool.dense_to_slot, pool.allocator, location)
 	memory.free_slice(pool.elements, pool.allocator, location)
 
-	pool.elements = new_elements
+	pool.elements      = new_elements
 	pool.dense_to_slot = new_dense_to_slot
-	pool.slots = new_slots
+	pool.slots         = new_slots
 	return true
 }
 
@@ -161,6 +162,7 @@ pool_reserve :: proc(pool: ^Pool($Element), minimum_capacity: int, location := #
 
 	new_capacity := len(pool.slots)
 	if new_capacity < 8 do new_capacity = 8
+
 	for new_capacity < minimum_capacity {
 		if new_capacity > int(0x3FFF_FFFF_FFFF_FFFF) {
 			new_capacity = minimum_capacity
@@ -168,12 +170,13 @@ pool_reserve :: proc(pool: ^Pool($Element), minimum_capacity: int, location := #
 		}
 		new_capacity *= 2
 	}
+
 	return pool_allocate_capacity(pool, new_capacity, location)
 }
 
 // Inserts value into pool in O(1) time and returns its unique generational `Handle`.
 pool_insert :: proc(pool: ^Pool($Element), value: Element, location := #caller_location) -> (handle: Handle, ok: bool) {
-	if pool == nil do return Handle{}, false
+	if pool == nil do return Handle {}, false
 
 	slot_index := u32(0)
 	if pool.free_head_plus_one != 0 {
@@ -182,21 +185,21 @@ pool_insert :: proc(pool: ^Pool($Element), value: Element, location := #caller_l
 		pool.slots[slot_index].next_free_plus_one = 0
 	} else {
 		if int(pool.slot_count) >= len(pool.slots) {
-			if !pool_reserve(pool, int(pool.slot_count) + 1, location) do return Handle{}, false
+			if !pool_reserve(pool, int(pool.slot_count) + 1, location) do return Handle {}, false
 		}
-		slot_index = pool.slot_count
+		slot_index       = pool.slot_count
 		pool.slot_count += 1
 		pool.slots[slot_index].generation = 1
 	}
 
 	dense_index := u32(pool.count)
-	pool.elements[dense_index] = value
-	pool.dense_to_slot[dense_index] = slot_index
+	pool.elements[dense_index]         = value
+	pool.dense_to_slot[dense_index]    = slot_index
 	pool.slots[slot_index].dense_index = dense_index
-	pool.slots[slot_index].occupied = true
+	pool.slots[slot_index].occupied    = true
 	pool.count += 1
 
-	return Handle{
+	return Handle {
 		index      = slot_index,
 		generation = pool.slots[slot_index].generation,
 	}, true
@@ -222,14 +225,14 @@ pool_get :: proc "contextless" (pool: ^Pool($Element), handle: Handle) -> (point
 pool_remove :: proc "contextless" (pool: ^Pool($Element), handle: Handle) -> bool {
 	if !pool_contains(pool, handle) do return false
 
-	slot_index := handle.index
+	slot_index    := handle.index
 	removed_dense := int(pool.slots[slot_index].dense_index)
-	last_dense := pool.count - 1
+	last_dense    := pool.count - 1
 
 	if removed_dense != last_dense {
 		moved_slot := pool.dense_to_slot[last_dense]
-		pool.elements[removed_dense] = pool.elements[last_dense]
-		pool.dense_to_slot[removed_dense] = moved_slot
+		pool.elements[removed_dense]       = pool.elements[last_dense]
+		pool.dense_to_slot[removed_dense]  = moved_slot
 		pool.slots[moved_slot].dense_index = u32(removed_dense)
 	}
 
@@ -237,7 +240,7 @@ pool_remove :: proc "contextless" (pool: ^Pool($Element), handle: Handle) -> boo
 	pool.elements[last_dense] = zero_value
 	pool.count -= 1
 
-	pool.slots[slot_index].occupied = false
+	pool.slots[slot_index].occupied   = false
 	pool.slots[slot_index].generation = next_generation(pool.slots[slot_index].generation)
 	pool.slots[slot_index].next_free_plus_one = pool.free_head_plus_one
 	pool.free_head_plus_one = slot_index + 1

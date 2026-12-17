@@ -1,0 +1,84 @@
+#module ui
+
+#import "std:collections"
+#import "std:memory"
+#import "std:render"
+
+Rect :: render.Rect
+Color :: [4]f32
+
+Key :: enum {
+	None, Tab, Enter, Escape, Space, Left, Right, Up, Down, Home, End, Backspace, Delete,
+	Zoom_In, Zoom_Out, Zoom_Reset,
+	A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+	F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+}
+
+Event_Kind :: enum {
+	None, Move, Press, Release, Wheel, Key_Down, Text, Paste, Blur, Tick, Context_Menu,
+}
+
+Modifier :: enum { Ctrl, Shift, Alt, Super }
+Modifiers :: bit_set[Modifier; u8]
+
+// Text is committed UTF-8. Wheel is positive for upward motion.
+Event :: struct {
+	kind:      Event_Kind,
+	x, y:      int,
+	wheel:     int,
+	key:       Key,
+	modifiers: Modifiers,
+	repeated:  bool,
+	text:      string,
+	clicks:    int,
+}
+
+Theme :: struct {
+	background, surface, hover, pressed, border, accent, text, muted, selection, on_accent: Color,
+	inactive_border, inactive_text, modal_border: Color,
+}
+
+Clipboard :: struct {
+	copy:  string,
+	paste: bool,
+}
+
+Cursor :: enum { Arrow, Hand, Text, Resize_X, Resize_Y, Grab, Grabbing, Zoom_In, Zoom_Out, Forbidden }
+
+// A persistent interaction state for one window. IDs start at one.
+Context :: struct {
+	cursor:         Cursor,
+	title_bar:      bool,
+	title_drag:     Rect,
+	title_controls: collections.Array(Rect),
+	maximized:      bool,
+	zoom_percent:   int,
+	icon_size:      int, // Logical side of named symbols. Zero uses the atlas size.
+	allocator:      Allocator,
+	error:       memory.Allocator_Error,
+	window_host: rawptr,
+	renderer:    ^render.Renderer,
+	// Physical pixels per 120 logical pixels. Zero uses the default scale.
+	scale_120:     int,
+	scaled_glyphs: Scaled_Glyphs,
+	face:        ^Typeface,
+	glyph_cache: ^Glyph_Cache,
+	event:       Event,
+	theme:       Theme,
+	focus, active, popup: int,
+	drag_offset: int,
+	clips:       collections.Array(Rect),
+	x, y:        int,
+	consumed:    bool,
+	clipboard:   Clipboard,
+	order:       collections.Array(int),
+	focus_seen, active_seen: bool,
+	popup_index:   int,
+	popup_bounds:  Rect,
+	popup_anchor:  Rect,
+	popup_visible: bool,
+	popup_first:   int,
+	viewport_width, viewport_height: int,
+	popup_pressed: int,
+	initialized:   bool,
+}

@@ -1,0 +1,105 @@
+#module build_profile
+
+#import "std:collections"
+#import "std:memory"
+#import "std:sort"
+#import "std:strings"
+
+// Copies sorted procedure keys and sizes. The snapshot owns one copy of each module name.
+// The byte limit covers all records and string data. Report indices never survive the copy.
+// Pass an allocator that releases the records and string data together.
+size_snapshot_clone :: proc(source: []Size_Procedure, byte_limit: int, allocator: Allocator) -> (snapshot: []Size_Procedure, ok: bool) {
+	record_size :: int(size_of(Size_Procedure))
+	if byte_limit < 0 || len(source) > byte_limit / record_size do return nil, false
+	remaining := byte_limit - len(source) * record_size
+	module    := ""
+
+	for item, index in source {
+		if index == 0 || item.module != module {
+			if len(item.module) > remaining do return nil, false
+			remaining -= len(item.module)
+			module     = item.module
+		}
+		if len(item.identity) > remaining do return nil, false
+		remaining -= len(item.identity)
+	}
+
+	items, err := memory.make_slice_non_zeroed(Size_Procedure, len(source), allocator)
+	if err != .None do return nil, false
+	text, text_error := memory.make_slice_non_zeroed(u8, byte_limit - len(source) * record_size - remaining, allocator)
+	if text_error != .None {
+		memory.free_slice(items, allocator)
+		return nil, false
+	}
+	offset := 0
+
+	for item, index in source {
+		if index == 0 || item.module != module {
+			end   := offset + len(item.module)
+			_      = copy(text[offset:end], transmute([]u8) item.module)
+			module = string(text[offset:end])
+			offset = end
+		}
+		end := offset + len(item.identity)
+		_    = copy(text[offset:end], transmute([]u8) item.identity)
+		items[index] = {module, string(text[offset:end]), item.bytes, -1}
+		offset       = end
+	}
+
+	return items, true
+}
+
+Size_Change :: struct {
+	procedure: Size_Procedure,
+	kind:      collections.Diff_Kind,
+	before, after, delta: i64,
+}
+
+Size_Module_Change :: struct {
+	name: string,
+	before, after, delta: i64,
+	first, end: int,
+}
+
+// Groups changes in qualified key order. Current procedures must also be in key order.
+// Caller storage holds one row per changed module. A zero net module still has changes.
+// The result ranks modules and their procedures by absolute delta.
+size_group_changes :: proc(changes: []Size_Change, current: []Size_Procedure,
+	storage: []Size_Module_Change) -> (modules: []Size_Module_Change, ok: bool) {
+	count, first, procedure := 0, 0, 0
+
+	for first < len(changes) {
+		if count == len(storage) do return nil, false
+		name       := changes[first].procedure.module
+		end, delta := first, i64(0)
+
+		for end < len(changes) && changes[end].procedure.module == name {
+			delta += changes[end].delta
+			end   += 1
+		}
+
+		for procedure < len(current) && strings.compare(current[procedure].module, name) < 0 do procedure += 1
+
+		after: i64
+
+		for procedure < len(current) && current[procedure].module == name {
+			after     += current[procedure].bytes
+			procedure += 1
+		}
+
+		storage[count] = {name, after - delta, after, delta, first, end}
+		sort.sort_slice(changes[first:end], proc(left, right: Size_Change) -> bool {
+				if abs(left.delta) != abs(right.delta) do return abs(left.delta) > abs(right.delta)
+				return strings.compare(left.procedure.identity, right.procedure.identity) < 0
+			})
+		count += 1
+		first  = end
+	}
+
+	modules = storage[:count]
+	sort.sort_slice(modules, proc(left, right: Size_Module_Change) -> bool {
+			if abs(left.delta) != abs(right.delta) do return abs(left.delta) > abs(right.delta)
+			return strings.compare(left.name, right.name) < 0
+		})
+	return modules, true
+}

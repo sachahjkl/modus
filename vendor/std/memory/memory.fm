@@ -34,10 +34,10 @@ Arena_Commit :: #type proc "contextless" (base: rawptr, committed: int, needed: 
 // Linear bump allocator over a caller-provided byte slice, or over reserved address space that it commits as it
 // grows (`os.arena_reserve`). The buffer stays at one address, so a pointer into it never moves.
 Arena :: struct {
-	buffer:   []u8,         // usable memory: the caller's slice, or the committed start of a reservation
-	used:     int,          // bytes currently allocated from the start of buffer
-	touched:  int,          // high-water byte offset that may contain non-zero bytes
-	reserved: int,          // address space from the start of buffer that `commit` can make usable; 0 for a fixed buffer
+	buffer:   []u8, // usable memory: the caller's slice, or the committed start of a reservation
+	used:     int, // bytes currently allocated from the start of buffer
+	touched:  int, // high-water byte offset that may contain non-zero bytes
+	reserved: int, // address space from the start of buffer that `commit` can make usable; 0 for a fixed buffer
 	commit:   Arena_Commit, // nil for a fixed buffer
 }
 
@@ -60,12 +60,12 @@ align_forward :: proc "contextless" (value: int, alignment: int) -> int {
 
 // Creates an empty `Arena` backed by buffer whose initial contents may be non-zero.
 arena_make :: proc "contextless" (buffer: []u8) -> Arena {
-	return Arena{buffer = buffer, used = 0, touched = len(buffer)}
+	return Arena {buffer = buffer, used = 0, touched = len(buffer)}
 }
 
 // Creates an empty `Arena` backed by an already zero-initialized buffer (such as fresh OS pages).
 arena_make_zeroed :: proc "contextless" (buffer: []u8) -> Arena {
-	return Arena{buffer = buffer, used = 0, touched = 0}
+	return Arena {buffer = buffer, used = 0, touched = 0}
 }
 
 // Returns the bytes that arena can still give, the reserved part included.
@@ -83,7 +83,7 @@ arena_grow :: proc "contextless" (arena: ^Arena, end: int) -> bool {
 	if arena == nil || end < 0 do return false
 	if end <= len(arena.buffer) do return true
 	if arena.commit == nil || end > arena.reserved do return false
-	base := raw_data(arena.buffer)
+	base      := raw_data(arena.buffer)
 	committed := arena.commit(base, len(arena.buffer), end, arena.reserved)
 	if committed < end || committed > arena.reserved do return false
 	arena.buffer = base[:committed]
@@ -92,8 +92,8 @@ arena_grow :: proc "contextless" (arena: ^Arena, end: int) -> bool {
 
 // Saves the current allocation cursor of arena.
 arena_mark :: proc "contextless" (arena: ^Arena) -> Arena_Mark {
-	if arena == nil do return Arena_Mark{used = 0}
-	return Arena_Mark{used = arena.used}
+	if arena == nil do return Arena_Mark { used = 0 }
+	return Arena_Mark {used = arena.used}
 }
 
 // Rewinds arena back to a saved `Arena_Mark`.
@@ -125,16 +125,16 @@ arena_scope :: proc(arena: ^Arena) #expand {
 // compiler takes at most 64 from a callee that calls (`INLINE_MAX_NONLEAF_INSTS`). A test of a nil arena here makes it
 // 62; with a second load of each field and a test of a wrapped address too, it was 66, and no caller inlined it.
 @(private)
-arena_allocate_short :: proc "contextless" (arena: ^Arena, size: int, alignment: int) -> [^]u8 {
+arena_allocate_short :: proc "contextless" (arena: ^Arena, size: int, alignment: int) -> [^]u8 #allocates {
 	if size <= 0 || alignment <= 0 || alignment & (alignment - 1) != 0 do return nil
 	// Each field is read once: the inliner counts the form before a pass merges two loads.
 	memory := ([^]u8)(raw_data(arena.buffer))
-	used := arena.used
+	used   := arena.used
 	// The padding to the next multiple of `alignment` is below `alignment`, so `start` cannot wrap. The subtraction
 	// comes first, so a huge `size` fails without an overflow.
 	start := used + int(-(uintptr(memory) + uintptr(used)) & uintptr(alignment - 1))
 	if size > len(arena.buffer) - start do return nil
-	end := start + size
+	end       := start + size
 	arena.used = end
 	if end > arena.touched do arena.touched = end
 	// From the buffer, not from the address: `#run` slices only memory that it knows.
@@ -156,23 +156,23 @@ arena_zero_reused :: proc "contextless" (arena: ^Arena, from: int, touched: int)
 // The requests that `arena_allocate_short` leaves: no arena, a size of 0 or less, an alignment of 0 or less (taken as
 // 1) or that is no power of two, and a request past the committed buffer, which commits reserved pages.
 @(cold)
-arena_allocate_rest :: proc "contextless" (arena: ^Arena, size: int, alignment: int, zeroed: bool) -> (result: []u8, ok: bool) {
+arena_allocate_rest :: proc "contextless" (arena: ^Arena, size: int, alignment: int, zeroed: bool) -> (result: []u8, ok: bool) #allocates {
 	if arena == nil || size < 0 do return nil, false
 	if size == 0 do return nil, true
 	effective_alignment := alignment
 	if effective_alignment <= 0 do effective_alignment = 1
 	if !is_power_of_two(effective_alignment) do return nil, false
 
-	from := arena.used
+	from         := arena.used
 	base_address := int(uintptr(raw_data(arena.buffer)))
-	start := align_forward(base_address + from, effective_alignment) - base_address
+	start        := align_forward(base_address + from, effective_alignment) - base_address
 	if start < from || start > len(arena.buffer) || size > len(arena.buffer) - start {
 		// The subtraction comes first, so a huge `size` fails without an overflow.
 		if start < from || size > arena.reserved - start || !arena_grow(arena, start + size) do return nil, false
 	}
-	end := start + size
+	end       := start + size
 	arena.used = end
-	touched := arena.touched
+	touched   := arena.touched
 	if end > touched do arena.touched = end
 	if zeroed && from < touched do bytes_zero(arena.buffer[from:end if end < touched else touched])
 	return arena.buffer[start:end], true
@@ -200,7 +200,7 @@ arena_allocate_bytes :: proc "contextless" (arena: ^Arena, size: int, alignment:
 arena_trim_uninitialized :: proc "contextless" (arena: ^Arena, previous_touched: int, new_used: int) {
 	if arena == nil do return
 	if new_used >= 0 && new_used <= arena.used {
-		arena.used = new_used
+		arena.used        = new_used
 		restored_touched := previous_touched if previous_touched > new_used else new_used
 		if restored_touched < arena.touched {
 			arena.touched = restored_touched
@@ -252,13 +252,13 @@ arena_clone_bytes :: proc "contextless" (arena: ^Arena, source: []u8) -> (result
 // Copies text into newly allocated UTF-8 storage in arena.
 arena_clone_string :: proc "contextless" (arena: ^Arena, text: string) -> (result: string, ok: bool) {
 	if len(text) == 0 do return "", true
-	destination, allocated := arena_clone_bytes(arena, transmute([]u8)text)
+	destination, allocated := arena_clone_bytes(arena, transmute([]u8) text)
 	if !allocated do return "", false
-	return transmute(string)destination, true
+	return transmute(string) destination, true
 }
 
 // Copies a byte slice or string into newly allocated storage in an `Arena`.
-arena_clone :: proc{arena_clone_bytes, arena_clone_string}
+arena_clone :: proc { arena_clone_bytes, arena_clone_string }
 
 // Sets every byte in destination to zero. Below 32 bytes, two or four stores that overlap in the middle cover the count
 // with no loop: for 24 bytes, a loop of 8 bytes and a loop of bytes took 55 instructions, and the stores take 4 after 3
@@ -272,6 +272,7 @@ bytes_zero :: proc "contextless" (destination: []u8) #no_bounds_check {
 	}
 	if count >= 32 {
 		offset := 0
+
 		for offset + 32 <= count {
 			intrinsics.unaligned_store((^u64)(&bytes[offset]), 0)
 			intrinsics.unaligned_store((^u64)(&bytes[offset + 8]), 0)
@@ -279,6 +280,7 @@ bytes_zero :: proc "contextless" (destination: []u8) #no_bounds_check {
 			intrinsics.unaligned_store((^u64)(&bytes[offset + 24]), 0)
 			offset += 32
 		}
+
 		// The last 32 bytes, over some that the loop zeroed.
 		if offset < count {
 			intrinsics.unaligned_store((^u64)(&bytes[count - 32]), 0)
@@ -299,7 +301,7 @@ bytes_zero :: proc "contextless" (destination: []u8) #no_bounds_check {
 		intrinsics.unaligned_store((^u32)(&bytes[count - 4]), 0)
 	} else if count > 0 {
 		// 1 to 3 bytes: the first, the middle and the last.
-		bytes[0] = 0
+		bytes[0]         = 0
 		bytes[count / 2] = 0
 		bytes[count - 1] = 0
 	}
@@ -313,8 +315,9 @@ bytes_fill :: proc "contextless" (destination: []u8, value: u8) #no_bounds_check
 		intrinsics.mem_zero(raw_data(destination), count)
 		return
 	}
-	word := u64(value) * 0x0101_0101_0101_0101
+	word   := u64(value) * 0x0101_0101_0101_0101
 	offset := 0
+
 	for offset + 32 <= count {
 		intrinsics.unaligned_store((^u64)(&destination[offset]), word)
 		intrinsics.unaligned_store((^u64)(&destination[offset + 8]), word)
@@ -322,10 +325,12 @@ bytes_fill :: proc "contextless" (destination: []u8, value: u8) #no_bounds_check
 		intrinsics.unaligned_store((^u64)(&destination[offset + 24]), word)
 		offset += 32
 	}
+
 	for offset + 8 <= count {
 		intrinsics.unaligned_store((^u64)(&destination[offset]), word)
 		offset += 8
 	}
+
 	for offset < count {
 		destination[offset] = value
 		offset += 1
@@ -338,31 +343,35 @@ bytes_copy :: proc "contextless" (destination: []u8, source: []u8) -> int #no_bo
 	if len(source) < count do count = len(source)
 	if count <= 0 do return 0
 	destination_address := uintptr(raw_data(destination))
-	source_address := uintptr(raw_data(source))
+	source_address      := uintptr(raw_data(source))
 	if destination_address == source_address do return count
 	if destination_address > source_address && destination_address < source_address + uintptr(count) {
 		// Backward 4x u64 copy avoids slow backward rep movsb while preserving overlap semantics.
 		offset := count
+
 		for offset >= 32 {
 			offset -= 32
-			word3 := intrinsics.unaligned_load((^u64)(&source[offset + 24]))
-			word2 := intrinsics.unaligned_load((^u64)(&source[offset + 16]))
-			word1 := intrinsics.unaligned_load((^u64)(&source[offset + 8]))
-			word0 := intrinsics.unaligned_load((^u64)(&source[offset]))
+			word3  := intrinsics.unaligned_load((^u64)(&source[offset + 24]))
+			word2  := intrinsics.unaligned_load((^u64)(&source[offset + 16]))
+			word1  := intrinsics.unaligned_load((^u64)(&source[offset + 8]))
+			word0  := intrinsics.unaligned_load((^u64)(&source[offset]))
 			intrinsics.unaligned_store((^u64)(&destination[offset + 24]), word3)
 			intrinsics.unaligned_store((^u64)(&destination[offset + 16]), word2)
 			intrinsics.unaligned_store((^u64)(&destination[offset + 8]), word1)
 			intrinsics.unaligned_store((^u64)(&destination[offset]), word0)
 		}
+
 		for offset >= 8 {
 			offset -= 8
-			word := intrinsics.unaligned_load((^u64)(&source[offset]))
+			word   := intrinsics.unaligned_load((^u64)(&source[offset]))
 			intrinsics.unaligned_store((^u64)(&destination[offset]), word)
 		}
+
 		for offset > 0 {
 			offset -= 1
 			destination[offset] = source[offset]
 		}
+
 		return count
 	}
 	intrinsics.mem_copy(raw_data(destination), raw_data(source), count)
@@ -374,6 +383,7 @@ bytes_equal :: proc "contextless" (left: []u8, right: []u8) -> bool #no_bounds_c
 	count := len(left)
 	if count != len(right) do return false
 	offset := 0
+
 	for offset + 32 <= count {
 		diff0 := intrinsics.unaligned_load((^u64)(&left[offset])) ~ intrinsics.unaligned_load((^u64)(&right[offset]))
 		diff1 := intrinsics.unaligned_load((^u64)(&left[offset + 8])) ~ intrinsics.unaligned_load((^u64)(&right[offset + 8]))
@@ -382,14 +392,17 @@ bytes_equal :: proc "contextless" (left: []u8, right: []u8) -> bool #no_bounds_c
 		if (diff0 | diff1 | diff2 | diff3) != 0 do return false
 		offset += 32
 	}
+
 	for offset + 8 <= count {
 		if intrinsics.unaligned_load((^u64)(&left[offset])) != intrinsics.unaligned_load((^u64)(&right[offset])) do return false
 		offset += 8
 	}
+
 	for offset < count {
 		if left[offset] != right[offset] do return false
 		offset += 1
 	}
+
 	return true
 }
 
@@ -398,6 +411,7 @@ bytes_compare :: proc "contextless" (left: []u8, right: []u8) -> int #no_bounds_
 	limit := len(left)
 	if len(right) < limit do limit = len(right)
 	offset := 0
+
 	for offset + 32 <= limit {
 		diff0 := intrinsics.unaligned_load((^u64)(&left[offset])) ~ intrinsics.unaligned_load((^u64)(&right[offset]))
 		diff1 := intrinsics.unaligned_load((^u64)(&left[offset + 8])) ~ intrinsics.unaligned_load((^u64)(&right[offset + 8]))
@@ -406,15 +420,18 @@ bytes_compare :: proc "contextless" (left: []u8, right: []u8) -> int #no_bounds_
 		if (diff0 | diff1 | diff2 | diff3) != 0 do break
 		offset += 32
 	}
+
 	for offset + 8 <= limit {
 		if intrinsics.unaligned_load((^u64)(&left[offset])) != intrinsics.unaligned_load((^u64)(&right[offset])) do break
 		offset += 8
 	}
+
 	for offset < limit {
 		if left[offset] < right[offset] do return -1
 		if left[offset] > right[offset] do return 1
 		offset += 1
 	}
+
 	if len(left) < len(right) do return -1
 	if len(left) > len(right) do return 1
 	return 0

@@ -1,0 +1,71 @@
+#module collections
+
+// The result of one call to `diff_next`. An empty cursor returns Done.
+Diff_Kind :: enum u8 {
+	Done,
+	Added,
+	Removed,
+	Changed,
+}
+
+// A cursor over the remaining rows of two snapshots. Create it with `diff_sorted`.
+Diff :: struct ($Row: typeid) {
+	before:      []Row,
+	after:       []Row,
+	compare_key: proc(left, right: ^Row) -> int,
+	equal:       proc(left, right: ^Row) -> bool,
+}
+
+@(private)
+diff_keys_increase :: proc(rows: [] $Row, compare_key: proc(left, right: ^Row) -> int) -> bool {
+	for index in 1..<len(rows) {
+		if compare_key(&rows[index - 1], &rows[index]) >= 0 do return false
+	}
+
+	return true
+}
+
+// Borrows two snapshots for a linear merge with constant extra space.
+// Keep both slices and their rows stable while the cursor or its results are in use.
+// compare_key returns a negative number, zero or a positive number for lesser,
+// equal or greater keys. equal compares rows only when their keys match.
+// If either snapshot has duplicate or descending keys, returns an empty cursor
+// and false before the caller can consume any changes.
+diff_sorted :: proc(
+	before: [] $Row,
+	after: []Row,
+	compare_key: proc(left, right: ^Row) -> int,
+	equal: proc(left, right: ^Row) -> bool,
+) -> (cursor: Diff(Row), ok: bool) {
+	if !diff_keys_increase(before, compare_key) || !diff_keys_increase(after, compare_key) {
+		return Diff(Row) {}, false
+	}
+	return Diff(Row) {before, after, compare_key, equal}, true
+}
+
+// Returns the next change in key order. Added has only an after row,
+// Removed has only a before row and Changed has both. Missing rows are nil.
+// Equal rows are skipped. Done returns two nil pointers on every subsequent call.
+diff_next :: proc(cursor: ^Diff($Row)) -> (kind: Diff_Kind, before: ^Row, after: ^Row) {
+	for len(cursor.before) > 0 || len(cursor.after) > 0 {
+		order := 0
+		if len(cursor.before) == 0 {
+			order = 1
+		} else if len(cursor.after) == 0 {
+			order = -1
+		} else {
+			order = cursor.compare_key(&cursor.before[0], &cursor.after[0])
+		}
+		if order <= 0 {
+			before        = &cursor.before[0]
+			cursor.before = cursor.before[1:]
+			if order < 0 do return .Removed, before, nil
+		}
+		after        = &cursor.after[0]
+		cursor.after = cursor.after[1:]
+		if order > 0 do return .Added, nil, after
+		if !cursor.equal(before, after) do return .Changed, before, after
+	}
+
+	return .Done, nil, nil
+}

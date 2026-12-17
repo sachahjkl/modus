@@ -1,0 +1,31 @@
+#+build !modus
+#module driver
+
+#import "std:memory"
+#import "../checker"
+
+@(private)
+analyzer_registry :: proc(arena: ^memory.Arena, packs: []checker.Pack) -> (checker.Pack, bool) {
+	if len(packs) == 0 do return {}, true
+	if len(packs) == 1 do return packs[0], true
+	rule_count, refactor_count := 0, 0
+
+	for pack in packs {
+		rule_count     += len(pack.rules)
+		refactor_count += len(pack.refactors)
+	}
+
+	rules, rules_ok         := memory.arena_allocate_slice(arena, checker.Rule, rule_count)
+	refactors, refactors_ok := memory.arena_allocate_slice(arena, checker.Refactor, refactor_count)
+	if !rules_ok || !refactors_ok do return {}, false
+	rule_count, refactor_count = 0, 0
+
+	for pack in packs {
+		copy(rules[rule_count:], pack.rules)
+		copy(refactors[refactor_count:], pack.refactors)
+		rule_count     += len(pack.rules)
+		refactor_count += len(pack.refactors)
+	}
+
+	return {.rules, .refactors}, true
+}

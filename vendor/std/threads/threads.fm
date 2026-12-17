@@ -34,20 +34,20 @@ Thread_Proc :: #type proc(thread: ^Thread)
 // Portable handle to a joinable host OS worker thread.
 // The zero value represents an inactive or already-joined thread.
 Thread :: struct {
-	handle:       rawptr,         // OS thread handle on Windows, pthread id, or Linux control pointer
-	backing:      []u8,           // owned OS stack backing on Linux clone (nil on Windows/pthread)
-	procedure:    Thread_Proc,    // high-level callback executed by `start`
-	data:         rawptr,         // user data pointer accessible from `Thread_Proc`
-	user_index:   int,            // caller-owned index field
+	handle:       rawptr, // OS thread handle on Windows, pthread id, or Linux control pointer
+	backing:      []u8, // owned OS stack backing on Linux clone (nil on Windows/pthread)
+	procedure:    Thread_Proc, // high-level callback executed by `start`
+	data:         rawptr, // user data pointer accessible from `Thread_Proc`
+	user_index:   int, // caller-owned index field
 	init_context: Maybe(Context), // optional context installed on worker thread entry
-	self_cleanup: bool,           // when true, worker releases `Thread` after completion
-	done:         Atomic(bool),   // set to true after the high-level worker callback returns
-	_started:     Atomic(u32),    // synchronized handoff before worker reads `handle`/`backing`
-	_payload:     []u8,           // optional heap-allocated backing for boxed callback arguments
-	_name_bytes:  [64]u8,         // UTF-8 OS thread name applied on worker entry
-	_name_length: u8,             // byte length of `_name_bytes`
-	_heap_owned:  bool,           // true when `Thread` was allocated by `create`
-	_joined:      bool,           // guards against double-join between `join` and `destroy`
+	self_cleanup: bool, // when true, worker releases `Thread` after completion
+	done:         Atomic(bool), // set to true after the high-level worker callback returns
+	_started:     Atomic(u32), // synchronized handoff before worker reads `handle`/`backing`
+	_payload:     []u8, // optional heap-allocated backing for boxed callback arguments
+	_name_bytes:  [64]u8, // UTF-8 OS thread name applied on worker entry
+	_name_length: u8, // byte length of `_name_bytes`
+	_heap_owned:  bool, // true when `Thread` was allocated by `create`
+	_joined:      bool, // guards against double-join between `join` and `destroy`
 }
 
 // The stack of a thread when `thread_spawn` gets no size: the stack of the main thread under the default limit of Linux
@@ -64,9 +64,11 @@ thread_store_name :: proc "contextless" (thread: ^Thread, name: string) {
 	if thread == nil || len(name) == 0 do return
 	limit := len(name)
 	if limit > len(thread._name_bytes) do limit = len(thread._name_bytes)
-	for index in 0 ..< limit {
+
+	for index in 0..<limit {
 		thread._name_bytes[index] = name[index]
 	}
+
 	thread._name_length = u8(limit)
 }
 
@@ -79,7 +81,7 @@ high_level_thread_body :: proc(thread: ^Thread) {
 	// Each worker thread owns an independent temporary arena so concurrent threads
 	// never race on the parent thread's `context.temp_allocator`.
 	temp_arena := memory.growing_arena_make(os.page_allocator())
-	push_context(temp_allocator = memory.growing_arena_allocator(&temp_arena)) {
+	push_context (temp_allocator = memory.growing_arena_allocator(&temp_arena)) {
 		if thread.procedure != nil {
 			thread.procedure(thread)
 		}
@@ -88,9 +90,9 @@ high_level_thread_body :: proc(thread: ^Thread) {
 	thread.done.store(true, .Release)
 
 	if thread.self_cleanup {
-		os_handle := thread.handle
+		os_handle  := thread.handle
 		os_backing := thread.backing
-		payload := thread._payload
+		payload    := thread._payload
 		heap_owned := thread._heap_owned
 		if len(payload) > 0 {
 			memory.free(payload, os.heap_allocator())
@@ -106,6 +108,7 @@ high_level_thread_body :: proc(thread: ^Thread) {
 high_level_thread_entry :: proc "contextless" (raw: rawptr) {
 	thread := (^Thread)(raw)
 	if thread == nil do return
+
 	// Wait until parent publishes `handle` and `backing` so `self_cleanup` cannot race them.
 	for thread._started.load(.Acquire) == 0 {
 		intrinsics.cpu_relax()
@@ -120,9 +123,9 @@ high_level_thread_entry :: proc "contextless" (raw: rawptr) {
 			high_level_thread_body(thread)
 		}
 	} else {
-		push_context() {
+		push_context () {
 			if context.allocator.procedure == nil {
-				push_context(allocator = os.heap_allocator()) {
+				push_context (allocator = os.heap_allocator()) {
 					high_level_thread_body(thread)
 				}
 			} else {
@@ -139,9 +142,9 @@ start_checked :: proc(thread: ^Thread) -> bool {
 	thread.done.store(false, .Release)
 	thread._started.store(0, .Release)
 	thread._joined = false
-	spawned, ok := thread_spawn(high_level_thread_entry, rawptr(thread))
+	spawned, ok   := thread_spawn(high_level_thread_entry, rawptr(thread))
 	if !ok do return false
-	thread.handle = spawned.handle
+	thread.handle  = spawned.handle
 	thread.backing = spawned.backing
 	thread._started.store(1, .Release)
 	return true
@@ -179,7 +182,7 @@ create :: proc(procedure: Thread_Proc, name: string = "", location := #caller_lo
 	detached_reap_sweep()
 	thread, alloc_err := memory.new(Thread, os.heap_allocator(), location)
 	if alloc_err != .None || thread == nil do return nil
-	thread.procedure = procedure
+	thread.procedure   = procedure
 	thread._heap_owned = true
 	thread_store_name(thread, name)
 	return thread
@@ -206,7 +209,7 @@ destroy :: proc(thread: ^Thread, location := #caller_location) {
 		join(thread)
 	}
 	if len(thread._payload) > 0 {
-		payload := thread._payload
+		payload        := thread._payload
 		thread._payload = nil
 		memory.free(payload, os.heap_allocator(), location)
 	}
@@ -224,16 +227,16 @@ is_done :: proc(thread: ^Thread) -> bool {
 
 // Creates and immediately starts a worker thread running `procedure()`.
 create_and_start :: proc(
-	procedure:    proc(),
+	procedure: proc(),
 	init_context: Maybe(Context) = nil,
 	self_cleanup: bool = false,
-	name:         string = "",
+	name: string = "",
 	location := #caller_location,
 ) -> ^Thread {
 	if procedure == nil do return nil
 	thread := create(no_data_runner, name, location)
 	if thread == nil do return nil
-	thread.data = transmute(rawptr)procedure
+	thread.data         = transmute(rawptr) procedure
 	thread.init_context = init_context
 	thread.self_cleanup = self_cleanup
 	if !start_checked(thread) {
@@ -245,9 +248,9 @@ create_and_start :: proc(
 
 // Spawns a detached, self-cleaning worker thread running `procedure()`.
 run :: proc(
-	procedure:    proc(),
+	procedure: proc(),
 	init_context: Maybe(Context) = nil,
-	name:         string = "",
+	name: string = "",
 	location := #caller_location,
 ) {
 	_ = create_and_start(procedure, init_context, self_cleanup = true, name = name, location = location)
@@ -255,27 +258,27 @@ run :: proc(
 
 // Creates and immediately starts a worker thread running `procedure(data)`.
 create_and_start_with_data :: proc(
-	data:         rawptr,
-	procedure:    proc(data: rawptr),
+	data: rawptr,
+	procedure: proc(data: rawptr),
 	init_context: Maybe(Context) = nil,
 	self_cleanup: bool = false,
-	name:         string = "",
+	name: string = "",
 	location := #caller_location,
 ) -> ^Thread {
 	if procedure == nil do return nil
 	payload, alloc_err := memory.allocate_bytes(size_of(With_Data_Box), align_of(With_Data_Box), os.heap_allocator(), location)
 	if alloc_err != .None || len(payload) < size_of(With_Data_Box) do return nil
-	box := (^With_Data_Box)(raw_data(payload))
-	box^ = With_Data_Box{data = data, procedure = procedure}
+	box    := (^With_Data_Box)(raw_data(payload))
+	box^    = With_Data_Box {data = data, procedure = procedure}
 	thread := create(with_data_runner, name, location)
 	if thread == nil {
 		memory.free(payload, os.heap_allocator(), location)
 		return nil
 	}
-	thread.data = data
+	thread.data         = data
 	thread.init_context = init_context
 	thread.self_cleanup = self_cleanup
-	thread._payload = payload
+	thread._payload     = payload
 	if !start_checked(thread) {
 		destroy(thread, location)
 		return nil
@@ -284,13 +287,13 @@ create_and_start_with_data :: proc(
 }
 
 @(private)
-Poly_Data_Box :: struct($T: typeid) {
+Poly_Data_Box :: struct ($T: typeid) {
 	data:      T,
 	procedure: proc(data: T),
 }
 
 @(private)
-Poly_Data2_Box :: struct($T1: typeid, $T2: typeid) {
+Poly_Data2_Box :: struct ($T1: typeid, $T2: typeid) {
 	first:     T1,
 	second:    T2,
 	procedure: proc(first: T1, second: T2),
@@ -298,11 +301,11 @@ Poly_Data2_Box :: struct($T1: typeid, $T2: typeid) {
 
 // Creates and immediately starts a worker thread running `procedure(data)` with a copied value of type T.
 create_and_start_with_poly_data :: proc(
-	data:         $T,
-	procedure:    proc(data: T),
+	data: $T,
+	procedure: proc(data: T),
 	init_context: Maybe(Context) = nil,
 	self_cleanup: bool = false,
-	name:         string = "",
+	name: string = "",
 	location := #caller_location,
 ) -> ^Thread {
 	if procedure == nil do return nil
@@ -315,8 +318,8 @@ create_and_start_with_poly_data :: proc(
 	}
 	payload, alloc_err := memory.allocate_bytes(size_of(Poly_Data_Box(T)), align_of(Poly_Data_Box(T)), os.heap_allocator(), location)
 	if alloc_err != .None || len(payload) < size_of(Poly_Data_Box(T)) do return nil
-	box := (^Poly_Data_Box(T))(raw_data(payload))
-	box^ = Poly_Data_Box(T){data = data, procedure = procedure}
+	box    := (^Poly_Data_Box(T))(raw_data(payload))
+	box^    = Poly_Data_Box(T) {data = data, procedure = procedure}
 	thread := create(runner, name, location)
 	if thread == nil {
 		memory.free(payload, os.heap_allocator(), location)
@@ -324,7 +327,7 @@ create_and_start_with_poly_data :: proc(
 	}
 	thread.init_context = init_context
 	thread.self_cleanup = self_cleanup
-	thread._payload = payload
+	thread._payload     = payload
 	if !start_checked(thread) {
 		destroy(thread, location)
 		return nil
@@ -334,12 +337,12 @@ create_and_start_with_poly_data :: proc(
 
 // Creates and immediately starts a worker thread running `procedure(first, second)` with copied values of types T1 and T2.
 create_and_start_with_poly_data2 :: proc(
-	first:        $T1,
-	second:       $T2,
-	procedure:    proc(first: T1, second: T2),
+	first: $T1,
+	second: $T2,
+	procedure: proc(first: T1, second: T2),
 	init_context: Maybe(Context) = nil,
 	self_cleanup: bool = false,
-	name:         string = "",
+	name: string = "",
 	location := #caller_location,
 ) -> ^Thread {
 	if procedure == nil do return nil
@@ -352,8 +355,8 @@ create_and_start_with_poly_data2 :: proc(
 	}
 	payload, alloc_err := memory.allocate_bytes(size_of(Poly_Data2_Box(T1, T2)), align_of(Poly_Data2_Box(T1, T2)), os.heap_allocator(), location)
 	if alloc_err != .None || len(payload) < size_of(Poly_Data2_Box(T1, T2)) do return nil
-	box := (^Poly_Data2_Box(T1, T2))(raw_data(payload))
-	box^ = Poly_Data2_Box(T1, T2){first = first, second = second, procedure = procedure}
+	box    := (^Poly_Data2_Box(T1, T2))(raw_data(payload))
+	box^    = Poly_Data2_Box(T1, T2) {first = first, second = second, procedure = procedure}
 	thread := create(runner, name, location)
 	if thread == nil {
 		memory.free(payload, os.heap_allocator(), location)
@@ -361,7 +364,7 @@ create_and_start_with_poly_data2 :: proc(
 	}
 	thread.init_context = init_context
 	thread.self_cleanup = self_cleanup
-	thread._payload = payload
+	thread._payload     = payload
 	if !start_checked(thread) {
 		destroy(thread, location)
 		return nil

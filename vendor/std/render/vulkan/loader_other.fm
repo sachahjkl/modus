@@ -1,0 +1,4 @@
+#+build !windows !linux
+#module vulkan
+
+@(private) LOADER :: ""

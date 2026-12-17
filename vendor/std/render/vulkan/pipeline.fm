@@ -1,0 +1,55 @@
+#module vulkan
+
+vk :: #import "bindings"
+
+@(private)
+shader :: proc(r: ^Renderer, code: string, result: ^vk.ShaderModule) -> bool {
+	info := vk.ShaderModuleCreateInfo {sType = .SHADER_MODULE_CREATE_INFO, codeSize = len(code), pCode = ([^]u32)(raw_data(code))}
+	return r.api.CreateShaderModule(r.logical, &info, nil, result) == .SUCCESS
+}
+
+@(private)
+create_pipeline :: proc(r: ^Renderer) -> bool {
+	binding    := vk.DescriptorSetLayoutBinding {descriptorType = .STORAGE_BUFFER, descriptorCount = 1, stageFlags = {.VERTEX, .FRAGMENT}}
+	set_layout := vk.DescriptorSetLayoutCreateInfo {sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = 1, pBindings = &binding}
+	if r.api.CreateDescriptorSetLayout(r.logical, &set_layout, nil, &r.set_layout) != .SUCCESS do return false
+	size := vk.DescriptorPoolSize {.STORAGE_BUFFER, 1}
+	pool := vk.DescriptorPoolCreateInfo {sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = 1, poolSizeCount = 1, pPoolSizes = &size}
+	if r.api.CreateDescriptorPool(r.logical, &pool, nil, &r.descriptor_pool) != .SUCCESS do return false
+	allocation := vk.DescriptorSetAllocateInfo {sType = .DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = r.descriptor_pool, descriptorSetCount = 1, pSetLayouts = &r.set_layout}
+	if r.api.AllocateDescriptorSets(r.logical, &allocation, &r.set) != .SUCCESS do return false
+	layout := vk.PipelineLayoutCreateInfo {sType = .PIPELINE_LAYOUT_CREATE_INFO, setLayoutCount = 1, pSetLayouts = &r.set_layout}
+	if r.api.CreatePipelineLayout(r.logical, &layout, nil, &r.layout) != .SUCCESS do return false
+
+	vertex, fragment: vk.ShaderModule
+	if !shader(r, string(#load("../shaders/quad.vert.spv")), &vertex) do return false
+	defer r.api.DestroyShaderModule(r.logical, vertex, nil)
+	if !shader(r, string(#load("../shaders/quad.frag.spv")), &fragment) do return false
+	defer r.api.DestroyShaderModule(r.logical, fragment, nil)
+	stages := [2]vk.PipelineShaderStageCreateInfo {
+		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.VERTEX}, module = vertex, pName = "vs_main"},
+		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = fragment, pName = "ps_main"},
+	}
+	input    := vk.PipelineVertexInputStateCreateInfo {sType = .PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO}
+	assembly := vk.PipelineInputAssemblyStateCreateInfo {sType = .PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, topology = .TRIANGLE_LIST}
+	height   := f32(r.extent.height)
+	viewport := vk.Viewport {width = f32(r.extent.width), y = height, height = -height, maxDepth = 1}
+	scissor  := vk.Rect2D {extent = r.extent}
+	view     := vk.PipelineViewportStateCreateInfo {sType = .PIPELINE_VIEWPORT_STATE_CREATE_INFO, viewportCount = 1, pViewports = &viewport, scissorCount = 1, pScissors = &scissor}
+	raster   := vk.PipelineRasterizationStateCreateInfo {sType = .PIPELINE_RASTERIZATION_STATE_CREATE_INFO, polygonMode = .FILL, lineWidth = 1}
+	samples  := vk.PipelineMultisampleStateCreateInfo {sType = .PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, rasterizationSamples = {._1}}
+	color := vk.PipelineColorBlendAttachmentState {
+		blendEnable = true, colorWriteMask = {.R, .G, .B, .A},
+		srcColorBlendFactor = .ONE, dstColorBlendFactor = .ONE_MINUS_SRC_ALPHA, colorBlendOp = .ADD,
+		srcAlphaBlendFactor = .ONE, dstAlphaBlendFactor = .ONE_MINUS_SRC_ALPHA, alphaBlendOp = .ADD,
+	}
+	blend     := vk.PipelineColorBlendStateCreateInfo {sType = .PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, attachmentCount = 1, pAttachments = &color}
+	format    := vk.Format.B8G8R8A8_UNORM
+	rendering := vk.PipelineRenderingCreateInfo {sType = .PIPELINE_RENDERING_CREATE_INFO, colorAttachmentCount = 1, pColorAttachmentFormats = &format}
+	info := vk.GraphicsPipelineCreateInfo {
+		sType = .GRAPHICS_PIPELINE_CREATE_INFO, pNext = &rendering, layout = r.layout,
+		stageCount = 2, pStages = &stages[0], pVertexInputState = &input, pInputAssemblyState = &assembly,
+		pViewportState = &view, pRasterizationState = &raster, pMultisampleState = &samples, pColorBlendState = &blend,
+	}
+	return r.api.CreateGraphicsPipelines(r.logical, 0, 1, &info, nil, &r.pipeline) == .SUCCESS
+}

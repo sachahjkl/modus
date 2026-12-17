@@ -1,8 +1,6 @@
 #module ir
 
-// The last step of the schedule of release: each comparison next to the select that reads it.
-
-#import "std:strings"
+// Place comparisons next to their consumers so selection can use the flags directly.
 
 // The most instructions between a select and the comparison that is its condition, which `opt_compares_sink` moves the
 // comparison across. Measured on 2026-12-10 over the release builds of `src/driver` and of the 32 programs of
@@ -15,6 +13,111 @@
 // selects, which if-conversion makes long.
 COMPARE_SINK_DISTANCE :: u32(8)
 
+@(private = "file")
+select_edge_operand :: proc(function: ^Ir_Function, value: Value_Id, join: Block_Id, edge: u32) -> Value_Id #no_bounds_check {
+	if u32(value) >= function.value_count do return NO_VALUE
+	if function.blocks[value] != join do return value
+	if function.ops[value] != .Phi do return NO_VALUE
+	inputs := function.operand_c[value]
+	if inputs >= function.extra.count || function.extra.count - inputs < 3 || function.extra.items[inputs] != 2 do return NO_VALUE
+	input := ir_operand(function, Value_Id(function.extra.items[inputs + 1 + edge]))
+	return input if u32(input) < function.value_count else NO_VALUE
+}
+
+opt_select_add_edges :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	changed := false
+	uses: []u8
+
+	for raw in u32(0)..<function.block_count {
+		join  := Block_Id(raw)
+		preds := &function.block_predecessors[join]
+		if preds.count != 2 || preds.items[0] == join || preds.items[1] == join do continue
+		first_jump  := ir_terminator(function, preds.items[0])
+		second_jump := ir_terminator(function, preds.items[1])
+		if first_jump == NO_VALUE || second_jump == NO_VALUE || function.ops[first_jump] != .Jump || function.ops[second_jump] != .Jump do continue
+		if Block_Id(function.operand_a[first_jump]) != join || Block_Id(function.operand_a[second_jump]) != join do continue
+
+		list := &function.block_instructions[join]
+
+		for position := u32(0); position < list.count; position += 1 {
+			select := list.items[position]
+			if function.ops[select] != .Select || function.types[select] != .Integer_64 do continue
+			condition := ir_operand(function, Value_Id(function.operand_a[select]))
+			if u32(condition) >= function.value_count do continue
+			if function.ops[condition] != .Phi || function.blocks[condition] != join do continue
+			first  := select_edge_operand(function, condition, join, 0)
+			second := select_edge_operand(function, condition, join, 1)
+			if !ir_is_constant(function, first) || !ir_is_constant(function, second) do continue
+			first_true := function.constants[first] != 0
+			if first_true == (function.constants[second] != 0) do continue
+
+			addition  := ir_operand(function, Value_Id(function.operand_b[select]))
+			unchanged := ir_operand(function, Value_Id(function.operand_c[select]))
+			if u32(addition) >= function.value_count || u32(unchanged) >= function.value_count do continue
+			add_edge := u32(0) if first_true else u32(1)
+			if function.blocks[addition] != join {
+				addition, unchanged = unchanged, addition
+				add_edge ~= 1
+			}
+			if function.blocks[addition] != join || function.ops[addition] != .Add || function.types[addition] != .Integer_64 do continue
+			unchanged = select_edge_operand(function, unchanged, join, add_edge ~ 1)
+			if unchanged == NO_VALUE do continue
+			left  := select_edge_operand(function, ir_operand(function, Value_Id(function.operand_a[addition])), join, add_edge)
+			right := select_edge_operand(function, ir_operand(function, Value_Id(function.operand_b[addition])), join, add_edge)
+			if left == NO_VALUE || right == NO_VALUE do continue
+			if uses == nil {
+				uses = opt_count_uses_up_to_two(function)
+				if uses == nil do return changed
+			}
+			if u32(addition) >= u32(len(uses)) || uses[addition] != 1 do continue
+
+			pred   := preds.items[add_edge]
+			update := ir_value_new(function, .Add, .Integer_64, pred)
+			function.operand_a[update] = u32(left)
+			function.operand_b[update] = u32(right)
+			ir_insert_before(function, pred, function.block_instructions[pred].count - 1, update)
+			phi    := ir_value_new(function, .Phi, .Integer_64, join)
+			inputs := ir_list_add(function, 2)
+			function.operand_c[phi] = inputs
+			function.extra.items[inputs + 1 + add_edge]       = u32(update)
+			function.extra.items[inputs + 1 + (add_edge ~ 1)] = u32(unchanged)
+			ir_insert_before(function, join, 0, phi)
+			ir_replace_with(function, select, phi)
+			position += 1
+			changed   = true
+		}
+	}
+
+	return changed
+}
+
+// Keep a shared branch condition out of the loop's live set. Repeat the comparison, never its loads.
+opt_loop_exit_compares :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg) {
+	for loop in u32(0)..<cfg.loop_count {
+		header := cfg.loop_headers[loop]
+		branch := ir_terminator(function, header)
+		if branch == NO_VALUE || function.ops[branch] != .Branch do continue
+		exit := Block_Id(function.operand_c[branch])
+		if ir_cfg_in_loop(cfg, loop, exit) do exit = Block_Id(function.operand_b[branch])
+		if ir_cfg_in_loop(cfg, loop, exit) do continue
+		last := ir_terminator(function, exit)
+		if last == NO_VALUE || function.ops[last] != .Branch do continue
+		condition := ir_operand(function, Value_Id(function.operand_a[branch]))
+		if condition != ir_operand(function, Value_Id(function.operand_a[last])) do continue
+		if function.blocks[condition] != header || function.ops[condition] != .Less do continue
+		left := ir_operand(function, Value_Id(function.operand_a[condition]))
+		if function.types[left] != .Integer_64 do continue
+
+		test := ir_value_new(function, .Less, function.types[condition], exit)
+		function.operand_a[test] = u32(left)
+		function.operand_b[test] = function.operand_b[condition]
+		function.flags[test]     = function.flags[condition]
+		if function.source_places != nil do function.source_places[test] = function.source_places[condition]
+		ir_insert_before(function, exit, function.block_instructions[exit].count - 1, test)
+		function.operand_a[last] = u32(test)
+	}
+}
+
 // Moves each comparison that a select of its block reads to just before the select, when no instruction between the
 // two reads it. A machine with flags then tests the operands at the select (`cmp` and `cmov`), and keeps no one-bit
 // value in a register; the operands of the comparison live up to the select instead. A bitwise and just before the
@@ -26,17 +129,13 @@ COMPARE_SINK_DISTANCE :: u32(8)
 // `src/driver` and cost 0.04% of its release build. The selects are found with a search of bytes in the array of
 // operations, not a walk over each instruction of each block, which cost 0.07%.
 opt_compares_sink :: proc(function: ^Ir_Function) #no_bounds_check {
-	operation_bytes := transmute(string)(([^]u8)(function.ops)[:function.value_count])
-	at := 0
-	for at < len(operation_bytes) {
-		found := strings.index_byte(operation_bytes[at:], u8(Ir_Op.Select))
-		if found < 0 do break
-		v := Value_Id(at + found)
-		at += found + 1
+	for index := ir_next_operation(function, .Select); index < function.value_count; index = ir_next_operation(function, .Select, index + 1) {
+		v     := Value_Id(index)
 		block := function.blocks[v]
 		if u32(block) >= function.block_count do continue
 		list := &function.block_instructions[block]
-		for k in u32(1) ..< list.count {
+
+		for k in u32(1)..<list.count {
 			if list.items[k] == v {
 				opt_compare_sink_before(function, list, k)
 				break
@@ -58,6 +157,7 @@ opt_compare_sink_before :: proc(function: ^Ir_Function, list: ^Value_List, k: u3
 		return
 	}
 	position := k
+
 	for j := k - 1; j + COMPARE_SINK_DISTANCE >= k; j -= 1 {
 		if list.items[j] == condition {
 			position = j
@@ -65,10 +165,11 @@ opt_compare_sink_before :: proc(function: ^Ir_Function, list: ^Value_List, k: u3
 		}
 		if j == 0 do break
 	}
+
 	if position == k do return
 	// The bitwise and just before the comparison, when it is an operand of the comparison, and the shift to the right
 	// just before the and, when it is an operand of the and.
-	and := NO_VALUE
+	and   := NO_VALUE
 	shift := NO_VALUE
 	if position > 0 && function.ops[list.items[position - 1]] == .Bit_And {
 		before := list.items[position - 1]
@@ -85,15 +186,18 @@ opt_compare_sink_before :: proc(function: ^Ir_Function, list: ^Value_List, k: u3
 	operand_storage: [IR_MAX_OPERANDS]Value_Id = ---
 	operands := ir_operand_buffer(function, &operand_storage)
 	defer ir_operand_buffer_end(function)
-	for j in position + 1 ..< k {
+
+	for j in position + 1..<k {
 		// The operands come resolved: a replaced value is a `Nop`.
 		operand_count := ir_value_operands(function, list.items[j], operands)
-		for o in u32(0) ..< operand_count {
+
+		for o in u32(0)..<operand_count {
 			if operands[o] == condition do return
 			if operands[o] == and do and = NO_VALUE
 			if operands[o] == shift do shift = NO_VALUE
 		}
 	}
+
 	// The values that move end at `position`: the comparison, then the and, then the shift, each only with the one
 	// after it.
 	moved := u32(1)
@@ -103,7 +207,10 @@ opt_compare_sink_before :: proc(function: ^Ir_Function, list: ^Value_List, k: u3
 	}
 	start := position + 1 - moved
 	group: [3]Value_Id = ---
-	for g in u32(0) ..< moved do group[g] = list.items[start + g]
-	for j in start ..< k - moved do list.items[j] = list.items[j + moved]
-	for g in u32(0) ..< moved do list.items[k - moved + g] = group[g]
+
+	for g in u32(0)..<moved do group[g] = list.items[start + g]
+
+	for j in start..<k - moved do list.items[j] = list.items[j + moved]
+
+	for g in u32(0)..<moved do list.items[k - moved + g] = group[g]
 }

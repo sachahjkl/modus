@@ -1,0 +1,199 @@
+#module ui
+
+#import "std:collections"
+#import "std:media/font"
+#import "std:media/font/bundled"
+#import "std:memory"
+#import "std:strings"
+#import "std:text/utf8"
+
+CELL_WIDTH :: 9
+TEXT_HEIGHT :: 19
+
+// Latin-1 plus the punctuation most often pasted into short labels.
+@(private)
+EXTRA :: "ŒœŸ–—‘’“”…€→←↑↓−×▾▸✓"
+
+@(private)
+Glyph_Source :: struct {
+	data:     string,
+	hash:     u64,
+	x_height: int,
+	baseline: int,
+}
+
+@(private)
+Glyph :: struct {
+	left, top, width, height, advance: int,
+	coverage:   []u8,
+	identifier: u16,
+	source:     Glyph_Source,
+}
+
+// The line height is the distance between adjacent baselines, in logical pixels.
+Typeface :: struct {
+	x_height, line_height, baseline: int,
+	source: Glyph_Source,
+	glyphs: [256]Glyph,
+}
+
+line_height :: proc(face: ^Typeface = nil) -> int {
+	if face == nil do return sans.line_height
+	return max(1, face.line_height)
+}
+
+@(private)
+raster_height :: proc(face: ^font.Font_Face, x_height: f32) -> f32 {
+	// Font-wide ascenders include space for accents. Measure the ink instead.
+	units      := f32(face.units_per_em) * 0.5
+	identifier := font.glyph_index(face, 'x')
+	if identifier != 0 {
+		metrics, error := font.glyph_metrics(face, identifier)
+		if error == .None && metrics.has_outline && metrics.y_max > metrics.y_min {
+			units = f32(metrics.y_max) - f32(metrics.y_min)
+		}
+	}
+	return x_height / units / font.font_scale_for_pixel_height(face, 1)
+}
+
+@(private)
+glyph_slot :: proc(point: rune) -> int {
+	if point >= 32 && point <= 255 do return int(point)
+	slot := 1
+
+	for extra in EXTRA {
+		if point == extra do return slot
+		slot += 1
+	}
+
+	return 0
+}
+
+@(private)
+glyph_from_bitmap :: proc(bitmap: font.Glyph_Bitmap, baseline: int, identifier: u16) -> Glyph {
+	return Glyph {
+		identifier = identifier,
+		left = bitmap.offset_x, top = baseline + bitmap.offset_y,
+		width = bitmap.width, height = bitmap.height,
+		advance = int(bitmap.advance_width + 0.5), coverage = bitmap.pixels,
+	}
+}
+
+// Use #run for an embedded face. Set the lowercase x height and optional baseline spacing.
+typeface :: proc(data: string, x_height: int = 8, line_height: int = 0) -> Typeface {
+	result, error := typeface_prepare(data, x_height, line_height)
+	assert(error == .None)
+	return result
+}
+
+// Release only runtime faces from typeface_prepare, with the allocator used to prepare them.
+typeface_destroy :: proc(table: ^Typeface, allocator: Allocator = context.allocator) {
+	memory.free_slice(transmute([]u8) table.source.data, allocator)
+
+	for glyph in table.glyphs do memory.free_slice(glyph.coverage, allocator)
+
+	table^ = {}
+}
+
+// Prepare a runtime face before drawing. Zero line height uses the default spacing ratio.
+typeface_prepare :: proc(data: string, x_height: int = 8, line_height: int = 0, allocator: Allocator = context.allocator) -> (Typeface, font.Font_Error) {
+	if x_height <= 0 || x_height > font.MAX_GLYPH_BITMAP_DIMENSION || line_height < 0 do return {}, .Invalid_Argument
+	face, error := font.font_parse(transmute([]u8) data)
+	if error != .None do return {}, error
+	height := raster_height(&face, f32(x_height))
+	result: Typeface
+	result.x_height    = x_height
+	result.line_height = (TEXT_HEIGHT * x_height + 4) / 8 if line_height == 0 else line_height
+	result.baseline    = result.line_height / 2 + (x_height + result.line_height % 2 + 1) / 2
+	owned, allocation := strings.clone(data, allocator)
+	if allocation != .None do return {}, .Out_Of_Memory
+	result.source = {owned, collections.hash_string(data), x_height, result.baseline}
+	extras       := EXTRA
+
+	for index in 0..<len(result.glyphs) {
+		point := u32(index)
+		if index > 0 && index < 32 {
+			if len(extras) == 0 do continue
+			character, size := utf8.decode_rune(extras)
+			extras = extras[size:]
+			point  = u32(character)
+		}
+		if index >= 127 && index < 160 do continue
+		identifier := font.glyph_index(&face, point)
+		if index == 0 || identifier == 0 do identifier = font.glyph_index(&face, '?')
+		bitmap, problem := font.rasterize_glyph(&face, identifier, height, allocator)
+		if problem != .None {
+			typeface_destroy(&result, allocator)
+			return {}, problem
+		}
+		result.glyphs[index] = glyph_from_bitmap(bitmap, result.baseline, identifier)
+	}
+
+	return result
+}
+
+// Pass &mono for fixed-width text such as source code.
+mono: Typeface  = #run typeface(bundled.MONO)
+sans: Typeface  = #run typeface(bundled.SANS)
+serif: Typeface = #run typeface(bundled.SERIF)
+
+@(private)
+cluster_slot :: proc(cluster: string) -> int {
+	if len(cluster) == 1 do return int(cluster[0])
+	point, size := utf8.decode_rune(cluster)
+	if size == len(cluster) do return glyph_slot(rune(point))
+	mark, count := utf8.decode_rune(cluster[size:])
+	if count + size != len(cluster) do return 0
+	switch mark {
+	case 0x300:
+		switch point {
+		case 'a': return 'à'
+		case 'A': return 'À'
+		case 'e': return 'è'
+		case 'E': return 'È'
+		case 'u': return 'ù'
+		case 'U': return 'Ù'
+		}
+	case 0x301:
+		if point == 'e' do return 'é'
+		if point == 'E' do return 'É'
+	case 0x327:
+		if point == 'c' do return 'ç'
+		if point == 'C' do return 'Ç'
+	case 0x302, 0x308:
+		vowels :: "AEIOUaeiou"
+		composed := "ÂÊÎÔÛâêîôû" if mark == 0x302 else "ÄËÏÖÜäëïöü"
+		index    := 0
+
+		for character in composed {
+			if point == u32(vowels[index]) do return int(character)
+			index += 1
+		}
+	}
+	return 0
+}
+
+text_width :: proc(text: string, face: ^Typeface = nil, cache: ^Glyph_Cache = nil) -> int {
+	if face == &mono {
+		if utf8.is_ascii(text) && strings.index_byte(text, '\r') < 0 do return len(text) * CELL_WIDTH
+		count, _, _ := utf8.grapheme_count(text)
+		return count * CELL_WIDTH
+	}
+	width := 0
+	table := face if face != nil else &sans
+	if utf8.is_ascii(text) && strings.index_byte(text, '\r') < 0 {
+		for index in 0..<len(text) {
+			width += table.glyphs[text[index]].advance
+		}
+
+		return width
+	}
+	iterator := utf8.decode_grapheme_iterator_make(text)
+
+	for iterator.byte_pos < len(text) {
+		cluster, _, _ := utf8.decode_grapheme_iterate(&iterator)
+		width         += lookup_glyph(cluster, face, cache).advance
+	}
+
+	return width
+}

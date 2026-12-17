@@ -1,0 +1,262 @@
+#module fuzzy
+
+#import "base:compiler"
+#import "std:memory"
+#import "std:slice"
+#import "std:strings"
+#import "std:text/ascii"
+#import "std:text/unicode"
+#import "std:text/utf8"
+
+// Prepared query or candidate. Keep the borrowed original unchanged until destroy.
+Text :: struct {
+	original, folded: string,
+}
+
+// A half-open byte range in the original candidate.
+Range :: struct {
+	start, end: int,
+}
+
+// Match classes in ascending rank.
+Kind :: enum u8 {
+	None,
+	Fuzzy,
+	Substring,
+	Prefix,
+	Exact,
+}
+
+// Rank by kind first, then by score, both descending. Count includes unwritten ranges.
+Match :: struct {
+	kind:         Kind,
+	score, count: int,
+}
+
+// Borrows text and shares it when it is already lowercase ASCII. Simple lowercase mappings that change
+// the UTF-8 byte width are skipped so offsets remain valid. Malformed bytes are kept.
+prepare :: proc(text: string, allocator: Allocator, location := #caller_location) -> (Text, memory.Allocator_Error) {
+	if len(text) == 0 do return {}
+	first := 0
+
+	for first < len(text) && text[first] < 0x80 && ascii.lower_byte(text[first]) == text[first] do first += 1
+
+	if first == len(text) do return { text, text }
+	folded := memory.allocate_bytes_non_zeroed(len(text), 1, allocator, location) or alloc_error {
+		return {}, alloc_error
+	}
+
+	copy(folded[:first], text[:first])
+
+	for offset := first; offset < len(text); {
+		if text[offset] < 0x80 {
+			offset += ascii.lower_run(folded[offset:], text[offset:])
+			continue
+		}
+		character, width := utf8.decode_rune_in_string(text[offset:])
+		lowercase        := unicode.to_lower(character)
+		if utf8.rune_size(lowercase) != width {
+			copy(folded[offset:offset + width], text[offset:offset + width])
+		} else {
+			encoded, _ := utf8.encode_rune(lowercase)
+			copy(folded[offset:offset + width], encoded[:width])
+		}
+		offset += width
+	}
+
+	return {text, transmute(string) folded}
+}
+
+// Releases any owned copy with the allocator passed to prepare and resets text.
+destroy :: proc(text: ^Text, allocator: Allocator, location := #caller_location) {
+	if raw_data(text.folded) != raw_data(text.original) do memory.free(text.folded, allocator, location)
+	text^ = {}
+}
+
+// Matches prepared text without allocating. Writes the first min(count, len(ranges))
+// coalesced ranges in ascending order. An empty query returns .Fuzzy with score zero.
+match :: proc "contextless" (query, candidate: Text, ranges: []Range = nil) -> Match {
+	wanted, folded := query.folded, candidate.folded
+	if len(wanted) == 0 do return { .Fuzzy, 0, 0 }
+	if len(wanted) > len(folded) do return {}
+
+	original := candidate.original
+	if strings.has_prefix(folded, wanted) && rune_boundary(folded, len(wanted)) {
+		kind: Kind = len(wanted) == len(folded) ? .Exact: .Prefix
+		return contiguous(kind, original, {0, len(wanted)}, ranges)
+	}
+
+	// A missing first byte rules out both contiguous and fuzzy matches.
+	first := strings.index_byte(folded, wanted[0])
+	if first < 0 do return {}
+	best := -1
+
+	for offset := max(1, first); offset <= len(folded) - len(wanted); {
+		found := strings.index_string(folded[offset:], wanted)
+		if found < 0 do break
+		start := offset + found
+		offset = start + 1
+		#if !compiler.HAS_SIMD {
+			// A byte borrow in the SWAR filter can set a neighboring lane.
+			if folded[start:start + len(wanted)] != wanted do continue
+		}
+		if !rune_boundary(folded, start) || !rune_boundary(folded, start + len(wanted)) do continue
+		if start_bonus(original, start) != 0 {
+			best = start
+			break
+		}
+		if best < 0 do best = start
+	}
+
+	if best >= 0 do return contiguous(.Substring, original, { best, best + len(wanted) }, ranges)
+	if len(wanted) == 1 do return {}
+
+	#if compiler.HAS_SIMD {
+		if utf8.is_ascii(wanted) do return subsequence(true, wanted, candidate, ranges)
+	}
+	return subsequence(false, wanted, candidate, ranges)
+}
+
+@(private)
+rune_boundary :: proc "contextless" (text: string, offset: int) -> bool {
+	if offset == 0 || offset == len(text) || utf8.rune_start(text[offset]) do return true
+
+	// When an input is malformed, a standalone continuation byte is its own unit.
+	for start := offset - 1; start >= max(0, offset - 3); start -= 1 {
+		if utf8.rune_start(text[start]) {
+			_, width := utf8.decode_rune_in_string(text[start:])
+			return start + width <= offset
+		}
+	}
+
+	return true
+}
+
+// The subsequence weights come from Trame's fuzzy_score.
+@(private) CHARACTER_SCORE :: 16
+@(private) TEXT_START_SCORE :: 20
+@(private) WORD_START_SCORE :: 18
+@(private) CAMEL_START_SCORE :: 14
+@(private) ADJACENT_SCORE :: 24
+@(private) MAX_GAP_PENALTY :: 12
+@(private) BYTES_PER_LENGTH_POINT :: 8
+@(private) WORD_END_SCORE :: 10
+
+@(private)
+start_bonus :: proc "contextless" (text: string, start: int) -> int {
+	if start == 0 do return TEXT_START_SCORE
+	if text[start - 1] < 0x80 && text[start] < 0x80 {
+		before := text[start - 1]
+		letter := ascii.lower_byte(before)
+		if !(letter >= 'a' && letter <= 'z') && !(before >= '0' && before <= '9') do return WORD_START_SCORE
+		if before >= 'a' && before <= 'z' && text[start] >= 'A' && text[start] <= 'Z' do return CAMEL_START_SCORE
+		return 0
+	}
+	previous, _ := utf8.decode_last_rune_in_string(text[:start])
+	if !unicode.is_letter(previous) && !unicode.is_digit(previous) do return WORD_START_SCORE
+	current, _ := utf8.decode_rune_in_string(text[start:])
+	if unicode.is_lower(previous) && unicode.is_upper(current) do return CAMEL_START_SCORE
+	return 0
+}
+
+@(private)
+contiguous :: proc "contextless" (kind: Kind, text: string, span: Range, ranges: []Range) -> Match {
+	score := start_bonus(text, span.start) - len(text) / BYTES_PER_LENGTH_POINT
+	if span.end == len(text) || start_bonus(text, span.end) != 0 {
+		score += WORD_END_SCORE
+	} else {
+		next, _ := utf8.decode_rune_in_string(text[span.end:])
+		if !unicode.is_letter(next) && !unicode.is_digit(next) do score += WORD_END_SCORE
+	}
+	if len(ranges) > 0 do ranges[0] = span
+	return {kind, score, 1}
+}
+
+@(private)
+subsequence :: proc "contextless" ($ascii_search: bool, wanted: string, candidate: Text, ranges: []Range) -> Match {
+	folded := candidate.folded
+	end    := 0
+
+	// Find the first possible end, then tighten the match backwards from there.
+	#if ascii_search {
+		// An ASCII byte cannot occur inside a multibyte rune.
+		for offset in 0..<len(wanted) {
+			found := strings.index_byte(folded[end:], wanted[offset])
+			if found < 0 do return {}
+			end += found + 1
+		}
+	} else {
+		query_offset := 0
+
+		for query_offset < len(wanted) {
+			character, width := utf8.decode_rune_in_string(wanted[query_offset:])
+			found := false
+
+			for end < len(folded) {
+				current, current_width := utf8.decode_rune_in_string(folded[end:])
+				start := end
+				end   += current_width
+				if current == character && current_width == width && folded[start] == wanted[query_offset] {
+					found = true
+					break
+				}
+			}
+
+			if !found do return {}
+			query_offset += width
+		}
+	}
+
+	result  := Match {.Fuzzy, -len(folded) / BYTES_PER_LENGTH_POINT, 1}
+	pending := Range {end, end}
+	next    := 0
+
+	for remaining := len(wanted); remaining > 0; {
+		span: Range
+		#if ascii_search {
+			remaining -= 1
+			start     := strings.last_index_byte(folded[:end], wanted[remaining])
+			span       = {start, start + 1}
+		} else {
+			character, width := utf8.decode_last_rune_in_string(wanted[:remaining])
+			remaining        -= width
+
+			for {
+				current, current_width := utf8.decode_last_rune_in_string(folded[:end])
+				start := end - current_width
+				if current == character && current_width == width && folded[start] == wanted[remaining] {
+					span = {start, end}
+					break
+				}
+				end = start
+			}
+		}
+		end = span.start
+
+		result.score += CHARACTER_SCORE + start_bonus(candidate.original, span.start)
+		if span.end == pending.start {
+			if pending.start != pending.end do result.score += ADJACENT_SCORE
+			pending.start = span.start
+		} else {
+			result.score -= min(pending.start - span.end, MAX_GAP_PENALTY)
+			next    = write_range(ranges, next, pending)
+			pending = span
+			result.count += 1
+		}
+	}
+
+	next = write_range(ranges, next, pending)
+
+	// The last writes are the earliest ranges. Restore order across the wrap.
+	slice.reverse(ranges[:next])
+	if result.count >= len(ranges) do slice.reverse(ranges[next:])
+	return result
+}
+
+@(private)
+write_range :: proc "contextless" (ranges: []Range, next: int, span: Range) -> int {
+	if len(ranges) == 0 do return 0
+	ranges[next] = span
+	following   := next + 1
+	return following == len(ranges) ?0: following
+}

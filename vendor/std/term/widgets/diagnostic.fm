@@ -1,7 +1,7 @@
 #module widgets
 
 // The frame of a diagnostic: the head of `src/md/features/diagnostics.md`
-// (`path:line:column: error: message`, on one line, which editors and grep
+// (`path:line:column: error[E6008]: message`, on one line, which editors and grep
 // read), then the lines of the source around the place with their numbers,
 // a marker under each span with its label, and the `help:`, `note:` and
 // `expected:` lines, indented by four spaces as diagnostics.md writes them.
@@ -16,19 +16,20 @@
 
 // How grave a diagnostic is.
 Severity :: enum u8 {
-	Error   = 0,
-	Warning = 1,
-	Note    = 2,
+	Error      = 0,
+	Warning    = 1,
+	Note       = 2,
+	Suggestion = 3,
 }
 
 // A span of the source with its label. The marker is a caret under its first
 // character and `~` under the rest, as the compiler writes it.
 Label :: struct {
-	line:      int,    // the number of its line, from 1
-	column:    int,    // its first byte in the line, from 1
-	length:    int,    // its bytes; 0 or less marks one character
+	line:      int, // the number of its line, from 1
+	column:    int, // its first byte in the line, from 1
+	length:    int, // its bytes; 0 or less marks one character
 	message:   string, // empty for a marker with no text
-	secondary: bool,   // a place that explains the primary one, in the help style
+	secondary: bool, // a place that explains the primary one, in the help style
 }
 
 // The kind of a line after the source.
@@ -48,16 +49,17 @@ Footnote :: struct {
 
 // A diagnostic and the source that it points into.
 Diagnostic :: struct {
-	severity:      Severity,
-	path:          string,
-	line:          int,
-	column:        int,
-	message:       string,
-	source:        string,     // the text of the file, or the part of it that starts at first_line
-	first_line:    int,        // the number of the first line of source; 0 for 1
-	labels:        []Label,
-	footnotes:     []Footnote,
-	context_lines: int,        // the lines shown before the first label and after the last
+	severity:   Severity,
+	rule_id:    string, // empty when the diagnostic has no rule ID
+	path:       string,
+	line:       int,
+	column:     int,
+	message:    string,
+	source:     string, // the text of the file, or the part of it that starts at first_line
+	first_line: int, // the number of the first line of source; 0 for 1
+	labels:     []Label,
+	footnotes:  []Footnote,
+	context_lines: int, // the lines shown before the first label and after the last
 }
 
 // The most labels on one line of the source.
@@ -68,12 +70,14 @@ FOOTNOTE_INDENT :: "    "
 
 @(private = "file")
 digit_count :: proc "contextless" (value: int) -> int {
-	count := 1
+	count     := 1
 	remaining := value
+
 	for remaining >= 10 {
 		remaining /= 10
-		count += 1
+		count     += 1
 	}
+
 	return count
 }
 
@@ -89,10 +93,11 @@ output_marked :: proc(output: ^style.Output, text: string, base: style.Style, na
 		return
 	}
 	start := 0
+
 	for start < len(text) {
 		open := strings.index_byte(text[start:], '\x60')
 		if open < 0 do break
-		open += start
+		open  += start
 		close := strings.index_byte(text[open + 1:], '\x60')
 		if close < 0 do break
 		close += open + 1
@@ -100,6 +105,7 @@ output_marked :: proc(output: ^style.Output, text: string, base: style.Style, na
 		style.output_span(output, name, text[open + 1:close], capabilities)
 		start = close + 1
 	}
+
 	style.output_span(output, base, text[start:], capabilities)
 }
 
@@ -115,15 +121,20 @@ Source_Cursor :: struct {
 source_line :: proc "contextless" (cursor: ^Source_Cursor, number: int) -> (text: string, ok: bool) {
 	for cursor.number < number {
 		if cursor.position > len(cursor.source) do return "", false
+
 		for cursor.position < len(cursor.source) && cursor.source[cursor.position] != '\n' do cursor.position += 1
+
 		cursor.position += 1
-		cursor.number += 1
+		cursor.number   += 1
 	}
+
 	if cursor.number != number || cursor.position > len(cursor.source) do return "", false
 	// A newline at the end of the source ends its last line; no empty line follows it.
 	if cursor.position == len(cursor.source) && len(cursor.source) > 0 && cursor.source[len(cursor.source) - 1] == '\n' do return "", false
 	end := cursor.position
+
 	for end < len(cursor.source) && cursor.source[end] != '\n' do end += 1
+
 	text = cursor.source[cursor.position:end]
 	if len(text) > 0 && text[len(text) - 1] == '\r' do text = text[:len(text) - 1]
 	return text, true
@@ -137,12 +148,13 @@ label_style :: proc "contextless" (label: Label, severity_style: style.Style, th
 @(private = "file")
 output_gutter :: proc(output: ^style.Output, width: int, number: int, theme: Theme, capabilities: style.Capabilities) {
 	buffer: [24]u8
-	text := Text_Buffer{bytes = buffer[:]}
+	text := Text_Buffer {bytes = buffer[:]}
 	if number > 0 {
-		for _ in 0 ..< width - digit_count(number) do text_add(&text, " ")
+		for _ in 0..<width - digit_count(number) do text_add(&text, " ")
+
 		text_add_unsigned(&text, u64(number))
 	} else {
-		for _ in 0 ..< width do text_add(&text, " ")
+		for _ in 0..<width do text_add(&text, " ")
 	}
 	text_add(&text, " │")
 	style.output_span(output, theme.muted, text_string(&text), capabilities)
@@ -152,6 +164,7 @@ output_gutter :: proc(output: ^style.Output, width: int, number: int, theme: The
 @(private = "file")
 output_blank_under :: proc(output: ^style.Output, line: string, from: int, to: int) {
 	index := from
+
 	for index < to {
 		unit := style.next_unit(line, index)
 		if unit.kind == .Tab {
@@ -167,21 +180,23 @@ output_blank_under :: proc(output: ^style.Output, line: string, from: int, to: i
 @(private = "file")
 output_marker :: proc(output: ^style.Output, line: string, from: int, to: int, marker_style: style.Style, capabilities: style.Capabilities) {
 	buffer: [256]u8
-	text := Text_Buffer{bytes = buffer[:]}
+	text  := Text_Buffer {bytes = buffer[:]}
 	first := true
 	index := from
+
 	for index < to {
 		unit := style.next_unit(line, index)
 		if unit.kind == .Tab {
 			text_add(&text, "\t")
 		} else {
-			for _ in 0 ..< unit.width {
+			for _ in 0..<unit.width {
 				text_add(&text, "^" if first else "~")
 				first = false
 			}
 		}
 		index = unit.end
 	}
+
 	if first do text_add(&text, "^")
 	style.output_span(output, marker_style, text_string(&text), capabilities)
 }
@@ -196,12 +211,14 @@ label_bounds :: proc "contextless" (label: Label, line: string) -> (from: int, t
 		to = from
 		if from < len(line) {
 			_, size := utf8.decode_rune_in_string(line[from:])
-			to = from + max(size, 1)
+			to       = from + max(size, 1)
 		}
 	}
 	if to > len(line) do to = len(line)
+
 	// Never end inside a UTF-8 character.
 	for to < len(line) && (line[to] & 0xC0) == 0x80 do to += 1
+
 	return from, to
 }
 
@@ -209,17 +226,21 @@ label_bounds :: proc "contextless" (label: Label, line: string) -> (from: int, t
 output_labels_of_line :: proc(output: ^style.Output, diagnostic: Diagnostic, line: string, number: int, gutter_width: int, severity_style: style.Style, theme: Theme, capabilities: style.Capabilities) {
 	order: [MAXIMUM_LABELS_ON_LINE]int
 	count := 0
+
 	for label, index in diagnostic.labels {
 		if label.line != number || count == len(order) do continue
 		// Insertion by column, so the markers go from left to right.
 		at := count
+
 		for at > 0 && diagnostic.labels[order[at - 1]].column > label.column {
 			order[at] = order[at - 1]
-			at -= 1
+			at       -= 1
 		}
+
 		order[at] = index
-		count += 1
+		count    += 1
 	}
+
 	if count == 0 do return
 
 	// The marker line: each marker under its span, the message of the last one after it.
@@ -227,8 +248,9 @@ output_labels_of_line :: proc(output: ^style.Output, diagnostic: Diagnostic, lin
 	output_gutter(output, gutter_width, 0, theme, capabilities)
 	style.output_write(output, " ")
 	position := 0
-	for slot in 0 ..< count {
-		label := diagnostic.labels[order[slot]]
+
+	for slot in 0..<count {
+		label    := diagnostic.labels[order[slot]]
 		from, to := label_bounds(label, line)
 		if from < position do from = position
 		if to < from do to = from
@@ -249,7 +271,8 @@ output_labels_of_line :: proc(output: ^style.Output, diagnostic: Diagnostic, lin
 		output_gutter(output, gutter_width, 0, theme, capabilities)
 		style.output_write(output, " ")
 		position = 0
-		for rail_slot in 0 ..< slot {
+
+		for rail_slot in 0..<slot {
 			rail := diagnostic.labels[order[rail_slot]]
 			if len(rail.message) == 0 do continue
 			rail_from, _ := label_bounds(rail, line)
@@ -263,6 +286,7 @@ output_labels_of_line :: proc(output: ^style.Output, diagnostic: Diagnostic, lin
 				position = unit.end
 			}
 		}
+
 		from, _ := label_bounds(label, line)
 		if from < position do from = position
 		output_blank_under(output, line, position, from)
@@ -273,34 +297,50 @@ output_labels_of_line :: proc(output: ^style.Output, diagnostic: Diagnostic, lin
 
 // Writes the frame of diagnostic.
 diagnostic :: proc(content: Diagnostic, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
-	output := style.Output{writer = writer}
+	output         := style.Output {writer = writer}
 	severity_style := theme.error
-	severity_word := "error"
+	severity_word  := "error"
 	switch content.severity {
 	case .Error:
 	case .Warning:
 		severity_style = theme.warning
-		severity_word = "warning"
+		severity_word  = "warning"
 	case .Note:
 		severity_style = theme.help
-		severity_word = "note"
+		severity_word  = "note"
+	case .Suggestion:
+		severity_style = theme.help
+		severity_word  = "suggestion"
 	}
 
 	// The head, on one line.
-	buffer: [24]u8
-	location := Text_Buffer{bytes = buffer[:]}
-	text_add_unsigned(&location, u64(max(content.line, 0)))
-	text_add(&location, ":")
-	text_add_unsigned(&location, u64(max(content.column, 0)))
-	path_sequence: style.Sequence
-	style.sequence_make(&path_sequence, theme.path.foreground, theme.path.background, theme.path.attributes, capabilities)
-	style.output_write(&output, style.sequence_text(&path_sequence))
-	style.output_write(&output, content.path)
-	style.output_write(&output, ":")
-	style.output_write(&output, text_string(&location))
-	if path_sequence.length > 0 do style.output_write(&output, style.RESET)
-	style.output_write(&output, ": ")
-	style.output_span(&output, severity_style, severity_word, capabilities)
+	if content.path != "" {
+		path_sequence: style.Sequence
+		style.sequence_make(&path_sequence, theme.path.foreground, theme.path.background, theme.path.attributes, capabilities)
+		style.output_write(&output, style.sequence_text(&path_sequence))
+		style.output_write(&output, content.path)
+		if content.line > 0 {
+			buffer: [41]u8
+			location := Text_Buffer {bytes = buffer[:]}
+			text_add(&location, ":")
+			text_add_unsigned(&location, u64(content.line))
+			text_add(&location, ":")
+			text_add_unsigned(&location, u64(max(content.column, 0)))
+			style.output_write(&output, text_string(&location))
+		}
+		if path_sequence.length > 0 do style.output_write(&output, style.RESET)
+		style.output_write(&output, ": ")
+	}
+	severity_sequence: style.Sequence
+	style.sequence_make(&severity_sequence, severity_style.foreground, severity_style.background, severity_style.attributes, capabilities)
+	style.output_write(&output, style.sequence_text(&severity_sequence))
+	style.output_write(&output, severity_word)
+	if content.rule_id != "" {
+		style.output_write(&output, "[")
+		style.output_write(&output, content.rule_id)
+		style.output_write(&output, "]")
+	}
+	if severity_sequence.length > 0 do style.output_write(&output, style.RESET)
 	style.output_write(&output, ": ")
 	// A name of the message, which is strong, takes the accent too.
 	head_name := theme.accent
@@ -308,21 +348,24 @@ diagnostic :: proc(content: Diagnostic, theme: Theme, capabilities: style.Capabi
 	output_marked(&output, content.message, theme.strong, head_name, capabilities)
 
 	// The lines of the source: each line within context_lines of a label.
-	first_number := content.first_line if content.first_line > 0 else 1
+	first_number  := content.first_line if content.first_line > 0 else 1
 	context_lines := max(content.context_lines, 0)
-	lowest := -1
-	highest := -1
+	lowest        := -1
+	highest       := -1
+
 	for label in content.labels {
 		if label.line < first_number do continue
 		if lowest < 0 || label.line < lowest do lowest = label.line
 		if label.line > highest do highest = label.line
 	}
+
 	if lowest > 0 && len(content.source) > 0 {
-		cursor := Source_Cursor{source = content.source, number = first_number}
+		cursor      := Source_Cursor {source = content.source, number = first_number}
 		last_number := highest + context_lines
-		start := max(lowest - context_lines, first_number)
+		start       := max(lowest - context_lines, first_number)
 		// The last line that exists sets the width of the gutter.
 		probe := cursor
+
 		for number := last_number; number > highest; number -= 1 {
 			probe = cursor
 			if _, exists := source_line(&probe, number); exists {
@@ -330,15 +373,19 @@ diagnostic :: proc(content: Diagnostic, theme: Theme, capabilities: style.Capabi
 			}
 			last_number = number - 1
 		}
+
 		gutter_width := digit_count(last_number)
 		style.output_write(&output, "\n")
 		output_gutter(&output, gutter_width, 0, theme, capabilities)
 		skipped := false
-		for number in start ..= last_number {
+
+		for number in start..=last_number {
 			near := false
+
 			for label in content.labels {
 				if abs(label.line - number) <= context_lines do near = true
 			}
+
 			if !near {
 				if !skipped {
 					style.output_write(&output, "\n")
@@ -348,7 +395,7 @@ diagnostic :: proc(content: Diagnostic, theme: Theme, capabilities: style.Capabi
 				skipped = true
 				continue
 			}
-			skipped = false
+			skipped       = false
 			line, exists := source_line(&cursor, number)
 			if !exists do break
 			style.output_write(&output, "\n")
@@ -359,6 +406,7 @@ diagnostic :: proc(content: Diagnostic, theme: Theme, capabilities: style.Capabi
 			}
 			output_labels_of_line(&output, content, line, number, gutter_width, severity_style, theme, capabilities)
 		}
+
 		style.output_write(&output, "\n")
 		output_gutter(&output, gutter_width, 0, theme, capabilities)
 	}
@@ -372,7 +420,8 @@ diagnostic :: proc(content: Diagnostic, theme: Theme, capabilities: style.Capabi
 // four spaces, the label, the text, the detail. A caller that writes its own
 // head uses it alone.
 diagnostic_footnotes :: proc(footnotes: []Footnote, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
-	output := style.Output{writer = writer}
+	output := style.Output {writer = writer}
+
 	for footnote in footnotes {
 		style.output_write(&output, "\n")
 		style.output_write(&output, FOOTNOTE_INDENT)
@@ -391,5 +440,6 @@ diagnostic_footnotes :: proc(footnotes: []Footnote, theme: Theme, capabilities: 
 			style.output_span(&output, theme.muted, footnote.detail, capabilities)
 		}
 	}
+
 	return output.error
 }

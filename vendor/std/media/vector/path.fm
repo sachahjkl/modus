@@ -1,0 +1,172 @@
+#module vector
+
+@(private)
+Path_Reader :: struct {
+	bytes: []u8,
+	index: int,
+}
+
+@(private)
+path_space :: proc(reader: ^Path_Reader) {
+	for reader.index < len(reader.bytes) {
+		value := reader.bytes[reader.index]
+		if value != ' ' && value != '\t' && value != '\n' && value != '\r' do break
+		reader.index += 1
+	}
+}
+
+// A second decimal point starts the next coordinate. Read short decimals
+// directly so compile-time icons need no arbitrary-precision conversion.
+@(private)
+path_number :: proc(reader: ^Path_Reader, comma: bool) -> (f32, bool) {
+	path_space(reader)
+	bytes := reader.bytes
+	if comma && reader.index < len(bytes) && bytes[reader.index] == ',' {
+		reader.index += 1
+		path_space(reader)
+	}
+	index := reader.index
+	if index == len(bytes) do return 0, false
+	negative := bytes[index] == '-'
+	if negative || bytes[index] == '+' do index += 1
+	digits  := 0
+	point   := false
+	value   := f64(0)
+	divisor := f64(1)
+
+	for index < len(bytes) {
+		value_byte := bytes[index]
+		if value_byte == '.' && !point {
+			point = true
+		} else if value_byte >= '0' && value_byte <= '9' {
+			digits += 1
+			if digits > 15 do return 0, false
+			value = value * 10 + f64(value_byte - '0')
+			if point do divisor *= 10
+		} else {
+			break
+		}
+		index += 1
+	}
+
+	if digits == 0 do return 0, false
+	if index < len(bytes) && (bytes[index] == 'e' || bytes[index] == 'E') {
+		index += 1
+		if index == len(bytes) do return 0, false
+		decrease := bytes[index] == '-'
+		if decrease || bytes[index] == '+' do index += 1
+		start    := index
+		exponent := 0
+
+		for index < len(bytes) && bytes[index] >= '0' && bytes[index] <= '9' {
+			exponent = exponent * 10 + int(bytes[index] - '0')
+			if exponent > 20 do return 0, false
+			index += 1
+		}
+
+		if index == start do return 0, false
+
+		for _ in 0..<exponent {
+			if decrease do divisor *= 10
+			else do value *= 10
+		}
+	}
+	reader.index = index
+	if negative do value = -value
+	return f32(value / divisor), true
+}
+
+@(private)
+path_point_valid :: proc(x, y: f32) -> bool {
+	return x >= -1048576 && x <= 1048576 && y >= -1048576 && y <= 1048576
+}
+
+// Fills a square alpha mask with the nonzero winding rule. Accepts SVG path
+// commands M, L, H, V, Q, T and Z in absolute or relative form. Open contours
+// close at the next move or at the end of the path.
+rasterize_path :: proc(
+	data: string, view_size: f32, pixels: []u8, size: int,
+	allocator: Allocator = context.allocator, location := #caller_location,
+) -> bool {
+	if size <= 0 || size > 4096 || len(pixels) < size * size || len(data) > 65536 do return false
+	if !(view_size >= 0.000001 && view_size <= 1000000) do return false
+	scale := f32(size) / view_size
+	edges := Edge_List {allocator = allocator, location = location}
+	defer release(&edges)
+	reader := Path_Reader {bytes = transmute([]u8) data}
+	x, y   := f32(0), f32(0)
+	start_x, start_y     := x, y
+	control_x, control_y := x, y
+	command  := u8(0)
+	relative := false
+	started  := false
+
+	for {
+		path_space(&reader)
+		if reader.index == len(reader.bytes) do break
+		if edges.count > 16384 do return false
+		token    := reader.bytes[reader.index]
+		implicit := true
+		if (token >= 'A' && token <= 'Z') || (token >= 'a' && token <= 'z') {
+			relative = token >= 'a'
+			command  = token
+			if relative do command -= 'a' - 'A'
+			reader.index += 1
+			implicit      = false
+		}
+		if !started && command != 'M' do return false
+		if command == 'Z' {
+			if !line(&edges, x, y, start_x, start_y) do return false
+			x, y = start_x, start_y
+			control_x, control_y = x, y
+			command = 0
+			continue
+		}
+		if command != 'M' && command != 'L' && command != 'H' && command != 'V' && command != 'Q' && command != 'T' do return false
+
+		origin_x, origin_y := f32(0), f32(0)
+		if relative do origin_x, origin_y = x, y
+		if command == 'Q' {
+			first, first_ok   := path_number(&reader, implicit)
+			second, second_ok := path_number(&reader, true)
+			if !first_ok || !second_ok do return false
+			control_x = origin_x + first * scale
+			control_y = origin_y + second * scale
+			implicit  = true
+		} else if command == 'T' {
+			control_x = 2 * x - control_x
+			control_y = 2 * y - control_y
+		}
+
+		next_x, next_y := x, y
+		if command != 'V' {
+			value, ok := path_number(&reader, implicit)
+			if !ok do return false
+			next_x   = origin_x + value * scale
+			implicit = true
+		}
+		if command != 'H' {
+			value, ok := path_number(&reader, implicit)
+			if !ok do return false
+			next_y = origin_y + value * scale
+		}
+		if !path_point_valid(next_x, next_y) do return false
+		if command == 'Q' || command == 'T' {
+			if !path_point_valid(control_x, control_y) do return false
+			if !quadratic(&edges, x, y, control_x, control_y, next_x, next_y) do return false
+		} else {
+			if command == 'M' {
+				if started && !line(&edges, x, y, start_x, start_y) do return false
+				start_x, start_y = next_x, next_y
+				started = true
+				command = 'L'
+			} else if !line(&edges, x, y, next_x, next_y) do return false
+			// A smooth curve after a straight segment starts with zero tangent.
+			control_x, control_y = next_x, next_y
+		}
+		x, y = next_x, next_y
+	}
+
+	if !started || !line(&edges, x, y, start_x, start_y) do return false
+	return coverage(&edges, pixels, size, size)
+}

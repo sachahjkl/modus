@@ -32,7 +32,7 @@ handle_set_option_bool :: proc "contextless" (handle: Socket_Handle, option: Soc
 @(private)
 handle_close :: proc "contextless" (handle: ^Socket_Handle) {
 	if handle == nil || !handle.open do return
-	handle.raw = 0
+	handle.raw  = 0
 	handle.open = false
 }
 
@@ -66,7 +66,7 @@ tcp_connect :: proc "contextless" (address: net.Socket_Address) -> (stream: Tcp_
 @(require_results)
 tcp_read :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) -> (bytes_read: int, err: Socket_Error) {
 	if !stream.handle.open do return 0, .Closed
-	if len(buffer) == 0 do return 0, .None
+	if len(buffer) == 0 do return 0
 	return 0, .Unsupported
 }
 
@@ -74,7 +74,7 @@ tcp_read :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) -> (bytes_read
 @(require_results)
 tcp_write :: proc "contextless" (stream: Tcp_Stream, data: []u8) -> (bytes_written: int, err: Socket_Error) {
 	if !stream.handle.open do return 0, .Closed
-	if len(data) == 0 do return 0, .None
+	if len(data) == 0 do return 0
 	return 0, .Unsupported
 }
 
@@ -96,7 +96,7 @@ tcp_accept_nonblocking :: proc "contextless" (listener: Tcp_Listener) -> (stream
 @(require_results)
 tcp_read_nonblocking :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) -> (bytes_read: int, err: Socket_Error) {
 	if !stream.handle.open do return 0, .Closed
-	if len(buffer) == 0 do return 0, .None
+	if len(buffer) == 0 do return 0
 	return 0, .Unsupported
 }
 
@@ -104,7 +104,7 @@ tcp_read_nonblocking :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) ->
 @(require_results)
 tcp_write_nonblocking :: proc "contextless" (stream: Tcp_Stream, data: []u8) -> (bytes_written: int, err: Socket_Error) {
 	if !stream.handle.open do return 0, .Closed
-	if len(data) == 0 do return 0, .None
+	if len(data) == 0 do return 0
 	return 0, .Unsupported
 }
 

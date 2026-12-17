@@ -6,6 +6,7 @@
 
 // Fixed forms used at the privilege, extended state and guest boundaries.
 // The compiler assembler has no operands for segment or vector registers.
+@(private)
 fixed :: proc(line: string) -> string {
 	switch line {
 	case "ret": return "\xc3"
@@ -49,18 +50,19 @@ fixed :: proc(line: string) -> string {
 	return ""
 }
 
+@(private)
 operand :: proc(a: ^Assembly, text: string) -> (amd64.Assembler_Operand, bool) {
 	if len(text) == 0 do return {}, true
 	if reg, width, ok := amd64.assembler_general_register_parse(text); ok {
-		return {kind = .General_Register, register = reg, width = width}, true
+		return {kind = .General_Register, register = reg, .width}, true
 	}
 	control, debug, index := amd64.assembler_system_register_parse(text)
 	if control || debug {
-		return {kind = .Control_Register if control else .Debug_Register, register = index}, true
+		return { kind = .Control_Register if control else .Debug_Register, register = index }, true
 	}
 	if strings.has_prefix(text, "[") && strings.has_suffix(text, "]") {
-		base, offset, has := strings.cut(text[1:len(text)-1], " + ")
-		reg, width, ok := amd64.assembler_general_register_parse(base)
+		base, offset, has := strings.cut(text[1:len(text) - 1], " + ")
+		reg, width, ok    := amd64.assembler_general_register_parse(base)
 		if !ok || width != 8 do return {}, false
 		n := 0
 		if has do n = number(a, offset) or { return {}, false }
@@ -71,11 +73,12 @@ operand :: proc(a: ^Assembly, text: string) -> (amd64.Assembler_Operand, bool) {
 	return {kind = .Immediate, immediate = i64(value)}, true
 }
 
+@(private)
 physical :: proc(a: ^Assembly, b: ^amd64.Byte_Buffer, line: string) -> bool {
-	prefix, suffix, _ := strings.cut(line, a.address_macro)
+	prefix, suffix, _  := strings.cut(line, a.address_macro)
 	name, tail, closed := strings.cut_byte(suffix, ')')
 	if !closed || !a.in_data do return false
-	op := ""
+	op       := ""
 	selector := 0
 	switch prefix {
 	case "lgdt [": op = "\x0f\x01\x16"
@@ -90,32 +93,34 @@ physical :: proc(a: ^Assembly, b: ^amd64.Byte_Buffer, line: string) -> bool {
 	case: return false
 	}
 	if tail != ("" if selector != 0 || prefix == "dd " else "]") do return false
-	amd64.buffer_append_bytes(b, transmute([]u8)op)
+	amd64.buffer_append_bytes(b, transmute([]u8) op)
 	short := a.bits == 16 && selector == 0 && prefix != "dd "
-	ref := Reference{name, int(b.length), .Physical}
+	ref   := Reference {name, int(b.length), .Physical}
 	if short do ref.kind = .Physical_16
-	if collections.append(&a.references, ref) != .None do return false
+	if collections.append(&a.references, ref, a.location) != .None do return false
 	if short do amd64.emit_u16(b, 0)
 	else do amd64.emit_u32(b, 0)
 	if selector != 0 do amd64.emit_u16(b, u16(selector))
 	return true
 }
 
+@(private)
 emit :: proc(a: ^Assembly, b: ^amd64.Byte_Buffer, line: string) -> bool {
 	if len(line) == 0 do return false
 	if code := fixed(line); len(code) > 0 {
-		amd64.buffer_append_bytes(b, transmute([]u8)code)
+		amd64.buffer_append_bytes(b, transmute([]u8) code)
 		return true
 	}
 	if len(a.address_macro) > 0 && strings.contains(line, a.address_macro) do return physical(a, b, line)
-	op, args, _ := strings.cut_byte(line, ' ')
+	op, args, _      := strings.cut_byte(line, ' ')
 	left, right, two := strings.cut(args, ", ")
 	if line == "align 8" {
 		for !b.overflowed && b.length % 8 != 0 do amd64.emit_u8(b, 0x90)
+
 		return true
 	}
 	if _, numeric := number(a, args); op == "dq" && !numeric {
-		if !a.in_data || collections.append(&a.references, Reference{args, int(b.length), .Pointer}) != .None do return false
+		if !a.in_data || collections.append(&a.references, Reference { args, int(b.length), .Pointer }, a.location) != .None do return false
 		amd64.emit_u64(b, 0)
 		return true
 	}
@@ -147,13 +152,13 @@ emit :: proc(a: ^Assembly, b: ^amd64.Byte_Buffer, line: string) -> bool {
 			amd64.emit_u8(b, 0x80 + cc)
 		}
 		name := qualified(a, args) or { return false }
-		if collections.append(&a.references, Reference{name, int(b.length), .Branch}) != .None do return false
+		if collections.append(&a.references, Reference { name, int(b.length), .Branch }, a.location) != .None do return false
 		amd64.emit_u32(b, 0)
 		return true
 	}
 	if op == "cmp" && strings.has_prefix(left, "byte [") && strings.has_suffix(left, "]") && right == "0" {
 		amd64.emit_u16(b, 0x3d80)
-		if collections.append(&a.references, Reference{left[6:len(left)-1], int(b.length), .Address}) != .None do return false
+		if collections.append(&a.references, Reference { left[6:len(left) - 1], int(b.length), .Address }, a.location) != .None do return false
 		amd64.emit_u32(b, 0)
 		amd64.emit_u8(b, 0)
 		return true
@@ -162,18 +167,17 @@ emit :: proc(a: ^Assembly, b: ^amd64.Byte_Buffer, line: string) -> bool {
 		dest, width, ok := amd64.assembler_general_register_parse(left)
 		if !ok || width != 8 do return false
 		place := amd64.emit_lea_rip(b, dest)
-		return collections.append(&a.references, Reference{right[5:len(right)-1], int(place), .Branch}) == .None
+		return collections.append(&a.references, Reference {right[5:len(right) - 1], int(place), .Branch}, a.location) == .None
 	}
 	if strings.contains(args, "[gs:abs ") {
 		prefix, offset, _ := strings.cut(args, "[gs:abs ")
-		num, rest, ok := strings.cut_byte(offset, ']')
-		if !ok do return false
+		num, rest         := strings.cut_byte(offset, ']') or_return
 		disp := number(a, num) or { return false }
 		amd64.emit_u8(b, 0x65)
 		if op == "push" && prefix == "qword " && len(rest) == 0 {
 			amd64.emit_u16(b, 0x34ff)
 		} else {
-			store := len(prefix) == 0
+			store    := len(prefix) == 0
 			reg_text := strings.trim_prefix(rest, ", ") if store else strings.trim_suffix(prefix, ", ")
 			reg, width, valid := amd64.assembler_general_register_parse(reg_text)
 			if !valid || op != "mov" || width != 8 do return false
@@ -187,7 +191,7 @@ emit :: proc(a: ^Assembly, b: ^amd64.Byte_Buffer, line: string) -> bool {
 	}
 	if strings.has_prefix(left, "qword [") || strings.has_prefix(left, "byte [") {
 		mem := operand(a, strings.trim_prefix(strings.trim_prefix(left, "qword "), "byte ")) or { return false }
-		n := number(a, right) or { return false }
+		n   := number(a, right) or { return false }
 		if op == "test" && strings.has_prefix(left, "byte ") {
 			amd64.emit_u8(b, 0xf6)
 			amd64.assembler_emit_memory_operand(b, 0, mem)

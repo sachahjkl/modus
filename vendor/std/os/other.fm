@@ -3,6 +3,7 @@
 
 #import "base:intrinsics"
 #import "base:target"
+#import "std:collections"
 #import "std:io"
 #import "std:memory"
 #import "std:sys/modus"
@@ -10,24 +11,6 @@
 
 // Direct Modus kernel-ring platform bindings, with safe fallback stubs on bare
 // freestanding targets.
-
-@(private)
-platform_memory_allocate :: proc(size: int) -> (bytes: []u8, ok: bool) {
-	#if target.OS == .Modus {
-		return modus.memory_allocate(size)
-	}
-	_ = size
-	return nil, false
-}
-
-@(private)
-platform_memory_free :: proc(bytes: []u8) -> bool {
-	#if target.OS == .Modus {
-		return modus.memory_free(bytes)
-	}
-	_ = bytes
-	return false
-}
 
 @(private)
 platform_arena_reserve :: proc(size: int) -> (arena: memory.Arena, ok: bool) {
@@ -39,7 +22,7 @@ platform_arena_reserve :: proc(size: int) -> (arena: memory.Arena, ok: bool) {
 		}
 	}
 	_ = size
-	return memory.Arena{}, false
+	return memory.Arena {}, false
 }
 
 @(private)
@@ -61,7 +44,7 @@ platform_arena_discard :: proc(arena: memory.Arena) -> memory.Arena {
 platform_vmem_reserve :: proc(size: uint) -> (memory_slice: []u8, err: Error) {
 	#if target.OS == .Modus {
 		if slice, ok := modus.memory_allocate(int(size)); ok {
-			return slice, .None
+			return slice
 		}
 		return nil, .Out_Of_Memory
 	}
@@ -119,8 +102,8 @@ platform_vmem_protect :: proc(ptr: rawptr, size: uint, read: bool, write: bool, 
 
 @(private)
 platform_initialize_args :: proc "c" (argument_count: i32, argument_values: [^]cstring) {
-	_ = argument_count
-	_ = argument_values
+	_    = argument_count
+	_    = argument_values
 	args = nil
 }
 
@@ -164,7 +147,7 @@ platform_processor_count :: proc() -> int {
 @(private)
 platform_write_standard_output :: proc(text: string) -> bool {
 	#if target.OS == .Modus {
-		return modus.log_write(transmute([]u8)text, .Info)
+		return modus.log_write(transmute([]u8) text, .Info)
 	}
 	_ = text
 	return false
@@ -173,7 +156,7 @@ platform_write_standard_output :: proc(text: string) -> bool {
 @(private)
 platform_write_standard_error :: proc(text: string) -> bool {
 	#if target.OS == .Modus {
-		return modus.log_write(transmute([]u8)text, .Error)
+		return modus.log_write(transmute([]u8) text, .Error)
 	}
 	_ = text
 	return false
@@ -195,6 +178,11 @@ platform_monotonic_nanoseconds :: proc "contextless" () -> i64 {
 }
 
 @(private)
+platform_thread_cpu_nanoseconds :: proc "contextless" () -> i64 {
+	return -1
+}
+
+@(private)
 platform_executable_path :: proc(allocator: Allocator, location: Source_Place) -> (result: string, err: Error) {
 	_ = allocator
 	_ = location
@@ -206,7 +194,7 @@ platform_file_open :: proc(path: string, flags: File_Flags, perm: Permissions) -
 	_ = path
 	_ = flags
 	_ = perm
-	return File{}, .Unsupported
+	return File {}, .Unsupported
 }
 
 @(private)
@@ -300,7 +288,7 @@ platform_fstat :: proc(file: File, allocator: Allocator, location: Source_Place)
 
 @(private)
 platform_pipe :: proc() -> (read_file: File, write_file: File, err: Error) {
-	return File{}, File{}, .Unsupported
+	return File {}, File {}, .Unsupported
 }
 
 @(private)
@@ -430,7 +418,7 @@ platform_environ_list :: proc(allocator: Allocator, location: Source_Place) -> (
 @(private)
 platform_process_start :: proc(desc: Process_Desc) -> (proc_handle: Process, err: Error) {
 	_ = desc
-	return Process{}, .Unsupported
+	return Process {}, .Unsupported
 }
 
 @(private)
@@ -453,17 +441,18 @@ platform_process_close :: proc(proc_handle: ^Process) -> Error {
 }
 
 @(private)
-platform_process_run :: proc(desc: Process_Desc, allocator: Allocator, location: Source_Place) -> (output: Process_Output, err: Error) {
-	_ = desc
-	_ = allocator
-	_ = location
-	return {}, .Unsupported
+platform_drain_pipes :: proc(out_read: File, err_read: File, stdout: ^collections.Array(u8), stderr: ^collections.Array(u8)) -> Error {
+	_ = out_read
+	_ = err_read
+	_ = stdout
+	_ = stderr
+	return .Unsupported
 }
 
 @(private)
 platform_process_open :: proc(process_identifier: int) -> (proc_handle: Process, err: Error) {
 	_ = process_identifier
-	return Process{}, .Unsupported
+	return Process {}, .Unsupported
 }
 
 @(private)

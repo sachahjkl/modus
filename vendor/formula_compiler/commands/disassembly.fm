@@ -15,10 +15,12 @@ Code_Symbols :: struct {
 }
 
 code_symbols_make :: proc(program: ^checker.Program, image: ^checker.Workspace_Compile_Output) -> Code_Symbols {
-	result := Code_Symbols{program = program, symbols = image.proc_syms, in_order = true}
-	for index in 1 ..< len(image.proc_syms) {
+	result := Code_Symbols {.program, symbols = image.proc_syms, in_order = true}
+
+	for index in 1..<len(image.proc_syms) {
 		if program.symbols[image.proc_syms[index]].code_offset < program.symbols[image.proc_syms[index - 1]].code_offset do result.in_order = false
 	}
+
 	return result
 }
 
@@ -28,17 +30,20 @@ code_symbol_at :: proc(symbols: ^Code_Symbols, offset: i64) -> u32 {
 		for symbol in symbols.symbols {
 			if i64(symbols.program.symbols[symbol].code_offset) == offset do return symbol
 		}
+
 		return 0
 	}
-	low := 0
+	low  := 0
 	high := len(symbols.symbols)
+
 	for low < high {
 		middle := (low + high) / 2
-		at := i64(symbols.program.symbols[symbols.symbols[middle]].code_offset)
+		at     := i64(symbols.program.symbols[symbols.symbols[middle]].code_offset)
 		if at == offset do return symbols.symbols[middle]
 		if at < offset do low = middle + 1
 		else do high = middle
 	}
+
 	return 0
 }
 
@@ -47,26 +52,30 @@ code_symbol_at :: proc(symbols: ^Code_Symbols, offset: i64) -> u32 {
 // procedure its name. False when an instruction does not decode: the rest of the bytes then ends the text.
 procedure_disassembly :: proc(builder: ^strings.Builder, image: ^checker.Workspace_Compile_Output, symbols: ^Code_Symbols, symbol: u32) -> bool {
 	procedure := symbols.program.symbols[symbol]
-	start := procedure.code_offset
-	end := start + procedure.code_size
+	start     := procedure.code_offset
+	end       := start + procedure.code_size
 	if int(end) > len(image.image) do end = u32(len(image.image))
-	code := image.image[:end]
+	code   := image.image[:end]
 	offset := start
+
 	for offset < end {
 		_, _ = strings.builder_write_hex(builder, u64(offset - start), 4)
 		_, _ = strings.builder_write_string(builder, ": ")
 		instruction, ok := encoder.instruction_decode(code, offset)
 		if !ok {
 			_, _ = strings.builder_write_string(builder, "(bytes")
-			for at in offset ..< end {
-				_ = strings.builder_write_byte(builder, ' ')
+
+			for at in offset..<end {
+				_    = strings.builder_write_byte(builder, ' ')
 				_, _ = strings.builder_write_hex(builder, u64(code[at]), 2)
 			}
+
 			_, _ = strings.builder_write_string(builder, ")\n")
 			return false
 		}
 		named := false
-		for index in 0 ..< int(instruction.operand_count) {
+
+		for index in 0..<int(instruction.operand_count) {
 			operand := &instruction.operands[index]
 			if operand.kind != .Target do continue
 			if operand.immediate >= i64(start) && operand.immediate < i64(end) {
@@ -74,18 +83,20 @@ procedure_disassembly :: proc(builder: ^strings.Builder, image: ^checker.Workspa
 				continue
 			}
 			if target := code_symbol_at(symbols, operand.immediate); target != 0 && instruction.operand_count == 1 {
-				_, _ = strings.builder_write_string(builder, instruction.prefix)
-				_, _ = strings.builder_write_string(builder, instruction.mnemonic)
-				_ = strings.builder_write_byte(builder, ' ')
-				_, _ = strings.builder_write_string(builder, symbols.program.symbols[target].name)
+				_, _  = strings.builder_write_string(builder, instruction.prefix)
+				_, _  = strings.builder_write_string(builder, instruction.mnemonic)
+				_     = strings.builder_write_byte(builder, ' ')
+				_, _  = strings.builder_write_string(builder, symbols.program.symbols[target].name)
 				named = true
 			} else {
 				operand.immediate -= i64(start)
 			}
 		}
+
 		if !named do encoder.instruction_write(builder, &instruction)
-		_ = strings.builder_write_byte(builder, '\n')
+		_       = strings.builder_write_byte(builder, '\n')
 		offset += instruction.length
 	}
+
 	return true
 }

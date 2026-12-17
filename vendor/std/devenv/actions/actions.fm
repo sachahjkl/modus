@@ -1,0 +1,201 @@
+#module actions
+
+// Action parameters shared by command lines, editors and language providers.
+// All views borrow the caller's storage. No operation allocates memory.
+
+#import "std:text/unicode"
+#import "std:text/utf8"
+
+MAX_PARAMETERS :: 32
+MAX_CHOICES :: 64
+MAX_ID_BYTES :: 128
+MAX_LABEL_BYTES :: 1024
+MAX_VALUE_BYTES :: 4096
+
+Action_Scope :: enum u8 {
+	Occurrence,
+	Document,
+	Module,
+	Project,
+}
+
+Action_Scopes :: bit_set[Action_Scope; u8]
+
+Kind :: enum u8 {
+	Text = 1,
+	Identifier,
+	Choice,
+	Boolean,
+}
+
+Option :: struct {
+	id:    string,
+	label: string,
+}
+
+Parameter_Presence :: enum u8 {
+	Optional,
+	Required,
+	Default,
+}
+
+Parameter :: struct {
+	id:       string,
+	label:    string,
+	kind:     Kind,
+	presence: Parameter_Presence,
+	default_value: string,
+	choices:       []Option,
+}
+
+Argument :: struct {
+	id:    string,
+	value: string,
+}
+
+@(error)
+Error :: enum u8 {
+	None,
+	Invalid_Parameter,
+	Duplicate_Parameter,
+	Invalid_Choice,
+	Duplicate_Choice,
+	Unknown_Argument,
+	Duplicate_Argument,
+	Missing_Argument,
+	Invalid_Value,
+}
+
+Problem :: struct {
+	id:   string,
+	code: Error,
+}
+
+// Returns static display text. The caller associates the message with problem.id.
+error_message :: proc "contextless" (problem: Problem) -> string {
+	switch problem.code {
+	case .None: return ""
+	case .Invalid_Parameter: return "The action parameter definition is invalid."
+	case .Duplicate_Parameter: return "Two action parameters have the same ID."
+	case .Invalid_Choice: return "The list of choices is invalid."
+	case .Duplicate_Choice: return "Two choices have the same ID."
+	case .Unknown_Argument: return "The action has no parameter with this ID."
+	case .Duplicate_Argument: return "Supply only one value for this parameter."
+	case .Missing_Argument: return "Supply a value for this required parameter."
+	case .Invalid_Value: return "The value is invalid for this parameter."
+	}
+	return ""
+}
+
+// Checks a case-sensitive action, parameter or option ID.
+valid_id :: proc "contextless" (text: string) -> bool {
+	if len(text) == 0 || len(text) > MAX_ID_BYTES do return false
+
+	for byte in transmute([]u8) text {
+		if byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte >= '0' && byte <= '9' do continue
+		if byte != '_' && byte != '.' && byte != ':' && byte != '-' do return false
+	}
+
+	return true
+}
+
+// Labels must fit on one line. Reject control characters in display text.
+valid_label :: proc "contextless" (text: string) -> bool {
+	return len(text) > 0 && len(text) <= MAX_LABEL_BYTES && utf8.is_valid_string(text, true)
+}
+
+// Values can include tabs and line breaks. Preserve their original spelling.
+valid_value :: proc "contextless" (text: string) -> bool {
+	if len(text) > MAX_VALUE_BYTES || !utf8.is_valid_string(text) do return false
+
+	for character in text {
+		if character != '\t' && character != '\n' && character != '\r' && unicode.is_control_rune(character) do return false
+	}
+
+	return true
+}
+
+@(private = "file")
+accepts :: proc "contextless" (parameter: ^Parameter, text: string) -> bool {
+	switch parameter.kind {
+	case .Text: return valid_value(text)
+	case .Identifier: return text != "" && valid_value(text)
+	case .Boolean: return text == "true" || text == "false"
+	case .Choice:
+		for option in parameter.choices {
+			if option.id == text do return true
+		}
+	}
+	return false
+}
+
+// Check the schema once at registration. The provider checks language-specific identifier syntax.
+validate_parameters :: proc "contextless" (parameters: []Parameter) -> Problem {
+	if len(parameters) > MAX_PARAMETERS do return { code = .Invalid_Parameter }
+
+	for index in 0..<len(parameters) {
+		parameter := &parameters[index]
+		id        := parameter.id
+		if !valid_id(id) || !valid_label(parameter.label) || u8(parameter.kind) < u8(Kind.Text) ||
+		u8(parameter.kind) > u8(Kind.Boolean) ||
+		u8(parameter.presence) > u8(Parameter_Presence.Default) do return {id = id, code = .Invalid_Parameter}
+
+		for previous in parameters[:index] {
+			if previous.id == id do return { id = id, code = .Duplicate_Parameter }
+		}
+
+		choices := parameter.choices
+		if (parameter.kind == .Choice) != (len(choices) > 0) || len(choices) > MAX_CHOICES do return { id = id, code = .Invalid_Choice }
+
+		for option, position in choices {
+			if !valid_id(option.id) || !valid_label(option.label) do return { id = id, code = .Invalid_Choice }
+
+			for previous in choices[:position] {
+				if previous.id == option.id do return { id = id, code = .Duplicate_Choice }
+			}
+		}
+
+		if parameter.presence == .Default {
+			if !accepts(parameter, parameter.default_value) do return { id = id, code = .Invalid_Value }
+		} else if parameter.default_value != "" do return { id = id, code = .Invalid_Parameter }
+	}
+
+	return {}
+}
+
+// Validate arguments against a checked schema. The bit mask tracks supplied fields in any order.
+validate_arguments :: proc "contextless" (parameters: []Parameter, arguments: []Argument) -> Problem {
+	if len(parameters) > MAX_PARAMETERS do return { code = .Invalid_Parameter }
+	supplied := u32(0)
+
+	for argument in arguments {
+		index := 0
+
+		for index < len(parameters) && parameters[index].id != argument.id do index += 1
+
+		if index == len(parameters) do return { id = argument.id, code = .Unknown_Argument }
+		bit := u32(1) << u32(index)
+		if supplied & bit != 0 do return { id = argument.id, code = .Duplicate_Argument }
+		if !accepts(&parameters[index], argument.value) do return { id = argument.id, code = .Invalid_Value }
+		supplied |= bit
+	}
+
+	for parameter, index in parameters {
+		if parameter.presence == .Required && supplied & (u32(1) << u32(index)) == 0 do return { id = parameter.id, code = .Missing_Argument }
+	}
+
+	return {}
+}
+
+// Read a validated argument. An explicit empty string overrides the default.
+value :: proc "contextless" (parameters: []Parameter, arguments: []Argument, id: string) -> (string, bool) {
+	for argument in arguments {
+		if argument.id == id do return argument.value, true
+	}
+
+	for parameter in parameters {
+		if parameter.id == id && parameter.presence == .Default do return parameter.default_value, true
+	}
+
+	return "", false
+}

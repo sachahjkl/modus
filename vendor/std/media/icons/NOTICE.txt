@@ -1,0 +1,8 @@
+Material Symbols by Google, licensed under the Apache License, Version 2.0.
+https://github.com/google/material-design-icons
+https://github.com/iconify/icon-sets/blob/37a9513482d1f95f18c0b26de053968549bef3bd/json/material-symbols.json
+
+Formula selected 96 filled symbols from the Iconify material-symbols collection.
+Each line in symbols.txt contains the original name and the unchanged SVG
+path data. The surrounding path element and currentColor fill were removed.
+See LICENSE.txt for the license terms.

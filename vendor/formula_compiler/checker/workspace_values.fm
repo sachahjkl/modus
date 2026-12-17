@@ -1,0 +1,125 @@
+#module checker
+
+#import "std:memory"
+
+Workspace_Writer :: struct {
+	ev:    ^Comptime_Eval,
+	file:  File_Id,
+	token: u32,
+}
+
+@(private = "file")
+workspace_object :: proc(w: Workspace_Writer, type_id: Type_Id) -> Comptime_Value {
+	if w.ev.had_error do return {}
+	p := w.ev.program
+	ensure_type_layout(p, type_id)
+	layout := &p.types[type_id]
+	if object_id, ok := constant_object_new(p, layout.size, layout.align); ok {
+		return {kind = .Object, .type_id, .object_id}
+	}
+	comptime_fail(w.ev, w.file, w.token, "the arena of the checker is exhausted", "E5004")
+	return {}
+}
+
+workspace_record :: proc(w: Workspace_Writer, name: string) -> Comptime_Value {
+	return workspace_object(w, compiler_module_type(w.ev.program, name))
+}
+
+workspace_slice :: proc(w: Workspace_Writer, name: string, count: int) -> Comptime_Value {
+	return workspace_slice_value(w, compiler_module_type(w.ev.program, name), count)
+}
+
+workspace_slice_value :: proc(w: Workspace_Writer, element: Type_Id, count: int) -> Comptime_Value {
+	p     := w.ev.program
+	value := workspace_object(w, type_slice(p, element))
+	if value.kind != .Object || count == 0 do return value
+
+	ensure_type_layout(p, element)
+	layout := &p.types[element]
+	if count < 0 || count > 1 << 28 || u64(count) * u64(layout.size) > 1 << 31 {
+		comptime_fail(w.ev, w.file, w.token, "the workspace result slice exceeds the compile-time size limit", "E5004")
+		return {}
+	}
+	backing, allocated := constant_object_new(p, u32(count) * layout.size, layout.align)
+	if !allocated || !constant_object_reloc_add(p, value.object_id, { target = backing, kind = .Object }) {
+		comptime_fail(w.ev, w.file, w.token, "the arena of the checker is exhausted", "E5004")
+		return {}
+	}
+	constant_object_put_u64(p.constant_objects[value.object_id].bytes, 8, u64(count))
+	return value
+}
+
+// Keep the element in its backing object so each field can be written in place.
+workspace_item :: proc(w: Workspace_Writer, slice: Comptime_Value, index: int) -> Comptime_Value {
+	if slice.kind != .Object do return {}
+	p      := w.ev.program
+	header := &p.constant_objects[slice.object_id]
+	assert(index >= 0 && u64(index) < constant_object_get_u64(header.bytes, slice.byte_offset + 8))
+	relocation, found := constant_object_reloc_find(header, slice.byte_offset)
+	assert(found && relocation.kind == .Object)
+	element := p.types[slice.type_id].element_type
+	return {
+		kind        = .Object,
+		type_id     = element,
+		object_id   = relocation.target,
+		byte_offset = relocation.addend + u32(index) * p.types[element].size,
+	}
+}
+
+workspace_put :: proc(writer: Workspace_Writer, record: Comptime_Value, index: int, value: Comptime_Value) {
+	if writer.ev.had_error do return
+	program := writer.ev.program
+	layout  := &program.types[record.type_id]
+	field   := &program.fields[layout.first_field + u32(index)]
+	if !constant_object_write_value(program, record.object_id, record.byte_offset + field.offset, field.type_id, value) {
+		comptime_fail(writer.ev, writer.file, writer.token, "cannot store a workspace result field", "E5004")
+	}
+}
+
+// Both modules read api/compiler.fm. Copy scalar fields without padding or host addresses.
+// The record graph has a fixed depth: types refer to the child by index, never by pointer.
+workspace_write_record :: proc(writer: Workspace_Writer, record: Comptime_Value, data: ^$T) {
+	if writer.ev.had_error do return
+	assert(size_of(T) == int(writer.ev.program.types[record.type_id].size))
+	workspace_write_members(writer, record, ([^]u8)(data))
+}
+
+@(private = "file")
+workspace_write_members :: proc(writer: Workspace_Writer, record: Comptime_Value, source: [^]u8) {
+	program := writer.ev.program
+	layout  := &program.types[record.type_id]
+
+	for index in 0..<int(layout.field_count) {
+		if writer.ev.had_error do return
+		member  := &program.fields[layout.first_field + u32(index)]
+		field   := &program.types[type_unwrap_distinct(program, member.type_id)]
+		address := &source[member.offset]
+		offset  := record.byte_offset + member.offset
+		#partial switch field.kind {
+		case .String:
+			text := (^string)(address)^
+			if len(text) > 0 do workspace_put(writer, record, index, { kind = .String, type_id = TYPE_STRING, str_val = text })
+		case .Struct:
+			nested := Comptime_Value {kind = .Object, type_id = member.type_id, object_id = record.object_id, byte_offset = offset}
+			workspace_write_members(writer, nested, ([^]u8)(address))
+		case .Slice:
+			items := (^[]u8)(address)^
+			if len(items) == 0 do continue
+			slice := workspace_slice_value(writer, field.element_type, len(items))
+			if writer.ev.had_error do return
+			stride := int(program.types[field.element_type].size)
+			bytes  := ([^]u8)(raw_data(items))
+
+			for item in 0..<len(items) {
+				workspace_write_members(writer, workspace_item(writer, slice, item), &bytes[item * stride])
+			}
+
+			workspace_put(writer, record, index, slice)
+		case .Bool, .Int, .Enum:
+			destination := program.constant_objects[record.object_id].bytes
+			_ = memory.bytes_copy(destination[offset:offset + field.size], source[member.offset:member.offset + field.size])
+		case:
+			comptime_fail(writer.ev, writer.file, writer.token, "cannot store this workspace field type", "E5004")
+		}
+	}
+}

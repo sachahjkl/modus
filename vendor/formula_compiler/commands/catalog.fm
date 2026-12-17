@@ -1,0 +1,53 @@
+#module commands
+
+#import "std:strings"
+#import "../checker"
+#import "../diagnostics"
+#import "../trace"
+
+@(private)
+artifact :: proc(streams: Streams, text: string) {
+	trace.event(streams.trace, .Artifact, &trace.Artifact {.text})
+}
+
+@(private)
+command_result :: proc(streams: Streams, action, subject, detail: string) {
+	trace.event(streams.trace, .Command_Result, &trace.Command_Result {.action, .subject, .detail})
+}
+
+@(private)
+command_error :: proc(streams: Streams, failure: trace.Command_Error) {
+	trace.event(streams.trace, .Command_Error, &failure)
+}
+
+@(private)
+error_catalog :: proc(streams: Streams, requested: string) -> int {
+	for group in diagnostics.groups() {
+		for entry in group.entries {
+			if requested != "" && !strings.ascii_equal_fold(requested, entry.id) do continue
+			row := trace.Error_Entry {id = entry.id, title = entry.title}
+			if requested != "" do row.action = entry.action
+			trace.event(streams.trace, .Error_Entry, &row)
+			if requested != "" do return 0
+		}
+	}
+
+	if requested == "" do return 0
+	command_error(streams, {problem = .Unknown_Error, subject = requested})
+	return 2
+}
+
+@(private)
+rule_catalog :: proc(streams: Streams, rules: []checker.Rule) {
+	for rule in rules {
+		row := trace.Rule {id = rule.id, name = rule.name}
+		switch rule.default_severity {
+		case .Silent: row.severity = trace.severity_name(.Silent)
+		case .Suggestion: row.severity = trace.severity_name(.Suggestion)
+		case .Warning: row.severity = trace.severity_name(.Warning)
+		case .Error: row.severity = trace.severity_name(.Error)
+		case .None, .Default: row.severity = "none"
+		}
+		trace.event(streams.trace, .Rule, &row)
+	}
+}

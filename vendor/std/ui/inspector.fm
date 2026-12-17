@@ -1,0 +1,290 @@
+#module ui
+
+#import "std:math"
+#import "std:strings"
+#import "std:text/strconv"
+
+Table_Column :: struct {
+	title: string,
+	width: int,
+}
+
+// Use -1 for no selection or no sort. The caller owns the row order.
+Table :: struct {
+	first, selected, sort_column: int,
+	descending: bool,
+}
+
+// The view borrows the columns for this pass. The end index is exclusive.
+Table_View :: struct {
+	first, end: int,
+	selection_changed, sort_requested: bool,
+	columns: []Table_Column,
+	body:    Rect,
+	row_height, selected: int,
+	focused, over:        bool,
+}
+
+@(private)
+table_cell :: proc(remaining: ^Rect, width: int) -> Rect {
+	cell      := remaining^
+	cell.right = cell.left + math.clamp(width, 0, cell.right - cell.left)
+	remaining.left = cell.right
+	return cell
+}
+
+// Reserve id for the body and id + 1 through id + len(columns) for headers.
+// Draw only rows in view.first ..< view.end. Apply sort requests outside the frame.
+table :: proc(state: ^Context, id: int, bounds: Rect, columns: []Table_Column, count: int, model: ^Table, row_height: int = 26) -> Table_View {
+	view: Table_View
+	if id <= 0 || bounds.left >= bounds.right || row_height <= 0 || bounds.bottom - bounds.top < row_height do return view
+	header       := bounds
+	header.bottom = bounds.top + row_height
+
+	for column, index in columns {
+		if header.left >= header.right do break
+		cell := table_cell(&header, column.width)
+		if cell.left == cell.right do continue
+		control := id + index + 1
+		over    := register_control(state, control, cell, false)
+		if activate(state, control, over) {
+			model.descending    = model.sort_column == index && !model.descending
+			model.sort_column   = index
+			view.sort_requested = true
+		}
+		frame_control(state, control, cell, over, false)
+		if model.sort_column == index {
+			mark     := cell
+			mark.left = max(cell.left, cell.right - 16)
+			icon(state, mark, .Chevron_Down if model.descending else .Chevron_Up)
+			cell.right = mark.left
+		}
+		cell.left += 4
+		label(state, cell, column.title)
+	}
+
+	previous := model.selected
+	if previous < 0 || previous >= count do model.selected = -1
+	capacity := (bounds.bottom - header.bottom) / row_height
+	if capacity == 0 || count <= 0 {
+		view.selection_changed = previous != model.selected
+		model.first = 0
+		return view
+	}
+	visible     := min(capacity, count)
+	last_first  := count - visible
+	model.first  = math.clamp(model.first, 0, last_first)
+	view.body    = {bounds.left, header.bottom, bounds.right, header.bottom + visible * row_height}
+	view.over    = register_control(state, id, view.body, false)
+	view.focused = state.focus == id
+	event       := state.event
+	if available(state) {
+		if view.over && event.kind == .Wheel {
+			model.first   -= math.clamp(event.wheel, model.first - last_first, model.first)
+			state.consumed = true
+		} else if event.kind == .Release && activate(state, id, view.over) {
+			model.selected = model.first + (state.y - view.body.top) / row_height
+		} else if view.focused && event.kind == .Key_Down && event.modifiers == {} {
+			navigate := true
+			switch event.key {
+			case .Up: model.selected = model.first if model.selected < 0 else max(0, model.selected - 1)
+			case .Down: model.selected = model.first if model.selected < 0 else min(count - 1, model.selected + 1)
+			case .Home: model.selected = 0
+			case .End: model.selected = count - 1
+			case: navigate = false
+			}
+			if navigate {
+				model.first    = math.clamp(model.first, model.selected - visible + 1, model.selected)
+				state.consumed = true
+			}
+		}
+	}
+	view.first      = model.first
+	view.end        = model.first + visible
+	view.columns    = columns
+	view.row_height = row_height
+	view.selected   = model.selected
+	view.selection_changed = previous != model.selected
+	return view
+}
+
+table_row :: proc(state: ^Context, view: Table_View, index: int, cells: []string) {
+	if state.renderer == nil || index < view.first || index >= view.end do return
+	area       := view.body
+	area.top   += (index - view.first) * view.row_height
+	area.bottom = area.top + view.row_height
+	color      := state.theme.surface
+	if view.over && contains(area, state.x, state.y) do color = state.theme.hover
+	if index == view.selected do color = state.theme.selection
+	outside := view.selected < view.first || view.selected >= view.end
+	if view.focused && (index == view.selected || (outside && index == view.first)) {
+		box(state, area, color, state.theme.accent)
+	} else {
+		fill(state, area, color)
+	}
+
+	for text, position in cells {
+		if position >= len(view.columns) || area.left >= area.right do break
+		cell      := table_cell(&area, view.columns[position].width)
+		cell.left += 4
+		label(state, cell, text)
+	}
+}
+
+@(private)
+disclosure :: proc(state: ^Context, id: int, bounds: Rect, text: string, expanded: ^bool, heading: bool) -> bool {
+	if bounds.left >= bounds.right || bounds.top >= bounds.bottom do return expanded^
+	over := register_control(state, id, bounds, false)
+	if activate(state, id, over) {
+		expanded^ = !expanded^
+	} else if id > 0 && state.focus == id {
+		if shortcut(state, .Left) do expanded^ = false
+		if shortcut(state, .Right) do expanded^ = true
+	}
+	if heading || over || state.focus == id do frame_control(state, id, bounds, over, false)
+	mark      := bounds
+	mark.right = min(mark.left + 18, bounds.right)
+	icon(state, mark, .Chevron_Down if expanded^ else .Chevron_Right)
+	bounds_text     := bounds
+	bounds_text.left = mark.right
+	label(state, bounds_text, text)
+	return expanded^
+}
+
+// Emit children only when this returns true.
+tree_node :: proc(state: ^Context, id: int, bounds: Rect, text: string, expanded: ^bool, depth: int = 0) -> bool {
+	area      := bounds
+	area.left += max(0, depth) * 16
+	return disclosure(state, id, area, text, expanded, false)
+}
+
+// Returns the current expansion state.
+section :: proc(state: ^Context, id: int, bounds: Rect, text: string, expanded: ^bool) -> bool {
+	return disclosure(state, id, bounds, text, expanded, true)
+}
+
+Number_Field :: struct {
+	editor: Text_Field,
+	// Enough for the shortest f64 or any decimal u64. The editor grows for drafts.
+	initial: [32]u8,
+	last:    u64,
+	initialized, dirty: bool,
+}
+
+// Discard the draft and history. Keep allocated storage for the next value.
+number_field_reset :: proc(field: ^Number_Field) {
+	text_field_reset(&field.editor)
+	field.initialized = false
+	field.dirty       = false
+}
+
+// Release the editor storage before discarding the field.
+number_field_destroy :: proc(field: ^Number_Field) {
+	text_field_destroy(&field.editor)
+	field^ = {}
+}
+
+// Preserve signed zero and compare external changes without rounding integers.
+@(private)
+number_bits :: proc(number: $Number) -> u64 {
+	#if Number == f32 {
+		return u64(transmute(u32) number)
+	} else #if Number == f64 {
+		return transmute(u64) number
+	} else {
+		return u64(number)
+	}
+}
+
+@(private)
+number_format :: proc(buffer: []u8, number: $Number) -> (string, bool) {
+	#if Number == f32 || Number == f64 {
+		return strconv.format(buffer, number)
+	} else #if Number == int || Number == i8 || Number == i16 || Number == i32 || Number == i64 {
+		return strconv.format_i64(buffer, i64(number))
+	} else {
+		#assert(Number == uint || Number == u8 || Number == u16 || Number == u32 || Number == u64, "number_field needs an integer up to 64 bits, f32 or f64")
+		return strconv.format_u64(buffer, u64(number))
+	}
+}
+
+@(private)
+number_parse :: proc(editor: ^Text_Field, number: ^$Number) -> bool {
+	text := value(editor)
+	parsed: Number
+	#if Number == f32 || Number == f64 {
+		// The draft is discarded after validation. A second separator remains invalid.
+		comma := strings.index_byte(text, ',')
+		if comma >= 0 do editor.buffer[comma] = '.'
+		valid: bool
+		#if Number == f32 {
+			parsed, valid = strconv.parse_f32(text)
+		} else {
+			parsed, valid = strconv.parse_f64(text)
+		}
+		if !valid || math.is_nan(parsed) || math.is_inf(parsed) do return false
+	} else #if Number == int || Number == i8 || Number == i16 || Number == i32 || Number == i64 {
+		integer, valid := strconv.parse_i64(text, 10)
+		if !valid || i64(Number(integer)) != integer do return false
+		parsed = Number(integer)
+	} else {
+		if len(text) > 0 && text[0] == '+' do text = text[1:]
+		integer, valid := strconv.parse_u64(text, 10)
+		if !valid || u64(Number(integer)) != integer do return false
+		parsed = Number(integer)
+	}
+	if number_bits(parsed) == number_bits(number^) do return false
+	number^ = parsed
+	return true
+}
+
+// Commit on Enter or focus loss. Escape and invalid input restore the caller's value.
+// Accept decimal integers through 64 bits, or f32 and f64 with a dot or comma and optional exponent.
+// Return true only when the committed value changes.
+number_field :: proc(state: ^Context, id: int, bounds: Rect, field: ^Number_Field, number: ^$Number) -> bool {
+	editor := &field.editor
+	if editor.storage.capacity == 0 do editor.buffer = field.initial[:]
+	focused := id > 0 && state.focus == id && state.event.kind != .Blur
+	// A press clears focus before register_control can give it back to this field.
+	if id > 0 && state.event.kind == .Press && available(state) && hovered(state, bounds) do focused = true
+	cancel  := focused && shortcut(state, .Escape)
+	finish  := !focused || cancel || shortcut(state, .Enter)
+	changed := false
+	refresh := !field.initialized || field.last != number_bits(number^)
+	if refresh || (field.dirty && finish) {
+		if !refresh && !cancel do changed = number_parse(editor, number)
+		number_field_reset(field)
+		text, _      := number_format(editor.buffer, number^)
+		editor.length = len(text)
+		editor.anchor = len(text)
+		editor.caret  = len(text)
+		field.initialized = true
+		field.last        = number_bits(number^)
+	}
+	if text_field(state, id, bounds, editor) do field.dirty = true
+	return changed
+}
+
+// Reserve four consecutive IDs. Each slider uses one step per 8-bit channel value.
+color_picker :: proc(state: ^Context, id: int, bounds: Rect, color: ^Color) -> bool {
+	height := bounds.bottom - bounds.top
+	width  := bounds.right - bounds.left
+	if height < 72 || width < 48 || id <= 0 do return false
+	preview := Rect {bounds.right - min(height, width / 4), bounds.top, bounds.right, bounds.bottom}
+	names   := [4]string {"R", "G", "B", "A"}
+	changed := false
+
+	for name, channel in names {
+		top    := bounds.top + height * channel / 4
+		bottom := bounds.top + height * (channel + 1) / 4
+		label(state, {bounds.left, top, bounds.left + 16, bottom}, name)
+		track := Rect {bounds.left + 16, top, preview.left - 4, bottom}
+		if slider(state, id + channel, track, &color[channel], 1.0 / 255.0) do changed = true
+	}
+
+	middle := (preview.top + preview.bottom) / 2
+	fill(state, {preview.left, preview.top, preview.right, middle}, rgb(0xffffff))
+	fill(state, {preview.left, middle, preview.right, preview.bottom}, rgb(0x000000))
+	fill(state, preview, color^)
+	return changed
+}

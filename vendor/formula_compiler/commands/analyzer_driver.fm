@@ -1,0 +1,154 @@
+#module commands
+
+#import "base:target"
+#import "std:encoding/json"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "../buildcache"
+#import "../checker"
+
+// The build subprocess resolves project collections from the source command, not the cache folder.
+ANALYZER_BUILD_PROJECT :: "FORMULA_ANALYZER_BUILD_PROJECT"
+
+@(private)
+analyzer_failure :: proc(streams: Streams, message: string, subject: string) -> int {
+	command_error(streams, {problem = .Analyzer, detail = message, .subject})
+	return 1
+}
+
+@(private = "file")
+analyzer_pack_alias :: proc(allocator: Allocator, index: int) -> string {
+	name := strings.builder_make(0, allocator)
+	_, _  = strings.builder_write_string(&name, "formula_analyzer_pack")
+	_, _  = strings.builder_write_u64(&name, u64(index))
+	return strings.to_string(&name)
+}
+
+@(private = "file")
+analyzer_source_equal :: proc(arena: ^memory.Arena, path: string, expected: []u8) -> bool {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	bytes, read := checker.sys_read_file(arena, path)
+	return read && memory.bytes_equal(bytes, expected)
+}
+
+@(private)
+analyzer_driver_source :: proc(arena: ^memory.Arena, paths: []string, provider: bool = false) -> (text: []u8, key: string, ok: bool) {
+	allocator := memory.arena_allocator(arena)
+	source    := strings.builder_make(0, allocator)
+	_, _       = strings.builder_write_string(&source, "#module analyzer_driver\n#import \"formula:checker\"\n#import \"formula:driver\"\n#import \"std:os\"\n")
+
+	for path, index in paths {
+		_, _ = strings.builder_write_string(&source, analyzer_pack_alias(allocator, index))
+		_, _ = strings.builder_write_string(&source, " :: #import ")
+		if json.quote_into(&source, path) != .None do return nil, "", false
+		_ = strings.builder_write_byte(&source, '\n')
+	}
+
+	_, _ = strings.builder_write_string(&source,
+		"\nmain :: proc() -> int {\n" +
+		"\tpush_context (allocator = os.heap_allocator(), temp_allocator = os.temp_allocator()) {\n" +
+		"\t\tos.args = os.args[1:]\n")
+	if provider {
+		_, _ = strings.builder_write_string(&source,
+			"\t\tif !driver.provider_arguments(os.args, #config(FORMULA_LPF_APPROVED_ROOT, \"\"), #config(FORMULA_LPF_APPROVED_FINGERPRINT, \"\")) do return 2\n")
+	}
+	_, _ = strings.builder_write_string(&source,
+		"\t\treturn run_packs()\n" +
+		"\t}\n" +
+		"}\n" +
+		"\nload_pack :: proc(provider: proc() -> checker.Pack) -> checker.Pack {\n" +
+		"\treturn provider()\n" +
+		"}\n" +
+		"\nrun_packs :: proc() -> int {\n" +
+		"\tpacks := []checker.Pack {\n")
+
+	for index in 0..<len(paths) {
+		_, _ = strings.builder_write_string(&source, "\t\tload_pack(")
+		_, _ = strings.builder_write_string(&source, analyzer_pack_alias(allocator, index))
+		_, _ = strings.builder_write_string(&source, ".pack),\n")
+	}
+
+	_, _        = strings.builder_write_string(&source, "\t}\n")
+	entry      := "run_provider" if provider else "run"
+	_, _        = strings.builder_write_string(&source, "\n\treturn driver.")
+	_, _        = strings.builder_write_string(&source, entry)
+	_, _        = strings.builder_write_string(&source, "(os.args, packs)\n}\n")
+	text        = transmute([]u8) strings.to_string(&source)
+	invocation := buildcache.cache_hash_init()
+	buildcache.cache_hash_bytes(&invocation, text)
+	key = buildcache.cache_hash_hex(arena, invocation)
+	return text, key, key != ""
+}
+
+// Builds the ordered packs for this host and runs the original command with that registry.
+analyzer_run :: proc(arena: ^memory.Arena, args: []string, paths: []string, streams: Streams, root: string = "", module_collections: []Cli_Pair = nil) -> int {
+	allocator := memory.arena_allocator(arena)
+	compiler, executable_error := os.executable_path(allocator)
+	if executable_error != .None do return analyzer_failure(streams, "cannot locate the Formula compiler", "")
+	library, library_error := os.absolute_path(resolve_formula_library_path(arena), allocator)
+	if library_error != .None || !os.is_dir(library) do return analyzer_failure(streams, "cannot locate the Formula library: ", library)
+	installation := strings.concatenate({"FORMULA_ROOT=", checker.path_folder(library)}, allocator) or_else ""
+	project      := strings.concatenate({ ANALYZER_BUILD_PROJECT, "=", root if root != "" else "." }, allocator) or_else ""
+
+	cache, has_cache := resolve_cache_dir(arena)
+	if has_cache {
+		absolute, absolute_error := os.absolute_path(cache, allocator)
+		if absolute_error != .None do return analyzer_failure(streams, "cannot resolve the analyzer cache folder: ", cache)
+		cache = absolute
+	}
+	staging, staging_error := os.make_directory_temp(cache, "formula-analyzer-*", allocator)
+	if staging_error != .None do return analyzer_failure(streams, "cannot create the analyzer staging folder in ", cache)
+	defer _ = os.remove_all(staging)
+	driver_path := checker.path_join(arena, staging, "formula-analyzer.exe" if target.OS == .Windows else "formula-analyzer")
+
+	driver_source, key, generated := analyzer_driver_source(arena, paths)
+	if !generated do return analyzer_failure(streams, "cannot generate the analyzer driver source", "")
+	filename    := strings.concatenate({"analyzer_", key, ".fm"}, allocator) or_else ""
+	driver_root := checker.path_join(arena, cache if has_cache else staging, filename)
+	if !analyzer_source_equal(arena, driver_root, driver_source) &&
+	!cache_write_file_atomic(arena, driver_root, driver_source) &&
+	!analyzer_source_equal(arena, driver_root, driver_source) {
+		return analyzer_failure(streams, "cannot write the analyzer driver source: ", driver_root)
+	}
+
+	if installation == "" || project == "" || filename == "" {
+		return analyzer_failure(streams, "cannot allocate analyzer driver paths", "")
+	}
+	fixed := []string {
+		compiler, "--quiet", "build", driver_root, "-o", driver_path, "--no-analyzers",
+		"--cache", "always",
+	}
+	command, allocated := memory.arena_allocate_slice(arena, string, len(fixed) + len(module_collections) * 2)
+	if !allocated do return analyzer_failure(streams, "cannot allocate the analyzer build command", "")
+	count := len(fixed)
+	_      = copy(command, fixed)
+
+	for pair in module_collections {
+		option := strings.concatenate({pair.name, "=", pair.value}, allocator) or_else ""
+		if option == "" do return analyzer_failure(streams, "cannot allocate analyzer collection: ", pair.name)
+		command[count]     = "--collection"
+		command[count + 1] = option
+		count += 2
+	}
+
+	environment        := []string {installation, project}
+	built, build_error := os.process_run(os.Process_Desc {command = command[:count], env = environment}, allocator)
+	if build_error != .None do return analyzer_failure(streams, "cannot run the analyzer driver build: ", compiler)
+	if built.exit_code != 0 {
+		command_error(streams, {problem = .Analyzer, detail = "cannot build the analyzer driver", cause = string(built.stderr_bytes)})
+		return 1
+	}
+
+	arguments, arguments_allocated := memory.arena_allocate_slice(arena, string, len(args) + 1)
+	if !arguments_allocated do return analyzer_failure(streams, "cannot allocate the analyzer command", "")
+	arguments[0] = driver_path
+	_ = copy(arguments[1:], args)
+	child, child_error := os.process_start(os.Process_Desc {command = arguments, env = environment[:1]})
+	if child_error != .None do return analyzer_failure(streams, "cannot start the analyzer driver: ", driver_path)
+	defer _ = os.process_close(&child)
+	result, result_error := os.process_wait(&child)
+	if result_error != .None do return analyzer_failure(streams, "cannot wait for the analyzer driver: ", driver_path)
+	return result.exit_code
+}

@@ -16,8 +16,8 @@ Win_Cert_Context :: struct {
 	cert_encoding_type: u32,
 	cert_encoded:       [^]u8,
 	cert_encoded_len:   u32,
-	cert_info:          rawptr,
-	cert_store:         rawptr,
+	cert_info:  rawptr,
+	cert_store: rawptr,
 }
 #if size_of(rawptr) == 8 {
 	#assert(size_of(Win_Cert_Context) == 40)
@@ -46,17 +46,17 @@ trust_store_load_system :: proc(allocator: Allocator = context.allocator, locati
 	}
 	defer _ = dynlib.unload_library(lib)
 
-	open_ptr, open_ok := dynlib.symbol_address(lib, "CertOpenSystemStoreA")
-	enum_ptr, enum_ok := dynlib.symbol_address(lib, "CertEnumCertificatesInStore")
+	open_ptr, open_ok   := dynlib.symbol_address(lib, "CertOpenSystemStoreA")
+	enum_ptr, enum_ok   := dynlib.symbol_address(lib, "CertEnumCertificatesInStore")
 	close_ptr, close_ok := dynlib.symbol_address(lib, "CertCloseStore")
 	if !open_ok || !enum_ok || !close_ok {
 		trust_store_destroy(&store, location)
 		return {}, .Unsupported_Platform
 	}
 
-	cert_open := transmute(Fn_Cert_Open_System_Store_A)open_ptr
-	cert_enum := transmute(Fn_Cert_Enum_Certificates_In_Store)enum_ptr
-	cert_close := transmute(Fn_Cert_Close_Store)close_ptr
+	cert_open  := transmute(Fn_Cert_Open_System_Store_A) open_ptr
+	cert_enum  := transmute(Fn_Cert_Enum_Certificates_In_Store) enum_ptr
+	cert_close := transmute(Fn_Cert_Close_Store) close_ptr
 
 	sys_store := cert_open(nil, "ROOT")
 	if sys_store == nil {
@@ -66,6 +66,7 @@ trust_store_load_system :: proc(allocator: Allocator = context.allocator, locati
 	defer _ = cert_close(sys_store, 0)
 
 	ctx: ^Win_Cert_Context = nil
+
 	for {
 		ctx = cert_enum(sys_store, ctx)
 		if ctx == nil do break
@@ -84,5 +85,5 @@ trust_store_load_system :: proc(allocator: Allocator = context.allocator, locati
 		trust_store_destroy(&store, location)
 		return {}, .Unknown_Ca
 	}
-	return store, .None
+	return store
 }

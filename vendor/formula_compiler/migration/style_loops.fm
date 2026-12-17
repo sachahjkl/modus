@@ -1,0 +1,293 @@
+#module migration
+
+#import "../checker"
+#import "std:lang/parser"
+#import "std:strings"
+
+@(private = "file")
+style_loop_catalog := [2]checker.Rule {
+	{id = "A3011", name = "prefer-range-loop", default_severity = .None, trigger = {kinds = {.Stmt_For}}, check = check_style_range_loop},
+	{id = "A3012", name = "prefer-element-loop", default_severity = .None, trigger = {kinds = {.Stmt_For_Range}}, check = check_style_element_loop},
+}
+
+style_loop_rules :: proc() -> []checker.Rule {
+	return style_loop_catalog[:]
+}
+
+@(private = "file")
+Loop_Proof :: struct {
+	view:       checker.Semantic_View,
+	index:      u32,
+	protected:  u32,
+	index_name: string,
+	protected_name:      string,
+	element_name:        string,
+	element_read_closed: bool,
+	cursor:      u32,
+	replacement: strings.Builder,
+}
+
+@(private = "file")
+style_loop_direct_local :: proc(view: checker.Semantic_View, node: u32) -> bool {
+	item := checker.semantic_node(view, node)
+	return item.kind == .Expr_Ident && item.b == 0 && yield_local(view, node)
+}
+
+@(private = "file")
+style_loop_collection :: proc(view: checker.Semantic_View, node: u32) -> bool {
+	if !style_loop_direct_local(view, node) do return false
+	type := checker.semantic_type(view, node)
+	info := checker.semantic_type_info(view, type)
+	return yield_fixed_array(view, type) ||
+	(info.kind == .Slice && info.index_enum == checker.TYPE_INVALID && !info.is_soa && !info.is_aosoa)
+}
+
+// Each edit replaces a plain `collection[index]` and preserves the source before it.
+@(private = "file")
+style_loop_element_read :: proc(proof: ^Loop_Proof, node: u32, write: bool) -> bool {
+	view  := proof.view
+	item  := checker.semantic_node(view, node)
+	array := checker.semantic_node(view, item.a)
+	index := checker.semantic_node(view, item.b)
+	if item.kind != .Expr_Index || !style_loop_collection(view, item.a) ||
+	!style_loop_direct_local(view, item.b) ||
+	checker.semantic_symbol(view, item.a) != proof.protected ||
+	checker.semantic_symbol(view, item.b) != proof.index ||
+	checker.semantic_type(view, node) != checker.semantic_type_info(view, checker.semantic_type(view, item.a)).element_type ||
+	!yield_scalar(view, checker.semantic_type(view, node)) do return false
+	if item.token != array.token + 1 || index.token != array.token + 2 ||
+	checker.semantic_token_kind(view, array.token + 3) != .Right_Bracket ||
+	!expression_clear_gaps(view, array.token, array.token + 3, true) do return false
+	if !write do return true
+	start := checker.semantic_token(view, array.token).start
+	close := checker.semantic_token(view, array.token + 3)
+	if start < proof.cursor do return false
+	_, gap_error  := strings.builder_write_string(&proof.replacement, checker.semantic_source(view)[proof.cursor:start])
+	_, name_error := strings.builder_write_string(&proof.replacement, proof.element_name)
+	if gap_error != .None || name_error != .None do return false
+	proof.cursor = close.start + close.length
+	return true
+}
+
+// Only scalar reads and direct collection reads can occur here. Neither can
+// make a reference to a loop binding, change a slice, or modify aliased storage.
+@(private = "file")
+style_loop_read :: proc(proof: ^Loop_Proof, node: u32, depth: int) -> bool {
+	if node == parser.NO_NODE || depth >= 64 do return false
+	view := proof.view
+	item := checker.semantic_node(view, node)
+	if item.kind == .Expr_Binary {
+		return yield_scalar(view, checker.semantic_type(view, node)) &&
+		style_loop_read(proof, item.a, depth + 1) && style_loop_read(proof, item.b, depth + 1)
+	}
+	if item.kind == .Expr_Index {
+		if proof.element_name != "" do return !proof.element_read_closed && style_loop_element_read(proof, node, true)
+		if !style_loop_collection(view, item.a) || !yield_scalar(view, checker.semantic_type(view, node)) do return false
+		return yield_value(view, item.b, 0, depth + 1)
+	}
+	forbidden := proof.index if proof.element_name != "" else u32(0)
+	return yield_value(view, node, forbidden, depth)
+}
+
+@(private = "file")
+style_loop_statement :: proc(proof: ^Loop_Proof, node: u32, depth: int = 0) -> bool {
+	if node == parser.NO_NODE || depth >= 32 do return false
+	view := proof.view
+	item := checker.semantic_node(view, node)
+	if item.flags != 0 || item.attribute_metadata != parser.NO_NODE do return false
+	#partial switch item.kind {
+	case .Stmt_Block:
+		for child := item.a; child != parser.NO_NODE; child = checker.semantic_node_next(view, child) {
+			if !style_loop_statement(proof, child, depth + 1) do return false
+		}
+
+		return true
+	case .Stmt_If:
+		return item.d == parser.NO_NODE && style_loop_read(proof, item.a, 0) &&
+		style_loop_statement(proof, item.b, depth + 1) &&
+		(item.c == parser.NO_NODE || style_loop_statement(proof, item.c, depth + 1))
+	case .Stmt_Break, .Stmt_Continue:
+		return item.a == 0
+	case .Stmt_Return:
+		return item.a == parser.NO_NODE ||
+		(checker.semantic_node_next(view, item.a) == parser.NO_NODE && style_loop_read(proof, item.a, 0))
+	case .Stmt_Var_Decl:
+		name := checker.semantic_node(view, item.a)
+		if item.a == parser.NO_NODE || name.next != parser.NO_NODE || item.b != parser.NO_NODE ||
+		item.c == parser.NO_NODE || checker.semantic_node_next(view, item.c) != parser.NO_NODE do return false
+		text := checker.semantic_token_text(view, name.token)
+		return text != proof.index_name && text != proof.protected_name && style_loop_read(proof, item.c, 0)
+	case .Stmt_Assign:
+		target := checker.semantic_node(view, item.a)
+		if target.kind != .Expr_Ident || target.next != parser.NO_NODE || item.b == parser.NO_NODE ||
+		checker.semantic_node_next(view, item.b) != parser.NO_NODE do return false
+		symbol := checker.semantic_symbol(view, item.a)
+		if symbol == proof.index || (proof.protected != 0 && symbol == proof.protected) do return false
+		blank := checker.semantic_token_text(view, target.token) == "_"
+		if !blank && (!style_loop_direct_local(view, item.a) || !yield_scalar(view, checker.semantic_type(view, item.a))) do return false
+		if !style_loop_read(proof, item.b, 0) do return false
+		// A slice can point to an existing scalar local. Reusing the element
+		// after a store to that local can hide a change to the original element.
+		if !blank do proof.element_read_closed = true
+		return true
+	}
+	return false
+}
+
+@(private = "file")
+check_style_range_loop :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for node in batch.nodes {
+		loop      := checker.semantic_node(view, node)
+		init      := checker.semantic_node(view, loop.a)
+		binding   := checker.semantic_node(view, init.a)
+		condition := checker.semantic_node(view, loop.b)
+		post      := checker.semantic_node(view, loop.c)
+		body      := checker.semantic_node(view, loop.d)
+		first     := loop.token + 1
+		if loop.flags != 0 || loop.attribute_metadata != parser.NO_NODE || init.kind != .Stmt_Var_Decl ||
+		init.flags != 0 || init.attribute_metadata != parser.NO_NODE || init.b != parser.NO_NODE ||
+		binding.kind != .Field || binding.token != first || binding.next != parser.NO_NODE ||
+		checker.semantic_type(view, init.a) != checker.TYPE_INT || !yield_local(view, init.a) ||
+		checker.semantic_token_kind(view, first + 1) != .Colon_Assign ||
+		!yield_number(view, init.c, 0) || checker.semantic_node(view, init.c).token != first + 2 ||
+		checker.semantic_token_kind(view, first + 3) != .Semicolon ||
+		condition.kind != .Expr_Binary || condition.token != first + 5 ||
+		checker.semantic_token_kind(view, condition.token) != .Less ||
+		post.kind != .Stmt_Assign || post.flags != 0 || post.attribute_metadata != parser.NO_NODE ||
+		body.kind != .Stmt_Block do continue
+
+		index := checker.semantic_symbol(view, init.a)
+		left  := checker.semantic_node(view, condition.a)
+		if left.kind != .Expr_Ident || left.token != first + 4 || checker.semantic_symbol(view, condition.a) != index do continue
+
+		upper       := checker.semantic_node(view, condition.b)
+		bound_first := first + 6
+		bound_last  := bound_first
+		bound_type  := checker.semantic_type(view, condition.b)
+		protected   := condition.b
+		if bound_type != checker.TYPE_INT && bound_type != checker.TYPE_UNTYPED_INT do continue
+		switch upper.kind {
+		case .Expr_Call:
+			protected = yield_length_argument(view, condition.b, bound_first)
+			if protected == parser.NO_NODE || !style_loop_collection(view, protected) do continue
+			bound_last += 3
+		case .Expr_Ident:
+			symbol := checker.semantic_symbol(view, condition.b)
+			info   := checker.semantic_symbol_info(view, symbol)
+			if symbol == index || upper.token != bound_first ||
+			(!style_loop_direct_local(view, condition.b) && (info.kind != .Const || info.const_is_load)) do continue
+		case .Expr_Int:
+			if upper.token != bound_first do continue
+			protected = parser.NO_NODE
+		case:
+			continue
+		}
+		if checker.semantic_token_kind(view, bound_last + 1) != .Semicolon ||
+		post.token != bound_last + 3 || checker.semantic_node(view, post.a).token != bound_last + 2 ||
+		checker.semantic_node_kind(view, post.a) != .Expr_Ident || checker.semantic_symbol(view, post.a) != index do continue
+
+		last := post.token + 1
+		step := post.b
+		if checker.semantic_token_kind(view, post.token) == .Assign {
+			value := checker.semantic_node(view, post.b)
+			if value.kind != .Expr_Binary || value.token != post.token + 2 ||
+			checker.semantic_token_kind(view, value.token) != .Plus ||
+			checker.semantic_node_kind(view, value.a) != .Expr_Ident || checker.semantic_symbol(view, value.a) != index ||
+			checker.semantic_node(view, value.a).token != post.token + 1 do continue
+			last += 2
+			step  = value.b
+		} else if checker.semantic_token_kind(view, post.token) != .Plus_Assign {
+			continue
+		}
+		if !yield_number(view, step, 1) || checker.semantic_node(view, step).token != last ||
+		body.token != last + 1 || !expression_clear_gaps(view, loop.token, body.token, true) do continue
+
+		// With a stable signed bound, the final step reaches the bound without wrapping.
+		// The body cannot write the index or bound directly, or write through an alias.
+		proof := Loop_Proof {
+			.view, .index, protected = checker.semantic_symbol(view, protected),
+			index_name = checker.semantic_token_text(view, first),
+		}
+		if protected != parser.NO_NODE do proof.protected_name = checker.semantic_token_text(view, checker.semantic_node(view, protected).token)
+		if !style_loop_statement(&proof, loop.d) do continue
+		bound := expression_text(view, bound_first, bound_last)
+		replacement, failure := strings.concatenate({proof.index_name, " in 0..<", bound}, batch.scratch)
+		if failure == .None {
+			expression_report_tokens(batch, first, last, "use a range loop for the induction variable", replacement)
+		}
+	}
+}
+
+@(private = "file")
+check_style_element_loop :: proc(batch: ^checker.Batch) {
+	view   := batch.view
+	source := checker.semantic_source(view)
+	element_name :: "element"
+	// A file-wide check also excludes an unused outer local that a new binding
+	// could shadow. Run it at most once per file, after the first structural match.
+	name_checked := false
+
+	for node in batch.nodes {
+		loop  := checker.semantic_node(view, node)
+		first := loop.token
+		if first == 0 || loop.flags != 0 || loop.attribute_metadata != parser.NO_NODE ||
+		checker.semantic_type(view, node) != checker.TYPE_INT || !yield_local(view, node) ||
+		checker.semantic_token_kind(view, first - 1) != .Keyword_For ||
+		checker.semantic_token_kind(view, first + 1) != .Keyword_In ||
+		!yield_number(view, loop.a, 0) || checker.semantic_node(view, loop.a).token != first + 2 ||
+		checker.semantic_token_kind(view, first + 3) != .Dot_Dot_Less do continue
+		collection := yield_length_argument(view, loop.b, first + 4)
+		if collection == parser.NO_NODE || !style_loop_collection(view, collection) do continue
+		body := checker.semantic_node(view, loop.c)
+		if body.kind != .Stmt_Block || body.token != first + 8 || body.a == parser.NO_NODE ||
+		!expression_clear_gaps(view, first - 1, body.token, true) do continue
+
+		proof := Loop_Proof {
+			.view, index = checker.semantic_symbol(view, node),
+			protected      = checker.semantic_symbol(view, collection),
+			index_name     = checker.semantic_token_text(view, first),
+			protected_name = checker.semantic_token_text(view, checker.semantic_node(view, collection).token),
+			.element_name,
+		}
+		// Value iteration loads at entry. Require an unconditional first read
+		// before any operation that can observe the earlier load.
+		statement := checker.semantic_node(view, body.a)
+		read      := parser.NO_NODE
+		#partial switch statement.kind {
+		case .Stmt_Assign: read = statement.b
+		case .Stmt_Var_Decl: read = statement.c
+		case .Stmt_If, .Stmt_Return: read = statement.a
+		}
+
+		for _ in 0..<64 {
+			value := checker.semantic_node(view, read)
+			if value.kind != .Expr_Binary do break
+			read = value.a
+		}
+
+		if !style_loop_element_read(&proof, read, false) do continue
+		if !name_checked {
+			if checker.semantic_module_symbol(view, element_name) != 0 do return
+
+			for token in u32(0)..<checker.semantic_token_count(view) {
+				if checker.semantic_token_text(view, token) == element_name do return
+			}
+
+			name_checked = true
+		}
+		proof.replacement    = strings.builder_make(0, batch.scratch)
+		_, name_error       := strings.builder_write_string(&proof.replacement, element_name)
+		_, keyword_error    := strings.builder_write_string(&proof.replacement, " in ")
+		_, collection_error := strings.builder_write_string(&proof.replacement, proof.protected_name)
+		if name_error != .None || keyword_error != .None || collection_error != .None do continue
+		bound       := checker.semantic_token(view, first + 7)
+		proof.cursor = bound.start + bound.length
+		if !style_loop_statement(&proof, loop.c) do continue
+		start := checker.semantic_token(view, first).start
+		if proof.cursor > start && int(proof.cursor) <= len(source) {
+			expression_report(batch, start, proof.cursor, "iterate over the collection elements directly", strings.to_string(&proof.replacement))
+		}
+	}
+}

@@ -1,0 +1,59 @@
+#module build_profile
+
+#import "std:sort"
+#import "std:strings"
+
+Run_Outcome :: enum u8 {
+	Completed,
+	Stopped,
+	Failed,
+}
+
+Run_Dependency_Kind :: enum u8 {
+	Procedure,
+	Input,
+}
+
+Run_Dependency :: struct {
+	kind:         Run_Dependency_Kind,
+	module, name: string,
+}
+
+Run :: struct {
+	file, module, callee_module, callee: string,
+	offset:       u32,
+	line, column: int,
+	nanoseconds, peak_bytes: i64,
+	outcome:      Run_Outcome,
+	dependencies: []Run_Dependency,
+	dependencies_truncated: bool,
+}
+
+Run_Summary :: struct {
+	completed, stopped, failed: int,
+	peak_bytes: i64,
+}
+
+// Ranks elapsed time. A negative duration means that the clock was unavailable.
+// The summary does not add durations because nested runs share time.
+run_rank :: proc(runs: []Run) -> Run_Summary {
+	sort.sort_slice(runs, proc(left, right: Run) -> bool {
+			if left.nanoseconds != right.nanoseconds do return left.nanoseconds > right.nanoseconds
+			order := strings.compare(left.file, right.file)
+			if order != 0 do return order < 0
+			if left.offset != right.offset do return left.offset < right.offset
+			return strings.compare(left.callee, right.callee) < 0
+		})
+	summary: Run_Summary
+
+	for run in runs {
+		summary.peak_bytes = max(summary.peak_bytes, run.peak_bytes)
+		switch run.outcome {
+		case .Completed: summary.completed += 1
+		case .Stopped: summary.stopped += 1
+		case .Failed: summary.failed += 1
+		}
+	}
+
+	return summary
+}

@@ -4,17 +4,17 @@
 
 // Growable contiguous array backed by an `Allocator`.
 // Zero-initialized value is valid and lazily adopts `context.allocator`.
-Array :: struct($Element: typeid) {
+Array :: struct ($Element: typeid) {
 	data:      [^]Element, // contiguous element storage
-	count:     int,        // number of live elements
-	capacity:  int,        // allocated element capacity
-	allocator: Allocator,  // allocator used for growth and destruction
+	count:     int, // number of live elements
+	capacity:  int, // allocated element capacity
+	allocator: Allocator, // allocator used for growth and destruction
 }
 
 // Copies count elements from source to destination, which may overlap, with the builtin copy: one move of memory at
 // run time, the values in #run. A loop over the elements checked each index and copied one element at a time.
 @(private)
-elements_copy :: proc "contextless" (destination: [^]$Element, source: [^]Element, count: int) {
+elements_copy :: proc "contextless" (destination: [^] $Element, source: [^]Element, count: int) {
 	#if size_of(Element) > 0 {
 		if count > 0 do _ = copy(destination[:count], source[:count])
 	}
@@ -22,7 +22,7 @@ elements_copy :: proc "contextless" (destination: [^]$Element, source: [^]Elemen
 
 // Creates an `Array` backed by allocator, optionally reserving capacity elements.
 array_make :: proc($Element: typeid, capacity: int = 0, allocator: Allocator = context.allocator, location := #caller_location) -> Array(Element) {
-	result := Array(Element){allocator = allocator}
+	result := Array(Element) {allocator = allocator}
 	if capacity > 0 {
 		_ = array_reserve(&result, capacity, location)
 	}
@@ -30,7 +30,7 @@ array_make :: proc($Element: typeid, capacity: int = 0, allocator: Allocator = c
 }
 
 @(private, force_no_inline)
-array_grow :: proc(array: ^Array($Element), minimum_capacity: int, location: Source_Place) -> memory.Allocator_Error {
+array_grow :: proc(array: ^Array($Element), minimum_capacity: int, location: Source_Place, items: []Element = nil) -> memory.Allocator_Error {
 	if array == nil || minimum_capacity < 0 do return .Invalid_Argument
 	if array.allocator.procedure == nil {
 		array.allocator = context.allocator
@@ -42,6 +42,7 @@ array_grow :: proc(array: ^Array($Element), minimum_capacity: int, location: Sou
 	if element_size == 0 {
 		new_capacity := array.capacity
 		if new_capacity < 8 do new_capacity = 8
+
 		for new_capacity < minimum_capacity {
 			if new_capacity > int(0x3FFF_FFFF_FFFF_FFFF) {
 				new_capacity = minimum_capacity
@@ -49,6 +50,7 @@ array_grow :: proc(array: ^Array($Element), minimum_capacity: int, location: Sou
 			}
 			new_capacity *= 2
 		}
+
 		array.capacity = new_capacity
 		return .None
 	}
@@ -58,6 +60,7 @@ array_grow :: proc(array: ^Array($Element), minimum_capacity: int, location: Sou
 
 	new_capacity := array.capacity
 	if new_capacity < 8 do new_capacity = 8
+
 	for new_capacity < minimum_capacity {
 		if new_capacity > max_elements / 2 {
 			new_capacity = minimum_capacity
@@ -65,6 +68,7 @@ array_grow :: proc(array: ^Array($Element), minimum_capacity: int, location: Sou
 		}
 		new_capacity *= 2
 	}
+
 	if new_capacity > max_elements do new_capacity = max_elements
 
 	buffer, alloc_err := memory.make_slice_non_zeroed(Element, new_capacity, array.allocator, location)
@@ -74,10 +78,12 @@ array_grow :: proc(array: ^Array($Element), minimum_capacity: int, location: Sou
 	if alloc_err != .None do return alloc_err
 
 	elements_copy(raw_data(buffer), array.data, array.count)
+	// The source can be a slice of the storage we are about to free.
+	if len(items) > 0 do elements_copy(raw_data(buffer[array.count:]), raw_data(items), len(items))
 	if array.data != nil && array.capacity > 0 {
 		memory.free(array.data[:array.capacity], array.allocator, location)
 	}
-	array.data = raw_data(buffer)
+	array.data     = raw_data(buffer)
 	array.capacity = new_capacity
 	return .None
 }
@@ -104,24 +110,18 @@ array_append :: proc(array: ^Array($Element), value: Element, location := #calle
 
 // Appends zero or more values to the end of array in a single reservation.
 append_many :: proc(array: ^Array($Element), items: ..Element, location := #caller_location) -> memory.Allocator_Error {
-	if array == nil do return .Invalid_Argument
-	if len(items) == 0 do return .None
-	if array.count + len(items) > array.capacity {
-		if err := array_grow(array, array.count + len(items), location); err != .None do return err
-	}
-	elements_copy(array.data[array.count:], raw_data(items), len(items))
-	array.count += len(items)
-	return .None
+	return append_slice(array, items, location)
 }
 
 // Appends every element of items to the end of array.
 append_slice :: proc(array: ^Array($Element), items: []Element, location := #caller_location) -> memory.Allocator_Error {
 	if array == nil do return .Invalid_Argument
 	if len(items) == 0 do return .None
-	if array.count + len(items) > array.capacity {
-		if err := array_grow(array, array.count + len(items), location); err != .None do return err
+	if len(items) > array.capacity - array.count {
+		if err := array_grow(array, array.count + len(items), location, items); err != .None do return err
+	} else {
+		elements_copy(array.data[array.count:], raw_data(items), len(items))
 	}
-	elements_copy(array.data[array.count:], raw_data(items), len(items))
 	array.count += len(items)
 	return .None
 }
@@ -152,7 +152,8 @@ array_resize :: proc(array: ^Array($Element), new_count: int, location := #calle
 	}
 	if new_count > array.count && size_of(Element) > 0 && array.data != nil {
 		zero: Element
-		for index in array.count ..< new_count {
+
+		for index in array.count..<new_count {
 			array.data[index] = zero
 		}
 	}
@@ -175,8 +176,8 @@ array_shrink :: proc(array: ^Array($Element), new_capacity: int = -1, location :
 		if array.data != nil && array.capacity > 0 && size_of(Element) > 0 {
 			memory.free(array.data[:array.capacity], array.allocator, location)
 		}
-		array.data = nil
-		array.count = 0
+		array.data     = nil
+		array.count    = 0
 		array.capacity = 0
 		return .None
 	}
@@ -194,7 +195,7 @@ array_shrink :: proc(array: ^Array($Element), new_capacity: int = -1, location :
 	if alloc_err != .None do return alloc_err
 	elements_copy(raw_data(buffer), array.data, array.count)
 	memory.free(array.data[:array.capacity], array.allocator, location)
-	array.data = raw_data(buffer)
+	array.data     = raw_data(buffer)
 	array.capacity = target
 	return .None
 }
@@ -218,9 +219,10 @@ ordered_remove :: proc(array: ^Array($Element), index: int) -> bool {
 	if array == nil || index < 0 || index >= array.count do return false
 	last := array.count - 1
 	if size_of(Element) > 0 && array.data != nil {
-		for cursor in index ..< last {
+		for cursor in index..<last {
 			array.data[cursor] = array.data[cursor + 1]
 		}
+
 		zero: Element
 		array.data[last] = zero
 	}
@@ -255,14 +257,16 @@ remove_range :: proc(array: ^Array($Element), low: int, high: int) {
 	if end > array.count do end = array.count
 	if start >= end do return
 
-	removed := end - start
+	removed   := end - start
 	new_count := array.count - removed
 	if array.data != nil && size_of(Element) > 0 {
-		for index in start ..< new_count {
+		for index in start..<new_count {
 			array.data[index] = array.data[index + removed]
 		}
+
 		zero: Element
-		for index in new_count ..< array.count {
+
+		for index in new_count..<array.count {
 			array.data[index] = zero
 		}
 	}
@@ -287,7 +291,7 @@ array_destroy :: proc(array: ^Array($Element), location := #caller_location) {
 	if array.data != nil && array.capacity > 0 && size_of(Element) > 0 {
 		memory.free(array.data[:array.capacity], array.allocator, location)
 	}
-	array.data = nil
-	array.count = 0
+	array.data     = nil
+	array.count    = 0
 	array.capacity = 0
 }

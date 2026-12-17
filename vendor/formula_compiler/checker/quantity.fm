@@ -1,0 +1,53 @@
+#module checker
+
+#import "std:lang/lexer"
+
+SI_DIMENSIONS :: 7
+
+type_is_quantity :: proc(p: ^Program, id: Type_Id) -> bool {
+	info        := &p.types[id]
+	declaration := info.declaration
+	return info.kind == .Struct && declaration != nil && declaration.poly_arg_count == SI_DIMENSIONS &&
+	p.modules[declaration.module_index].output_path == "std:math" && p.symbols[declaration.poly_origin_sym].name == "Quantity"
+}
+
+quantity_binary :: proc(bc: ^Body_Checker, node: u32, operator: lexer.Token_Kind, left, right: Type_Id) -> Type_Id {
+	p := bc.program
+	if operator == .Plus || operator == .Minus {
+		if left == right do return left
+		program_error(p, bc.file_index, error_place_node(node), "quantity addition and subtraction require equal dimensions", "E4178")
+		return TYPE_INVALID
+	}
+	if operator != .Star && operator != .Slash {
+		program_error(p, bc.file_index, error_place_node(node), "quantities take only +, -, * and /", "E4179")
+		return TYPE_INVALID
+	}
+	left_quantity  := type_is_quantity(p, left)
+	right_quantity := type_is_quantity(p, right)
+	source         := left if left_quantity else right
+	if !left_quantity || !right_quantity {
+		scalar := right if left_quantity else left
+		if !type_is_float(p, scalar) && !type_is_integer(p, scalar) {
+			program_error(p, bc.file_index, error_place_node(node), "a quantity requires a numeric scale", "E4180")
+			return TYPE_INVALID
+		}
+		if left_quantity || operator == .Star do return source
+	}
+	exponents: [SI_DIMENSIONS]i64
+
+	for index in u32(0)..<SI_DIMENSIONS {
+		first    := p.poly_arg_vals[p.types[left].declaration.poly_first_arg + index] if left_quantity else i64(0)
+		second   := p.poly_arg_vals[p.types[right].declaration.poly_first_arg + index]
+		combined := i128(first) + i128(second) if operator == .Star else i128(first) - i128(second)
+		if combined < i128(min(i64)) || combined > i128(max(i64)) {
+			program_error(p, bc.file_index, error_place_node(node), "quantity dimension exponent exceeds the signed 64-bit range", "E4181")
+			return TYPE_INVALID
+		}
+		exponents[index] = i64(combined)
+	}
+
+	info  := p.types[source].declaration
+	start := info.poly_first_arg
+	end   := start + SI_DIMENSIONS
+	return instantiate_record(p, info.poly_origin_sym, p.poly_type_args[start:end], p.poly_arg_is_val[start:end], exponents, bc.file_index, p.files[bc.file_index].ast.nodes[node].token)
+}

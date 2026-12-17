@@ -5,16 +5,17 @@
 // and structured streaming JSON output.
 
 #import "std:encoding/json"
+#import "std:lang/lexer"
 #import "std:memory"
 #import "std:strings"
 #import "../checker"
 
-JSON_MAX_DEPTH        :: 64
+JSON_MAX_DEPTH :: 64
 DOC_MAX_COMMENT_LINES :: 64
-DOC_MAX_BLOCK_LINES   :: 1024
-DOC_INDENT_SENTINEL   :: 1_000_000
-DOC_MAX_ATTR_LINES    :: 32
-DOC_MAX_DECL_REFS     :: 64
+DOC_MAX_BLOCK_LINES :: 1024
+DOC_INDENT_SENTINEL :: 1_000_000
+DOC_MAX_ATTR_LINES :: 32
+DOC_MAX_DECL_REFS :: 64
 
 // Structured streaming JSON writer mirroring `std:encoding/json`'s `Writer` API
 // over `strings.Builder` without polymorphic `std:io` dispatch so the zero-C
@@ -33,7 +34,7 @@ Json_Writer :: struct {
 }
 
 jw_make :: proc(b: ^strings.Builder) -> Json_Writer {
-	return Json_Writer{builder = b}
+	return Json_Writer {builder = b}
 }
 
 jw_begin_value :: proc(w: ^Json_Writer) {
@@ -56,7 +57,7 @@ jw_object_begin :: proc(w: ^Json_Writer) {
 	_ = strings.builder_write_byte(w.builder, '{')
 	if w.depth < len(w.containers) {
 		w.containers[w.depth] = .Object
-		w.counts[w.depth] = 0
+		w.counts[w.depth]     = 0
 		w.depth += 1
 	}
 }
@@ -71,7 +72,7 @@ jw_array_begin :: proc(w: ^Json_Writer) {
 	_ = strings.builder_write_byte(w.builder, '[')
 	if w.depth < len(w.containers) {
 		w.containers[w.depth] = .Array
-		w.counts[w.depth] = 0
+		w.counts[w.depth]     = 0
 		w.depth += 1
 	}
 }
@@ -128,108 +129,153 @@ jw_kv_int :: proc(w: ^Json_Writer, key: string, value: i64) {
 
 is_primitive_type_name :: proc(name: string) -> bool {
 	return checker.primitive_type_lookup(name) != checker.TYPE_INVALID ||
-	       name == "Context" || name == "Source_Place" || name == "Allocator" || name == "Logger" || name == "Code"
+	name == "Context" || name == "Source_Place" || name == "Allocator" || name == "Logger" || name == "Code"
 }
 
-is_ident_char :: proc "contextless" (ch: u8) -> bool {
-	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
+// The CLI and LPF must select the same documentation and source location.
+module_documentation :: proc(arena: ^memory.Arena, program: ^checker.Program, index: checker.Module_Id) -> (text: string, file: checker.File_Id) {
+	mod := &program.modules[index]
+	if mod.collection == "base" do return base_module_documentation(mod.name), checker.NO_FILE
+	named := strings.concatenate({mod.name, ".fm"}, memory.arena_allocator(arena)) or_else ""
+	file   = checker.NO_FILE
+	best  := 0
+
+	for i := mod.first_file; i < mod.first_file + mod.file_count; i += 1 {
+		source := &program.files[i]
+		if source.module_index != index || source.origin_file != checker.File_Id(i) do continue
+		if file == checker.NO_FILE do file = checker.File_Id(i)
+		base     := path_basename(source.path)
+		priority := 1
+		if base == named do priority = 2
+		if base == "doc.fm" do priority = 3
+		if priority <= best do continue
+		comment := extract_module_doc(arena, source.ast.source)
+		if len(comment) == 0 do continue
+		text, file, best = comment, checker.File_Id(i), priority
+		if best == 3 do break
+	}
+
+	return
 }
 
 path_basename :: proc(path: string) -> string {
-	bytes := transmute([]u8)path
+	bytes := transmute([]u8) path
+
 	for i := len(bytes) - 1; i >= 0; i -= 1 {
-		if bytes[i] == '/' || bytes[i] == '\\' {
-			return path[i + 1:]
-		}
+		if bytes[i] == '/' || bytes[i] == '\\' do return path[i + 1:]
 	}
+
 	return path
 }
 
 // Extracts consecutive `//` doc comment lines immediately preceding `decl_offset` in `source`.
 extract_preceding_doc :: proc(arena: ^memory.Arena, source: string, decl_offset: u32) -> string {
-	bytes := transmute([]u8)source
-	pos := int(decl_offset)
+	bytes := transmute([]u8) source
+	pos   := int(decl_offset)
+
 	for pos > 0 && bytes[pos - 1] != '\n' do pos -= 1
+
 	// Skip attribute lines `@(...)` or `@...` directly above the declaration.
 	for pos > 0 {
 		line_end := pos - 1
 		if line_end >= 0 && bytes[line_end] == '\r' do line_end -= 1
 		ls := line_end
+
 		for ls > 0 && bytes[ls - 1] != '\n' do ls -= 1
-		line := trim_ws(source[ls : line_end + 1])
+
+		line := trim_ws(source[ls:line_end + 1])
 		if strings.has_prefix(line, "@") {
 			pos = ls
 			continue
 		}
 		break
 	}
+
 	lines: [DOC_MAX_COMMENT_LINES]string
 	lcount := 0
+
 	for pos > 0 && lcount < DOC_MAX_COMMENT_LINES {
 		line_end := pos - 1
 		if line_end < 0 do break
 		if bytes[line_end] == '\r' && line_end > 0 do line_end -= 1
 		ls := line_end
+
 		for ls > 0 && bytes[ls - 1] != '\n' do ls -= 1
-		line := trim_ws(source[ls : line_end + 1])
+
+		line := trim_ws(source[ls:line_end + 1])
 		if !strings.has_prefix(line, "//") do break
 		content := line[2:]
 		if len(content) > 0 && content[0] == ' ' do content = content[1:]
 		lines[lcount] = content
-		lcount += 1
+		lcount       += 1
 		pos = ls
 	}
+
 	if lcount == 0 do return ""
 	b := strings.builder_make(0, memory.arena_allocator(arena))
+
 	for i := lcount - 1; i >= 0; i -= 1 {
 		if i < lcount - 1 do _ = strings.builder_write_byte(&b, '\n')
 		_, _ = strings.builder_write_string(&b, lines[i])
 	}
+
 	return strings.to_string(&b)
 }
 
 // Normalizes the body of a `/* ... */` module doc comment by stripping leading/trailing
 // blank lines and removing common leading indentation across non-empty lines.
 normalize_block_doc :: proc(arena: ^memory.Arena, raw_body: string) -> string {
-	bytes := transmute([]u8)raw_body
-	n := len(bytes)
+	bytes := transmute([]u8) raw_body
+	n     := len(bytes)
 	lines_raw, ok := memory.arena_allocate_bytes(arena, DOC_MAX_BLOCK_LINES * size_of(string), align_of(string))
 	if !ok do return trim_ws(raw_body)
-	lines := ([^]string)(raw_data(lines_raw))[:DOC_MAX_BLOCK_LINES]
+	lines  := ([^]string)(raw_data(lines_raw))[:DOC_MAX_BLOCK_LINES]
 	lcount := 0
-	pos := 0
+	pos    := 0
+
 	for pos <= n && lcount < DOC_MAX_BLOCK_LINES {
 		ls := pos
+
 		for pos < n && bytes[pos] != '\n' do pos += 1
+
 		le := pos
 		if le > ls && bytes[le - 1] == '\r' do le -= 1
 		lines[lcount] = raw_body[ls:le]
-		lcount += 1
+		lcount       += 1
 		if pos >= n do break
 		pos += 1
 	}
 
 	// Trim leading and trailing blank lines.
 	first := 0
+
 	for first < lcount && len(trim_ws(lines[first])) == 0 do first += 1
+
 	last := lcount
+
 	for last > first && len(trim_ws(lines[last - 1])) == 0 do last -= 1
+
 	if first >= last do return ""
 
 	// Compute common leading space/tab indentation across non-empty lines.
 	min_indent := DOC_INDENT_SENTINEL
-	for i in first ..< last {
+
+	for i in first..<last {
 		line := lines[i]
 		if len(trim_ws(line)) == 0 do continue
-		lb := transmute([]u8)line
+		lb     := transmute([]u8) line
 		indent := 0
+
 		for indent < len(lb) && (lb[indent] == ' ' || lb[indent] == '\t') do indent += 1
+
 		if indent < min_indent do min_indent = indent
 	}
+
 	if min_indent == DOC_INDENT_SENTINEL do min_indent = 0
 
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	for i in first ..< last {
+
+	for i in first..<last {
 		if i > first do _ = strings.builder_write_byte(&b, '\n')
 		line := lines[i]
 		if len(trim_ws(line)) == 0 do continue
@@ -237,10 +283,13 @@ normalize_block_doc :: proc(arena: ^memory.Arena, raw_body: string) -> string {
 		if start > len(line) do start = len(line)
 		// Trim trailing whitespace on each line while preserving relative indentation.
 		end := len(line)
-		lb := transmute([]u8)line
+		lb  := transmute([]u8) line
+
 		for end > start && (lb[end - 1] == ' ' || lb[end - 1] == '\t' || lb[end - 1] == '\r') do end -= 1
+
 		_, _ = strings.builder_write_string(&b, line[start:end])
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -248,13 +297,16 @@ normalize_block_doc :: proc(arena: ^memory.Arena, raw_body: string) -> string {
 // Supports both `/* ... */` Markdown block comments (nested-aware, dedented)
 // and consecutive `//` line comments.
 extract_module_doc :: proc(arena: ^memory.Arena, source: string) -> string {
-	bytes := transmute([]u8)source
-	n := len(bytes)
-	pos := 0
+	bytes := transmute([]u8) source
+	n     := len(bytes)
+	pos   := 0
 	found_module := false
+
 	for pos < n {
 		ls := pos
+
 		for pos < n && bytes[pos] != '\n' do pos += 1
+
 		line := trim_ws(source[ls:pos])
 		if pos < n && bytes[pos] == '\n' do pos += 1
 		if strings.has_prefix(line, "#module ") || strings.has_prefix(line, "#module\t") {
@@ -262,12 +314,15 @@ extract_module_doc :: proc(arena: ^memory.Arena, source: string) -> string {
 			break
 		}
 	}
+
 	if !found_module do return ""
 
 	// Skip blank lines after `#module <name>`.
 	for pos < n {
 		ls := pos
+
 		for pos < n && bytes[pos] != '\n' do pos += 1
+
 		line := trim_ws(source[ls:pos])
 		if len(line) == 0 {
 			if pos < n && bytes[pos] == '\n' do pos += 1
@@ -276,21 +331,24 @@ extract_module_doc :: proc(arena: ^memory.Arena, source: string) -> string {
 		pos = ls
 		break
 	}
+
 	if pos >= n do return ""
 
 	// Skip leading horizontal whitespace on the first non-empty line.
 	cur := pos
+
 	for cur < n && (bytes[cur] == ' ' || bytes[cur] == '\t') do cur += 1
 
 	// Form 1: Markdown block comment `/* ... */`.
 	if cur + 1 < n && bytes[cur] == '/' && bytes[cur + 1] == '*' {
 		body_start := cur + 2
-		scan := body_start
-		depth := 1
+		scan       := body_start
+		depth      := 1
+
 		for scan + 1 < n && depth > 0 {
 			if bytes[scan] == '/' && bytes[scan + 1] == '*' {
 				depth += 1
-				scan += 2
+				scan  += 2
 			} else if bytes[scan] == '*' && bytes[scan + 1] == '/' {
 				depth -= 1
 				if depth == 0 do break
@@ -299,6 +357,7 @@ extract_module_doc :: proc(arena: ^memory.Arena, source: string) -> string {
 				scan += 1
 			}
 		}
+
 		if depth == 0 {
 			return normalize_block_doc(arena, source[body_start:scan])
 		}
@@ -306,20 +365,24 @@ extract_module_doc :: proc(arena: ^memory.Arena, source: string) -> string {
 	}
 
 	// Form 2: Consecutive `//` comment lines.
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b     := strings.builder_make(0, memory.arena_allocator(arena))
 	count := 0
+
 	for pos < n {
 		ls := pos
+
 		for pos < n && bytes[pos] != '\n' do pos += 1
+
 		line := trim_ws(source[ls:pos])
 		if pos < n && bytes[pos] == '\n' do pos += 1
 		if !strings.has_prefix(line, "//") do break
 		content := line[2:]
 		if len(content) > 0 && content[0] == ' ' do content = content[1:]
 		if count > 0 do _ = strings.builder_write_byte(&b, '\n')
-		_, _ = strings.builder_write_string(&b, content)
+		_, _   = strings.builder_write_string(&b, content)
 		count += 1
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -327,14 +390,17 @@ extract_module_doc :: proc(arena: ^memory.Arena, source: string) -> string {
 // paragraph up to the first blank line, heading, or fenced code block).
 extract_doc_summary :: proc(arena: ^memory.Arena, doc: string) -> string {
 	if len(doc) == 0 do return ""
-	bytes := transmute([]u8)doc
-	n := len(bytes)
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	pos := 0
+	bytes   := transmute([]u8) doc
+	n       := len(bytes)
+	b       := strings.builder_make(0, memory.arena_allocator(arena))
+	pos     := 0
 	started := false
+
 	for pos < n {
 		ls := pos
+
 		for pos < n && bytes[pos] != '\n' do pos += 1
+
 		line := trim_ws(doc[ls:pos])
 		if pos < n && bytes[pos] == '\n' do pos += 1
 		if len(line) == 0 {
@@ -346,21 +412,26 @@ extract_doc_summary :: proc(arena: ^memory.Arena, doc: string) -> string {
 			break
 		}
 		if started do _ = strings.builder_write_byte(&b, ' ')
-		_, _ = strings.builder_write_string(&b, line)
+		_, _    = strings.builder_write_string(&b, line)
 		started = true
 	}
+
 	return strings.to_string(&b)
 }
 
 // Extracts concise declaration signature from source starting at `decl_offset` up to `{` / `---`.
 extract_decl_signature :: proc(source: string, decl_offset: u32) -> string {
-	bytes := transmute([]u8)source
-	n := len(bytes)
+	bytes := transmute([]u8) source
+	n     := len(bytes)
 	start := int(decl_offset)
+
 	for start > 0 && bytes[start - 1] != '\n' do start -= 1
+
 	for start < n && (bytes[start] == ' ' || bytes[start] == '\t') do start += 1
-	end := start
+
+	end         := start
 	paren_depth := 0
+
 	for end < n {
 		ch := bytes[end]
 		if ch == '(' || ch == '[' do paren_depth += 1
@@ -372,44 +443,55 @@ extract_decl_signature :: proc(source: string, decl_offset: u32) -> string {
 		}
 		end += 1
 	}
+
 	return trim_ws(source[start:end])
 }
 
 // Emits JSON array of attribute strings directly preceding `decl_offset`.
 write_decl_attributes_json :: proc(w: ^Json_Writer, source: string, decl_offset: u32) {
-	bytes := transmute([]u8)source
-	pos := int(decl_offset)
+	bytes := transmute([]u8) source
+	pos   := int(decl_offset)
+
 	for pos > 0 && bytes[pos - 1] != '\n' do pos -= 1
+
 	lines: [DOC_MAX_ATTR_LINES]string
 	lcount := 0
+
 	for pos > 0 && lcount < DOC_MAX_ATTR_LINES {
 		line_end := pos - 1
 		if line_end < 0 do break
 		if bytes[line_end] == '\r' && line_end > 0 do line_end -= 1
 		ls := line_end
+
 		for ls > 0 && bytes[ls - 1] != '\n' do ls -= 1
-		line := trim_ws(source[ls : line_end + 1])
+
+		line := trim_ws(source[ls:line_end + 1])
 		if !strings.has_prefix(line, "@") do break
 		lines[lcount] = line
-		lcount += 1
+		lcount       += 1
 		pos = ls
 	}
+
 	jw_array_begin(w)
+
 	for i := lcount - 1; i >= 0; i -= 1 {
 		line := lines[i]
 		if strings.has_prefix(line, "@(") && strings.has_suffix(line, ")") && len(line) >= 3 {
-			inner := line[2 : len(line) - 1]
-			ib := transmute([]u8)inner
-			p := 0
+			inner := line[2:len(line) - 1]
+			ib    := transmute([]u8) inner
+			p     := 0
 			depth := 0
+
 			for p < len(ib) {
 				seg_start := p
+
 				for p < len(ib) {
 					if ib[p] == '(' || ib[p] == '[' do depth += 1
 					else if (ib[p] == ')' || ib[p] == ']') && depth > 0 do depth -= 1
 					else if ib[p] == ',' && depth == 0 do break
 					p += 1
 				}
+
 				item := trim_ws(inner[seg_start:p])
 				if len(item) > 0 do jw_string(w, item)
 				if p < len(ib) && ib[p] == ',' do p += 1
@@ -418,27 +500,37 @@ write_decl_attributes_json :: proc(w: ^Json_Writer, source: string, decl_offset:
 			jw_string(w, trim_ws(line[1:]))
 		}
 	}
+
 	jw_array_end(w)
 }
 
 // Emits JSON array of `{"param":"T","interface":"Iface"}` extracted from `$Param/Iface` in `sig`.
 write_decl_interfaces_json :: proc(w: ^Json_Writer, sig: string) {
 	jw_array_begin(w)
-	bytes := transmute([]u8)sig
-	n := len(bytes)
-	i := 0
+	bytes := transmute([]u8) sig
+	n     := len(bytes)
+	i     := 0
+
 	for i < n {
 		if bytes[i] == '$' {
-			i += 1
+			i  += 1
 			ps := i
-			for i < n && is_ident_char(bytes[i]) do i += 1
+
+			for i < n && lexer.is_identifier_part(bytes[i]) do i += 1
+
 			pe := i
+
 			for i < n && (bytes[i] == ' ' || bytes[i] == '\t') do i += 1
+
 			if pe > ps && i < n && bytes[i] == '/' {
 				i += 1
+
 				for i < n && (bytes[i] == ' ' || bytes[i] == '\t') do i += 1
+
 				istart := i
-				for i < n && (is_ident_char(bytes[i]) || bytes[i] == '.') do i += 1
+
+				for i < n && (lexer.is_identifier_part(bytes[i]) || bytes[i] == '.') do i += 1
+
 				if i > istart {
 					jw_object_begin(w)
 					jw_kv_string(w, "param", sig[ps:pe])
@@ -450,6 +542,7 @@ write_decl_interfaces_json :: proc(w: ^Json_Writer, sig: string) {
 		}
 		i += 1
 	}
+
 	jw_array_end(w)
 }
 
@@ -460,17 +553,20 @@ write_decl_where_json :: proc(w: ^Json_Writer, sig: string) {
 	if wi >= 0 {
 		rest := trim_ws(sig[wi + 7:])
 		if len(rest) > 0 {
-			rb := transmute([]u8)rest
-			p := 0
+			rb    := transmute([]u8) rest
+			p     := 0
 			depth := 0
+
 			for p < len(rb) {
 				s := p
+
 				for p < len(rb) {
 					if rb[p] == '(' || rb[p] == '[' do depth += 1
 					else if (rb[p] == ')' || rb[p] == ']') && depth > 0 do depth -= 1
 					else if rb[p] == ',' && depth == 0 do break
 					p += 1
 				}
+
 				clause := trim_ws(rest[s:p])
 				if len(clause) > 0 do jw_string(w, clause)
 				if p < len(rb) && rb[p] == ',' do p += 1
@@ -486,11 +582,11 @@ write_decl_refs_json :: proc(w: ^Json_Writer, p: ^checker.Program, sym: checker.
 	seen: [DOC_MAX_DECL_REFS]string
 	scount := 0
 	if sym.kind == .Proc_Group {
-		for mi in u32(0) ..< sym.member_count {
-			mname := p.symbols[p.group_members[sym.first_member + mi]].name
+		for mi in u32(0)..<sym.kind_data.group.member_count {
+			mname := p.symbols[p.group_members[sym.kind_data.group.first_member + mi]].name
 			if scount < DOC_MAX_DECL_REFS {
 				seen[scount] = mname
-				scount += 1
+				scount      += 1
 			}
 		}
 	}
@@ -498,41 +594,54 @@ write_decl_refs_json :: proc(w: ^Json_Writer, p: ^checker.Program, sym: checker.
 	if cc := strings.index_string(sig, "::"); cc >= 0 {
 		start = cc + 2
 	}
-	bytes := transmute([]u8)sig
-	n := len(bytes)
-	i := start
+	bytes := transmute([]u8) sig
+	n     := len(bytes)
+	i     := start
+
 	for i < n && scount < DOC_MAX_DECL_REFS {
 		if bytes[i] == '"' {
 			i += 1
+
 			for i < n && bytes[i] != '"' {
 				if bytes[i] == '\\' && i + 1 < n do i += 2
 				else do i += 1
 			}
+
 			if i < n do i += 1
 			continue
 		}
 		if bytes[i] == '$' {
 			i += 1
-			for i < n && is_ident_char(bytes[i]) do i += 1
+
+			for i < n && lexer.is_identifier_part(bytes[i]) do i += 1
+
 			continue
 		}
 		if (bytes[i] >= 'A' && bytes[i] <= 'Z') || (bytes[i] >= 'a' && bytes[i] <= 'z') {
 			s := i
-			for i < n && is_ident_char(bytes[i]) do i += 1
+
+			for i < n && lexer.is_identifier_part(bytes[i]) do i += 1
+
 			if i < n && bytes[i] == '.' && i + 1 < n && bytes[i + 1] >= 'A' && bytes[i + 1] <= 'Z' {
 				i += 1
-				for i < n && is_ident_char(bytes[i]) do i += 1
+
+				for i < n && lexer.is_identifier_part(bytes[i]) do i += 1
+
 				cand := sig[s:i]
 				if cand != sym.name {
 					dup := false
-					for k in 0 ..< scount do if seen[k] == cand { dup = true; break }
+
+					for k in 0..<scount do if seen[k] == cand { dup = true; break }
+
 					if !dup { seen[scount] = cand; scount += 1 }
 				}
 			} else if bytes[s] >= 'A' && bytes[s] <= 'Z' {
 				cand := sig[s:i]
 				if cand != sym.name && !is_primitive_type_name(cand) {
 					dup := false
-					for k in 0 ..< scount do if seen[k] == cand { dup = true; break }
+
+					for k in 0..<scount do if seen[k] == cand { dup = true; break }
+
 					if !dup { seen[scount] = cand; scount += 1 }
 				}
 			}
@@ -540,9 +649,11 @@ write_decl_refs_json :: proc(w: ^Json_Writer, p: ^checker.Program, sym: checker.
 		}
 		i += 1
 	}
-	for k in 0 ..< scount {
+
+	for k in 0..<scount {
 		jw_string(w, seen[k])
 	}
+
 	jw_array_end(w)
 }
 
@@ -581,8 +692,8 @@ write_base_decl_begin :: proc(w: ^Json_Writer, name: string, kind: string, file:
 	jw_kv_string(w, "doc", doc)
 	jw_key(w, "attributes"); jw_array_begin(w); jw_array_end(w)
 	jw_key(w, "interfaces"); jw_array_begin(w); jw_array_end(w)
-	jw_key(w, "where");      jw_array_begin(w); jw_array_end(w)
-	jw_key(w, "refs");       jw_array_begin(w); jw_array_end(w)
+	jw_key(w, "where"); jw_array_begin(w); jw_array_end(w)
+	jw_key(w, "refs"); jw_array_begin(w); jw_array_end(w)
 }
 
 write_base_decl :: proc(w: ^Json_Writer, name: string, kind: string, file: string, line: i64, sig: string, doc: string) {
@@ -603,6 +714,7 @@ write_base_struct :: proc(w: ^Json_Writer, name: string, file: string, line: i64
 	jw_kv_bool(w, "raw_union", raw_union)
 	jw_key(w, "fields")
 	jw_array_begin(w)
+
 	for f in fields {
 		jw_object_begin(w)
 		jw_kv_string(w, "name", f.name)
@@ -612,6 +724,7 @@ write_base_struct :: proc(w: ^Json_Writer, name: string, file: string, line: i64
 		jw_kv_string(w, "doc", f.doc)
 		jw_object_end(w)
 	}
+
 	jw_array_end(w)
 	jw_object_end(w)
 }
@@ -623,6 +736,7 @@ write_base_enum :: proc(w: ^Json_Writer, name: string, file: string, line: i64, 
 	jw_kv_string(w, "backing", backing)
 	jw_key(w, "members")
 	jw_array_begin(w)
+
 	for m in members {
 		jw_object_begin(w)
 		jw_kv_string(w, "name", m.name)
@@ -630,6 +744,7 @@ write_base_enum :: proc(w: ^Json_Writer, name: string, file: string, line: i64, 
 		jw_kv_string(w, "doc", m.doc)
 		jw_object_end(w)
 	}
+
 	jw_array_end(w)
 	jw_object_end(w)
 }
@@ -638,12 +753,14 @@ write_base_union :: proc(w: ^Json_Writer, name: string, file: string, line: i64,
 	write_base_decl_begin(w, name, "union", file, line, sig, doc, polymorphic)
 	jw_key(w, "variants")
 	jw_array_begin(w)
+
 	for v in variants {
 		jw_object_begin(w)
 		jw_kv_string(w, "type", v.type)
 		jw_kv_string(w, "doc", v.doc)
 		jw_object_end(w)
 	}
+
 	jw_array_end(w)
 	jw_object_end(w)
 }
@@ -678,20 +795,29 @@ write_base_module_header :: proc(w: ^Json_Writer, name: string, target_path: str
 	jw_array_begin(w)
 }
 
-emit_base_module_docs :: proc(arena: ^memory.Arena, rest: string, target_path: string) -> int {
+base_module_documentation :: proc(name: string) -> string {
+	if name == "builtin" do return "Prelude types, language builtins, and runtime bounds helpers loaded automatically into every Formula compile."
+	if name == "compiler" do return "Compile-time build program API: workspaces, incremental messages, declarations, type introspection, and artifact emission."
+	if name == "intrinsics" do return "Low-level compiler intrinsics: memory access, atomics, bit operations, compile-time type queries, SIMD, and x86-64 instructions."
+	if name == "target" do return "Compile target architecture, operating system, and byte order constants."
+	if name == "runtime" do return "Minimal host memory primitives used by translated modus tests."
+	return ""
+}
+
+emit_base_module_docs :: proc(arena: ^memory.Arena, rest: string, target_path: string, streams: Streams) -> int {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
 	w := jw_make(&b)
 	if rest == "builtin" {
-		write_base_module_header(&w, rest, target_path, "Prelude types, language builtins, and runtime bounds helpers loaded automatically into every Formula compile.", "base:builtin/builtin.fm")
+		write_base_module_header(&w, rest, target_path, base_module_documentation(rest), "base:builtin/builtin.fm")
 
-		maybe_variants := [1]Base_Variant{
+		maybe_variants := [1]Base_Variant {
 			{type = "T", doc = "The present value when non-nil."},
 		}
 		write_base_union(
 			&w, "Maybe", "base:builtin/builtin.fm", 4,
 			"Maybe :: union($T: typeid)",
 			"A value, or nothing: the union of one variant `T` and `nil`. Test presence with `is`, provide a fallback with `or_else`, or unwrap with `.?`. For pointer-like `T` (`^U`, `rawptr`, `cstring`, `proc`), `Maybe(T)` uses a zero-overhead nil niche with no tag byte.",
-			true, maybe_variants[:],
+			true, maybe_variants,
 		)
 
 		write_base_poly_decl(
@@ -700,7 +826,7 @@ emit_base_module_docs :: proc(arena: ^memory.Arena, rest: string, target_path: s
 			"Atomic wrapper for an integer, boolean, enum, or pointer value of size 1, 2, 4, or 8 bytes. Supports methods `.load(order)`, `.store(value, order)`, `.add(delta, order)`, `.sub(delta, order)`, `.and(mask, order)`, `.or(mask, order)`, `.xor(mask, order)`, `.exchange(value, order)`, and `.compare_exchange(expected, desired, success_order, failure_order)` using `Atomic_Memory_Order`.",
 		)
 
-		atomic_order_members := [6]Base_Enum_Member{
+		atomic_order_members := [6]Base_Enum_Member {
 			{name = "Relaxed", value = 0, doc = "Guarantees atomicity only, with no cross-thread ordering constraints."},
 			{name = "Consume", value = 1, doc = "Data-dependency acquire ordering (treated as `.Acquire` on x86-64)."},
 			{name = "Acquire", value = 2, doc = "Prevents later reads and writes from moving before this atomic load or fence."},
@@ -712,58 +838,58 @@ emit_base_module_docs :: proc(arena: ^memory.Arena, rest: string, target_path: s
 			&w, "Atomic_Memory_Order", "base:builtin/builtin.fm", 8,
 			"Atomic_Memory_Order :: enum int",
 			"Memory ordering passed to `Atomic` methods and `base:intrinsics` atomic operations and fences.",
-			8, 8, "int", atomic_order_members[:],
+			8, 8, "int", atomic_order_members,
 		)
 
-		source_place_fields := [4]Base_Field{
-			{name = "file",      type = "string", offset = 0,                                       size = 16, doc = "Source file path where the location was recorded."},
-			{name = "line",      type = "i32",    offset = 16,                                      size = 4,  doc = "1-based source line number."},
-			{name = "column",    type = "i32",    offset = i64(checker.SOURCE_PLACE_COL_OFFSET),    size = 4,  doc = "1-based byte column within the line."},
-			{name = "procedure", type = "string", offset = i64(checker.SOURCE_PLACE_PROC_OFFSET),   size = 16, doc = "Enclosing procedure name, or empty outside a procedure."},
+		source_place_fields := [4]Base_Field {
+			{name = "file", type = "string", offset = 0, size = 16, doc = "Source file path where the location was recorded."},
+			{name = "line", type = "i32", offset = 16, size = 4, doc = "1-based source line number."},
+			{name = "column", type = "i32", offset = i64(checker.SOURCE_PLACE_COL_OFFSET), size = 4, doc = "1-based byte column within the line."},
+			{name = "procedure", type = "string", offset = i64(checker.SOURCE_PLACE_PROC_OFFSET), size = 16, doc = "Enclosing procedure name, or empty outside a procedure."},
 		}
 		write_base_struct(
 			&w, "Source_Place", "base:builtin/builtin.fm", 16,
 			"Source_Place :: struct",
 			"Source file, line, column, and procedure name produced by `#caller_location`.",
-			i64(checker.SOURCE_PLACE_SIZE), 8, false, false, source_place_fields[:],
+			i64(checker.SOURCE_PLACE_SIZE), 8, false, false, source_place_fields,
 		)
 
-		allocator_fields := [2]Base_Field{
+		allocator_fields := [2]Base_Field {
 			{name = "procedure", type = "rawptr", offset = 0, size = 8, doc = "Allocator callback procedure pointer."},
-			{name = "data",      type = "rawptr", offset = 8, size = 8, doc = "Opaque user state pointer passed to the allocator callback."},
+			{name = "data", type = "rawptr", offset = 8, size = 8, doc = "Opaque user state pointer passed to the allocator callback."},
 		}
 		write_base_struct(
 			&w, "Allocator", "base:builtin/builtin.fm", 24,
 			"Allocator :: struct",
 			"Memory allocator callback and user data pointer stored in `Context`.",
-			16, 8, false, false, allocator_fields[:],
+			16, 8, false, false, allocator_fields,
 		)
 
-		logger_fields := [2]Base_Field{
+		logger_fields := [2]Base_Field {
 			{name = "procedure", type = "rawptr", offset = 0, size = 8, doc = "Logger callback procedure pointer."},
-			{name = "data",      type = "rawptr", offset = 8, size = 8, doc = "Opaque user state pointer passed to the logger callback."},
+			{name = "data", type = "rawptr", offset = 8, size = 8, doc = "Opaque user state pointer passed to the logger callback."},
 		}
 		write_base_struct(
 			&w, "Logger", "base:builtin/builtin.fm", 30,
 			"Logger :: struct",
 			"Structured logger callback and user data pointer stored in `Context`.",
-			16, 8, false, false, logger_fields[:],
+			16, 8, false, false, logger_fields,
 		)
 
-		context_fields := [7]Base_Field{
-			{name = "allocator",        type = "Allocator",                                                    offset = 0,                                           size = 16, doc = "The allocator of allocation helpers when a call names none: the heap of `std:os` on Linux and Windows, nil without it."},
-			{name = "temp_allocator",   type = "Allocator",                                                    offset = i64(checker.CONTEXT_OFFSET_TEMP_ALLOCATOR), size = 16, doc = "Scratch allocator that its owner resets with `free_all`: an arena of the thread with `std:os`, nil without it."},
-			{name = "logger",           type = "Logger",                                                       offset = i64(checker.CONTEXT_OFFSET_LOGGER),         size = 16, doc = "Active structured logger for the current call chain."},
-			{name = "assertion_failed", type = "proc \"contextless\" (message: string, place: Source_Place)",  offset = i64(checker.CONTEXT_OFFSET_ASSERT),         size = 8,  doc = "Handler invoked by `assert` and runtime bounds checks on failure."},
-			{name = "thread_index",     type = "u32",                                                          offset = i64(checker.CONTEXT_OFFSET_THREAD_INDEX),   size = 4,  doc = "Worker thread index (followed by 4 bytes of padding before `user_ptr`)."},
-			{name = "user_ptr",         type = "rawptr",                                                       offset = i64(checker.CONTEXT_OFFSET_USER_PTR),       size = 8,  doc = "Application-defined pointer propagated through implicit context."},
-			{name = "user_index",       type = "int",                                                          offset = i64(checker.CONTEXT_OFFSET_USER_INDEX),     size = 8,  doc = "Application-defined integer propagated through implicit context."},
+		context_fields := [7]Base_Field {
+			{name = "allocator", type = "Allocator", offset = 0, size = 16, doc = "The allocator of allocation helpers when a call names none: the heap of `std:os` on Linux and Windows, nil without it."},
+			{name = "temp_allocator", type = "Allocator", offset = i64(checker.CONTEXT_OFFSET_TEMP_ALLOCATOR), size = 16, doc = "Scratch allocator that its owner resets with `free_all`: an arena of the thread with `std:os`, nil without it."},
+			{name = "logger", type = "Logger", offset = i64(checker.CONTEXT_OFFSET_LOGGER), size = 16, doc = "Active structured logger for the current call chain."},
+			{name = "assertion_failed", type = "proc \"contextless\" (message: string, place: Source_Place)", offset = i64(checker.CONTEXT_OFFSET_ASSERT), size = 8, doc = "Handler invoked by `assert` and runtime bounds checks on failure."},
+			{name = "thread_index", type = "u32", offset = i64(checker.CONTEXT_OFFSET_THREAD_INDEX), size = 4, doc = "Worker thread index (followed by 4 bytes of padding before `user_ptr`)."},
+			{name = "user_ptr", type = "rawptr", offset = i64(checker.CONTEXT_OFFSET_USER_PTR), size = 8, doc = "Application-defined pointer propagated through implicit context."},
+			{name = "user_index", type = "int", offset = i64(checker.CONTEXT_OFFSET_USER_INDEX), size = 8, doc = "Application-defined integer propagated through implicit context."},
 		}
 		write_base_struct(
 			&w, "Context", "base:builtin/builtin.fm", 36,
 			"Context :: struct",
 			"Implicit procedure context passed automatically to Formula procedures. Programs can extend `Context` with extra fields via `#add_context` and override it for a lexical scope with `push_context`.",
-			i64(checker.CONTEXT_BASE_SIZE), 8, false, false, context_fields[:],
+			i64(checker.CONTEXT_BASE_SIZE), 8, false, false, context_fields,
 		)
 
 		write_base_decl(&w, "len", "builtin", "base:builtin", 1, "len :: builtin(x) -> int", "Returns the element or byte count of a slice, array, `#simd` vector, string, or enum type.")
@@ -789,140 +915,8 @@ emit_base_module_docs :: proc(arena: ^memory.Arena, rest: string, target_path: s
 		write_base_decl(&w, "enum_valid", "builtin", "base:builtin", 1, "enum_valid :: builtin(x) -> bool", "Reports whether an enum value matches one of its declared members.")
 		jw_array_end(&w)
 		jw_object_end(&w)
-	} else if rest == "compiler" {
-		write_base_module_header(&w, rest, target_path, "Compile-time build program API: workspaces, incremental messages, declarations, type introspection, and artifact emission.", "base:compiler/compiler.fm")
-
-		write_base_distinct(&w, "Workspace", "base:compiler/compiler.fm", 2, "Workspace :: distinct int", "A workspace handle created by `workspace_create`.", 8, 8)
-
-		ws_mode_members := [2]Base_Enum_Member{
-			{name = "Add",    value = 0, doc = "Default mode: build programs can inject new source via `code_add`, but cannot remove or replace existing declarations."},
-			{name = "Modify", value = 1, doc = "Modification mode: emits `Message.Parsed` windows and `Phase.Parsed_All`, enabling `declaration_remove`, `declaration_replace`, and `body_replace`."},
-		}
-		write_base_enum(&w, "Workspace_Mode", "base:compiler/compiler.fm", 3, "Workspace_Mode :: enum int", "Workspace mutation mode selected via `workspace_set_mode` before `workspace_begin`.", 8, 8, "int", ws_mode_members[:])
-
-		ws_system_members := [4]Base_Enum_Member{
-			{name = "Linux",        value = 1, doc = "A program of Linux: it gets the handler of the system of a failed check."},
-			{name = "Windows",      value = 2, doc = "A program of Windows: it gets the start module and the handler of the system of a failed check."},
-			{name = "Modus",        value = 3, doc = "A module of modus."},
-			{name = "Freestanding", value = 4, doc = "Code with no system, as an EFI application: no system call, and a failed check traps."},
-		}
-		write_base_enum(&w, "Workspace_System", "base:compiler/compiler.fm", 8, "Workspace_System :: enum int", "The system that a workspace compiles for, which `workspace_set_system` gives before `workspace_begin` or `workspace_compile`.", 8, 8, "int", ws_system_members[:])
-
-		msg_members := [5]Base_Enum_Member{
-			{name = "Complete",    value = 0, doc = "Workspace compilation finished (check `workspace_failed` for status)."},
-			{name = "Typechecked", value = 1, doc = "A declaration finished typechecking; query its index with `message_declaration`."},
-			{name = "Phase",       value = 2, doc = "A compilation phase boundary was reached; query which phase with `message_phase`."},
-			{name = "Output",      value = 3, doc = "Compiled machine-code image is ready to inspect via `output_image` and related queries."},
-			{name = "Parsed",      value = 4, doc = "A declaration was parsed in `.Modify` mode; inspect, remove, or replace it before typechecking."},
-		}
-		write_base_enum(&w, "Message", "base:compiler/compiler.fm", 4, "Message :: enum int", "Incremental compilation message kind returned by `message_next`.", 8, 8, "int", msg_members[:])
-
-		phase_members := [4]Base_Enum_Member{
-			{name = "None",            value = 0, doc = "No phase event active."},
-			{name = "Typechecked_All", value = 1, doc = "All declarations in the current wave finished typechecking; `code_add` can start another round."},
-			{name = "Generated_All",   value = 2, doc = "All procedures and globals finished machine-code generation."},
-			{name = "Parsed_All",      value = 3, doc = "All files in the current wave finished parsing (emitted in `.Modify` mode before typechecking)."},
-		}
-		write_base_enum(&w, "Phase", "base:compiler/compiler.fm", 5, "Phase :: enum int", "Compiler pipeline phase reported for a `Message.Phase` message.", 8, 8, "int", phase_members[:])
-
-		decl_kind_members := [4]Base_Enum_Member{
-			{name = "Constant",  value = 0, doc = "Compile-time constant declaration (`name :: value`)."},
-			{name = "Variable",  value = 1, doc = "Module-level variable declaration (`name: T`)."},
-			{name = "Procedure", value = 2, doc = "Procedure or procedure group declaration (`name :: proc ...`)."},
-			{name = "Type",      value = 3, doc = "Named type declaration (`struct`, `enum`, `union`, `distinct`, `bit_set`, `bit_field`, or alias)."},
-		}
-		write_base_enum(&w, "Declaration_Kind", "base:compiler/compiler.fm", 6, "Declaration_Kind :: enum int", "Declaration kind returned by `declaration_kind`.", 8, 8, "int", decl_kind_members[:])
-
-		host_os_members := [3]Base_Enum_Member{
-			{name = "Unknown", value = 0, doc = "Host OS hidden in pure `#run` builds so compile-time evaluation remains host-independent."},
-			{name = "Linux",   value = 1, doc = "Compiler is running on Linux (reported only under `--impure`)."},
-			{name = "Windows", value = 2, doc = "Compiler is running on Windows (reported only under `--impure`)."},
-		}
-		write_base_enum(&w, "Host_Os", "base:compiler/compiler.fm", 7, "Host_Os :: enum int", "Host operating system running the compiler.", 8, 8, "int", host_os_members[:])
-
-		write_base_const(&w, "HOST_OS", "base:compiler/compiler.fm", 9, "HOST_OS :: Host_Os", "Compile-time host operating system constant. Evaluates to `Host_Os.Unknown` in pure builds and to `Host_Os.Linux` or `Host_Os.Windows` when `--impure` is passed.", "Host_Os", false, 0)
-
-		write_base_decl(&w, "workspace_create", "builtin", "base:compiler", 1, "workspace_create :: proc() -> Workspace", "Creates a compile workspace for a root source file or folder.")
-		write_base_decl(&w, "workspace_compile", "builtin", "base:compiler", 1, "workspace_compile :: proc(w: Workspace, path: string) -> bool", "Runs the full compilation pipeline on a workspace and returns `true` on success.")
-		write_base_decl(&w, "workspace_check", "builtin", "base:compiler", 1, "workspace_check :: proc(w: Workspace, path: string) -> bool", "Typechecks a workspace without generating machine code.")
-		write_base_decl(&w, "workspace_begin", "builtin", "base:compiler", 1, "workspace_begin :: proc(w: Workspace, path: string) -> bool", "Starts an incremental workspace driven by `message_next`.")
-		write_base_decl(&w, "workspace_failed", "builtin", "base:compiler", 1, "workspace_failed :: proc(w: Workspace) -> bool", "Reports whether the workspace encountered any compile errors.")
-		write_base_decl(&w, "workspace_set_mode", "builtin", "base:compiler", 1, "workspace_set_mode :: proc(w: Workspace, mode: Workspace_Mode) -> bool", "Selects `.Add` (default) or `.Modify` mode before `workspace_begin`.")
-		write_base_decl(&w, "workspace_set_system", "builtin", "base:compiler", 1, "workspace_set_system :: proc(w: Workspace, system: Workspace_System) -> bool", "Compiles workspace `w` for `system` (its `target.OS`) before `workspace_begin` or `workspace_compile`; with none, the system of the build program.")
-		write_base_decl(&w, "workspace_system", "builtin", "base:compiler", 1, "workspace_system :: proc(w: Workspace) -> Workspace_System", "The system that workspace `w` compiled for, or compiles for at its next compile.")
-		write_base_decl(&w, "error", "builtin", "base:compiler", 1, "error :: proc(place: Source_Place, message: string, help: string) -> bool", "Stops the build program with an error at `place` and, when `help` is not empty, a `help:` note. Returns false.")
-		write_base_decl(&w, "workspace_add_collection", "builtin", "base:compiler", 1, "workspace_add_collection :: proc(w: Workspace, name: string, folder: string) -> bool", "Maps import collection `name` to `folder` on workspace `w` before `workspace_begin`.")
-		write_base_decl(&w, "message_next", "builtin", "base:compiler", 1, "message_next :: proc(w: Workspace) -> Message", "Advances an incremental workspace and returns the next `Message`.")
-		write_base_decl(&w, "message_declaration", "builtin", "base:compiler", 1, "message_declaration :: proc(w: Workspace) -> int", "Returns the declaration index for a `Message.Parsed` or `Message.Typechecked` message.")
-		write_base_decl(&w, "message_phase", "builtin", "base:compiler", 1, "message_phase :: proc(w: Workspace) -> Phase", "Returns the `Phase` for a `Message.Phase` message.")
-		write_base_decl(&w, "message_checked", "builtin", "base:compiler", 1, "message_checked :: proc(w: Workspace) -> int", "Returns the number of units checked in the completed round.")
-		write_base_decl(&w, "code_add", "builtin", "base:compiler", 1, "code_add :: proc(w: Workspace, source: string) -> bool", "Injects generated Formula source into an active incremental workspace.")
-		write_base_decl(&w, "declaration_count", "builtin", "base:compiler", 1, "declaration_count :: proc(w: Workspace) -> int", "Returns the number of file-level declarations in the workspace.")
-		write_base_decl(&w, "declaration_name", "builtin", "base:compiler", 1, "declaration_name :: proc(w: Workspace, index: int) -> string", "Returns the identifier of a declaration by index.")
-		write_base_decl(&w, "declaration_kind", "builtin", "base:compiler", 1, "declaration_kind :: proc(w: Workspace, index: int) -> Declaration_Kind", "Returns the `Declaration_Kind` of a declaration by index.")
-		write_base_decl(&w, "declaration_type", "builtin", "base:compiler", 1, "declaration_type :: proc(w: Workspace, index: int) -> string", "Returns the formatted type name of a declaration by index.")
-		write_base_decl(&w, "declaration_module", "builtin", "base:compiler", 1, "declaration_module :: proc(w: Workspace, index: int) -> string", "Returns the module name of a declaration by index.")
-		write_base_decl(&w, "declaration_attribute", "builtin", "base:compiler", 1, "declaration_attribute :: proc(w: Workspace, index: int, name: string) -> bool", "Reports whether a declaration carries the named attribute.")
-		write_base_decl(&w, "declaration_note_count", "builtin", "base:compiler", 1, "declaration_note_count :: proc(w: Workspace, index: int) -> int", "Returns the number of typed `@(...)` notes attached to declaration `index`.")
-		write_base_decl(&w, "declaration_source_span", "builtin", "base:compiler", 1, "declaration_source_span :: proc(w: Workspace, index: int) -> (file: string, start: int, end: int)", "Returns the source file path and byte range `[start, end)` of declaration `index`.")
-		write_base_decl(&w, "declaration_remove", "builtin", "base:compiler", 1, "declaration_remove :: proc(w: Workspace, decl: int) -> bool", "Removes a declaration during its `Message.Parsed` modification window.")
-		write_base_decl(&w, "declaration_replace", "builtin", "base:compiler", 1, "declaration_replace :: proc(w: Workspace, decl: int, source: string) -> bool", "Replaces a declaration during its `Message.Parsed` modification window.")
-		write_base_decl(&w, "body_replace", "builtin", "base:compiler", 1, "body_replace :: proc(w: Workspace, decl: int, source: string) -> bool", "Replaces a procedure body during its `Message.Parsed` or `Message.Typechecked` window.")
-		write_base_decl(&w, "declaration_body_source", "builtin", "base:compiler", 1, "declaration_body_source :: proc(w: Workspace, decl: int) -> string", "Returns the current source block of a procedure declaration.")
-		write_base_decl(&w, "modification_count", "builtin", "base:compiler", 1, "modification_count :: proc(w: Workspace) -> int", "Returns the number of recorded build modifications in the workspace.")
-		write_base_decl(&w, "modification_record", "builtin", "base:compiler", 1, "modification_record :: proc(w: Workspace, index: int) -> string", "Returns a canonical tab-separated build record entry with before/after BLAKE3 hashes.")
-		write_base_decl(&w, "modification_refusal", "builtin", "base:compiler", 1, "modification_refusal :: proc(w: Workspace) -> string", "Returns the diagnostic text of the last refused modification attempt.")
-		write_base_decl(&w, "type_name", "builtin", "base:compiler", 1, "type_name :: proc(t: typeid) -> string", "Returns the declared or formatted name of compile-time type `t`.")
-		write_base_decl(&w, "type_field_count", "builtin", "base:compiler", 1, "type_field_count :: proc(t: typeid) -> int", "Returns the number of fields in struct type `t`, or 0 for non-struct types.")
-		write_base_decl(&w, "type_field_name", "builtin", "base:compiler", 1, "type_field_name :: proc(t: typeid, index: int) -> string", "Returns the identifier of struct field `index`.")
-		write_base_decl(&w, "type_field_type", "builtin", "base:compiler", 1, "type_field_type :: proc(t: typeid, index: int) -> typeid", "Returns the `typeid` of struct field `index`.")
-		write_base_decl(&w, "type_field_type_name", "builtin", "base:compiler", 1, "type_field_type_name :: proc(t: typeid, index: int) -> string", "Returns the formatted type name of struct field `index`.")
-		write_base_decl(&w, "type_field_note_count", "builtin", "base:compiler", 1, "type_field_note_count :: proc(t: typeid, index: int) -> int", "Returns the number of typed `@(...)` notes attached to struct field `index`.")
-		write_base_decl(&w, "type_field_has_note", "builtin", "base:compiler", 1, "type_field_has_note :: proc(t: typeid, index: int, note_type: typeid) -> bool", "Reports whether struct field `index` carries a typed note of type `note_type`.")
-		write_base_decl(&w, "type_field_note", "builtin", "base:compiler", 1, "type_field_note :: proc(t: typeid, index: int, $N: typeid) -> (N, bool)", "Returns the typed note value of type `N` attached to struct field `index`, and `true` if present.")
-		write_base_decl(&w, "type_note_count", "builtin", "base:compiler", 1, "type_note_count :: proc(t: typeid) -> int", "Returns the number of typed `@(...)` notes attached to type `t`.")
-		write_base_decl(&w, "type_has_note", "builtin", "base:compiler", 1, "type_has_note :: proc(t: typeid, note_type: typeid) -> bool", "Reports whether type `t` carries a typed note of type `note_type`.")
-		write_base_decl(&w, "type_note", "builtin", "base:compiler", 1, "type_note :: proc(t: typeid, $N: typeid) -> (N, bool)", "Returns the typed note value of type `N` attached to type `t`, and `true` if present.")
-		write_base_decl(&w, "type_source_span", "builtin", "base:compiler", 1, "type_source_span :: proc(t: typeid) -> (file: string, start: int, end: int)", "Returns the source file path and byte range `[start, end)` where type `t` is declared.")
-		write_base_decl(&w, "enum_variant_count", "builtin", "base:compiler", 1, "enum_variant_count :: proc(t: typeid) -> int", "Returns the number of variants in enum type `t`, or 0 for non-enum types.")
-		write_base_decl(&w, "enum_variant_name", "builtin", "base:compiler", 1, "enum_variant_name :: proc(t: typeid, index: int) -> string", "Returns the identifier of enum variant `index`.")
-		write_base_decl(&w, "enum_variant_value", "builtin", "base:compiler", 1, "enum_variant_value :: proc(t: typeid, index: int) -> i64", "Returns the integer value of enum variant `index`.")
-		write_base_decl(&w, "enum_variant_note_count", "builtin", "base:compiler", 1, "enum_variant_note_count :: proc(t: typeid, index: int) -> int", "Returns the number of typed `@(...)` notes attached to enum variant `index`.")
-		write_base_decl(&w, "enum_variant_has_note", "builtin", "base:compiler", 1, "enum_variant_has_note :: proc(t: typeid, index: int, note_type: typeid) -> bool", "Reports whether enum variant `index` carries a typed note of type `note_type`.")
-		write_base_decl(&w, "enum_variant_note", "builtin", "base:compiler", 1, "enum_variant_note :: proc(t: typeid, index: int, $N: typeid) -> (N, bool)", "Returns the typed note value of type `N` attached to enum variant `index`, and `true` if present.")
-		write_base_decl(&w, "output_image", "builtin", "base:compiler", 1, "output_image :: proc(w: Workspace) -> []u8", "Returns the compiled flat `[text | rodata | data]` image bytes.")
-		write_base_decl(&w, "output_rebases", "builtin", "base:compiler", 1, "output_rebases :: proc(w: Workspace) -> []u32", "Returns the sorted byte offsets of 64-bit internal pointer slots to rebase.")
-		write_base_decl(&w, "output_code_references", "builtin", "base:compiler", 1, "output_code_references :: proc(w: Workspace) -> []u32", "Returns the reference triples (place, kind, target) of the image: kind 1 or 2 a RIP-relative field of the code to an offset of read-only or writable data, kind 3 the entry of a jump table in read-only data, which holds the distance from its place to a code offset.")
-		write_base_decl(&w, "output_rodata_start", "builtin", "base:compiler", 1, "output_rodata_start :: proc(w: Workspace) -> int", "Returns the start offset of the read-only data section in the image.")
-		write_base_decl(&w, "output_data_start", "builtin", "base:compiler", 1, "output_data_start :: proc(w: Workspace) -> int", "Returns the start offset of the writable data section in the image.")
-		write_base_decl(&w, "output_context_place", "builtin", "base:compiler", 1, "output_context_place :: proc(w: Workspace) -> int", "Returns the byte offset of the global `Context` slot in the image.")
-		write_base_decl(&w, "procedure_place", "builtin", "base:compiler", 1, "procedure_place :: proc(w: Workspace, name: string) -> int", "Returns the code offset of a compiled procedure by name, or -1 if absent.")
-		write_base_decl(&w, "procedure_count", "builtin", "base:compiler", 1, "procedure_count :: proc(w: Workspace) -> int", "Returns the number of compiled procedures in the workspace.")
-		write_base_decl(&w, "procedure_name", "builtin", "base:compiler", 1, "procedure_name :: proc(w: Workspace, index: int) -> string", "Returns the name of the declaration of a compiled procedure by index, which `procedure_place` finds.")
-		write_base_decl(&w, "procedure_output_name", "builtin", "base:compiler", 1, "procedure_output_name :: proc(w: Workspace, index: int) -> string", "Returns the name of a compiled procedure by index as `formula build` writes it in a symbol table: `<module>.<name>`, or the name alone when the program gives it (the entry, an `@(export)`, an `@(link_name)`, a foreign procedure, the interface of a library).")
-		write_base_decl(&w, "procedure_start", "builtin", "base:compiler", 1, "procedure_start :: proc(w: Workspace, index: int) -> int", "Returns the code start offset of a compiled procedure by index.")
-		write_base_decl(&w, "procedure_size", "builtin", "base:compiler", 1, "procedure_size :: proc(w: Workspace, index: int) -> int", "Returns the code byte size of a compiled procedure by index.")
-		write_base_decl(&w, "procedure_is_foreign", "builtin", "base:compiler", 1, "procedure_is_foreign :: proc(w: Workspace, index: int) -> bool", "Reports whether a compiled procedure is a foreign declaration with no body.")
-		write_base_decl(&w, "foreign_count", "builtin", "base:compiler", 1, "foreign_count :: proc(w: Workspace) -> int", "Returns the number of referenced foreign procedures emitted in the workspace image.")
-		write_base_decl(&w, "foreign_name", "builtin", "base:compiler", 1, "foreign_name :: proc(w: Workspace, index: int) -> string", "Returns the symbol name of a referenced foreign procedure by index.")
-		write_base_decl(&w, "foreign_place", "builtin", "base:compiler", 1, "foreign_place :: proc(w: Workspace, index: int) -> int", "Returns the code byte offset of a referenced foreign procedure stub by index.")
-		write_base_decl(&w, "foreign_library", "builtin", "base:compiler", 1, "foreign_library :: proc(w: Workspace, index: int) -> string", "Returns the library of the `#foreign` block of a referenced foreign procedure by index, as the block writes it; empty for `#foreign _`.")
-		write_base_decl(&w, "foreign_slot", "builtin", "base:compiler", 1, "foreign_slot :: proc(w: Workspace, index: int) -> int", "Returns the byte offset in the image of the slot of a referenced foreign procedure that is a weak import of a program of Windows, which the start of the program fills; -1 for an eager import.")
-		write_base_decl(&w, "output_code_size", "builtin", "base:compiler", 1, "output_code_size :: proc(w: Workspace) -> int", "Returns the bytes of code that the image uses, before the padding to the start of the read-only data.")
-		write_base_decl(&w, "output_rodata_size", "builtin", "base:compiler", 1, "output_rodata_size :: proc(w: Workspace) -> int", "Returns the bytes of read-only data that the image uses, before the padding to the start of the data.")
-		write_base_decl(&w, "output_startup_place", "builtin", "base:compiler", 1, "output_startup_place :: proc(w: Workspace) -> int", "Returns the byte offset in the image of the start procedure of a program of Windows, which the entry stub calls before the entry procedure; -1 for an image of another system.")
-		write_base_decl(&w, "global_place", "builtin", "base:compiler", 1, "global_place :: proc(w: Workspace, name: string) -> int", "Returns the byte offset of a global variable in the workspace image, or -1 if absent.")
-		write_base_decl(&w, "bytes_new", "builtin", "base:compiler", 1, "bytes_new :: proc(count: int) -> []u8", "Allocates a zero-initialized byte slice inside the compile-time interpreter.")
-		write_base_decl(&w, "output_write", "builtin", "base:compiler", 1, "output_write :: proc(name: string, data: []u8, executable: bool) -> bool", "Writes an artifact file into the build output folder (`--out`).")
-		write_base_decl(&w, "input_file", "builtin", "base:compiler", 1, "input_file :: proc(w: Workspace, path: string) -> bool", "Declares an allowed input file path for pure workspace `#load` reads.")
-		write_base_decl(&w, "input_folder", "builtin", "base:compiler", 1, "input_folder :: proc(w: Workspace, path: string) -> bool", "Declares an allowed input folder prefix for pure workspace `#load` reads.")
-		write_base_decl(&w, "input_count", "builtin", "base:compiler", 1, "input_count :: proc(w: Workspace) -> int", "Returns the count of recorded source and `#load` files read by the workspace.")
-		write_base_decl(&w, "input_path", "builtin", "base:compiler", 1, "input_path :: proc(w: Workspace, index: int) -> string", "Returns the normalized path of a recorded workspace input by sorted index.")
-		write_base_decl(&w, "input_hash", "builtin", "base:compiler", 1, "input_hash :: proc(w: Workspace, index: int) -> string", "Returns the 64-character lowercase BLAKE3 hex digest of a recorded workspace input.")
-		jw_array_end(&w)
-		jw_object_end(&w)
 	} else if rest == "intrinsics" {
-		write_base_module_header(&w, rest, target_path, "Low-level compiler intrinsics: memory access, atomics, bit operations, compile-time type queries, SIMD, and x86-64 instructions.", "")
+		write_base_module_header(&w, rest, target_path, base_module_documentation(rest), "")
 		write_base_decl(&w, "syscall", "builtin", "base:intrinsics", 1, "syscall :: intrinsic(number: uintptr, ...) -> uintptr", "Executes a Linux x86-64 system call directly.")
 		write_base_decl(&w, "trap", "builtin", "base:intrinsics", 1, "trap :: intrinsic()", "Emits an unconditional hardware trap (`ud2`). Also available as `unreachable`.")
 		write_base_decl(&w, "cpu_relax", "builtin", "base:intrinsics", 1, "cpu_relax :: intrinsic()", "Emits a spin-loop pause hint instruction (`pause`).")
@@ -1052,44 +1046,44 @@ emit_base_module_docs :: proc(arena: ^memory.Arena, rest: string, target_path: s
 		jw_array_end(&w)
 		jw_object_end(&w)
 	} else if rest == "target" {
-		write_base_module_header(&w, rest, target_path, "Compile target architecture, operating system, and byte order constants.", "base:target/target.fm")
+		write_base_module_header(&w, rest, target_path, base_module_documentation(rest), "base:target/target.fm")
 
-		arch_members := [8]Base_Enum_Member{
-			{name = "Unknown",   value = 0, doc = "Unspecified or unknown CPU architecture."},
-			{name = "amd64",     value = 1, doc = "64-bit x86-64 architecture."},
-			{name = "i386",      value = 2, doc = "32-bit x86 architecture."},
-			{name = "arm32",     value = 3, doc = "32-bit ARM architecture."},
-			{name = "arm64",     value = 4, doc = "64-bit AArch64 architecture."},
-			{name = "wasm32",    value = 5, doc = "32-bit WebAssembly."},
+		arch_members := [8]Base_Enum_Member {
+			{name = "Unknown", value = 0, doc = "Unspecified or unknown CPU architecture."},
+			{name = "amd64", value = 1, doc = "64-bit x86-64 architecture."},
+			{name = "i386", value = 2, doc = "32-bit x86 architecture."},
+			{name = "arm32", value = 3, doc = "32-bit ARM architecture."},
+			{name = "arm64", value = 4, doc = "64-bit AArch64 architecture."},
+			{name = "wasm32", value = 5, doc = "32-bit WebAssembly."},
 			{name = "wasm64p32", value = 6, doc = "64-bit WebAssembly with 32-bit pointers."},
-			{name = "riscv64",   value = 7, doc = "64-bit RISC-V architecture."},
+			{name = "riscv64", value = 7, doc = "64-bit RISC-V architecture."},
 		}
-		write_base_enum(&w, "Arch", "base:target/target.fm", 2, "Arch :: enum u8", "Target CPU architecture enumeration.", 1, 1, "u8", arch_members[:])
+		write_base_enum(&w, "Arch", "base:target/target.fm", 2, "Arch :: enum u8", "Target CPU architecture enumeration.", 1, 1, "u8", arch_members)
 
-		os_members := [14]Base_Enum_Member{
-			{name = "Unknown",      value = 0,  doc = "Unspecified or unknown operating system."},
-			{name = "Windows",      value = 1,  doc = "Microsoft Windows (PE32+)."},
-			{name = "Darwin",       value = 2,  doc = "Apple macOS / Darwin."},
-			{name = "Linux",        value = 3,  doc = "Linux (ELF64)."},
-			{name = "Essence",      value = 4,  doc = "Essence operating system."},
-			{name = "FreeBSD",      value = 5,  doc = "FreeBSD."},
-			{name = "OpenBSD",      value = 6,  doc = "OpenBSD."},
-			{name = "NetBSD",       value = 7,  doc = "NetBSD."},
-			{name = "Haiku",        value = 8,  doc = "Haiku operating system."},
-			{name = "WASI",         value = 9,  doc = "WebAssembly System Interface."},
-			{name = "JS",           value = 10, doc = "JavaScript / browser host environment."},
-			{name = "Orca",         value = 11, doc = "Orca platform."},
+		os_members := [14]Base_Enum_Member {
+			{name = "Unknown", value = 0, doc = "Unspecified or unknown operating system."},
+			{name = "Windows", value = 1, doc = "Microsoft Windows (PE32+)."},
+			{name = "Darwin", value = 2, doc = "Apple macOS / Darwin."},
+			{name = "Linux", value = 3, doc = "Linux (ELF64)."},
+			{name = "Essence", value = 4, doc = "Essence operating system."},
+			{name = "FreeBSD", value = 5, doc = "FreeBSD."},
+			{name = "OpenBSD", value = 6, doc = "OpenBSD."},
+			{name = "NetBSD", value = 7, doc = "NetBSD."},
+			{name = "Haiku", value = 8, doc = "Haiku operating system."},
+			{name = "WASI", value = 9, doc = "WebAssembly System Interface."},
+			{name = "JS", value = 10, doc = "JavaScript / browser host environment."},
+			{name = "Orca", value = 11, doc = "Orca platform."},
 			{name = "Freestanding", value = 12, doc = "Bare-metal or UEFI freestanding target with no host OS."},
-			{name = "Modus",        value = 13, doc = "Modus operating system kernel and module target."},
+			{name = "Modus", value = 13, doc = "Modus operating system kernel and module target."},
 		}
-		write_base_enum(&w, "Os", "base:target/target.fm", 3, "Os :: enum u8", "Target operating system enumeration.", 1, 1, "u8", os_members[:])
+		write_base_enum(&w, "Os", "base:target/target.fm", 3, "Os :: enum u8", "Target operating system enumeration.", 1, 1, "u8", os_members)
 
-		endian_members := [3]Base_Enum_Member{
+		endian_members := [3]Base_Enum_Member {
 			{name = "Unknown", value = 0, doc = "Unspecified byte order."},
-			{name = "Little",  value = 1, doc = "Little-endian byte order (least significant byte first)."},
-			{name = "Big",     value = 2, doc = "Big-endian byte order (most significant byte first)."},
+			{name = "Little", value = 1, doc = "Little-endian byte order (least significant byte first)."},
+			{name = "Big", value = 2, doc = "Big-endian byte order (most significant byte first)."},
 		}
-		write_base_enum(&w, "Endian", "base:target/target.fm", 4, "Endian :: enum u8", "Target byte order enumeration.", 1, 1, "u8", endian_members[:])
+		write_base_enum(&w, "Endian", "base:target/target.fm", 4, "Endian :: enum u8", "Target byte order enumeration.", 1, 1, "u8", endian_members)
 
 		write_base_const(&w, "ARCH", "base:target/target.fm", 5, "ARCH :: Arch.amd64", "Active compile-time target CPU architecture (`Arch.amd64`).", "Arch", true, 1)
 		write_base_const(&w, "OS", "base:target/target.fm", 6, "OS :: Os", "Active compile-time target operating system. Defaults to the host OS and can be overridden with `--target` or `--define TARGET_OS=...`.", "Os", false, 0)
@@ -1100,13 +1094,13 @@ emit_base_module_docs :: proc(arena: ^memory.Arena, rest: string, target_path: s
 		jw_array_end(&w)
 		jw_object_end(&w)
 	} else if rest == "runtime" {
-		write_base_module_header(&w, rest, target_path, "Minimal host memory primitives used by translated modus tests.", "base:runtime/runtime.fm")
+		write_base_module_header(&w, rest, target_path, base_module_documentation(rest), "base:runtime/runtime.fm")
 		write_base_decl(&w, "heap_alloc", "proc", "base:runtime/runtime.fm", 10, "heap_alloc :: proc \"contextless\" (size: int, zero_memory := true) -> rawptr", "Allocates a `size`-byte block of host memory (using `mmap` on Linux or VirtualAlloc on Windows). Returns `nil` on failure.")
 		write_base_decl(&w, "heap_free", "proc", "base:runtime/runtime.fm", 22, "heap_free :: proc \"contextless\" (pointer: rawptr)", "Frees a block of host memory previously allocated by `heap_alloc`. Passing `nil` is a no-op.")
 		jw_array_end(&w)
 		jw_object_end(&w)
 	} else {
-		fb := strings.builder_make(0, memory.arena_allocator(arena))
+		fb  := strings.builder_make(0, memory.arena_allocator(arena))
 		_, _ = strings.builder_write_string(&fb, "Built-in ")
 		_, _ = strings.builder_write_string(&fb, target_path)
 		_, _ = strings.builder_write_string(&fb, " module.")
@@ -1115,22 +1109,216 @@ emit_base_module_docs :: proc(arena: ^memory.Arena, rest: string, target_path: s
 		jw_object_end(&w)
 	}
 	_ = strings.builder_write_byte(&b, '\n')
-	checker.sys_write_fd(STDOUT_FD, strings.to_string(&b))
+	artifact(streams, strings.to_string(&b))
 	return 0
 }
 
 // Writes the name of a type. A constructor writes its prefix and goes on with its element in the same loop, so the
 // depth of a type is bounded by memory (src/md/infrastructure/compiler_architecture.md, "The job system").
+// The synthetic types supply layout, while these descriptions explain the public payloads.
+compiler_type_doc :: proc(name: string) -> string {
+	switch name {
+	case "Workspace": return "A workspace handle created by `workspace_create`."
+	case "Workspace_Mode": return "Controls whether the build program can modify existing declarations."
+	case "Workspace_System": return "The operating system targeted by the workspace."
+	case "Host_Os": return "The operating system running the compiler."
+	case "Collection": return "Maps an import collection name to a folder."
+	case "Workspace_Options": return "Settings for a new workspace. The defaults are `.Default`, `.Add`, and no collection mappings."
+	case "Message_Kind": return "The kind of event returned by `message_next`."
+	case "Phase": return "The phase reported in a `.Phase` message."
+	case "Declaration_Kind": return "The kind of a source declaration."
+	case "Source_Span": return "A half-open range of byte offsets in a source file."
+	case "Type_Ref": return "A type in a workspace run. Use `fields` to read its fields."
+	case "Field": return "A field of a checked workspace type."
+	case "Declaration": return "A declaration in a workspace run. The reference identifies the declaration for inspection and editing."
+	case "Severity": return "The severity of a build diagnostic."
+	case "Note_Kind": return "The role of a note attached to a diagnostic."
+	case "Diagnostic_Note": return "Related information or a suggested edit attached to a diagnostic."
+	case "Diagnostic": return "A diagnostic and its related notes. A failed build also returns diagnostics."
+	case "Input": return "An input file read by the workspace."
+	case "Modification_Kind": return "The operation that changed a declaration."
+	case "Modification": return "A recorded edit to a workspace declaration."
+	case "Procedure": return "A procedure in the compiled program."
+	case "Foreign_Import": return "A foreign procedure referenced by the compiled program."
+	case "Module_Import": return "A resolved source import. Module paths identify the source and target."
+	case "Output": return "The layout of the compiled image. Use `output_image` to read the bytes."
+	case "Build_Result": return "The result of a workspace check or compile, including any diagnostics."
+	case "Message": return "An incremental compilation event. Its kind determines which fields apply."
+	case "HOST_OS": return "The host operating system when `--impure` is passed. In a pure build it is `.Unknown`."
+	}
+	return ""
+}
+
+compiler_member_doc :: proc(name: string) -> string {
+	switch name {
+	case "Add": return "Allow the build program to add source."
+	case "Modify": return "Also allow edits to existing declarations during their modification windows."
+	case "Default": return "Use the target system of the build program."
+	case "Unknown": return "The host operating system is not available in a pure build."
+	case "Linux": return "Linux."
+	case "Windows": return "Windows."
+	case "Modus": return "Modus."
+	case "Freestanding": return "A target with no hosted operating system."
+	case "Complete": return "The workspace finished and the result is available."
+	case "Typechecked": return "A declaration finished typechecking."
+	case "Phase": return "The workspace finished a compilation phase."
+	case "Output": return "The compiled image is available."
+	case "Parsed": return "A declaration was parsed and is ready to edit in modification mode."
+	case "None": return "No phase."
+	case "Parsed_All": return "The parse phase finished."
+	case "Typechecked_All": return "The current typecheck round finished."
+	case "Generated_All": return "Machine code generation finished."
+	case "Constant": return "A constant declaration."
+	case "Variable": return "A variable declaration."
+	case "Procedure": return "A procedure declaration."
+	case "Type": return "A type declaration."
+	case "Error": return "An error that prevents a successful build."
+	case "Warning": return "A warning issued during the build."
+	case "Suggestion": return "A suggested improvement."
+	case "Silent": return "A diagnostic with no terminal rendering."
+	case "Help": return "An action or change that addresses the diagnostic."
+	case "Note": return "Additional information about the diagnostic."
+	case "Expected": return "Information about the expected value or declaration."
+	case "Remove": return "Remove a declaration."
+	case "Replace": return "Replace a declaration."
+	case "Body": return "Replace the body of a procedure."
+	case "name": return "The name of this item."
+	case "folder": return "The folder that provides the collection."
+	case "system": return "The target system of the workspace."
+	case "mode": return "The declaration modification mode."
+	case "collections": return "Import collection mappings for the workspace."
+	case "workspace": return "The workspace that owns this reference."
+	case "generation": return "The run that produced this reference."
+	case "index": return "The index of the referenced item in its workspace run."
+	case "symbol": return "The symbol index in the child workspace run."
+	case "kind": return "The kind of this item."
+	case "module": return "The source module of this item."
+	case "source_module": return "The output path of the module that imports the target."
+	case "target_module": return "The output path of the resolved module."
+	case "source_index": return "The index of the importing module in its workspace run."
+	case "target_index": return "The index of the resolved module in its workspace run."
+	case "imports": return "Resolved source imports in loader order. Several imports can connect the same pair of modules."
+	case "type": return "The workspace type of this item."
+	case "span": return "The range in the source file."
+	case "file": return "The path of the source file."
+	case "start": return "The first byte offset of the span or compiled procedure."
+	case "end": return "The byte offset immediately after the source span."
+	case "offset": return "The byte offset of the field within its type."
+	case "severity": return "The diagnostic severity."
+	case "rule_id": return "The identifier of the diagnostic rule."
+	case "message": return "The diagnostic or note text."
+	case "line": return "The source line number."
+	case "column": return "The source column number."
+	case "replacement": return "The replacement text when the note specifies an exact edit."
+	case "exact_edit": return "Whether the note specifies an exact edit. An empty replacement deletes text."
+	case "notes": return "The notes attached to this diagnostic."
+	case "path": return "The normalized input file path."
+	case "hash": return "The lowercase BLAKE3 digest of the input file."
+	case "phase": return "The phase associated with the event or edit."
+	case "before_hash": return "The BLAKE3 digest before the edit."
+	case "after_hash": return "The BLAKE3 digest after the edit."
+	case "output_name": return "The name of the procedure in the output symbol table."
+	case "size": return "The byte size of the compiled procedure or checked type. An unfinished type has size zero."
+	case "alignment": return "The byte alignment of the checked type. Zero means that the layout is not available."
+	case "is_foreign": return "Whether the procedure is a foreign declaration."
+	case "library": return "The library named by the foreign block."
+	case "place": return "The byte offset of the foreign procedure stub."
+	case "slot": return "The byte offset of the weak import slot, or -1 for an eager import."
+	case "available": return "Whether the workspace generated an image."
+	case "code_size": return "The byte size of the code, excluding alignment padding."
+	case "rodata_start": return "The byte offset of the read-only data."
+	case "rodata_size": return "The byte size of the read-only data, excluding alignment padding."
+	case "data_start": return "The byte offset of the writable data."
+	case "context_place": return "The byte offset of the global context slot."
+	case "startup_place": return "The byte offset of the Windows startup procedure, or -1 if absent."
+	case "arguments_place": return "The byte offset of the argument initializer, or -1 if absent."
+	case "environment_place": return "The byte offset of the environment pointer, or -1 if absent."
+	case "ok": return "Whether the workspace succeeded."
+	case "diagnostics": return "The diagnostics from this run, including related notes."
+	case "declarations": return "The declarations of the workspace."
+	case "inputs": return "The input files in normalized path order."
+	case "modifications": return "The edits recorded during the run, in application order."
+	case "procedures": return "The procedures recorded in the output image."
+	case "foreign_imports": return "The imported procedures referenced by the output image."
+	case "output": return "The compiled image layout, if available."
+	case "declaration": return "The current declaration on a `.Parsed` or `.Typechecked` message."
+	case "checked": return "The number of units checked in the last round, available at `.Typechecked_All`."
+	case "result": return "The build result, available on a `.Complete` message."
+	}
+	return ""
+}
+
+// Builtins have no declarations in the synthetic source used for the compiler types.
+write_compiler_builtin_docs :: proc(w: ^Json_Writer) {
+	write_base_decl(w, "workspace_create", "builtin", "base:compiler", 1, "workspace_create :: proc(options: Workspace_Options = {}) -> Workspace", "Creates a workspace with optional target system, mode, and import collection mappings.")
+	write_base_decl(w, "workspace_compile", "builtin", "base:compiler", 1, "workspace_compile :: proc(w: Workspace, path: string) -> Build_Result", "Checks the source and generates machine code. Read `Build_Result.ok` for success and `Build_Result.diagnostics` for diagnostics.")
+	write_base_decl(w, "workspace_check", "builtin", "base:compiler", 1, "workspace_check :: proc(w: Workspace, path: string) -> Build_Result", "Checks the source without generating machine code.")
+	write_base_decl(w, "workspace_begin", "builtin", "base:compiler", 1, "workspace_begin :: proc(w: Workspace, path: string) -> bool", "Starts an incremental workspace. If it returns `true`, call `message_next` to advance the workspace.")
+	write_base_decl(w, "workspace_system", "builtin", "base:compiler", 1, "workspace_system :: proc(w: Workspace) -> Workspace_System", "The system that workspace `w` compiled for, or compiles for at its next compile.")
+	write_base_decl(w, "error", "builtin", "base:compiler", 1, "error :: proc(place: Source_Place, message: string, help: string) -> bool", "Stops the build program with an error at `place` and, when `help` is not empty, a `help:` note. Returns false.")
+	write_base_decl(w, "message_next", "builtin", "base:compiler", 1, "message_next :: proc(w: Workspace) -> Message", "Advances the workspace. Read `Message.declaration` on `.Parsed` and `.Typechecked`, `Message.phase` on `.Phase`, and `Message.result` on `.Complete`.")
+	write_base_decl(w, "code_add", "builtin", "base:compiler", 1, "code_add :: proc(w: Workspace, source: string) -> bool", "Injects generated Formula source into an active incremental workspace.")
+	write_base_decl(w, "has_attribute", "builtin", "base:compiler", 1, "has_attribute :: proc(decl: Declaration, name: string) -> bool", "Reports whether the declaration carries the named attribute.")
+	write_base_decl(w, "declaration_note_count", "builtin", "base:compiler", 1, "declaration_note_count :: proc(decl: Declaration) -> int", "Returns the number of typed `@(...)` notes on the declaration.")
+	write_base_decl(w, "declaration_remove", "builtin", "base:compiler", 1, "declaration_remove :: proc(decl: Declaration) -> bool", "Removes a declaration in its `.Parsed` window.")
+	write_base_decl(w, "declaration_replace", "builtin", "base:compiler", 1, "declaration_replace :: proc(decl: Declaration, source: string) -> bool", "Replaces a declaration in its `.Parsed` window.")
+	write_base_decl(w, "body_replace", "builtin", "base:compiler", 1, "body_replace :: proc(decl: Declaration, source: string) -> bool", "Replaces a procedure body in its `.Parsed` or `.Typechecked` window.")
+	write_base_decl(w, "declaration_body_source", "builtin", "base:compiler", 1, "declaration_body_source :: proc(decl: Declaration) -> string", "Returns the current source block of a procedure declaration.")
+	write_base_decl(w, "fields", "builtin", "base:compiler", 1, "fields :: proc(type: Type_Ref) -> []Field", "Returns the fields of a checked type with field metadata. Returns an empty slice if the reference is stale or no fields are available.")
+	write_base_decl(w, "modification_refusal", "builtin", "base:compiler", 1, "modification_refusal :: proc(w: Workspace) -> string", "Returns the diagnostic text of the last refused modification attempt.")
+	write_base_decl(w, "type_name", "builtin", "base:compiler", 1, "type_name :: proc(t: typeid) -> string", "Returns the declared or formatted name of compile-time type `t`.")
+	write_base_decl(w, "type_note_count", "builtin", "base:compiler", 1, "type_note_count :: proc(t: typeid) -> int", "Returns the number of typed `@(...)` notes attached to type `t`.")
+	write_base_decl(w, "type_has_note", "builtin", "base:compiler", 1, "type_has_note :: proc(t: typeid, note_type: typeid) -> bool", "Reports whether type `t` carries a typed note of type `note_type`.")
+	write_base_decl(w, "type_note", "builtin", "base:compiler", 1, "type_note :: proc(t: typeid, $N: typeid) -> (N, bool)", "Returns the typed note value of type `N` attached to type `t`, and `true` if present.")
+	write_base_decl(w, "type_source_span", "builtin", "base:compiler", 1, "type_source_span :: proc(t: typeid) -> (file: string, start: int, end: int)", "Returns the source file path and byte range `[start, end)` where type `t` is declared.")
+	write_base_decl(w, "enum_variant_count", "builtin", "base:compiler", 1, "enum_variant_count :: proc(t: typeid) -> int", "Returns the number of variants in enum type `t`, or 0 for non-enum types.")
+	write_base_decl(w, "enum_variant_name", "builtin", "base:compiler", 1, "enum_variant_name :: proc(t: typeid, index: int) -> string", "Returns the identifier of enum variant `index`.")
+	write_base_decl(w, "enum_variant_value", "builtin", "base:compiler", 1, "enum_variant_value :: proc(t: typeid, index: int) -> i64", "Returns the integer value of enum variant `index`.")
+	write_base_decl(w, "enum_variant_note_count", "builtin", "base:compiler", 1, "enum_variant_note_count :: proc(t: typeid, index: int) -> int", "Returns the number of typed `@(...)` notes attached to enum variant `index`.")
+	write_base_decl(w, "enum_variant_has_note", "builtin", "base:compiler", 1, "enum_variant_has_note :: proc(t: typeid, index: int, note_type: typeid) -> bool", "Reports whether enum variant `index` carries a typed note of type `note_type`.")
+	write_base_decl(w, "enum_variant_note", "builtin", "base:compiler", 1, "enum_variant_note :: proc(t: typeid, index: int, $N: typeid) -> (N, bool)", "Returns the typed note value of type `N` attached to enum variant `index`, and `true` if present.")
+	write_base_decl(w, "output_image", "builtin", "base:compiler", 1, "output_image :: proc(w: Workspace) -> []u8", "Returns the compiled flat `[text | rodata | data]` image bytes.")
+	write_base_decl(w, "output_rebases", "builtin", "base:compiler", 1, "output_rebases :: proc(w: Workspace) -> []u32", "Returns the sorted byte offsets of 64-bit internal pointer slots to rebase.")
+	write_base_decl(w, "output_code_references", "builtin", "base:compiler", 1, "output_code_references :: proc(w: Workspace) -> []u32", "Returns the reference triples (place, kind, target) of the image: kind 1 or 2 a RIP-relative field of the code to an offset of read-only or writable data, kind 3 the entry of a jump table in read-only data, which holds the distance from its place to a code offset.")
+	write_base_decl(w, "output_rodata_start", "builtin", "base:compiler", 1, "output_rodata_start :: proc(w: Workspace) -> int", "Returns the start offset of the read-only data section in the image.")
+	write_base_decl(w, "output_data_start", "builtin", "base:compiler", 1, "output_data_start :: proc(w: Workspace) -> int", "Returns the start offset of the writable data section in the image.")
+	write_base_decl(w, "output_context_place", "builtin", "base:compiler", 1, "output_context_place :: proc(w: Workspace) -> int", "Returns the byte offset of the global `Context` slot in the image.")
+	write_base_decl(w, "procedure_place", "builtin", "base:compiler", 1, "procedure_place :: proc(w: Workspace, name: string) -> int", "Returns the code offset of a compiled procedure by name, or -1 if absent.")
+	write_base_decl(w, "procedure_count", "builtin", "base:compiler", 1, "procedure_count :: proc(w: Workspace) -> int", "Returns the number of compiled procedures in the workspace.")
+	write_base_decl(w, "procedure_name", "builtin", "base:compiler", 1, "procedure_name :: proc(w: Workspace, index: int) -> string", "Returns the name of the declaration of a compiled procedure by index, which `procedure_place` finds.")
+	write_base_decl(w, "procedure_output_name", "builtin", "base:compiler", 1, "procedure_output_name :: proc(w: Workspace, index: int) -> string", "Returns the name of a compiled procedure by index as `formula build` writes it in a symbol table: `<module>.<name>`, or the name alone when the program gives it (the entry, an `@(export)`, an `@(link_name)`, a foreign procedure, the interface of a library).")
+	write_base_decl(w, "procedure_start", "builtin", "base:compiler", 1, "procedure_start :: proc(w: Workspace, index: int) -> int", "Returns the code start offset of a compiled procedure by index.")
+	write_base_decl(w, "procedure_size", "builtin", "base:compiler", 1, "procedure_size :: proc(w: Workspace, index: int) -> int", "Returns the code byte size of a compiled procedure by index.")
+	write_base_decl(w, "procedure_is_foreign", "builtin", "base:compiler", 1, "procedure_is_foreign :: proc(w: Workspace, index: int) -> bool", "Reports whether a compiled procedure is a foreign declaration with no body.")
+	write_base_decl(w, "foreign_count", "builtin", "base:compiler", 1, "foreign_count :: proc(w: Workspace) -> int", "Returns the number of referenced foreign procedures emitted in the workspace image.")
+	write_base_decl(w, "foreign_name", "builtin", "base:compiler", 1, "foreign_name :: proc(w: Workspace, index: int) -> string", "Returns the symbol name of a referenced foreign procedure by index.")
+	write_base_decl(w, "foreign_place", "builtin", "base:compiler", 1, "foreign_place :: proc(w: Workspace, index: int) -> int", "Returns the code byte offset of a referenced foreign procedure stub by index.")
+	write_base_decl(w, "foreign_library", "builtin", "base:compiler", 1, "foreign_library :: proc(w: Workspace, index: int) -> string", "Returns the library of the `#foreign` block of a referenced foreign procedure by index, as the block writes it; empty for `#foreign _`.")
+	write_base_decl(w, "foreign_slot", "builtin", "base:compiler", 1, "foreign_slot :: proc(w: Workspace, index: int) -> int", "Returns the byte offset in the image of the slot of a referenced foreign procedure that is a weak import of a program of Windows, which the start of the program fills; -1 for an eager import.")
+	write_base_decl(w, "output_code_size", "builtin", "base:compiler", 1, "output_code_size :: proc(w: Workspace) -> int", "Returns the bytes of code that the image uses, before the padding to the start of the read-only data.")
+	write_base_decl(w, "output_rodata_size", "builtin", "base:compiler", 1, "output_rodata_size :: proc(w: Workspace) -> int", "Returns the bytes of read-only data that the image uses, before the padding to the start of the data.")
+	write_base_decl(w, "output_startup_place", "builtin", "base:compiler", 1, "output_startup_place :: proc(w: Workspace) -> int", "Returns the byte offset in the image of the start procedure of a program of Windows, which the entry stub calls before the entry procedure; -1 for an image of another system.")
+	write_base_decl(w, "output_arguments_place", "builtin", "base:compiler", 1, "output_arguments_place :: proc(w: Workspace) -> int", "Returns the byte offset of the argument initializer in the image, or -1 if absent.")
+	write_base_decl(w, "output_environment_place", "builtin", "base:compiler", 1, "output_environment_place :: proc(w: Workspace) -> int", "Returns the byte offset of posix.environ in the image, or -1 if absent.")
+	write_base_decl(w, "global_place", "builtin", "base:compiler", 1, "global_place :: proc(w: Workspace, name: string) -> int", "Returns the byte offset of a global variable in the workspace image, or -1 if absent.")
+	write_base_decl(w, "bytes_new", "builtin", "base:compiler", 1, "bytes_new :: proc(count: int) -> []u8", "Allocates a zero-initialized byte slice inside the compile-time interpreter.")
+	write_base_decl(w, "output_write", "builtin", "base:compiler", 1, "output_write :: proc(name: string, data: []u8, executable: bool) -> bool", "Writes an artifact file into the build output folder (`--out`).")
+	write_base_decl(w, "input_file", "builtin", "base:compiler", 1, "input_file :: proc(w: Workspace, path: string) -> bool", "Declares an allowed input file path for pure workspace `#load` reads.")
+	write_base_decl(w, "input_folder", "builtin", "base:compiler", 1, "input_folder :: proc(w: Workspace, path: string) -> bool", "Declares an allowed input folder prefix for pure workspace `#load` reads.")
+}
+
 append_type_display_name :: proc(p: ^checker.Program, b: ^strings.Builder, type_id: checker.Type_Id, depth: int = 0) {
 	tid := type_id
+
 	for {
 		if tid == checker.TYPE_INVALID || u32(tid) >= p.type_count {
 			_, _ = strings.builder_write_string(b, "invalid")
 			return
 		}
-		t := p.types[tid]
-		if len(t.name) > 0 {
-			_, _ = strings.builder_write_string(b, t.name)
+		t    := p.types[tid]
+		name := checker.type_declaration_name(&t)
+		if len(name) > 0 {
+			_, _ = strings.builder_write_string(b, name)
 			return
 		}
 		#partial switch t.kind {
@@ -1159,7 +1347,7 @@ append_type_display_name :: proc(p: ^checker.Program, b: ^strings.Builder, type_
 		case .Simd:
 			_, _ = strings.builder_write_string(b, "#simd[")
 			_, _ = strings.builder_write_i64(b, i64(t.array_length))
-			_ = strings.builder_write_byte(b, ']')
+			_    = strings.builder_write_byte(b, ']')
 		case .Bit_Field:
 			_, _ = strings.builder_write_string(b, "bit_field ")
 		case:
@@ -1194,33 +1382,35 @@ append_type_display_name_other :: proc(p: ^checker.Program, b: ^strings.Builder,
 		switch t.calling_convention {
 		case .Formula:
 		case .Contextless: _, _ = strings.builder_write_string(b, " \"contextless\"")
-		case .C:           _, _ = strings.builder_write_string(b, " \"c\"")
-		case .SysV:        _, _ = strings.builder_write_string(b, " \"sysv\"")
-		case .Win64:       _, _ = strings.builder_write_string(b, " \"win64\"")
+		case .C: _, _ = strings.builder_write_string(b, " \"c\"")
+		case .SysV: _, _ = strings.builder_write_string(b, " \"sysv\"")
+		case .Win64: _, _ = strings.builder_write_string(b, " \"win64\"")
 		}
 		if t.is_pure do _, _ = strings.builder_write_string(b, " #pure")
 		_ = strings.builder_write_byte(b, '(')
-		for i in u32(0) ..< t.field_count {
+
+		for i in u32(0)..<t.field_count {
 			if i > 0 do _, _ = strings.builder_write_string(b, ", ")
 			pf := p.fields[t.first_field + i]
-			if pf.is_c_vararg do _, _ = strings.builder_write_string(b, "#c_vararg ")
-			if pf.is_no_alias do _, _ = strings.builder_write_string(b, "#no_alias ")
+			if .C_Vararg in pf.flags do _, _ = strings.builder_write_string(b, "#c_vararg ")
+			if .No_Alias in pf.flags do _, _ = strings.builder_write_string(b, "#no_alias ")
 			if len(pf.name) > 0 {
 				_, _ = strings.builder_write_string(b, pf.name)
 				_, _ = strings.builder_write_string(b, ": ")
 			}
-			if pf.is_variadic do _, _ = strings.builder_write_string(b, "..")
-			if pf.is_any_int do _, _ = strings.builder_write_string(b, "#any_int ")
+			if .Variadic in pf.flags do _, _ = strings.builder_write_string(b, "..")
+			if .Any_Integer in pf.flags do _, _ = strings.builder_write_string(b, "#any_int ")
 			append_type_display_name(p, b, pf.type_id, depth + 1)
 		}
+
 		_ = strings.builder_write_byte(b, ')')
 		if t.is_noreturn {
 			_, _ = strings.builder_write_string(b, " -> !")
-		} else if t.return_count == 1 {
-			rf := p.fields[t.first_return]
+		} else if t.kind_data.procedure_returns.count == 1 {
+			rf  := p.fields[t.kind_data.procedure_returns.first_field]
 			_, _ = strings.builder_write_string(b, " -> ")
 			if len(rf.name) > 0 {
-				_ = strings.builder_write_byte(b, '(')
+				_    = strings.builder_write_byte(b, '(')
 				_, _ = strings.builder_write_string(b, rf.name)
 				_, _ = strings.builder_write_string(b, ": ")
 				append_type_display_name(p, b, rf.type_id, depth + 1)
@@ -1228,17 +1418,19 @@ append_type_display_name_other :: proc(p: ^checker.Program, b: ^strings.Builder,
 			} else {
 				append_type_display_name(p, b, rf.type_id, depth + 1)
 			}
-		} else if t.return_count > 1 {
+		} else if t.kind_data.procedure_returns.count > 1 {
 			_, _ = strings.builder_write_string(b, " -> (")
-			for i in u32(0) ..< t.return_count {
+
+			for i in u32(0)..<t.kind_data.procedure_returns.count {
 				if i > 0 do _, _ = strings.builder_write_string(b, ", ")
-				rf := p.fields[t.first_return + i]
+				rf := p.fields[t.kind_data.procedure_returns.first_field + i]
 				if len(rf.name) > 0 {
 					_, _ = strings.builder_write_string(b, rf.name)
 					_, _ = strings.builder_write_string(b, ": ")
 				}
 				append_type_display_name(p, b, rf.type_id, depth + 1)
 			}
+
 			_ = strings.builder_write_byte(b, ')')
 		}
 	case:
@@ -1253,64 +1445,46 @@ type_display_string :: proc(arena: ^memory.Arena, p: ^checker.Program, tid: chec
 }
 
 // Emits JSON documentation facts for `<target>` matching `tools/formulatool` `docs_cmd` and `site_cmd`.
-command_docs :: proc(arena: ^memory.Arena, target_path: string, include_private: bool, settings: ^Compile_Settings) -> int {
+command_docs :: proc(arena: ^memory.Arena, target_path: string, include_private: bool, settings: ^Compile_Settings, streams: Streams) -> int {
 	program, ok := checker.program_create(arena)
-	if !ok do return 1
+	if !ok do return arena_failed(streams)
+	defer checker.program_destroy(&program)
 	apply_cli_options(&program, settings)
 
 	// Resolve `std:<mod>` shorthand to `<collection_path>/<mod>`.
 	resolved_target := target_path
 	if coll, rest, has_colon := strings.cut_byte(target_path, ':'); has_colon {
 		if coll == "base" {
-			return emit_base_module_docs(arena, rest, target_path)
+			if rest != "compiler" do return emit_base_module_docs(arena, rest, target_path, streams)
+			program.root_collection = "base"
 		}
-		for ci in 0 ..< int(program.collection_count) {
+
+		for ci in 0..<int(program.collection_count) {
 			if program.collections[ci].name == coll {
-				pb := strings.builder_make(0, memory.arena_allocator(arena))
+				pb  := strings.builder_make(0, memory.arena_allocator(arena))
 				_, _ = strings.builder_write_string(&pb, program.collections[ci].path)
-				_ = strings.builder_write_byte(&pb, '/')
+				_    = strings.builder_write_byte(&pb, '/')
 				_, _ = strings.builder_write_string(&pb, rest)
 				resolved_target = strings.to_string(&pb)
 				program.root_output_path = target_path
-				program.root_collection = coll
+				program.root_collection  = coll
 				break
 			}
 		}
 	}
 
 	if !checker.load_program(&program, resolved_target) {
+		errors, _, _ := report_errors(streams, &program, report_command(arena, settings, target_path))
+		if errors == 0 do command_error(streams, { problem = .Operation, detail = "cannot load documentation root: ", subject = target_path })
 		return 1
 	}
 	// Run checker (even if some body errors occur on exotic targets, emit symbol facts if types loaded).
 	_ = checker.check_program(&program)
 
-	mod := program.modules[0]
+	mod         := program.modules[0]
+	is_compiler := target_path == "base:compiler"
 
-	// Select module documentation with priority: `doc.fm` -> `<module_name>.fm` -> first documented file.
-	nb := strings.builder_make(0, memory.arena_allocator(arena))
-	_, _ = strings.builder_write_string(&nb, mod.name)
-	_, _ = strings.builder_write_string(&nb, ".fm")
-	named_file := strings.to_string(&nb)
-
-	doc_fm_doc := ""
-	named_doc := ""
-	fallback_doc := ""
-	for fi in u32(0) ..< program.file_count {
-		if program.files[fi].module_index != 0 || program.files[fi].origin_file != checker.File_Id(fi) do continue
-		base := path_basename(program.files[fi].path)
-		d := extract_module_doc(arena, program.files[fi].ast.source)
-		if len(d) == 0 do continue
-		if base == "doc.fm" && len(doc_fm_doc) == 0 {
-			doc_fm_doc = d
-		} else if base == named_file && len(named_doc) == 0 {
-			named_doc = d
-		} else if len(fallback_doc) == 0 {
-			fallback_doc = d
-		}
-	}
-	mod_doc := doc_fm_doc
-	if len(mod_doc) == 0 do mod_doc = named_doc
-	if len(mod_doc) == 0 do mod_doc = fallback_doc
+	mod_doc, _  := module_documentation(arena, &program, 0)
 	mod_summary := extract_doc_summary(arena, mod_doc)
 
 	b := strings.builder_make(0, memory.arena_allocator(arena))
@@ -1323,32 +1497,36 @@ command_docs :: proc(arena: ^memory.Arena, target_path: string, include_private:
 
 	jw_key(&w, "files")
 	jw_array_begin(&w)
-	for fi in u32(0) ..< program.file_count {
+
+	for fi in u32(0)..<program.file_count {
 		if program.files[fi].module_index == 0 && program.files[fi].origin_file == checker.File_Id(fi) {
 			// The output path, with no folder of the host (compiler_architecture.md, "Determinism", rule 7).
 			jw_string(&w, program.files[fi].output_path)
 		}
 	}
+
 	jw_array_end(&w)
 
 	jw_key(&w, "declarations")
 	jw_array_begin(&w)
 	sid := mod.first_symbol
+
 	for sid != 0 {
 		sym := program.symbols[sid]
-		sid = sym.next_module_sym
+		sid  = sym.next_module_sym
 		if sym.kind == .Module do continue
 		if u32(sym.file_index) >= program.file_count || program.files[sym.file_index].origin_file != sym.file_index do continue
 		if !checker.name_is_written(sym.name) || sym.name == "_" || strings.has_prefix(sym.name, "__") do continue
 		is_priv := sym.is_private || sym.is_private_file
 		if is_priv && !include_private do continue
 
-		sf := &program.files[sym.file_index]
-		dn := sf.ast.nodes[sym.decl_node]
-		tok := sf.ast.tokens[dn.token]
+		sf       := &program.files[sym.file_index]
+		dn       := sf.ast.nodes[sym.decl_node]
+		tok      := sf.ast.tokens[dn.token]
 		line_num := checker.file_location_of(&program, sym.file_index, tok.start).line
-		sig := extract_decl_signature(sf.ast.source, tok.start)
-		doc := extract_preceding_doc(arena, sf.ast.source, tok.start)
+		sig      := extract_decl_signature(sf.ast.source, tok.start)
+		doc      := extract_preceding_doc(arena, sf.ast.source, tok.start)
+		if is_compiler && doc == "" do doc = compiler_type_doc(sym.name)
 
 		kind_str := "const"
 		if sym.kind == .Proc do kind_str = "proc"
@@ -1375,8 +1553,8 @@ command_docs :: proc(arena: ^memory.Arena, target_path: string, include_private:
 		jw_kv_string(&w, "doc", doc)
 		jw_key(&w, "attributes"); write_decl_attributes_json(&w, sf.ast.source, tok.start)
 		jw_key(&w, "interfaces"); write_decl_interfaces_json(&w, sig)
-		jw_key(&w, "where");      write_decl_where_json(&w, sig)
-		jw_key(&w, "refs");       write_decl_refs_json(&w, &program, sym, sig)
+		jw_key(&w, "where"); write_decl_where_json(&w, sig)
+		jw_key(&w, "refs"); write_decl_refs_json(&w, &program, sym, sig)
 
 		if sym.kind == .Const {
 			jw_kv_string(&w, "type", type_display_string(arena, &program, sym.type_id))
@@ -1384,18 +1562,20 @@ command_docs :: proc(arena: ^memory.Arena, target_path: string, include_private:
 				jw_key(&w, "value")
 				ct := program.types[checker.type_unwrap_distinct(&program, sym.type_id)]
 				if ct.kind == .Int && !ct.is_signed {
-					jw_uint(&w, u64(sym.const_value))
+					jw_uint(&w, u64(sym.kind_data.constant.value))
 				} else {
-					jw_int(&w, sym.const_value)
+					jw_int(&w, sym.kind_data.constant.value)
 				}
 			}
 		} else if sym.kind == .Proc_Group {
 			jw_key(&w, "members")
 			jw_array_begin(&w)
-			for mi in u32(0) ..< sym.member_count {
-				msym := program.group_members[sym.first_member + mi]
+
+			for mi in u32(0)..<sym.kind_data.group.member_count {
+				msym := program.group_members[sym.kind_data.group.first_member + mi]
 				jw_string(&w, program.symbols[msym].name)
 			}
+
 			jw_array_end(&w)
 		} else if sym.kind == .Type && sym.type_id != checker.TYPE_INVALID && !sym.is_polymorphic {
 			checker.ensure_type_layout(&program, sym.type_id)
@@ -1407,35 +1587,40 @@ command_docs :: proc(arena: ^memory.Arena, target_path: string, include_private:
 				jw_kv_bool(&w, "raw_union", ti.is_raw_union)
 				jw_key(&w, "fields")
 				jw_array_begin(&w)
-				for fi in u32(0) ..< ti.field_count {
+
+				for fi in u32(0)..<ti.field_count {
 					fld := program.fields[ti.first_field + fi]
 					jw_object_begin(&w)
 					jw_kv_string(&w, "name", fld.name)
 					jw_kv_string(&w, "type", type_display_string(arena, &program, fld.type_id))
 					jw_kv_int(&w, "offset", i64(fld.offset))
 					jw_kv_int(&w, "size", i64(program.types[fld.type_id].size))
-					jw_kv_string(&w, "doc", "")
+					jw_kv_string(&w, "doc", compiler_member_doc(fld.name) if is_compiler else "")
 					jw_object_end(&w)
 				}
+
 				jw_array_end(&w)
 			} else if ti.kind == .Enum {
 				jw_kv_string(&w, "backing", type_display_string(arena, &program, ti.element_type))
 				jw_key(&w, "members")
 				jw_array_begin(&w)
-				for ei in u32(0) ..< ti.field_count {
+
+				for ei in u32(0)..<ti.field_count {
 					ev := program.enum_values[ti.first_field + ei]
 					jw_object_begin(&w)
 					jw_kv_string(&w, "name", ev.name)
 					jw_kv_int(&w, "value", ev.value)
-					jw_kv_string(&w, "doc", "")
+					jw_kv_string(&w, "doc", compiler_member_doc(ev.name) if is_compiler else "")
 					jw_object_end(&w)
 				}
+
 				jw_array_end(&w)
 			} else if ti.kind == .Bit_Field {
 				jw_kv_string(&w, "backing", type_display_string(arena, &program, ti.element_type))
 				jw_key(&w, "fields")
 				jw_array_begin(&w)
-				for fi in u32(0) ..< ti.field_count {
+
+				for fi in u32(0)..<ti.field_count {
 					fld := program.fields[ti.first_field + fi]
 					jw_object_begin(&w)
 					jw_kv_string(&w, "name", fld.name)
@@ -1445,25 +1630,31 @@ command_docs :: proc(arena: ^memory.Arena, target_path: string, include_private:
 					jw_kv_string(&w, "doc", "")
 					jw_object_end(&w)
 				}
+
 				jw_array_end(&w)
 			} else if ti.kind == .Union {
 				jw_key(&w, "variants")
 				jw_array_begin(&w)
-				for vi in u32(0) ..< ti.field_count {
+
+				for vi in u32(0)..<ti.field_count {
 					vt := program.fields[ti.first_field + vi].type_id
 					jw_object_begin(&w)
 					jw_kv_string(&w, "type", type_display_string(arena, &program, vt))
 					jw_kv_string(&w, "doc", "")
 					jw_object_end(&w)
 				}
+
 				jw_array_end(&w)
 			}
 		}
 		jw_object_end(&w)
 	}
+
+	if is_compiler do write_compiler_builtin_docs(&w)
+
 	jw_array_end(&w)
 	jw_object_end(&w)
 	_ = strings.builder_write_byte(&b, '\n')
-	checker.sys_write_fd(STDOUT_FD, strings.to_string(&b))
+	artifact(streams, strings.to_string(&b))
 	return 0
 }

@@ -26,26 +26,11 @@
 // }
 // ```
 
+byte_codec :: #import "std:bytes"
 #import "std:compress"
 #import "std:compress/deflate"
 #import "std:hash"
 #import "std:memory"
-
-@(private)
-read_u32_be_at :: proc "contextless" (data: []u8, offset: int) -> u32 {
-	return (u32(data[offset]) << 24) |
-		(u32(data[offset + 1]) << 16) |
-		(u32(data[offset + 2]) << 8) |
-		u32(data[offset + 3])
-}
-
-@(private)
-write_u32_be_at :: proc "contextless" (destination: []u8, offset: int, value: u32) {
-	destination[offset] = u8((value >> 24) & 0xFF)
-	destination[offset + 1] = u8((value >> 16) & 0xFF)
-	destination[offset + 2] = u8((value >> 8) & 0xFF)
-	destination[offset + 3] = u8(value & 0xFF)
-}
 
 @(private)
 zlib_read_header :: proc "contextless" (source: []u8) -> (window_size: int, error: compress.Error) {
@@ -55,9 +40,9 @@ zlib_read_header :: proc "contextless" (source: []u8) -> (window_size: int, erro
 	if (compression_method_flags & 0x0F) != 8 do return 0, .Unsupported_Format
 	window_code := compression_method_flags >> 4
 	if window_code > 7 do return 0, .Invalid_Header
-	if ((u32(compression_method_flags) << 8) | u32(flags)) % 31 != 0 do return 0, .Invalid_Header
+	if byte_codec.unchecked_get_u16_be(source) % 31 != 0 do return 0, .Invalid_Header
 	if (flags & 0x20) != 0 do return 0, .Unsupported_Format
-	return 1 << (8 + window_code), .None
+	return 1 << (8 + window_code)
 }
 
 // Returns a safe upper bound in bytes for compressing `input_size` bytes as an
@@ -70,53 +55,30 @@ compress_bound :: proc "contextless" (input_size: int) -> int {
 // (2-byte header, RFC 1951 Deflate stream, and big-endian Adler-32 trailer).
 compress_into :: proc(
 	destination: []u8,
-	source:      []u8,
-	options:     deflate.Options = {},
-	allocator:   Allocator = context.allocator,
+	source: []u8,
+	options: deflate.Options = {},
+	allocator: Allocator = context.allocator,
 	location := #caller_location,
 ) -> (written: int, error: compress.Error) {
 	if len(destination) < 6 do return 0, .Output_Too_Small
 	// CMF = 0x78 (Deflate, 32 KiB window), FLG = 0x01 (FCHECK valid, no preset dictionary).
 	destination[0] = 0x78
 	destination[1] = 0x01
-	payload_written, deflate_error := deflate.compress_into(destination[2 : len(destination) - 4], source, options, allocator, location)
+	payload_written, deflate_error := deflate.compress_into(destination[2:len(destination) - 4], source, options, allocator, location)
 	if deflate_error != .None do return 0, deflate_error
 	trailer_offset := 2 + payload_written
-	write_u32_be_at(destination, trailer_offset, hash.adler32(source))
-	return trailer_offset + 4, .None
+	byte_codec.unchecked_put_u32_be(destination[trailer_offset:], hash.adler32(source))
+	return trailer_offset + 4
 }
 
 // Compresses `source` as an RFC 1950 Zlib stream into newly allocated bytes using `allocator`.
 compress :: proc(
-	source:    []u8,
-	options:   deflate.Options = {},
+	source: []u8,
+	options: deflate.Options = {},
 	allocator: Allocator = context.allocator,
 	location := #caller_location,
 ) -> (compressed: []u8, error: compress.Error) {
-	if allocator.procedure == nil do return nil, .Invalid_Argument
-	bound := compress_bound(len(source))
-	output, alloc_err := memory.allocate_bytes_non_zeroed(bound, 1, allocator, location)
-	if alloc_err == .Mode_Not_Implemented {
-		output, alloc_err = memory.allocate_bytes(bound, 1, allocator, location)
-	}
-	if alloc_err != .None do return nil, .Out_Of_Memory
-
-	written, compress_error := compress_into(output, source, options, allocator, location)
-	if compress_error != .None {
-		memory.free_slice(output, allocator, location)
-		return nil, compress_error
-	}
-	if written == 0 {
-		memory.free_slice(output, allocator, location)
-		return nil, .None
-	}
-	if written < len(output) {
-		shrunk, shrink_err := memory.resize_bytes_non_zeroed(output, written, 1, allocator, location)
-		if shrink_err == .None {
-			return shrunk, .None
-		}
-	}
-	return output[:written], .None
+	return compress.encode_buffer(source, options, compress_bound(len(source)), compress_into, allocator, location)
 }
 
 // Decodes the first RFC 1950 stream and counts its header, payload and Adler-32.
@@ -124,12 +86,12 @@ decompress_stream :: proc "contextless" (destination: []u8, source: []u8) -> (wr
 	window_size, header_error := zlib_read_header(source)
 	if header_error != .None do return 0, 0, header_error
 
-	decoded_length, payload_size, inflate_error := deflate.decompress_stream(destination, source[2 : len(source) - 4], window_size)
+	decoded_length, payload_size, inflate_error := deflate.decompress_stream(destination, source[2:len(source) - 4], window_size)
 	if inflate_error != .None do return 0, 0, inflate_error
 
-	expected_adler := read_u32_be_at(source, 2 + payload_size)
+	expected_adler := byte_codec.unchecked_get_u32_be(source[2 + payload_size:])
 	if hash.adler32(destination[:decoded_length]) != expected_adler do return 0, 0, .Invalid_Checksum
-	return decoded_length, payload_size + 6, .None
+	return decoded_length, payload_size + 6
 }
 
 // Decodes one RFC 1950 stream and rejects trailing data.
@@ -137,25 +99,25 @@ decompress_into :: proc "contextless" (destination: []u8, source: []u8) -> (writ
 	decoded_length, consumed, stream_error := decompress_stream(destination, source)
 	if stream_error != .None do return 0, stream_error
 	if consumed != len(source) do return 0, .Invalid_Data
-	return decoded_length, .None
+	return decoded_length
 }
 
 // Decompresses an RFC 1950 Zlib stream into newly allocated bytes using `allocator`.
 decompress :: proc(
-	source:              []u8,
+	source: []u8,
 	maximum_output_size: int = 0,
-	allocator:           Allocator = context.allocator,
+	allocator: Allocator = context.allocator,
 	location := #caller_location,
 ) -> (decompressed: []u8, error: compress.Error) {
 	if allocator.procedure == nil || maximum_output_size < 0 do return nil, .Invalid_Argument
 	window_size, header_error := zlib_read_header(source)
 	if header_error != .None do return nil, header_error
 
-	decoded, payload_size, inflate_error := deflate.decompress_stream_alloc(source[2 : len(source) - 4], maximum_output_size, allocator, location, window_size)
+	decoded, payload_size, inflate_error := deflate.decompress_stream_alloc(source[2:len(source) - 4], maximum_output_size, allocator, location, window_size)
 	if inflate_error != .None do return nil, inflate_error
 
-	expected_adler := read_u32_be_at(source, 2 + payload_size)
-	actual_adler := hash.adler32(decoded)
+	expected_adler := byte_codec.unchecked_get_u32_be(source[2 + payload_size:])
+	actual_adler   := hash.adler32(decoded)
 	if actual_adler != expected_adler {
 		memory.free_slice(decoded, allocator, location)
 		return nil, .Invalid_Checksum
@@ -164,5 +126,5 @@ decompress :: proc(
 		memory.free_slice(decoded, allocator, location)
 		return nil, .Invalid_Data
 	}
-	return decoded, .None
+	return decoded
 }

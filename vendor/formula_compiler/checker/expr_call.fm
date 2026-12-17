@@ -1,0 +1,1335 @@
+#module checker
+
+#import "std:strings"
+#import "std:lang/parser"
+
+// The second result tells check_expr whether to run its common finish.
+check_call_expr :: proc(bc: ^Body_Checker, node: u32, expected: Type_Id, call: ^parser.Ast_Node) -> (result: Type_Id, finish: bool) {
+	p := bc.program
+	f := &p.files[bc.file_index]
+	// Check for primitive/named/qualified/simd type conversion `u8(x)`, `int(x)`, `string(x)`, `MyType(x)`, `mod.Type(x)`, `#simd[16]u8(x)`.
+	callee        := &f.ast.nodes[call.a]
+	is_conversion := false
+	conversion_type         := TYPE_INVALID
+	direct_procedure_symbol := u32(0)
+	if call.flags & parser.NODE_FLAG_WITH != 0 {
+		direct_procedure_symbol = with_release(bc, node)
+		if direct_procedure_symbol == 0 do return TYPE_INVALID, false
+	} else if callee.kind == .Expr_Ident {
+		found_proc: u32
+		ct := f.ast.tokens[callee.token]
+		if ct.length == 8 && f.ast.source[ct.start:ct.start + ct.length] == "compiles" {
+			value, ok := eval_compiles(p, bc.file_index, node, bc)
+			if !ok do return TYPE_INVALID, false
+			constant := comptime_commit_simple(p, Comptime_Value {kind = .Int, type_id = TYPE_BOOL, int_val = value})
+			f.node_symbols[node] = COMPTIME_SYMBOL_BASE + constant
+			return check_expr_finish(bc, node, expected, TYPE_BOOL), false
+		}
+		conversion_type, is_conversion, found_proc = body_call_conversion(bc, f.ast.source[ct.start:ct.start + ct.length])
+		if !is_conversion && found_proc != 0 && bc.using_count == 0 && bc.local_const_count == 0 && (p.symbols[found_proc].marks & SYMBOL_MARK_WEAK_IMPORT) == 0 {
+			direct_procedure_symbol = found_proc
+		}
+	} else if callee.kind == .Type_Simd || (callee.kind == .Expr_Call && call_names_parametric_type(p, bc.file_index, bc.module_index, call.a)) {
+		// `Maybe(int)(5)`: a conversion to an instance of a parametric type. Until 2026-12-10 the check took
+		// `Maybe(int)` for a call of a procedure: "`Maybe` is not declared" (`tests/parametric_type_conversions.fm`). A
+		// name is the callee of most calls, so its test comes first.
+		conversion_type = resolve_type_node(p, bc.file_index, call.a)
+		is_conversion   = conversion_type != TYPE_INVALID
+	} else if callee.kind == .Expr_Selector && callee.a != parser.NO_NODE && f.ast.nodes[callee.a].kind == .Expr_Ident {
+		mt        := f.ast.tokens[f.ast.nodes[callee.a].token]
+		mod_alias := f.ast.source[mt.start:mt.start + mt.length]
+		ct        := f.ast.tokens[callee.token]
+		callee_member := f.ast.source[ct.start:ct.start + ct.length]
+		if bc.comptime_for_count > 0 {
+			if cfi, is_ctf := body_lookup_comptime_for(bc, mod_alias); is_ctf {
+				if callee_member == "has_note" || callee_member == "note" {
+					note_type         := check_comptime_for_note_call(bc, node, cfi, callee_member)
+					f.node_types[node] = note_type
+					return note_type, false
+				}
+			}
+		}
+		if body_find_local_binding(bc, mod_alias) < 0 {
+			tmod, imp_ok := lookup_import(p, bc.file_index, mod_alias)
+			if imp_ok && !p.modules[tmod].is_intrinsics {
+				sym := lookup_module_symbol(p, tmod, callee_member)
+				if sym != 0 {
+					s := &p.symbols[sym]
+					if s.kind == .Type {
+						conversion_type = resolve_type_symbol(p, sym)
+						is_conversion   = true
+					} else if s.kind == .Proc && (s.marks & SYMBOL_MARK_WEAK_IMPORT) == 0 && !(tmod != bc.module_index && (s.is_private || s.is_private_file)) && p.modules[tmod].path != "base:compiler" {
+						direct_procedure_symbol = sym
+					}
+				}
+			}
+		}
+	}
+	if is_conversion do return check_call_conversion(bc, node, call, conversion_type)
+
+	callee_type: Type_Id
+	if direct_procedure_symbol != 0 {
+		f.node_symbols[call.a] = direct_procedure_symbol
+		callee_type = p.symbols[direct_procedure_symbol].type_id
+		f.node_types[call.a] = callee_type
+	} else {
+		saved_callee := bc.callee
+		bc.callee     = {file = bc.file_index, node = call.a}
+		callee_type   = check_expr(bc, call.a, TYPE_INVALID)
+		bc.callee     = saved_callee
+		callee        = &f.ast.nodes[call.a]
+	}
+	is_direct_sym := callee.kind == .Expr_Ident || (callee.kind == .Expr_Selector && callee.a != parser.NO_NODE && (f.node_types[callee.a] == TYPE_INVALID || (f.node_symbols[call.a] >= BUILTIN_SYMBOL_BASE && f.node_symbols[call.a] < LOCAL_SYMBOL_BASE)))
+	callee_symbol := f.node_symbols[call.a] if is_direct_sym else u32(0)
+	if callee_symbol >= BUILTIN_SYMBOL_BASE && callee_symbol < LOCAL_SYMBOL_BASE {
+		return check_builtin_call(bc, node, call, callee, expected, callee_symbol, callee_type)
+	}
+	return check_procedure_call(bc, node, call, callee_symbol, callee_type)
+}
+
+check_call_conversion :: proc(bc: ^Body_Checker, node: u32, call: ^parser.Ast_Node, conversion_type: Type_Id) -> (Type_Id, bool) {
+	p := bc.program
+	f := &p.files[bc.file_index]
+	ensure_type_layout(p, conversion_type)
+	f.node_types[call.a] = conversion_type
+	f.node_symbols[node] = node_sym_encode_type(conversion_type)
+	expected_argument   := TYPE_INVALID
+	if p.types[conversion_type].kind == .Simd do expected_argument = p.types[conversion_type].element_type
+	// A conversion takes one value: `i64()` passed the check before 2026-12-10 and stopped the lowering, and a
+	// second value was never read (found by `formulatool fuzz`).
+	if call.b == parser.NO_NODE || f.ast.nodes[call.b].next != parser.NO_NODE {
+		program_error_typed(p, bc.file_index, f.ast.nodes[call.a].token, "a conversion to ", conversion_type, " takes one value", "E4115")
+		return TYPE_INVALID, false
+	}
+	// `int(value = 0)` names an argument, which a conversion has not: the check took the value, and the lowering
+	// stopped (found by `formulatool fuzz` in a mutant).
+	if f.ast.nodes[call.b].kind == .Field_Init {
+		program_error_typed(p, bc.file_index, f.ast.nodes[call.b].token, "a conversion to ", conversion_type, " takes a value, not a named argument", "E4132")
+		return TYPE_INVALID, false
+	}
+	if call.b != parser.NO_NODE {
+		src_t := check_expr(bc, call.b, expected_argument)
+		if !bc.hit_polymorphic_call && src_t != TYPE_INVALID && p.types[src_t].kind == .Tuple {
+			program_error_typed_two(p, bc.file_index, error_place_node(node), "a conversion to ", conversion_type, " takes one value, not ", src_t, "", "E4115")
+			return TYPE_INVALID, false
+		}
+		if allowed, _ := check_callable_context_conversion(p, bc.file_index, node, call.b, conversion_type, src_t, explicit = true); !allowed do return TYPE_INVALID, false
+		if !bc.hit_polymorphic_call && (CONVERSION_SHAPE_KINDS >> u64(p.types[conversion_type].kind)) & 1 != 0 && !conversion_shape_check(p, bc.file_index, node, src_t, conversion_type) do return TYPE_INVALID, false
+		if !bc.hit_polymorphic_call && src_t != TYPE_INVALID && p.types[type_unwrap_distinct(p, conversion_type)].kind == .Bool && !type_is_boolean(p, src_t) {
+			program_error(p, bc.file_index, error_place_node(node), "cannot convert non-boolean value to bool", "E4133")
+		}
+		if !bc.hit_polymorphic_call do check_vector_conversion(p, bc.file_index, f.ast.nodes[call.b].token, src_t, conversion_type)
+		checker_record_any_coercion(bc, call.b, conversion_type, src_t)
+		maybe_register_closure_coercion(p, conversion_type, src_t, bc.file_index, call.b, bc.module_index)
+	}
+	return conversion_type, true
+}
+
+check_procedure_call :: proc(bc: ^Body_Checker, node: u32, call: ^parser.Ast_Node, callee_symbol: u32, initial_callee_type: Type_Id) -> (Type_Id, bool) {
+	p := bc.program
+	f := &p.files[bc.file_index]
+	callee_type := initial_callee_type
+	result      := TYPE_INVALID
+	// Procedure group or procedure call.
+	called_sym := u32(0)
+	// The declaration that the callee names, read once for the tests below: the symbols of a call run for each
+	// call of the check.
+	callee_info: ^Symbol_Info
+	if callee_symbol > 0 && callee_symbol < p.symbol_count do callee_info = &p.symbols[callee_symbol]
+	// A `#run` that runs while the declarations are resolved (a constant in the type of a field) calls a
+	// procedure whose signature waits for its pass: the check resolves it here, as the interpreter of the AST
+	// does (`comptime_call_proc`).
+	if callee_info != nil && callee_info.kind == .Proc && callee_info.type_id == TYPE_INVALID && !callee_info.is_polymorphic && !callee_info.is_expand {
+		if bc.unevaluated_operand {
+			callee_type = resolve_type_query_declaration(p, callee_symbol)
+		} else {
+			declaration        := p.files[callee_info.file_index].ast.nodes[callee_info.decl_node]
+			callee_info.type_id = resolve_proc_signature(p, callee_info.file_index, declaration.a, declaration.b, callee_info.calling_convention)
+			callee_type         = callee_info.type_id
+		}
+		f.node_types[call.a] = callee_type
+	}
+	if callee_info != nil && callee_info.kind == .Proc_Group {
+		winner, wok := resolve_proc_group_call(bc, callee_symbol, node)
+		if !wok do return TYPE_INVALID, false
+		if p.symbols[winner].is_expand {
+			result = expand_macro_call(bc, winner, node)
+			f.node_types[node] = result
+			return result, false
+		}
+		wtype := p.symbols[winner].type_id
+		f.node_symbols[node] = winner
+		f.node_types[call.a] = wtype
+		called_sym = winner
+		result     = p.types[wtype].kind_data.procedure_returns.type_id
+	} else if callee_info != nil && callee_info.is_expand {
+		result = expand_macro_call(bc, callee_symbol, node)
+		f.node_types[node] = result
+		return result, false
+	} else if callee_info != nil && callee_info.is_polymorphic {
+		inst_sym, inst_ok := instantiate_poly_proc(bc, callee_symbol, node)
+		if !inst_ok do return TYPE_INVALID, false
+		inst_type := p.symbols[inst_sym].type_id
+		f.node_symbols[node] = inst_sym
+		f.node_types[call.a] = inst_type
+		called_sym = inst_sym
+		result     = p.types[inst_type].kind_data.procedure_returns.type_id
+	} else {
+		// A callee of the invalid type had its error, as a name that is not declared: the call gives no second
+		// one (src/md/features/diagnostics.md, "One fault gives one error").
+		if callee_type == TYPE_INVALID && p.error_count > 0 do return TYPE_INVALID, false
+		if callee_type == TYPE_INVALID || (p.types[callee_type].kind != .Proc && p.types[callee_type].kind != .Closure) {
+			callee_node := f.ast.nodes[call.a]
+			if callee_node.kind == .Expr_Ident || callee_node.kind == .Expr_Selector {
+				program_error_named(p, bc.file_index, error_place_node(node), "", node_tok_text(p, bc.file_index, callee_node.token), " is not a procedure", "E4170")
+			} else {
+				program_error_typed(p, bc.file_index, error_place_node(node), "a value of the type ", callee_type, " is not a procedure", "E4170")
+			}
+			return TYPE_INVALID, false
+		}
+		// A constant of a procedure type is its procedure: the call goes to it. A local constant of `#run` has the
+		// symbol of its value, which names the procedure.
+		// The tests of the symbol come first, and the type only for a constant: this runs for each call.
+		target_sym := callee_symbol
+		is_value   := callee_symbol > COMPTIME_SYMBOL_BASE && callee_symbol < TYPE_SYMBOL_BASE
+		if (is_value || (callee_info != nil && callee_info.kind == .Const)) && p.types[callee_type].kind == .Proc {
+			target_sym = value_procedure(p, p.comptime_values[callee_symbol - COMPTIME_SYMBOL_BASE]) if is_value else constant_procedure(p, callee_symbol)
+			if target_sym == 0 {
+				// The head names the constant, so it reads alone (src/md/features/diagnostics.md, "The form").
+				nil_message := strings.builder_make(0, context.temp_allocator)
+				_    = strings.builder_write_byte(&nil_message, '`')
+				_, _ = strings.builder_write_string(&nil_message, node_tok_text(p, bc.file_index, f.ast.nodes[call.a].token))
+				_, _ = strings.builder_write_string(&nil_message, "` is `nil` and holds no procedure")
+				program_error(p, bc.file_index, error_place_node(node), strings.to_string(&nil_message), "E4171")
+				strings.destroy(&nil_message)
+				return TYPE_INVALID, false
+			}
+		}
+		if !bind_call_args_checked(bc, node, callee_type) do return TYPE_INVALID, false
+		if p.types[callee_type].kind == .Closure {
+			f.node_symbols[node] = 0
+			called_sym = 0
+		} else {
+			f.node_symbols[node] = target_sym
+			called_sym = target_sym
+		}
+		result = p.types[callee_type].kind_data.procedure_returns.type_id
+		if result != TYPE_INVALID && !p.types[result].layout_done do ensure_type_layout(p, result)
+	}
+	callee_is_pure := false
+	if called_sym > 0 && called_sym < p.symbol_count && p.symbols[called_sym].kind == .Proc {
+		callee_is_pure = p.symbols[called_sym].is_pure
+	} else if callee_type != TYPE_INVALID && (p.types[callee_type].kind == .Proc || p.types[callee_type].kind == .Closure) {
+		callee_is_pure = p.types[callee_type].is_pure
+	}
+	if !bc.unevaluated_operand && bc.in_pure_proc && !callee_is_pure {
+		program_error(p, bc.file_index, error_place_node(node), "#pure procedure cannot call non-#pure procedure", "E4172")
+	}
+	if !bc.unevaluated_operand && bc.parallel_depth > 0 && !callee_is_pure {
+		program_error(p, bc.file_index, error_place_node(node), "for #parallel can only call #pure procedures", "E4173")
+	}
+	if !bc.unevaluated_operand && bc.context_absent && bc.push_context_depth == 0 && bc.proc_symbol != 0 && callee_needs_context(p, called_sym, callee_type) {
+		// The procedure as the call writes it, and where the call can have the context.
+		program_error_named(p, bc.file_index, error_place_node(node), "", node_tok_text(p, bc.file_index, f.ast.nodes[call.a].token), " needs the context", "E4174")
+		program_note(p, .Help, "call it inside `push_context`, or after `context = value`")
+	} else if !bc.unevaluated_operand && bc.push_context_depth == 0 && bc.proc_symbol != 0 {
+		if called_sym > 0 && called_sym < p.symbol_count {
+			context_call_push(p, Context_Call_Edge {
+					caller_sym = bc.proc_symbol,
+					callee_sym = called_sym,
+					file_index = bc.file_index,
+					tok        = call.token,
+				})
+		} else if callee_type != TYPE_INVALID && (p.types[callee_type].kind == .Proc || p.types[callee_type].kind == .Closure) && abi_has_context(p, p.types[callee_type].abi_id) {
+			p.symbols[bc.proc_symbol].calls_indirect_ctx = true
+		}
+	}
+	return result, true
+}
+
+check_builtin_call :: proc(bc: ^Body_Checker, node: u32, call: ^parser.Ast_Node, callee: ^parser.Ast_Node, expected: Type_Id, callee_symbol: u32, callee_type: Type_Id) -> (Type_Id, bool) {
+	p      := bc.program
+	f      := &p.files[bc.file_index]
+	result := TYPE_INVALID
+	// The callee keeps the intrinsic that its name gives, so each check of the call reads the form again;
+	// the call holds the operation, which the later stages read.
+	form      := callee_symbol - BUILTIN_SYMBOL_BASE
+	operation := form
+	// The tests of integers keep the other builtins out of the switches: each call of a builtin went through
+	// them, 0.04% of a check of `src/driver` (2026-12-10).
+	if form >= BUILTIN_ATOMIC_LOAD_EXPLICIT && form <= BUILTIN_ATOMIC_CAS_WEAK_EXPLICIT do operation = atomic_operation(form)
+
+	// A builtin takes its arguments by position: `len(value = text)` passed the check, and the lowering
+	// stopped (found by `formulatool fuzz` in a mutant).
+	for argument := call.b; argument != parser.NO_NODE; argument = f.ast.nodes[argument].next {
+		if f.ast.nodes[argument].kind != .Field_Init do continue
+		program_error_named(p, bc.file_index, f.ast.nodes[argument].token, "", node_tok_text(p, bc.file_index, callee.token), " takes no named argument", "E4134")
+		return TYPE_INVALID, false
+	}
+
+	if least, most, takes, counted := builtin_argument_count(operation); counted {
+		count := 0
+
+		for argument := call.b; argument != parser.NO_NODE; argument = f.ast.nodes[argument].next do count += 1
+
+		if count < least || (most >= 0 && count > most) {
+			program_error_named(p, bc.file_index, error_place_node(node), "", node_tok_text(p, bc.file_index, callee.token), takes, "E4135")
+			return TYPE_INVALID, false
+		}
+	}
+	f.node_symbols[node] = BUILTIN_SYMBOL_BASE + operation
+	if operation == BUILTIN_ATOMIC_NAND || (operation >= BUILTIN_ATOMIC_LOAD && operation <= BUILTIN_ATOMIC_CAS) {
+		if operation != form || callee_type == TYPE_VOID || p.types[callee_type].kind != .Atomic {
+			if !check_atomic_form(bc, node, form) do return TYPE_INVALID, false
+		}
+	}
+	if operation == BUILTIN_LEN {
+		return check_builtin_len(bc, node, call, expected)
+	} else if operation == BUILTIN_TYPEID_OF {
+		if resolve_typeid_operand(p, bc.file_index, call.b, bc) == TYPE_INVALID do return TYPE_INVALID, false
+		result = TYPE_TYPEID
+	} else if operation == BUILTIN_CONTEXT_DEFAULT {
+		p.has_context_use = true
+		result = p.context_type
+	} else if operation == BUILTIN_ENUM_VALID {
+		_      = check_expr(bc, call.b, TYPE_INVALID)
+		result = TYPE_BOOL
+	} else if operation == BUILTIN_PTR_OFFSET {
+		a1    := call.b
+		a2    := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		pt    := check_expr(bc, a1, TYPE_INVALID)
+		_      = check_expr(bc, a2, TYPE_INT)
+		result = pt
+	} else if operation == BUILTIN_PTR_SUB {
+		a1    := call.b
+		a2    := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		_      = check_expr(bc, a1, TYPE_INVALID)
+		_      = check_expr(bc, a2, TYPE_INVALID)
+		result = TYPE_INT
+	} else if operation == BUILTIN_X86_DIV {
+		check_x86_scope(bc, f.ast.nodes[call.a].token, operation)
+		a1    := call.b
+		a2    := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		a3    := f.ast.nodes[a2].next if a2 != parser.NO_NODE else parser.NO_NODE
+		_      = check_expr(bc, a1, TYPE_U64)
+		_      = check_expr(bc, a2, TYPE_U64)
+		_      = check_expr(bc, a3, TYPE_U64)
+		result = type_pair_tuple(p, TYPE_U64, TYPE_U64)
+	} else if operation == BUILTIN_REDUCE {
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		vt := check_expr(bc, a2, TYPE_INVALID)
+		if vt != TYPE_INVALID && p.types[vt].kind == .Simd {
+			result = p.types[vt].element_type
+		} else {
+			program_error(p, bc.file_index, error_place_node(node), "reduce requires a #simd vector", "E4137")
+			return TYPE_INVALID, false
+		}
+	} else if operation == BUILTIN_RAW_DATA {
+		at := check_expr(bc, call.b, TYPE_INVALID)
+		// The data of a slice, a string, an array, a `#relative` slice, or of one of these through a pointer: the
+		// lowering reads these. Any other value passed the check as a `rawptr`, and the lowering stopped with an
+		// internal error (found by the audit of the lowering).
+		if at != TYPE_INVALID && !raw_data_operand(p, at) {
+			program_error_typed(p, bc.file_index, error_place_node(call.b), "`raw_data` takes a slice, a string or an array, or a pointer to one, not ", at, "", "E4138")
+			return TYPE_INVALID, false
+		}
+		if at != TYPE_INVALID {
+			if p.types[at].kind == .String {
+				result = type_pointer(p, TYPE_U8, true)
+			} else if p.types[at].kind == .Slice || p.types[at].kind == .Rel_Slice || p.types[at].kind == .Array {
+				result = type_pointer(p, p.types[at].element_type, true)
+			} else {
+				result = TYPE_RAWPTR
+			}
+		}
+	} else if operation == BUILTIN_MIN || operation == BUILTIN_MAX {
+		return check_builtin_min_max(bc, call, expected, callee)
+	} else if operation == BUILTIN_CLAMP {
+		return check_builtin_clamp(bc, call, expected)
+	} else if operation == BUILTIN_ABS {
+		t1 := check_expr(bc, call.b, expected)
+		// `abs` takes a number or a `#simd` vector of numbers: `abs("x")` stopped the lowering.
+		#partial switch p.types[type_unwrap_distinct(p, t1)].kind {
+		case .Int, .Untyped_Int, .Float, .Untyped_Float, .Simd, .Invalid:
+		case:
+			program_error_named_typed(p, bc.file_index, error_place_node(call.b), "abs", " takes a number, not ", t1, "E4141")
+			return TYPE_INVALID, false
+		}
+		result = t1
+	} else if operation == BUILTIN_TYPE_IS {
+		tid := resolve_type_node(p, bc.file_index, call.b)
+		f.node_types[call.b] = tid
+		result = TYPE_BOOL
+	} else if operation == BUILTIN_TYPE_PROC_PARAM_COUNT || operation == BUILTIN_TYPE_PROC_RETURN_COUNT {
+		tid := resolve_type_node(p, bc.file_index, call.b)
+		f.node_types[call.b] = tid
+		if expected != TYPE_INVALID && type_is_integer(p, expected) && p.types[type_unwrap_distinct(p, expected)].size <= 8 {
+			result = expected
+		} else {
+			result = TYPE_UNTYPED_INT
+		}
+	} else if operation == BUILTIN_TYPE_PROC_PARAM_TYPE || operation == BUILTIN_TYPE_ELEM_TYPE {
+		res_t := resolve_type_node(p, bc.file_index, node)
+		if call.b != parser.NO_NODE do f.node_types[call.b] = res_t
+		result = TYPE_TYPEID
+	} else if operation == BUILTIN_SIZE_OF || operation == BUILTIN_ALIGN_OF {
+		tid := resolve_sizeof_target_type(p, bc.file_index, call.b, bc)
+		ensure_type_layout(p, tid)
+		f.node_types[call.b] = tid
+		if expected != TYPE_INVALID && type_is_integer(p, expected) && p.types[type_unwrap_distinct(p, expected)].size <= 8 {
+			result = expected
+		} else {
+			result = TYPE_UNTYPED_INT
+		}
+	} else if operation == BUILTIN_OFFSET_OF {
+		return check_builtin_offset_of(bc, node, call, expected)
+	} else if operation == BUILTIN_ASSERT {
+		_ = check_expr(bc, call.b, TYPE_BOOL)
+		if call.b != parser.NO_NODE && f.ast.nodes[call.b].next != parser.NO_NODE {
+			_ = check_expr(bc, f.ast.nodes[call.b].next, TYPE_STRING)
+		}
+		result = TYPE_VOID
+	} else if operation == BUILTIN_COPY {
+		return check_builtin_copy(bc, call)
+	} else if operation == BUILTIN_SYSCALL {
+		arg := call.b
+
+		for arg != parser.NO_NODE {
+			_   = check_expr(bc, arg, TYPE_UINTPTR)
+			arg = f.ast.nodes[arg].next
+		}
+
+		result = TYPE_UINTPTR
+	} else if operation == BUILTIN_MEM_ZERO || operation == BUILTIN_MEM_COPY {
+		arg := call.b
+
+		for arg != parser.NO_NODE {
+			_   = check_expr(bc, arg, TYPE_INVALID)
+			arg = f.ast.nodes[arg].next
+		}
+
+		result = TYPE_VOID
+	} else if operation == BUILTIN_TRAP {
+		result = TYPE_VOID
+	} else if operation == BUILTIN_PANIC {
+		if call.b != parser.NO_NODE do _ = check_expr(bc, call.b, TYPE_STRING)
+		result = TYPE_VOID
+	} else if operation == BUILTIN_IMPORT_AVAILABLE {
+		// One argument that names a foreign procedure. The guard pass knows this place: the name is not a use.
+		arg := call.b
+		if arg == parser.NO_NODE || f.ast.nodes[arg].next != parser.NO_NODE {
+			program_error(p, bc.file_index, error_place_node(node), "windows.available takes one foreign procedure", "E4145")
+			return TYPE_INVALID, false
+		}
+		bc.in_import_available = true
+		argument_type         := check_expr(bc, arg, TYPE_INVALID)
+		bc.in_import_available = false
+		if argument_type == TYPE_INVALID do return TYPE_INVALID, false
+		if import_available_target(p, bc.file_index, arg) == 0 {
+			program_error(p, bc.file_index, error_place_node(arg), "windows.available takes the name of a foreign procedure", "E6201")
+			return TYPE_INVALID, false
+		}
+		result = TYPE_BOOL
+	} else if operation == BUILTIN_REFUSE_LOWERING && call.b != parser.NO_NODE && f.ast.nodes[call.b].next == parser.NO_NODE {
+		// An integer that the lowering lowers before it refuses, so a test shows that the refusal names the
+		// call and not its argument (`lower_reject`).
+		argument_type := check_expr(bc, call.b, TYPE_INT)
+		if argument_type == TYPE_INVALID do return TYPE_INVALID, false
+		if !type_is_integer(p, argument_type) {
+			program_error(p, bc.file_index, f.ast.nodes[call.b].token, "`intrinsics.refuse_lowering` takes no argument or an integer", "E4146")
+			return TYPE_INVALID, false
+		}
+		result = TYPE_INT
+	} else if operation == BUILTIN_REFUSE_LOWERING || operation == BUILTIN_REFUSE_LEGALIZATION || operation == BUILTIN_TRAP_LOWERING {
+		if operation == BUILTIN_TRAP_LOWERING && call.b != parser.NO_NODE && f.ast.nodes[call.b].next == parser.NO_NODE {
+			if !check_trap_lowering_index(bc, call.b) do return TYPE_INVALID, false
+		} else if call.b != parser.NO_NODE {
+			refusal := "intrinsics.refuse_legalization takes no argument" if operation == BUILTIN_REFUSE_LEGALIZATION else "intrinsics.trap_lowering takes no argument or an integer constant"
+			program_error(p, bc.file_index, error_place_node(node), "intrinsics.refuse_lowering takes no argument" if operation == BUILTIN_REFUSE_LOWERING else refusal, "E4135")
+			return TYPE_INVALID, false
+		}
+		result = TYPE_INT
+	} else if operation == BUILTIN_CARD {
+		at := check_expr(bc, call.b, TYPE_INVALID)
+		if at != TYPE_INVALID && p.types[at].kind != .Bit_Set {
+			program_error(p, bc.file_index, error_place_node(node), "card() requires a bit_set argument", "E4147")
+			return TYPE_INVALID, false
+		}
+		result = TYPE_INT
+	} else if operation == BUILTIN_READ {
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		if a1 == parser.NO_NODE || a2 == parser.NO_NODE || f.ast.nodes[a2].next != parser.NO_NODE {
+			program_error(p, bc.file_index, error_place_node(node), "read() requires a byte slice and target type", "E4148")
+			return TYPE_INVALID, false
+		}
+		_         = check_expr(bc, a1, TYPE_INVALID)
+		target_t := resolve_type_node(p, bc.file_index, a2)
+		ensure_type_layout(p, target_t)
+		f.node_types[a2] = target_t
+		result = target_t
+	} else if operation == BUILTIN_WRITE {
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		if a1 == parser.NO_NODE || a2 == parser.NO_NODE || f.ast.nodes[a2].next != parser.NO_NODE {
+			program_error(p, bc.file_index, error_place_node(node), "write() requires a byte slice and a value", "E4149")
+			return TYPE_INVALID, false
+		}
+		_   = check_expr(bc, a1, TYPE_INVALID)
+		vt := check_expr(bc, a2, TYPE_INVALID)
+		if vt != TYPE_INVALID {
+			f.node_types[a2] = type_default_concrete(p, vt)
+		}
+		result = TYPE_VOID
+	} else if operation == BUILTIN_UNALIGNED_LOAD {
+		a1 := call.b
+		if a1 == parser.NO_NODE || f.ast.nodes[a1].next != parser.NO_NODE {
+			program_error(p, bc.file_index, error_place_node(node), "unaligned_load takes one pointer argument", "E4150")
+			return TYPE_INVALID, false
+		}
+		pt := check_expr(bc, a1, TYPE_INVALID)
+		if pt == TYPE_INVALID do return TYPE_INVALID, false
+		if p.types[pt].kind != .Pointer {
+			program_error(p, bc.file_index, f.ast.nodes[a1].token, "unaligned_load requires a pointer argument", "E4151")
+			return TYPE_INVALID, false
+		}
+		result = p.types[pt].element_type
+		ensure_type_layout(p, result)
+	} else if operation == BUILTIN_UNALIGNED_STORE {
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		if a1 == parser.NO_NODE || a2 == parser.NO_NODE || f.ast.nodes[a2].next != parser.NO_NODE {
+			program_error(p, bc.file_index, error_place_node(node), "unaligned_store takes a pointer and a value", "E4150")
+			return TYPE_INVALID, false
+		}
+		pt := check_expr(bc, a1, TYPE_INVALID)
+		if pt == TYPE_INVALID do return TYPE_INVALID, false
+		if p.types[pt].kind != .Pointer {
+			program_error(p, bc.file_index, f.ast.nodes[a1].token, "unaligned_store requires a pointer argument", "E4151")
+			return TYPE_INVALID, false
+		}
+		elem_t := p.types[pt].element_type
+		vt     := check_expr(bc, a2, elem_t)
+		if vt != TYPE_INVALID && !types_assignable(p, elem_t, vt) {
+			program_error(p, bc.file_index, f.ast.nodes[a2].token, "unaligned_store value type does not match pointee type", "E4152")
+			return TYPE_INVALID, false
+		}
+		result = TYPE_VOID
+	} else if operation == BUILTIN_CTZ || operation == BUILTIN_CLZ || operation == BUILTIN_COUNT_ONES || operation == BUILTIN_BYTE_SWAP {
+		a1 := call.b
+		if a1 == parser.NO_NODE || f.ast.nodes[a1].next != parser.NO_NODE {
+			program_error(p, bc.file_index, error_place_node(node), "bit intrinsic takes one integer argument", "E4135")
+			return TYPE_INVALID, false
+		}
+		at := check_expr(bc, a1, expected)
+		if at == TYPE_INVALID do return TYPE_INVALID, false
+		if at == TYPE_UNTYPED_INT {
+			at = expected if (expected != TYPE_INVALID && type_is_integer(p, expected) && expected != TYPE_UNTYPED_INT) else TYPE_INT
+			_  = check_expr(bc, a1, at)
+		}
+		if !type_is_integer(p, at) {
+			program_error(p, bc.file_index, f.ast.nodes[a1].token, "bit intrinsic requires an integer argument", "E4153")
+			return TYPE_INVALID, false
+		}
+		result = at
+	} else if operation == BUILTIN_SQRT {
+		a1 := call.b
+		if a1 == parser.NO_NODE || f.ast.nodes[a1].next != parser.NO_NODE {
+			program_error(p, bc.file_index, error_place_node(node), "sqrt takes one floating-point argument", "E4135")
+			return TYPE_INVALID, false
+		}
+		at := check_expr(bc, a1, expected)
+		if at == TYPE_INVALID do return TYPE_INVALID, false
+		if at == TYPE_UNTYPED_FLOAT || at == TYPE_UNTYPED_INT {
+			at = expected if (expected != TYPE_INVALID && type_is_float(p, expected) && expected != TYPE_UNTYPED_FLOAT) else TYPE_F64
+			_  = check_expr(bc, a1, at)
+		}
+		if !type_is_float(p, at) {
+			program_error(p, bc.file_index, f.ast.nodes[a1].token, "sqrt requires a floating-point argument", "E4154")
+			return TYPE_INVALID, false
+		}
+		result = at
+	} else if operation == BUILTIN_SIMD_LANES_EQ || operation == BUILTIN_SIMD_LANES_CMP || operation == BUILTIN_SIMD_BIT_AND || operation == BUILTIN_SIMD_BIT_OR || operation == BUILTIN_SIMD_BIT_XOR || operation == BUILTIN_SIMD_AND_NOT || operation == BUILTIN_SIMD_SHIFT || operation == BUILTIN_SIMD_MIN || operation == BUILTIN_SIMD_MAX || operation == BUILTIN_SIMD_SAT_ADD || operation == BUILTIN_SIMD_SAT_SUB || operation == BUILTIN_SIMD_ADD {
+		return check_builtin_simd_binary(bc, node, call, operation)
+	} else if operation == BUILTIN_SIMD_ABS {
+		a1 := call.b
+		t1 := check_expr(bc, a1, TYPE_INVALID)
+		if t1 == TYPE_INVALID || p.types[t1].kind != .Simd {
+			program_error(p, bc.file_index, error_place_node(node), "simd_abs requires a #simd vector argument", "E4137")
+			return TYPE_INVALID, false
+		}
+		result = t1
+	} else if operation == BUILTIN_SIMD_EXTRACT {
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		t1 := check_expr(bc, a1, TYPE_INVALID)
+		if a2 != parser.NO_NODE do _ = check_expr(bc, a2, TYPE_INT)
+		if t1 == TYPE_INVALID || p.types[t1].kind != .Simd {
+			program_error(p, bc.file_index, error_place_node(node), "simd_extract requires a #simd vector argument", "E4137")
+			return TYPE_INVALID, false
+		}
+		result = p.types[t1].element_type
+	} else if operation == BUILTIN_SIMD_REPLACE {
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		a3 := f.ast.nodes[a2].next if a2 != parser.NO_NODE else parser.NO_NODE
+		t1 := check_expr(bc, a1, TYPE_INVALID)
+		if t1 == TYPE_INVALID || p.types[t1].kind != .Simd {
+			program_error(p, bc.file_index, error_place_node(node), "simd_replace requires a #simd vector argument", "E4137")
+			return TYPE_INVALID, false
+		}
+		if a2 != parser.NO_NODE do _ = check_expr(bc, a2, TYPE_INT)
+		if a3 != parser.NO_NODE do _ = check_expr(bc, a3, p.types[t1].element_type)
+		result = t1
+	} else if operation == BUILTIN_HAS_TARGET_FEATURE {
+		if call.b != parser.NO_NODE do _ = check_expr(bc, call.b, TYPE_STRING)
+		result = TYPE_BOOL
+	} else if operation == BUILTIN_OVERFLOW_ADD || operation == BUILTIN_OVERFLOW_SUB || operation == BUILTIN_OVERFLOW_MUL {
+		return check_builtin_overflow(bc, node, call)
+	} else if operation == BUILTIN_READ_CYCLE_COUNTER {
+		result = TYPE_I64
+	} else if operation == BUILTIN_X86_RDRAND || operation == BUILTIN_X86_RDSEED {
+		check_x86_scope(bc, f.ast.nodes[call.a].token, operation)
+		result = type_pair_tuple(p, TYPE_U64, TYPE_BOOL)
+	} else if operation == BUILTIN_X86_XGETBV {
+		check_x86_scope(bc, f.ast.nodes[call.a].token, operation)
+		if call.b != parser.NO_NODE do _ = check_expr(bc, call.b, TYPE_U32)
+		result = type_pair_tuple(p, TYPE_U32, TYPE_U32)
+	} else if operation == BUILTIN_X86_REP_MOVSB {
+		check_x86_scope(bc, f.ast.nodes[call.a].token, operation)
+		if p.parallel_mode {
+			p.parallel_abort = true
+			return TYPE_INVALID, false
+		}
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		a3 := f.ast.nodes[a2].next if a2 != parser.NO_NODE else parser.NO_NODE
+		if a1 != parser.NO_NODE do _ = check_expr(bc, a1, TYPE_U64)
+		if a2 != parser.NO_NODE do _ = check_expr(bc, a2, TYPE_U64)
+		if a3 != parser.NO_NODE do _ = check_expr(bc, a3, TYPE_U64)
+		if p.parallel_mode {
+			p.parallel_abort = true
+			return TYPE_INVALID, false
+		}
+		ff := field_add(p, 3)
+		p.fields[ff]     = Field_Info {type_id = TYPE_U64, offset = 0}
+		p.fields[ff + 1] = Field_Info {type_id = TYPE_U64, offset = 8}
+		p.fields[ff + 2] = Field_Info {type_id = TYPE_U64, offset = 16}
+		tid         := type_add(p)
+		p.types[tid] = Type_Info {kind = .Tuple, size = TRIPLE_U64_TUPLE_SIZE, align = 8, first_field = ff, field_count = 3, layout_done = true}
+		result       = tid
+	} else if is_host_builtin(operation) {
+		result = check_host_builtin_call(p, bc, node, operation)
+	} else if operation == BUILTIN_X86_KERNEL {
+		return check_builtin_x86_kernel(bc, call)
+	} else if operation == BUILTIN_WASM_MEMORY_SIZE {
+		if call.b != parser.NO_NODE do _ = check_expr(bc, call.b, TYPE_UINTPTR)
+		result = TYPE_INT
+	} else if operation == BUILTIN_WASM_MEMORY_GROW {
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		if a1 != parser.NO_NODE do _ = check_expr(bc, a1, TYPE_UINTPTR)
+		if a2 != parser.NO_NODE do _ = check_expr(bc, a2, TYPE_UINTPTR)
+		result = TYPE_INT
+	} else if operation == BUILTIN_WASM_ATOMIC_NOTIFY {
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		if a1 != parser.NO_NODE do _ = check_expr(bc, a1, TYPE_INVALID)
+		if a2 != parser.NO_NODE do _ = check_expr(bc, a2, TYPE_U32)
+		result = TYPE_U32
+	} else if operation == BUILTIN_WASM_ATOMIC_WAIT {
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		a3 := f.ast.nodes[a2].next if a2 != parser.NO_NODE else parser.NO_NODE
+		if a1 != parser.NO_NODE do _ = check_expr(bc, a1, TYPE_INVALID)
+		if a2 != parser.NO_NODE do _ = check_expr(bc, a2, TYPE_U32)
+		if a3 != parser.NO_NODE do _ = check_expr(bc, a3, TYPE_I64)
+		result = TYPE_U32
+	} else if operation == BUILTIN_VOLATILE_LOAD {
+		return check_builtin_volatile_load(bc, call)
+	} else if operation == BUILTIN_VOLATILE_STORE {
+		return check_builtin_volatile_store(bc, call)
+	} else if operation == BUILTIN_X86_CPUID {
+		check_x86_scope(bc, f.ast.nodes[call.a].token, operation)
+		if p.parallel_mode {
+			p.parallel_abort = true
+			return TYPE_INVALID, false
+		}
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		if a1 != parser.NO_NODE do _ = check_expr(bc, a1, TYPE_U32)
+		if a2 != parser.NO_NODE do _ = check_expr(bc, a2, TYPE_U32)
+		if p.parallel_mode {
+			p.parallel_abort = true
+			return TYPE_INVALID, false
+		}
+		// Returns 4-tuple (u32, u32, u32, u32).
+		ff := field_add(p, 4)
+
+		for k in 0..<u32(4) {
+			p.fields[ff + k] = Field_Info {type_id = TYPE_U32, offset = k * 4}
+		}
+
+		tid         := type_add(p)
+		p.types[tid] = Type_Info {kind = .Tuple, size = 16, align = 4, first_field = ff, field_count = 4, layout_done = true}
+		result       = tid
+	} else if operation == BUILTIN_SIMD_EXTRACT_MSBS || operation == BUILTIN_BITS {
+		a1 := call.b
+		if a1 == parser.NO_NODE || f.ast.nodes[a1].next != parser.NO_NODE {
+			program_error(p, bc.file_index, error_place_node(node), "simd_extract_msbs/bits takes one vector argument", "E4135")
+			return TYPE_INVALID, false
+		}
+		t1 := check_expr(bc, a1, TYPE_INVALID)
+		if t1 == TYPE_INVALID do return TYPE_INVALID, false
+		etk := p.types[p.types[t1].element_type].kind if p.types[t1].kind == .Simd else Type_Kind.Invalid
+		if p.types[t1].kind != .Simd || (etk != .Int && etk != .Bool) {
+			program_error(p, bc.file_index, f.ast.nodes[a1].token, "simd_extract_msbs/bits requires an integer or bool #simd vector", "E4163")
+			return TYPE_INVALID, false
+		}
+		lanes   := p.types[t1].array_length
+		backing := TYPE_U64
+		if lanes <= 8 do backing = TYPE_U8
+		else if lanes <= 16 do backing = TYPE_U16
+		else if lanes <= 32 do backing = TYPE_U32
+		result = type_bit_set(p, TYPE_INT, backing, 0, lanes)
+	} else if operation == BUILTIN_SIMD_SHUFFLE {
+		return check_builtin_simd_shuffle(bc, node, call)
+	} else if operation == BUILTIN_SIMD_REDUCE_ADD || operation == BUILTIN_SIMD_REDUCE_MUL || operation == BUILTIN_SIMD_REDUCE_MIN || operation == BUILTIN_SIMD_REDUCE_MAX || operation == BUILTIN_SIMD_REDUCE_OR || operation == BUILTIN_SIMD_REDUCE_AND || operation == BUILTIN_SIMD_REDUCE_XOR {
+		return check_builtin_simd_reduce(bc, node, call, operation)
+	} else if operation == BUILTIN_SIMD_CLAMP {
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		a3 := f.ast.nodes[a2].next if a2 != parser.NO_NODE else parser.NO_NODE
+		if a1 == parser.NO_NODE || a2 == parser.NO_NODE || a3 == parser.NO_NODE || f.ast.nodes[a3].next != parser.NO_NODE {
+			program_error(p, bc.file_index, error_place_node(node), "simd_clamp takes three vector arguments", "E4135")
+			return TYPE_INVALID, false
+		}
+		t1 := check_expr(bc, a1, TYPE_INVALID)
+		if t1 == TYPE_INVALID do return TYPE_INVALID, false
+		t2 := check_expr(bc, a2, t1)
+		t3 := check_expr(bc, a3, t1)
+		if p.types[t1].kind != .Simd || t1 != t2 || t1 != t3 {
+			program_error(p, bc.file_index, error_place_node(node), "simd_clamp requires three matching #simd vectors", "E4156")
+			return TYPE_INVALID, false
+		}
+		result = t1
+	} else if operation == BUILTIN_SIMD_SELECT {
+		a1 := call.b
+		a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+		a3 := f.ast.nodes[a2].next if a2 != parser.NO_NODE else parser.NO_NODE
+		if a1 == parser.NO_NODE || a2 == parser.NO_NODE || a3 == parser.NO_NODE || f.ast.nodes[a3].next != parser.NO_NODE {
+			program_error(p, bc.file_index, error_place_node(node), "simd_select takes a mask vector and two value vectors", "E4135")
+			return TYPE_INVALID, false
+		}
+		tc := check_expr(bc, a1, TYPE_INVALID)
+		t1 := check_expr(bc, a2, TYPE_INVALID)
+		if tc == TYPE_INVALID || t1 == TYPE_INVALID do return TYPE_INVALID, false
+		t2 := check_expr(bc, a3, t1)
+		if p.types[tc].kind != .Simd || p.types[t1].kind != .Simd || t1 != t2 || p.types[tc].array_length != p.types[t1].array_length {
+			program_error(p, bc.file_index, error_place_node(node), "simd_select requires matching lane counts across mask and value vectors", "E4167")
+			return TYPE_INVALID, false
+		}
+		result = t1
+	} else if operation == BUILTIN_CPU_RELAX {
+		result = TYPE_VOID
+	} else {
+		return check_builtin_atomic(bc, node, call, operation, callee_type)
+	}
+	return result, true
+}
+
+check_builtin_overflow :: proc(bc: ^Body_Checker, node: u32, call: ^parser.Ast_Node) -> (Type_Id, bool) {
+	p  := bc.program
+	f  := &p.files[bc.file_index]
+	a1 := call.b
+	a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+	t1 := check_expr(bc, a1, TYPE_INVALID)
+	t2 := check_expr(bc, a2, t1)
+	// The operands have one type, as those of an operator.
+	if t1 != TYPE_INVALID && t2 != TYPE_INVALID && t1 != t2 && !type_is_untyped(p, t1) && !type_is_untyped(p, t2) {
+		program_error_typed_two(p, bc.file_index, error_place_node(node), "mismatched types ", t1, " and ", t2, ": convert one of them", "E4157")
+		return TYPE_INVALID, false
+	}
+	val_t := t1
+	if (val_t == TYPE_UNTYPED_INT || val_t == TYPE_INVALID) && t2 != TYPE_INVALID do val_t = t2
+	val_t = type_default_concrete(p, val_t)
+	// An overflow is the carry or the sign of one integer register: a float or an integer of 128 bits passed
+	// the check, and the lowering stopped with an internal error (found by the audit of the lowering).
+	if val_t != TYPE_INVALID && (p.types[type_unwrap_distinct(p, val_t)].kind != .Int || p.types[type_unwrap_distinct(p, val_t)].size > 8) {
+		program_error_message(p, bc.file_index, error_place_node(node), message_two("", subject_name(node_tok_text(p, bc.file_index, f.ast.nodes[call.a].token)), " takes integers of at most 8 bytes, not ", subject_type(val_t), ""), "E4158")
+		return TYPE_INVALID, false
+	}
+	if val_t != TYPE_INVALID {
+		_ = check_expr(bc, a1, val_t)
+		_ = check_expr(bc, a2, val_t)
+	}
+	return type_pair_tuple(p, val_t, TYPE_BOOL), true
+}
+
+check_builtin_volatile_load :: proc(bc: ^Body_Checker, call: ^parser.Ast_Node) -> (Type_Id, bool) {
+	p  := bc.program
+	f  := &p.files[bc.file_index]
+	pt := check_expr(bc, call.b, TYPE_INVALID)
+	if pt == TYPE_INVALID do return TYPE_INVALID, false
+	upt := type_unwrap_distinct(p, pt)
+	if p.types[upt].kind != .Pointer {
+		program_error_message(p, bc.file_index, f.ast.nodes[call.b].token, message_two("", subject_name("volatile_load"), " requires a pointer, got ", subject_type(pt), ""), "E4162")
+		return TYPE_INVALID, false
+	}
+	element_type := p.types[upt].element_type
+	ensure_type_layout(p, element_type)
+	return element_type, true
+}
+
+check_builtin_volatile_store :: proc(bc: ^Body_Checker, call: ^parser.Ast_Node) -> (Type_Id, bool) {
+	p  := bc.program
+	f  := &p.files[bc.file_index]
+	a1 := call.b
+	a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+	pt := check_expr(bc, a1, TYPE_INVALID)
+	if pt == TYPE_INVALID do return TYPE_INVALID, false
+	upt := type_unwrap_distinct(p, pt)
+	if p.types[upt].kind != .Pointer {
+		program_error_message(p, bc.file_index, f.ast.nodes[a1].token, message_two("", subject_name("volatile_store"), " requires a pointer, got ", subject_type(pt), ""), "E4162")
+		return TYPE_INVALID, false
+	}
+	et := p.types[upt].element_type
+	ensure_type_layout(p, et)
+	if a2 != parser.NO_NODE {
+		vt := check_expr(bc, a2, et)
+		if vt != TYPE_INVALID && !types_assignable(p, et, vt) {
+			program_error_type(p, bc.file_index, f.ast.nodes[a2].token, "value of `volatile_store`", vt, et)
+			return TYPE_INVALID, false
+		}
+	}
+	return TYPE_VOID, true
+}
+
+check_builtin_offset_of :: proc(bc: ^Body_Checker, node: u32, call: ^parser.Ast_Node, expected: Type_Id) -> (Type_Id, bool) {
+	p   := bc.program
+	f   := &p.files[bc.file_index]
+	tid := resolve_sizeof_target_type(p, bc.file_index, call.b, bc)
+	ensure_type_layout(p, tid)
+	st        := type_unwrap_distinct(p, tid)
+	field_arg := f.ast.nodes[call.b].next
+	if st == TYPE_INVALID || (p.types[st].kind != .Struct && !(p.types[st].kind == .Array && p.types[st].is_soa)) || field_arg == parser.NO_NODE {
+		program_error(p, bc.file_index, error_place_node(node), "offset_of requires a struct type and field name", "E4142")
+	} else {
+		fname := node_tok_text(p, bc.file_index, f.ast.nodes[field_arg].token)
+		_, foff, found := lookup_struct_field_deep(p, st, fname)
+		if !found {
+			program_error_lacks(p, bc.file_index, error_place_node(field_arg), st, "field", fname, "E4094")
+			suggest_field(p, st, fname, bc.file_index)
+		} else {
+			f.node_types[call.b]   = st
+			f.node_symbols[call.b] = foff
+		}
+	}
+	if expected != TYPE_INVALID && type_is_integer(p, expected) && p.types[type_unwrap_distinct(p, expected)].size <= 8 {
+		return expected, true
+	}
+	return TYPE_UNTYPED_INT, true
+}
+
+check_builtin_copy :: proc(bc: ^Body_Checker, call: ^parser.Ast_Node) -> (Type_Id, bool) {
+	p  := bc.program
+	f  := &p.files[bc.file_index]
+	a1 := call.b
+	a2 := f.ast.nodes[a1].next
+	dt := check_expr(bc, a1, TYPE_INVALID)
+	st := check_expr(bc, a2, TYPE_INVALID)
+	if dt != TYPE_INVALID && st != TYPE_INVALID {
+		du      := p.types[type_unwrap_distinct(p, dt)]
+		su      := p.types[type_unwrap_distinct(p, st)]
+		ok_copy := false
+		// A `#soa` slice has a column for each field, which one move of bytes does not copy: it passed the check,
+		// and the lowering stopped with an internal error (found by the audit of the lowering).
+		if du.is_soa || su.is_soa {
+			program_error_typed(p, bc.file_index, error_place_node(a1 if du.is_soa else a2), "`copy` takes slices of plain elements, not ", dt if du.is_soa else st, ", which has a column for each field", "E4143")
+			return TYPE_INVALID, false
+		}
+		if du.kind == .Slice && su.kind == .Slice && du.element_type == su.element_type {
+			ok_copy = true
+		} else if du.kind == .Slice && type_unwrap_distinct(p, du.element_type) == TYPE_U8 && type_is_string(p, st) {
+			ok_copy = true
+		}
+		if !ok_copy {
+			program_error(p, bc.file_index, f.ast.nodes[a2].token, "copy takes a source slice of the elements of the destination", "E4144")
+		}
+	}
+	return TYPE_INT, true
+}
+
+check_builtin_len :: proc(bc: ^Body_Checker, node: u32, call: ^parser.Ast_Node, expected: Type_Id) -> (Type_Id, bool) {
+	p      := bc.program
+	f      := &p.files[bc.file_index]
+	result := TYPE_INVALID
+	if call.b == parser.NO_NODE || f.ast.nodes[call.b].next != parser.NO_NODE {
+		program_error(p, bc.file_index, error_place_node(node), "len() requires exactly 1 argument", "E4135")
+		return TYPE_INVALID, false
+	}
+	an := &f.ast.nodes[call.b]
+	is_const_len := false
+	valid_len    := false
+	if an.kind == .Type_Array || an.kind == .Type_Simd {
+		tid := resolve_type_node(p, bc.file_index, call.b)
+		f.node_types[call.b] = tid
+		if tid == TYPE_INVALID do return TYPE_INVALID, false
+		ut := type_unwrap_distinct(p, tid)
+		ensure_type_layout(p, ut)
+		if p.types[ut].kind == .Array || p.types[ut].kind == .Simd {
+			is_const_len = true
+			valid_len    = true
+		}
+	} else if an.kind == .Expr_Ident {
+		pbt, is_pb := lookup_poly_binding(p, node_tok_text(p, bc.file_index, an.token))
+		if is_pb {
+			pbt_u := type_unwrap_distinct(p, pbt)
+			ensure_type_layout(p, pbt_u)
+			if p.types[pbt_u].kind == .Enum || p.types[pbt_u].kind == .Array || p.types[pbt_u].kind == .Simd {
+				f.node_types[call.b]   = TYPE_TYPEID
+				f.node_symbols[call.b] = node_sym_encode_type(pbt_u)
+				is_const_len = true
+				valid_len    = true
+			}
+		}
+	}
+	if !valid_len {
+		at := check_expr(bc, call.b, TYPE_INVALID)
+		if at == TYPE_INVALID do return TYPE_INVALID, false
+		ut := type_unwrap_distinct(p, at)
+		ensure_type_layout(p, ut)
+		uk := p.types[ut].kind
+		if ut == TYPE_TYPEID {
+			if node_sym_is_type(f.node_symbols[call.b]) {
+				etid := type_unwrap_distinct(p, node_sym_type_id(f.node_symbols[call.b]))
+				ensure_type_layout(p, etid)
+				ek := p.types[etid].kind
+				if ek == .Enum || ek == .Array || ek == .Simd {
+					is_const_len = true
+					valid_len    = true
+				}
+			}
+		} else if uk == .Pointer && !p.types[ut].is_multi {
+			pt_el := type_unwrap_distinct(p, p.types[ut].element_type)
+			ensure_type_layout(p, pt_el)
+			pk := p.types[pt_el].kind
+			if pk == .Array || pk == .Simd {
+				is_const_len = true
+				valid_len    = true
+			} else if pk == .Slice || pk == .String {
+				valid_len = true
+			}
+		} else if uk == .Array || uk == .Simd {
+			is_const_len = true
+			valid_len    = true
+		} else if uk == .Slice || uk == .Column || uk == .Rel_Slice {
+			valid_len = true
+		} else if uk == .String || uk == .Untyped_String {
+			valid_len = true
+			_, cs_ok := eval_const_string(p, bc.file_index, call.b)
+			if cs_ok do is_const_len = true
+		} else if uk == .Cstring {
+			valid_len = true
+		}
+	}
+	if !valid_len {
+		program_error(p, bc.file_index, an.token, "len() requires a string, cstring, slice, array, #simd, or enum/array/#simd type", "E4136")
+		return TYPE_INVALID, false
+	}
+	if is_const_len {
+		if expected != TYPE_INVALID && type_is_integer(p, expected) && p.types[type_unwrap_distinct(p, expected)].size <= 8 {
+			result = expected
+		} else {
+			result = TYPE_UNTYPED_INT
+		}
+	} else {
+		result = TYPE_INT
+	}
+	return result, true
+}
+
+check_builtin_min_max :: proc(bc: ^Body_Checker, call: ^parser.Ast_Node, expected: Type_Id, callee: ^parser.Ast_Node) -> (Type_Id, bool) {
+	p      := bc.program
+	f      := &p.files[bc.file_index]
+	result := TYPE_INVALID
+	a1     := call.b
+	a2     := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+	if a2 == parser.NO_NODE {
+		is_val_expr := false
+		a1n         := f.ast.nodes[a1]
+		if a1n.kind == .Expr_Ident {
+			_, is_loc := body_lookup_local(bc, node_tok_text(p, bc.file_index, a1n.token))
+			if is_loc do is_val_expr = true
+		} else if a1n.kind == .Expr_Selector && a1n.a != parser.NO_NODE && f.ast.nodes[a1n.a].kind == .Expr_Ident {
+			tmod, is_imp := lookup_import(p, bc.file_index, node_tok_text(p, bc.file_index, f.ast.nodes[a1n.a].token))
+			if is_imp {
+				tsym := lookup_module_symbol(p, tmod, node_tok_text(p, bc.file_index, a1n.token))
+				if tsym == 0 || p.symbols[tsym].kind != .Type do is_val_expr = true
+			} else {
+				is_val_expr = true
+			}
+		} else if a1n.kind != .Type_Named && a1n.kind != .Type_Pointer && a1n.kind != .Type_Array && a1n.kind != .Type_Slice && a1n.kind != .Type_Simd {
+			is_val_expr = true
+		}
+		if is_val_expr {
+			t1 := check_expr(bc, a1, TYPE_INVALID)
+			if t1 != TYPE_INVALID && p.types[t1].kind == .Simd {
+				result = p.types[t1].element_type
+			} else {
+				// One value gives its smallest lane; another value has nothing to compare. `min(set)` passed the
+				// check and stopped the lowering.
+				if t1 != TYPE_INVALID do program_error_message(p, bc.file_index, error_place_node(a1), message_two("", subject_name(node_tok_text(p, bc.file_index, callee.token)), " of one argument takes a type or a `#simd` vector, not a value of ", subject_type(t1), ""), "E4139")
+				return TYPE_INVALID, false
+			}
+		} else {
+			tid := resolve_type_node(p, bc.file_index, a1)
+			ensure_type_layout(p, tid)
+			f.node_types[a1] = tid
+			if _, bounded := eval_type_min_max(p, tid, false); tid != TYPE_INVALID && !bounded {
+				program_error_message(p, bc.file_index, error_place_node(a1), message_two("", subject_name(node_tok_text(p, bc.file_index, callee.token)), " of a type takes an integer, a float or an enumeration, not ", subject_type(tid), ""), "E4140")
+				return TYPE_INVALID, false
+			}
+			result = tid
+		}
+	} else {
+		// Infer common concrete type from arguments first; only fall back to `expected` when all arguments are untyped.
+		res_t := TYPE_INVALID
+		cur   := a1
+
+		for cur != parser.NO_NODE {
+			tk_i := check_expr(bc, cur, res_t)
+			if res_t == TYPE_INVALID || res_t == TYPE_UNTYPED_INT || res_t == TYPE_UNTYPED_FLOAT {
+				if tk_i != TYPE_INVALID && tk_i != TYPE_UNTYPED_INT && tk_i != TYPE_UNTYPED_FLOAT {
+					res_t = tk_i
+				} else if res_t == TYPE_INVALID || (res_t == TYPE_UNTYPED_INT && tk_i == TYPE_UNTYPED_FLOAT) {
+					res_t = tk_i
+				}
+			}
+			cur = f.ast.nodes[cur].next
+		}
+
+		if (res_t == TYPE_INVALID || res_t == TYPE_UNTYPED_INT || res_t == TYPE_UNTYPED_FLOAT) && expected != TYPE_INVALID && (type_is_integer(p, expected) || type_is_float(p, expected)) {
+			res_t = expected
+		}
+		if res_t != TYPE_INVALID && res_t != TYPE_UNTYPED_INT {
+			cur = a1
+
+			for cur != parser.NO_NODE {
+				at := f.node_types[cur]
+				if at == TYPE_UNTYPED_INT || at == TYPE_UNTYPED_FLOAT {
+					_ = check_expr(bc, cur, res_t)
+				}
+				cur = f.ast.nodes[cur].next
+			}
+		}
+		if !check_ordered_arguments(bc, node_tok_text(p, bc.file_index, callee.token), a1, res_t) do return TYPE_INVALID, false
+		result = res_t
+	}
+	return result, true
+}
+
+check_builtin_clamp :: proc(bc: ^Body_Checker, call: ^parser.Ast_Node, expected: Type_Id) -> (Type_Id, bool) {
+	p     := bc.program
+	f     := &p.files[bc.file_index]
+	a1    := call.b
+	a2    := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+	a3    := f.ast.nodes[a2].next if a2 != parser.NO_NODE else parser.NO_NODE
+	res_t := TYPE_INVALID
+	args  := [a1, a2, a3]
+
+	for ai in 0..<3 {
+		if args[ai] == parser.NO_NODE do continue
+		tk_i := check_expr(bc, args[ai], res_t)
+		if res_t == TYPE_INVALID || res_t == TYPE_UNTYPED_INT || res_t == TYPE_UNTYPED_FLOAT {
+			if tk_i != TYPE_INVALID && tk_i != TYPE_UNTYPED_INT && tk_i != TYPE_UNTYPED_FLOAT {
+				res_t = tk_i
+			} else if res_t == TYPE_INVALID || (res_t == TYPE_UNTYPED_INT && tk_i == TYPE_UNTYPED_FLOAT) {
+				res_t = tk_i
+			}
+		}
+	}
+
+	if (res_t == TYPE_INVALID || res_t == TYPE_UNTYPED_INT || res_t == TYPE_UNTYPED_FLOAT) && expected != TYPE_INVALID && (type_is_integer(p, expected) || type_is_float(p, expected)) {
+		res_t = expected
+	}
+	if res_t != TYPE_INVALID && res_t != TYPE_UNTYPED_INT {
+		for ai in 0..<3 {
+			if args[ai] == parser.NO_NODE do continue
+			at := f.node_types[args[ai]]
+			if at == TYPE_UNTYPED_INT || at == TYPE_UNTYPED_FLOAT {
+				_ = check_expr(bc, args[ai], res_t)
+			}
+		}
+	}
+	if !check_ordered_arguments(bc, "clamp", a1, res_t) do return TYPE_INVALID, false
+	return res_t, true
+}
+
+check_builtin_simd_binary :: proc(bc: ^Body_Checker, node: u32, call: ^parser.Ast_Node, operation: u32) -> (Type_Id, bool) {
+	p      := bc.program
+	f      := &p.files[bc.file_index]
+	result := TYPE_INVALID
+	a1     := call.b
+	a2     := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+	if a1 == parser.NO_NODE || a2 == parser.NO_NODE || f.ast.nodes[a2].next != parser.NO_NODE {
+		program_error(p, bc.file_index, error_place_node(node), "SIMD binary intrinsic takes two vector arguments", "E4135")
+		return TYPE_INVALID, false
+	}
+	t1 := check_expr(bc, a1, TYPE_INVALID)
+	if t1 == TYPE_INVALID do return TYPE_INVALID, false
+	if p.types[t1].kind != .Simd {
+		program_error(p, bc.file_index, error_place_node(node), "SIMD binary intrinsic requires #simd vector arguments", "E4137")
+		return TYPE_INVALID, false
+	}
+	t2 := check_expr(bc, a2, TYPE_INVALID if operation == BUILTIN_SIMD_SHIFT else t1)
+	if t2 == TYPE_INVALID do return TYPE_INVALID, false
+	if operation == BUILTIN_SIMD_SHIFT {
+		if p.types[t2].kind != .Simd || p.types[t2].array_length != p.types[t1].array_length {
+			program_error(p, bc.file_index, error_place_node(node), "SIMD shift count must be a #simd vector with matching lane count", "E4155")
+			return TYPE_INVALID, false
+		}
+	} else if t1 != t2 {
+		// Allow scalar broadcast in `simd_lanes_eq(v, 3)` etc.
+		et := p.types[t1].element_type
+		if !types_assignable(p, et, t2) {
+			program_error(p, bc.file_index, error_place_node(node), "SIMD binary intrinsic requires two matching #simd vectors", "E4156")
+			return TYPE_INVALID, false
+		}
+		_ = check_expr(bc, a2, et)
+	}
+	if operation == BUILTIN_SIMD_LANES_EQ || operation == BUILTIN_SIMD_LANES_CMP {
+		result = simd_mask_vector_type(p, t1)
+	} else {
+		result = t1
+	}
+	return result, true
+}
+
+check_builtin_simd_shuffle :: proc(bc: ^Body_Checker, node: u32, call: ^parser.Ast_Node) -> (Type_Id, bool) {
+	p  := bc.program
+	f  := &p.files[bc.file_index]
+	a1 := call.b
+	a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+	if a1 == parser.NO_NODE || a2 == parser.NO_NODE {
+		program_error(p, bc.file_index, error_place_node(node), "simd_shuffle takes two vectors and lane indices", "E4135")
+		return TYPE_INVALID, false
+	}
+	t1 := check_expr(bc, a1, TYPE_INVALID)
+	if t1 == TYPE_INVALID do return TYPE_INVALID, false
+	t2 := check_expr(bc, a2, t1)
+	if t2 == TYPE_INVALID do return TYPE_INVALID, false
+	if p.types[t1].kind != .Simd || t1 != t2 {
+		program_error(p, bc.file_index, error_place_node(node), "simd_shuffle requires two matching #simd vectors", "E4156")
+		return TYPE_INVALID, false
+	}
+	max_idx    := i64(p.types[t1].array_length * 2)
+	lane_count := u32(0)
+	cur        := f.ast.nodes[a2].next
+
+	for cur != parser.NO_NODE {
+		_        = check_expr(bc, cur, TYPE_INT)
+		iv, iok := eval_const_int(p, bc.file_index, cur)
+		if !iok || iv < 0 || iv >= max_idx {
+			program_error(p, bc.file_index, error_place_node(cur), "simd_shuffle lane index must be a valid constant integer", "E4164")
+			return TYPE_INVALID, false
+		}
+		lane_count += 1
+		cur         = f.ast.nodes[cur].next
+	}
+
+	if lane_count == 0 || (lane_count & (lane_count - 1)) != 0 {
+		program_error(p, bc.file_index, error_place_node(node), "simd_shuffle requires a power-of-two number of lane indices", "E4165")
+		return TYPE_INVALID, false
+	}
+	return type_simd(p, p.types[t1].element_type, lane_count), true
+}
+
+check_builtin_simd_reduce :: proc(bc: ^Body_Checker, node: u32, call: ^parser.Ast_Node, operation: u32) -> (Type_Id, bool) {
+	p  := bc.program
+	f  := &p.files[bc.file_index]
+	a1 := call.b
+	if a1 == parser.NO_NODE || f.ast.nodes[a1].next != parser.NO_NODE {
+		program_error(p, bc.file_index, error_place_node(node), "SIMD reduction takes one vector argument", "E4135")
+		return TYPE_INVALID, false
+	}
+	t1 := check_expr(bc, a1, TYPE_INVALID)
+	if t1 == TYPE_INVALID do return TYPE_INVALID, false
+	if p.types[t1].kind != .Simd {
+		program_error(p, bc.file_index, f.ast.nodes[a1].token, "SIMD reduction requires a #simd vector", "E4137")
+		return TYPE_INVALID, false
+	}
+	elem_t := p.types[t1].element_type
+	if (operation == BUILTIN_SIMD_REDUCE_OR || operation == BUILTIN_SIMD_REDUCE_AND || operation == BUILTIN_SIMD_REDUCE_XOR) && p.types[elem_t].kind != .Int {
+		program_error(p, bc.file_index, f.ast.nodes[a1].token, "bitwise SIMD reduction requires an integer #simd vector", "E4166")
+		return TYPE_INVALID, false
+	}
+	return elem_t, true
+}
+
+check_builtin_x86_kernel :: proc(bc: ^Body_Checker, call: ^parser.Ast_Node) -> (Type_Id, bool) {
+	p      := bc.program
+	f      := &p.files[bc.file_index]
+	result := TYPE_INVALID
+	check_x86_scope(bc, f.ast.nodes[call.a].token, BUILTIN_X86_KERNEL)
+	iname := node_tok_text(p, bc.file_index, f.ast.nodes[call.a].token)
+	arg   := call.b
+	argc  := u32(0)
+
+	for arg != parser.NO_NODE {
+		// The type of each parameter, so an untyped constant takes it.
+		expected_arg := TYPE_INVALID
+		switch iname {
+		case "x86_in_8", "x86_in_16", "x86_in_32", "x86_ltr":
+			expected_arg = TYPE_U16
+		case "x86_out_8", "x86_out_16", "x86_out_32":
+			expected_arg = TYPE_U16
+			if argc == 1 do expected_arg = TYPE_U8 if iname == "x86_out_8" else (TYPE_U16 if iname == "x86_out_16" else TYPE_U32)
+		case "x86_rdmsr", "x86_wrmsr", "x86_xsetbv":
+			expected_arg = TYPE_U32
+		case "x86_read_cr", "x86_write_cr", "x86_read_dr", "x86_write_dr":
+			expected_arg = TYPE_INT if argc == 0 else TYPE_U64
+		case "x86_invlpg", "x86_gs_load":
+			expected_arg = TYPE_UINTPTR
+		case "x86_clflush", "x86_lidt":
+			expected_arg = TYPE_RAWPTR
+		}
+		_     = check_expr(bc, arg, expected_arg)
+		argc += 1
+		arg   = f.ast.nodes[arg].next
+	}
+
+	if iname == "x86_read_cr" || iname == "x86_write_cr" {
+		if call.b != parser.NO_NODE {
+			reg_v, reg_ok := eval_const_int(p, bc.file_index, call.b)
+			if !reg_ok {
+				program_error(p, bc.file_index, f.ast.nodes[call.b].token, "the number of the register is a constant", "E4159")
+				return TYPE_INVALID, false
+			}
+			if reg_v != 0 && reg_v != 2 && reg_v != 3 && reg_v != 4 && reg_v != 8 {
+				program_error(p, bc.file_index, f.ast.nodes[call.b].token, "a control register is 0, 2, 3, 4 or 8", "E4160")
+				return TYPE_INVALID, false
+			}
+		}
+	} else if iname == "x86_read_dr" || iname == "x86_write_dr" {
+		if call.b != parser.NO_NODE {
+			reg_v, reg_ok := eval_const_int(p, bc.file_index, call.b)
+			if !reg_ok {
+				program_error(p, bc.file_index, f.ast.nodes[call.b].token, "the number of the register is a constant", "E4159")
+				return TYPE_INVALID, false
+			}
+			if reg_v != 0 && reg_v != 1 && reg_v != 2 && reg_v != 3 && reg_v != 6 && reg_v != 7 {
+				program_error(p, bc.file_index, f.ast.nodes[call.b].token, "a debug register is 0, 1, 2, 3, 6 or 7", "E4161")
+				return TYPE_INVALID, false
+			}
+		}
+	} else if iname == "x86_wrmsr" {
+		if argc != 3 {
+			program_error(p, bc.file_index, f.ast.nodes[call.a].token, "x86_wrmsr takes the number of the register, the low half and the high half", "E4135")
+			return TYPE_INVALID, false
+		}
+	}
+	// The lowering reads the arguments that each instruction takes, no more and no fewer: a call with another count
+	// was an internal error of the lowering (found by `formulatool fuzz`, seed 462000890, on 2026-12-11).
+	if expected_count := x86_kernel_argument_count(iname); expected_count >= 0 && u32(expected_count) != argc {
+		program_error_message(p, bc.file_index, f.ast.nodes[call.a].token, message_three("the number of arguments of ", subject_name(iname), " is ", subject_value(i64(expected_count)), ", not ", subject_value(i64(argc)), ""), "E4135")
+		return TYPE_INVALID, false
+	}
+	if iname == "x86_in_8" do result = TYPE_U8
+	else if iname == "x86_in_16" do result = TYPE_U16
+	else if iname == "x86_in_32" do result = TYPE_U32
+	else if iname == "x86_rdmsr" do result = type_pair_tuple(p, TYPE_U32, TYPE_U32)
+	else if iname == "x86_read_cr" || iname == "x86_read_dr" do result = TYPE_U64
+	else if iname == "x86_gs_load" do result = TYPE_UINTPTR
+	else do result = TYPE_VOID
+	return result, true
+}
+
+check_builtin_atomic :: proc(bc: ^Body_Checker, node: u32, call: ^parser.Ast_Node, operation: u32, callee_type: Type_Id) -> (Type_Id, bool) {
+	p      := bc.program
+	f      := &p.files[bc.file_index]
+	result := TYPE_INVALID
+	if operation == BUILTIN_ATOMIC_FENCE || operation == BUILTIN_ATOMIC_SIGNAL_FENCE {
+		if call.b != parser.NO_NODE do _ = check_atomic_order(bc, call.b, .Fence)
+		result = TYPE_VOID
+	} else if operation == BUILTIN_ATOMIC_LOAD {
+		if callee_type != TYPE_VOID && p.types[callee_type].kind == .Atomic {
+			inner := p.types[callee_type].element_type
+			if call.b != parser.NO_NODE do _ = check_atomic_order(bc, call.b, .Load)
+			result = inner
+		} else {
+			inner, place_ok := atomic_place_check(bc, node, call.b)
+			if !place_ok do return TYPE_INVALID, false
+			result = inner
+			order := f.ast.nodes[call.b].next if call.b != parser.NO_NODE else parser.NO_NODE
+			if order != parser.NO_NODE do _ = check_atomic_order(bc, order, .Load)
+		}
+	} else if operation == BUILTIN_ATOMIC_STORE || operation == BUILTIN_ATOMIC_ADD || operation == BUILTIN_ATOMIC_SUB || operation == BUILTIN_ATOMIC_AND || operation == BUILTIN_ATOMIC_OR || operation == BUILTIN_ATOMIC_XOR || operation == BUILTIN_ATOMIC_NAND || operation == BUILTIN_ATOMIC_EXCHANGE {
+		use := Atomic_Order_Use.Modify
+		if operation == BUILTIN_ATOMIC_STORE do use = .Store
+		if callee_type != TYPE_VOID && p.types[callee_type].kind == .Atomic {
+			inner := p.types[callee_type].element_type
+			if call.b != parser.NO_NODE {
+				vt := check_expr(bc, call.b, inner)
+				if vt != TYPE_INVALID && !types_assignable(p, inner, vt) {
+					program_error(p, bc.file_index, f.ast.nodes[call.b].token, "atomic value type does not match Atomic(T)", "E4168")
+					return TYPE_INVALID, false
+				}
+				ord := f.ast.nodes[call.b].next
+				if ord != parser.NO_NODE do _ = check_atomic_order(bc, ord, use)
+			}
+			result = TYPE_VOID if operation == BUILTIN_ATOMIC_STORE else inner
+		} else {
+			a1 := call.b
+			a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+			inner, place_ok := atomic_place_check(bc, node, a1)
+			if !place_ok do return TYPE_INVALID, false
+			if a2 != parser.NO_NODE {
+				_      = check_expr(bc, a2, inner)
+				order := f.ast.nodes[a2].next
+				if order != parser.NO_NODE do _ = check_atomic_order(bc, order, use)
+			}
+			result = TYPE_VOID if operation == BUILTIN_ATOMIC_STORE else inner
+		}
+	} else if operation == BUILTIN_ATOMIC_CAS {
+		if callee_type != TYPE_VOID && p.types[callee_type].kind == .Atomic {
+			inner := p.types[callee_type].element_type
+			a1    := call.b
+			a2    := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+			if a1 == parser.NO_NODE || a2 == parser.NO_NODE {
+				program_error(p, bc.file_index, error_place_node(node), "Atomic.compare_exchange requires expected and desired values", "E4169")
+				return TYPE_INVALID, false
+			}
+			t1 := check_expr(bc, a1, inner)
+			t2 := check_expr(bc, a2, inner)
+			if (t1 != TYPE_INVALID && !types_assignable(p, inner, t1)) || (t2 != TYPE_INVALID && !types_assignable(p, inner, t2)) {
+				program_error(p, bc.file_index, error_place_node(node), "Atomic.compare_exchange argument type mismatch", "E4168")
+				return TYPE_INVALID, false
+			}
+			o1 := f.ast.nodes[a2].next
+			if o1 != parser.NO_NODE {
+				success := check_atomic_order(bc, o1, .Modify)
+				o2      := f.ast.nodes[o1].next
+				if o2 != parser.NO_NODE do check_atomic_failure_order(bc, o2, success)
+			}
+			result = type_pair_tuple(p, inner, TYPE_BOOL)
+		} else {
+			a1 := call.b
+			a2 := f.ast.nodes[a1].next if a1 != parser.NO_NODE else parser.NO_NODE
+			a3 := f.ast.nodes[a2].next if a2 != parser.NO_NODE else parser.NO_NODE
+			inner, place_ok := atomic_place_check(bc, node, a1)
+			if !place_ok do return TYPE_INVALID, false
+			if a2 != parser.NO_NODE do _ = check_expr(bc, a2, inner)
+			if a3 != parser.NO_NODE do _ = check_expr(bc, a3, inner)
+			o1 := f.ast.nodes[a3].next if a3 != parser.NO_NODE else parser.NO_NODE
+			if o1 != parser.NO_NODE {
+				success := check_atomic_order(bc, o1, .Modify)
+				o2      := f.ast.nodes[o1].next
+				if o2 != parser.NO_NODE do check_atomic_failure_order(bc, o2, success)
+			}
+			result = type_pair_tuple(p, inner, TYPE_BOOL)
+		}
+	}
+	return result, true
+}

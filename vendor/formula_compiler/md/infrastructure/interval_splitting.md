@@ -23,6 +23,9 @@ So a split around a loop does not remove the shape of `check_stmt`, and step 3 i
 
 ## The split inside the scan (`src/backend/register_allocate.fm`)
 
+Only a tracked loop at depth two or more can trigger a split. Compute that mask before sizing the scan arrays.
+An empty mask needs neither spare intervals nor split state. The whole-weight scan remains independent of splitting.
+
 1. **The scan by density splits the value that it evicts** (`ra_split_try`), when the value passes through a nested loop around the place of the eviction and is an `Integer_64`, a `Float_64` or a `Float_32`. Release only: a debug build keeps one scan and no split.
 2. **The loop is the outermost of these that fits.** It has one predecessor outside it, which ends with a jump, and one exit block whose predecessors are all in the loop (`ra_split_loop_shape`, found once for each loop from its set of members). The definition dominates the preheader and is outside the loop, and each loop around the preheader holds the definition: a loop that does not keeps the value live at the header, as the store reads it at each round. No use is in the loop, the exit dominates one use, and after the rewrite the value is live neither at the header nor at the eviction: a walk back from each use that keeps the value, and from the store, stops at the definition. The accesses that the eviction sends to the frame, the definition and each use at its place, weigh more than twice the store and the load.
 3. **The load goes in the nearest block that dominates each use that takes it**, before the first of these uses there, and no deeper in loops than the exit. Only the preheader writes the slot, and every path to such a use passes the preheader after the definition, so any place that the exit dominates reads the current value.

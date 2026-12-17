@@ -52,6 +52,7 @@
 
 #import "std:memory"
 #import "std:strings"
+#import "std:text/strconv"
 
 // Standard HTTP request method enumeration (RFC 9110 + HTTP QUERY safe method with body).
 Method :: enum u8 {
@@ -70,76 +71,76 @@ Method :: enum u8 {
 // Complete IANA HTTP status code registry (backed by `u16` so arbitrary 3-digit codes cast cleanly).
 Status :: enum u16 {
 	// 1xx Informational
-	Continue                      = 100,
-	Switching_Protocols           = 101,
-	Processing                    = 102,
-	Early_Hints                   = 103,
+	Continue = 100,
+	Switching_Protocols = 101,
+	Processing  = 102,
+	Early_Hints = 103,
 
 	// 2xx Successful
-	Ok                            = 200,
-	Created                       = 201,
-	Accepted                      = 202,
+	Ok       = 200,
+	Created  = 201,
+	Accepted = 202,
 	Non_Authoritative_Information = 203,
-	No_Content                    = 204,
-	Reset_Content                 = 205,
-	Partial_Content               = 206,
-	Multi_Status                  = 207,
-	Already_Reported              = 208,
-	Im_Used                       = 226,
+	No_Content       = 204,
+	Reset_Content    = 205,
+	Partial_Content  = 206,
+	Multi_Status     = 207,
+	Already_Reported = 208,
+	Im_Used = 226,
 
 	// 3xx Redirection
-	Multiple_Choices              = 300,
-	Moved_Permanently             = 301,
-	Found                         = 302,
-	See_Other                     = 303,
-	Not_Modified                  = 304,
-	Use_Proxy                     = 305,
-	Temporary_Redirect            = 307,
-	Permanent_Redirect            = 308,
+	Multiple_Choices  = 300,
+	Moved_Permanently = 301,
+	Found        = 302,
+	See_Other    = 303,
+	Not_Modified = 304,
+	Use_Proxy    = 305,
+	Temporary_Redirect = 307,
+	Permanent_Redirect = 308,
 
 	// 4xx Client Error
-	Bad_Request                   = 400,
-	Unauthorized                  = 401,
-	Payment_Required              = 402,
-	Forbidden                     = 403,
-	Not_Found                     = 404,
-	Method_Not_Allowed            = 405,
-	Not_Acceptable                = 406,
-	Proxy_Auth_Required           = 407,
-	Request_Timeout               = 408,
-	Conflict                      = 409,
-	Gone                          = 410,
-	Length_Required               = 411,
-	Precondition_Failed           = 412,
-	Content_Too_Large             = 413,
-	Uri_Too_Long                  = 414,
-	Unsupported_Media             = 415,
-	Range_Not_Satisfiable         = 416,
-	Expectation_Failed            = 417,
-	Im_A_Teapot                   = 418,
-	Misdirected_Request           = 421,
-	Unprocessable_Content         = 422,
-	Locked                        = 423,
-	Failed_Dependency             = 424,
-	Too_Early                     = 425,
-	Upgrade_Required              = 426,
-	Precondition_Required         = 428,
-	Too_Many_Requests             = 429,
-	Header_Fields_Too_Large       = 431,
+	Bad_Request      = 400,
+	Unauthorized     = 401,
+	Payment_Required = 402,
+	Forbidden        = 403,
+	Not_Found        = 404,
+	Method_Not_Allowed  = 405,
+	Not_Acceptable      = 406,
+	Proxy_Auth_Required = 407,
+	Request_Timeout     = 408,
+	Conflict = 409,
+	Gone     = 410,
+	Length_Required     = 411,
+	Precondition_Failed = 412,
+	Content_Too_Large   = 413,
+	Uri_Too_Long        = 414,
+	Unsupported_Media   = 415,
+	Range_Not_Satisfiable = 416,
+	Expectation_Failed    = 417,
+	Im_A_Teapot         = 418,
+	Misdirected_Request = 421,
+	Unprocessable_Content = 422,
+	Locked = 423,
+	Failed_Dependency = 424,
+	Too_Early         = 425,
+	Upgrade_Required  = 426,
+	Precondition_Required   = 428,
+	Too_Many_Requests       = 429,
+	Header_Fields_Too_Large = 431,
 	Unavailable_For_Legal_Reasons = 451,
 
 	// 5xx Server Error
-	Internal_Server_Error         = 500,
-	Not_Implemented               = 501,
-	Bad_Gateway                   = 502,
-	Service_Unavailable           = 503,
-	Gateway_Timeout               = 504,
-	Http_Version_Not_Supported    = 505,
-	Variant_Also_Negotiates       = 506,
-	Insufficient_Storage          = 507,
-	Loop_Detected                 = 508,
-	Not_Extended                  = 510,
-	Network_Auth_Required         = 511,
+	Internal_Server_Error = 500,
+	Not_Implemented       = 501,
+	Bad_Gateway         = 502,
+	Service_Unavailable = 503,
+	Gateway_Timeout     = 504,
+	Http_Version_Not_Supported = 505,
+	Variant_Also_Negotiates    = 506,
+	Insufficient_Storage       = 507,
+	Loop_Detected = 508,
+	Not_Extended  = 510,
+	Network_Auth_Required = 511,
 }
 
 // Single HTTP header field borrowing its name and value slices from the source buffer.
@@ -150,30 +151,31 @@ Header :: struct {
 
 // Parsed HTTP/1.x request borrowing slices from its raw input buffer.
 Request :: struct {
-	method:        Method,   // parsed HTTP method
-	target:        string,   // request target (origin-form path, authority, or asterisk)
-	version_major: u8,       // HTTP major version (1)
-	version_minor: u8,       // HTTP minor version (0 or 1)
+	method:        Method, // parsed HTTP method
+	target:        string, // request target (origin-form path, authority, or asterisk)
+	version_major: u8, // HTTP major version (1)
+	version_minor: u8, // HTTP minor version (0 or 1)
 	headers:       []Header, // parsed header slice inside caller storage
-	body:          []u8,     // message body slice inside raw input
-	consumed:      int,      // total bytes consumed from raw input
+	body:     []u8, // message body slice inside raw input
+	consumed: int, // total bytes consumed from raw input
 }
 
 // Parsed HTTP/1.x response borrowing slices from its raw input buffer.
 Response :: struct {
-	version_major: u8,       // HTTP major version (1)
-	version_minor: u8,       // HTTP minor version (0 or 1)
-	status:        Status,   // 3-digit HTTP status code
-	reason:        string,   // reason phrase slice from the status line
+	version_major: u8, // HTTP major version (1)
+	version_minor: u8, // HTTP minor version (0 or 1)
+	status:        Status, // 3-digit HTTP status code
+	reason:        string, // reason phrase slice from the status line
 	headers:       []Header, // parsed header slice inside caller storage
-	body:          []u8,     // message body slice inside raw input
-	consumed:      int,      // total bytes consumed from raw input
+	body:     []u8, // message body slice inside raw input
+	consumed: int, // total bytes consumed from raw input
 }
 
 // Closed error enumeration returned by fallible procedures in `std:net/http`.
+@(error)
 Http_Error :: enum u8 {
-	None                   = 0,
-	Incomplete             = 1,
+	None       = 0,
+	Incomplete = 1,
 	Malformed_Start_Line   = 2,
 	Unsupported_Version    = 3,
 	Unsupported_Method     = 4,
@@ -181,10 +183,10 @@ Http_Error :: enum u8 {
 	Malformed_Header       = 6,
 	Too_Many_Headers       = 7,
 	Invalid_Content_Length = 8,
-	Invalid_Chunk          = 9,
-	Buffer_Too_Small       = 10,
-	Invalid_Argument       = 11,
-	Out_Of_Memory          = 12,
+	Invalid_Chunk    = 9,
+	Buffer_Too_Small = 10,
+	Invalid_Argument = 11,
+	Out_Of_Memory    = 12,
 }
 
 // ============================================================================
@@ -194,16 +196,16 @@ Http_Error :: enum u8 {
 // Returns the uppercase wire token string for `method`.
 method_name :: proc "contextless" (method: Method) -> string {
 	switch method {
-	case .Get:     return "GET"
-	case .Head:    return "HEAD"
-	case .Post:    return "POST"
-	case .Put:     return "PUT"
-	case .Delete:  return "DELETE"
-	case .Patch:   return "PATCH"
+	case .Get: return "GET"
+	case .Head: return "HEAD"
+	case .Post: return "POST"
+	case .Put: return "PUT"
+	case .Delete: return "DELETE"
+	case .Patch: return "PATCH"
 	case .Options: return "OPTIONS"
 	case .Connect: return "CONNECT"
-	case .Trace:   return "TRACE"
-	case .Query:   return "QUERY"
+	case .Trace: return "TRACE"
+	case .Query: return "QUERY"
 	}
 	return "GET"
 }
@@ -244,84 +246,84 @@ method_is_cacheable :: proc "contextless" (method: Method) -> bool {
 // Parses an uppercase HTTP method token into `Method`.
 @(require_results)
 parse_method :: proc "contextless" (text: string) -> (method: Method, err: Http_Error) {
-	if text == "GET"     do return .Get, .None
-	if text == "HEAD"    do return .Head, .None
-	if text == "POST"    do return .Post, .None
-	if text == "PUT"     do return .Put, .None
-	if text == "DELETE"  do return .Delete, .None
-	if text == "PATCH"   do return .Patch, .None
-	if text == "OPTIONS" do return .Options, .None
-	if text == "CONNECT" do return .Connect, .None
-	if text == "TRACE"   do return .Trace, .None
-	if text == "QUERY"   do return .Query, .None
+	if text == "GET" do return .Get
+	if text == "HEAD" do return .Head
+	if text == "POST" do return .Post
+	if text == "PUT" do return .Put
+	if text == "DELETE" do return .Delete
+	if text == "PATCH" do return .Patch
+	if text == "OPTIONS" do return .Options
+	if text == "CONNECT" do return .Connect
+	if text == "TRACE" do return .Trace
+	if text == "QUERY" do return .Query
 	return .Get, .Unsupported_Method
 }
 
 // Returns the canonical English reason phrase for `status`.
 status_reason :: proc "contextless" (status: Status) -> string {
 	switch status {
-	case .Continue:                      return "Continue"
-	case .Switching_Protocols:           return "Switching Protocols"
-	case .Processing:                    return "Processing"
-	case .Early_Hints:                   return "Early Hints"
-	case .Ok:                            return "OK"
-	case .Created:                       return "Created"
-	case .Accepted:                      return "Accepted"
+	case .Continue: return "Continue"
+	case .Switching_Protocols: return "Switching Protocols"
+	case .Processing: return "Processing"
+	case .Early_Hints: return "Early Hints"
+	case .Ok: return "OK"
+	case .Created: return "Created"
+	case .Accepted: return "Accepted"
 	case .Non_Authoritative_Information: return "Non-Authoritative Information"
-	case .No_Content:                    return "No Content"
-	case .Reset_Content:                 return "Reset Content"
-	case .Partial_Content:               return "Partial Content"
-	case .Multi_Status:                  return "Multi-Status"
-	case .Already_Reported:              return "Already Reported"
-	case .Im_Used:                       return "IM Used"
-	case .Multiple_Choices:              return "Multiple Choices"
-	case .Moved_Permanently:             return "Moved Permanently"
-	case .Found:                         return "Found"
-	case .See_Other:                     return "See Other"
-	case .Not_Modified:                  return "Not Modified"
-	case .Use_Proxy:                     return "Use Proxy"
-	case .Temporary_Redirect:            return "Temporary Redirect"
-	case .Permanent_Redirect:            return "Permanent Redirect"
-	case .Bad_Request:                   return "Bad Request"
-	case .Unauthorized:                  return "Unauthorized"
-	case .Payment_Required:              return "Payment Required"
-	case .Forbidden:                     return "Forbidden"
-	case .Not_Found:                     return "Not Found"
-	case .Method_Not_Allowed:            return "Method Not Allowed"
-	case .Not_Acceptable:                return "Not Acceptable"
-	case .Proxy_Auth_Required:           return "Proxy Authentication Required"
-	case .Request_Timeout:               return "Request Timeout"
-	case .Conflict:                      return "Conflict"
-	case .Gone:                          return "Gone"
-	case .Length_Required:               return "Length Required"
-	case .Precondition_Failed:           return "Precondition Failed"
-	case .Content_Too_Large:             return "Content Too Large"
-	case .Uri_Too_Long:                  return "URI Too Long"
-	case .Unsupported_Media:             return "Unsupported Media Type"
-	case .Range_Not_Satisfiable:         return "Range Not Satisfiable"
-	case .Expectation_Failed:            return "Expectation Failed"
-	case .Im_A_Teapot:                   return "I'm a Teapot"
-	case .Misdirected_Request:           return "Misdirected Request"
-	case .Unprocessable_Content:         return "Unprocessable Content"
-	case .Locked:                        return "Locked"
-	case .Failed_Dependency:             return "Failed Dependency"
-	case .Too_Early:                     return "Too Early"
-	case .Upgrade_Required:              return "Upgrade Required"
-	case .Precondition_Required:         return "Precondition Required"
-	case .Too_Many_Requests:             return "Too Many Requests"
-	case .Header_Fields_Too_Large:       return "Request Header Fields Too Large"
+	case .No_Content: return "No Content"
+	case .Reset_Content: return "Reset Content"
+	case .Partial_Content: return "Partial Content"
+	case .Multi_Status: return "Multi-Status"
+	case .Already_Reported: return "Already Reported"
+	case .Im_Used: return "IM Used"
+	case .Multiple_Choices: return "Multiple Choices"
+	case .Moved_Permanently: return "Moved Permanently"
+	case .Found: return "Found"
+	case .See_Other: return "See Other"
+	case .Not_Modified: return "Not Modified"
+	case .Use_Proxy: return "Use Proxy"
+	case .Temporary_Redirect: return "Temporary Redirect"
+	case .Permanent_Redirect: return "Permanent Redirect"
+	case .Bad_Request: return "Bad Request"
+	case .Unauthorized: return "Unauthorized"
+	case .Payment_Required: return "Payment Required"
+	case .Forbidden: return "Forbidden"
+	case .Not_Found: return "Not Found"
+	case .Method_Not_Allowed: return "Method Not Allowed"
+	case .Not_Acceptable: return "Not Acceptable"
+	case .Proxy_Auth_Required: return "Proxy Authentication Required"
+	case .Request_Timeout: return "Request Timeout"
+	case .Conflict: return "Conflict"
+	case .Gone: return "Gone"
+	case .Length_Required: return "Length Required"
+	case .Precondition_Failed: return "Precondition Failed"
+	case .Content_Too_Large: return "Content Too Large"
+	case .Uri_Too_Long: return "URI Too Long"
+	case .Unsupported_Media: return "Unsupported Media Type"
+	case .Range_Not_Satisfiable: return "Range Not Satisfiable"
+	case .Expectation_Failed: return "Expectation Failed"
+	case .Im_A_Teapot: return "I'm a Teapot"
+	case .Misdirected_Request: return "Misdirected Request"
+	case .Unprocessable_Content: return "Unprocessable Content"
+	case .Locked: return "Locked"
+	case .Failed_Dependency: return "Failed Dependency"
+	case .Too_Early: return "Too Early"
+	case .Upgrade_Required: return "Upgrade Required"
+	case .Precondition_Required: return "Precondition Required"
+	case .Too_Many_Requests: return "Too Many Requests"
+	case .Header_Fields_Too_Large: return "Request Header Fields Too Large"
 	case .Unavailable_For_Legal_Reasons: return "Unavailable For Legal Reasons"
-	case .Internal_Server_Error:         return "Internal Server Error"
-	case .Not_Implemented:               return "Not Implemented"
-	case .Bad_Gateway:                   return "Bad Gateway"
-	case .Service_Unavailable:           return "Service Unavailable"
-	case .Gateway_Timeout:               return "Gateway Timeout"
-	case .Http_Version_Not_Supported:    return "HTTP Version Not Supported"
-	case .Variant_Also_Negotiates:       return "Variant Also Negotiates"
-	case .Insufficient_Storage:          return "Insufficient Storage"
-	case .Loop_Detected:                 return "Loop Detected"
-	case .Not_Extended:                  return "Not Extended"
-	case .Network_Auth_Required:         return "Network Authentication Required"
+	case .Internal_Server_Error: return "Internal Server Error"
+	case .Not_Implemented: return "Not Implemented"
+	case .Bad_Gateway: return "Bad Gateway"
+	case .Service_Unavailable: return "Service Unavailable"
+	case .Gateway_Timeout: return "Gateway Timeout"
+	case .Http_Version_Not_Supported: return "HTTP Version Not Supported"
+	case .Variant_Also_Negotiates: return "Variant Also Negotiates"
+	case .Insufficient_Storage: return "Insufficient Storage"
+	case .Loop_Detected: return "Loop Detected"
+	case .Not_Extended: return "Not Extended"
+	case .Network_Auth_Required: return "Network Authentication Required"
 	}
 	return "Unknown"
 }
@@ -333,6 +335,7 @@ header_get :: proc "contextless" (headers: []Header, name: string) -> (value: st
 			return header.value, true
 		}
 	}
+
 	return "", false
 }
 
@@ -354,56 +357,68 @@ is_token_char :: proc "contextless" (ch: u8) -> bool {
 
 @(private)
 is_valid_header_name :: proc "contextless" (name: string) -> bool {
-	bytes := transmute([]u8)name
+	bytes := transmute([]u8) name
 	if len(bytes) == 0 do return false
+
 	for ch in bytes {
 		if !is_token_char(ch) do return false
 	}
+
 	return true
 }
 
 @(private)
 is_valid_header_value :: proc "contextless" (value: string) -> bool {
-	bytes := transmute([]u8)value
+	bytes := transmute([]u8) value
+
 	for ch in bytes {
 		if ch == '\t' do continue
 		if ch < 0x20 || ch == 0x7F do return false
 	}
+
 	return true
 }
 
 @(private)
 is_valid_target :: proc "contextless" (target: string) -> bool {
-	bytes := transmute([]u8)target
+	bytes := transmute([]u8) target
 	if len(bytes) == 0 do return false
+
 	for ch in bytes {
 		if ch <= 0x20 || ch >= 0x7F do return false
 	}
+
 	return true
 }
 
 @(private)
 trim_ows :: proc "contextless" (text: string) -> string {
-	bytes := transmute([]u8)text
+	bytes := transmute([]u8) text
 	start := 0
+
 	for start < len(bytes) && (bytes[start] == ' ' || bytes[start] == '\t') {
 		start += 1
 	}
+
 	end := len(bytes)
+
 	for end > start && (bytes[end - 1] == ' ' || bytes[end - 1] == '\t') {
 		end -= 1
 	}
+
 	return text[start:end]
 }
 
 @(private)
 find_crlf :: proc "contextless" (data: []u8, start: int) -> int {
 	limit := len(data) - 1
+
 	for index := start; index < limit; index += 1 {
 		if data[index] == '\r' && data[index + 1] == '\n' {
 			return index
 		}
 	}
+
 	return -1
 }
 
@@ -412,47 +427,50 @@ contains_bare_lf :: proc "contextless" (line: []u8) -> bool {
 	for ch in line {
 		if ch == '\n' || ch == '\r' do return true
 	}
+
 	return false
 }
 
 @(private)
 parse_http_version :: proc "contextless" (text: string) -> (major: u8, minor: u8, err: Http_Error) {
-	if text == "HTTP/1.1" do return 1, 1, .None
-	if text == "HTTP/1.0" do return 1, 0, .None
+	if text == "HTTP/1.1" do return 1, 1
+	if text == "HTTP/1.0" do return 1, 0
 	if strings.has_prefix(text, "HTTP/") do return 0, 0, .Unsupported_Version
 	return 0, 0, .Malformed_Start_Line
 }
 
 @(private)
 parse_content_length_value :: proc "contextless" (text: string) -> (length: int, ok: bool) {
-	bytes := transmute([]u8)text
+	bytes := transmute([]u8) text
 	if len(bytes) == 0 do return 0, false
 	accumulator := 0
-	max_limit := 0x3FFF_FFFF_FFFF_FFFF
+	max_limit   := 0x3FFF_FFFF_FFFF_FFFF
+
 	for ch in bytes {
 		if ch < '0' || ch > '9' do return 0, false
 		digit := int(ch - '0')
 		if accumulator > (max_limit - digit) / 10 do return 0, false
 		accumulator = accumulator * 10 + digit
 	}
+
 	return accumulator, true
 }
 
 @(private)
 parse_headers_block :: proc "contextless" (
-	raw:            []u8,
-	start:          int,
+	raw: []u8,
+	start: int,
 	header_storage: []Header,
 ) -> (headers: []Header, body_start: int, has_content_length: bool, content_length: int, err: Http_Error) {
 	cursor := start
-	count := 0
+	count  := 0
 
 	for {
 		line_end := find_crlf(raw, cursor)
 		if line_end < 0 do return nil, 0, false, 0, .Incomplete
 		if line_end == cursor {
 			// Blank CRLF line terminates the header block.
-			return header_storage[:count], line_end + 2, has_content_length, content_length, .None
+			return header_storage[:count], line_end + 2, has_content_length, content_length
 		}
 
 		line_bytes := raw[cursor:line_end]
@@ -460,8 +478,8 @@ parse_headers_block :: proc "contextless" (
 		// Reject obsolete line folding (RFC 9112 §5.2).
 		if line_bytes[0] == ' ' || line_bytes[0] == '\t' do return nil, 0, false, 0, .Malformed_Header
 
-		line_text := transmute(string)line_bytes
-		colon := strings.index_byte(line_text, ':')
+		line_text := transmute(string) line_bytes
+		colon     := strings.index_byte(line_text, ':')
 		if colon <= 0 do return nil, 0, false, 0, .Malformed_Header
 
 		name := line_text[:colon]
@@ -476,11 +494,11 @@ parse_headers_block :: proc "contextless" (
 				return nil, 0, false, 0, .Invalid_Content_Length
 			}
 			has_content_length = true
-			content_length = parsed_len
+			content_length     = parsed_len
 		}
 
 		if count >= len(header_storage) do return nil, 0, false, 0, .Too_Many_Headers
-		header_storage[count] = Header{name = name, value = value}
+		header_storage[count] = Header {name = name, value = value}
 		count += 1
 		cursor = line_end + 2
 	}
@@ -490,61 +508,14 @@ parse_headers_block :: proc "contextless" (
 write_bytes :: proc "contextless" (destination: []u8, cursor: ^int, data: []u8) -> bool {
 	if len(data) == 0 do return true
 	if cursor^ + len(data) > len(destination) do return false
-	_ = memory.bytes_copy(destination[cursor^ : cursor^ + len(data)], data)
+	_        = memory.bytes_copy(destination[cursor^:cursor^ + len(data)], data)
 	cursor^ += len(data)
 	return true
 }
 
 @(private)
 write_string :: proc "contextless" (destination: []u8, cursor: ^int, text: string) -> bool {
-	return write_bytes(destination, cursor, transmute([]u8)text)
-}
-
-@(private)
-write_uint_dec :: proc "contextless" (destination: []u8, cursor: ^int, value: u64) -> bool {
-	digits: [24]u8
-	count := 0
-	current := value
-	if current == 0 {
-		digits[0] = '0'
-		count = 1
-	} else {
-		for current > 0 {
-			digits[count] = u8('0' + (current % 10))
-			count += 1
-			current /= 10
-		}
-	}
-	if cursor^ + count > len(destination) do return false
-	for index := count - 1; index >= 0; index -= 1 {
-		destination[cursor^] = digits[index]
-		cursor^ += 1
-	}
-	return true
-}
-
-@(private)
-write_uint_hex :: proc "contextless" (destination: []u8, cursor: ^int, value: u64) -> bool {
-	alphabet := transmute([]u8)string("0123456789abcdef")
-	digits: [16]u8
-	count := 0
-	current := value
-	if current == 0 {
-		digits[0] = '0'
-		count = 1
-	} else {
-		for current > 0 {
-			digits[count] = alphabet[current & 0xF]
-			count += 1
-			current >>= 4
-		}
-	}
-	if cursor^ + count > len(destination) do return false
-	for index := count - 1; index >= 0; index -= 1 {
-		destination[cursor^] = digits[index]
-		cursor^ += 1
-	}
-	return true
+	return write_bytes(destination, cursor, transmute([]u8) text)
 }
 
 // ============================================================================
@@ -554,12 +525,12 @@ write_uint_hex :: proc "contextless" (destination: []u8, cursor: ^int, value: u6
 // Parsed HTTP/1.x request head (start line + headers + framing metadata) without requiring
 // the full body to be buffered in memory. Used by streaming servers and keep-alive loops.
 Request_Head :: struct {
-	method:             Method,
-	target:             string,
-	version_major:      u8,
-	version_minor:      u8,
-	headers:            []Header,
-	body_start:         int,
+	method:        Method,
+	target:        string,
+	version_major: u8,
+	version_minor: u8,
+	headers:       []Header,
+	body_start:    int,
 	has_content_length: bool,
 	content_length:     int,
 	is_chunked:         bool,
@@ -578,17 +549,17 @@ parse_request_head :: proc "contextless" (raw: []u8, header_storage: []Header) -
 
 	line_bytes := raw[:line_end]
 	if contains_bare_lf(line_bytes) do return {}, .Malformed_Start_Line
-	line := transmute(string)line_bytes
+	line := transmute(string) line_bytes
 
 	// METHOD SP request-target SP HTTP-version
 	sp1 := strings.index_byte(line, ' ')
 	if sp1 <= 0 do return {}, .Malformed_Start_Line
 	rest := line[sp1 + 1:]
-	sp2 := strings.index_byte(rest, ' ')
+	sp2  := strings.index_byte(rest, ' ')
 	if sp2 <= 0 do return {}, .Malformed_Start_Line
 
-	method_text := line[:sp1]
-	target_text := rest[:sp2]
+	method_text  := line[:sp1]
+	target_text  := rest[:sp2]
 	version_text := rest[sp2 + 1:]
 	if strings.index_byte(version_text, ' ') >= 0 do return {}, .Malformed_Start_Line
 
@@ -603,8 +574,8 @@ parse_request_head :: proc "contextless" (raw: []u8, header_storage: []Header) -
 
 	host_count := 0
 	has_transfer_encoding := false
-	is_chunked := false
-	keep_alive := (major == 1 && minor >= 1)
+	is_chunked      := false
+	keep_alive      := (major == 1 && minor >= 1)
 	expect_continue := false
 
 	for header in headers {
@@ -634,32 +605,34 @@ parse_request_head :: proc "contextless" (raw: []u8, header_storage: []Header) -
 	// RFC 9112 §6.3: reject messages with both Transfer-Encoding and Content-Length (smuggling vector).
 	if has_transfer_encoding && has_cl do return {}, .Invalid_Content_Length
 
-	return Request_Head{
-		method             = method,
-		target             = target_text,
-		version_major      = major,
-		version_minor      = minor,
-		headers            = headers,
-		body_start         = body_start,
+	return Request_Head {
+		method        = method,
+		target        = target_text,
+		version_major = major,
+		version_minor = minor,
+		headers       = headers,
+		body_start    = body_start,
 		has_content_length = has_cl,
 		content_length     = content_length,
 		is_chunked         = is_chunked,
 		keep_alive         = keep_alive,
 		expect_continue    = expect_continue,
-	}, .None
+	}
 }
 
 // Returns true when a comma-separated header value contains `token` (ASCII case-insensitive).
 header_token_contains_fold :: proc "contextless" (header_value: string, token: string) -> bool {
-	bytes := transmute([]u8)header_value
+	bytes := transmute([]u8) header_value
 	start := 0
-	for index in 0 ..= len(bytes) {
+
+	for index in 0..=len(bytes) {
 		if index == len(bytes) || bytes[index] == ',' {
 			part := trim_ows(header_value[start:index])
 			if strings.ascii_equal_fold(part, token) do return true
 			start = index + 1
 		}
 	}
+
 	return false
 }
 
@@ -675,21 +648,21 @@ parse_request :: proc "contextless" (raw: []u8, header_storage: []Header) -> (re
 	consumed := head.body_start
 	if head.has_content_length {
 		if len(raw) - head.body_start < head.content_length do return {}, .Incomplete
-		body = raw[head.body_start : head.body_start + head.content_length]
+		body     = raw[head.body_start:head.body_start + head.content_length]
 		consumed = head.body_start + head.content_length
 	} else {
 		body = raw[head.body_start:]
 	}
 
-	return Request{
+	return Request {
 		method        = head.method,
 		target        = head.target,
 		version_major = head.version_major,
 		version_minor = head.version_minor,
 		headers       = head.headers,
-		body          = body,
-		consumed      = consumed,
-	}, .None
+		body     = body,
+		consumed = consumed,
+	}
 }
 
 // Parses only the status line and headers. The response borrows raw and
@@ -702,7 +675,7 @@ parse_response_head :: proc "contextless" (raw: []u8, header_storage: []Header) 
 
 	line_bytes := raw[:line_end]
 	if contains_bare_lf(line_bytes) do return {}, false, 0, .Malformed_Start_Line
-	line := transmute(string)line_bytes
+	line := transmute(string) line_bytes
 
 	// HTTP-version SP 3DIGIT [SP reason-phrase]
 	sp1 := strings.index_byte(line, ' ')
@@ -713,11 +686,13 @@ parse_response_head :: proc "contextless" (raw: []u8, header_storage: []Header) 
 	after_ver := line[sp1 + 1:]
 	if len(after_ver) < 3 do return {}, false, 0, .Invalid_Status_Code
 	code_bytes := transmute([]u8)(after_ver[:3])
-	code := u16(0)
+	code       := u16(0)
+
 	for ch in code_bytes {
 		if ch < '0' || ch > '9' do return {}, false, 0, .Invalid_Status_Code
 		code = code * 10 + u16(ch - '0')
 	}
+
 	if code < 100 || code > 599 do return {}, false, 0, .Invalid_Status_Code
 
 	reason := ""
@@ -730,14 +705,14 @@ parse_response_head :: proc "contextless" (raw: []u8, header_storage: []Header) 
 	headers, body_start, has_cl, content_length, hdr_err := parse_headers_block(raw, line_end + 2, header_storage)
 	if hdr_err != .None do return {}, false, 0, hdr_err
 
-	return Response{
+	return Response {
 		version_major = major,
 		version_minor = minor,
 		status        = Status(code),
 		reason        = reason,
 		headers       = headers,
 		consumed      = body_start,
-	}, has_cl, content_length, .None
+	}, has_cl, content_length
 }
 
 // Parses a raw HTTP/1.x response from `raw`, placing headers into `header_storage`.
@@ -750,10 +725,10 @@ parse_response :: proc "contextless" (raw: []u8, header_storage: []Header) -> (r
 	head.body = raw[head.consumed:]
 	if has_length {
 		if len(head.body) < length do return {}, .Incomplete
-		head.body = head.body[:length]
+		head.body      = head.body[:length]
 		head.consumed += length
 	}
-	return head, .None
+	return head
 }
 
 // ============================================================================
@@ -766,10 +741,10 @@ parse_response :: proc "contextless" (raw: []u8, header_storage: []Header) -> (r
 @(require_results)
 write_request :: proc "contextless" (
 	destination: []u8,
-	method:      Method,
-	target:      string,
-	headers:     []Header,
-	body:        []u8 = nil,
+	method: Method,
+	target: string,
+	headers: []Header,
+	body: []u8 = nil,
 ) -> (written: []u8, err: Http_Error) {
 	if !is_valid_target(target) do return nil, .Invalid_Argument
 
@@ -780,12 +755,13 @@ write_request :: proc "contextless" (
 	if !write_string(destination, &cursor, " HTTP/1.1\r\n") do return nil, .Buffer_Too_Small
 
 	has_length_or_te := false
+
 	for header in headers {
 		if !is_valid_header_name(header.name) || !is_valid_header_value(header.value) {
 			return nil, .Malformed_Header
 		}
 		if strings.ascii_equal_fold(header.name, "Content-Length") ||
-		   strings.ascii_equal_fold(header.name, "Transfer-Encoding") {
+		strings.ascii_equal_fold(header.name, "Transfer-Encoding") {
 			has_length_or_te = true
 		}
 		if !write_string(destination, &cursor, header.name) do return nil, .Buffer_Too_Small
@@ -796,13 +772,13 @@ write_request :: proc "contextless" (
 
 	if len(body) > 0 && !has_length_or_te {
 		if !write_string(destination, &cursor, "Content-Length: ") do return nil, .Buffer_Too_Small
-		if !write_uint_dec(destination, &cursor, u64(len(body))) do return nil, .Buffer_Too_Small
+		if !strconv.write_u64_at(destination, &cursor, u64(len(body))) do return nil, .Buffer_Too_Small
 		if !write_string(destination, &cursor, "\r\n") do return nil, .Buffer_Too_Small
 	}
 
 	if !write_string(destination, &cursor, "\r\n") do return nil, .Buffer_Too_Small
 	if !write_bytes(destination, &cursor, body) do return nil, .Buffer_Too_Small
-	return destination[:cursor], .None
+	return destination[:cursor]
 }
 
 // Serializes an HTTP/1.1 response into caller-provided `destination`.
@@ -812,27 +788,28 @@ write_request :: proc "contextless" (
 @(require_results)
 write_response :: proc "contextless" (
 	destination: []u8,
-	status:      Status,
-	headers:     []Header,
-	body:        []u8 = nil,
+	status: Status,
+	headers: []Header,
+	body: []u8 = nil,
 ) -> (written: []u8, err: Http_Error) {
 	code := u16(status)
 	if code < 100 || code > 599 do return nil, .Invalid_Status_Code
 
 	cursor := 0
 	if !write_string(destination, &cursor, "HTTP/1.1 ") do return nil, .Buffer_Too_Small
-	if !write_uint_dec(destination, &cursor, u64(code)) do return nil, .Buffer_Too_Small
+	if !strconv.write_u64_at(destination, &cursor, u64(code)) do return nil, .Buffer_Too_Small
 	if !write_string(destination, &cursor, " ") do return nil, .Buffer_Too_Small
 	if !write_string(destination, &cursor, status_reason(status)) do return nil, .Buffer_Too_Small
 	if !write_string(destination, &cursor, "\r\n") do return nil, .Buffer_Too_Small
 
 	has_length_or_te := false
+
 	for header in headers {
 		if !is_valid_header_name(header.name) || !is_valid_header_value(header.value) {
 			return nil, .Malformed_Header
 		}
 		if strings.ascii_equal_fold(header.name, "Content-Length") ||
-		   strings.ascii_equal_fold(header.name, "Transfer-Encoding") {
+		strings.ascii_equal_fold(header.name, "Transfer-Encoding") {
 			has_length_or_te = true
 		}
 		if !write_string(destination, &cursor, header.name) do return nil, .Buffer_Too_Small
@@ -844,7 +821,7 @@ write_response :: proc "contextless" (
 	body_forbidden := (code >= 100 && code < 200) || code == 204 || code == 304
 	if !body_forbidden && !has_length_or_te {
 		if !write_string(destination, &cursor, "Content-Length: ") do return nil, .Buffer_Too_Small
-		if !write_uint_dec(destination, &cursor, u64(len(body))) do return nil, .Buffer_Too_Small
+		if !strconv.write_u64_at(destination, &cursor, u64(len(body))) do return nil, .Buffer_Too_Small
 		if !write_string(destination, &cursor, "\r\n") do return nil, .Buffer_Too_Small
 	}
 
@@ -852,7 +829,7 @@ write_response :: proc "contextless" (
 	if !body_forbidden {
 		if !write_bytes(destination, &cursor, body) do return nil, .Buffer_Too_Small
 	}
-	return destination[:cursor], .None
+	return destination[:cursor]
 }
 
 // ============================================================================
@@ -865,35 +842,37 @@ write_response :: proc "contextless" (
 @(require_results)
 encode_chunked :: proc "contextless" (
 	destination: []u8,
-	payload:     []u8,
-	chunk_size:  int = 0,
+	payload: []u8,
+	chunk_size: int = 0,
 ) -> (written: []u8, err: Http_Error) {
 	cursor := 0
 	offset := 0
-	step := chunk_size
+	step   := chunk_size
 	if step <= 0 do step = len(payload)
 
 	for offset < len(payload) {
 		remaining := len(payload) - offset
-		size := step
+		size      := step
 		if size > remaining do size = remaining
-		if !write_uint_hex(destination, &cursor, u64(size)) do return nil, .Buffer_Too_Small
+		if !strconv.write_u64_at(destination, &cursor, u64(size), 16) do return nil, .Buffer_Too_Small
 		if !write_string(destination, &cursor, "\r\n") do return nil, .Buffer_Too_Small
-		if !write_bytes(destination, &cursor, payload[offset : offset + size]) do return nil, .Buffer_Too_Small
+		if !write_bytes(destination, &cursor, payload[offset:offset + size]) do return nil, .Buffer_Too_Small
 		if !write_string(destination, &cursor, "\r\n") do return nil, .Buffer_Too_Small
 		offset += size
 	}
 
 	if !write_string(destination, &cursor, "0\r\n\r\n") do return nil, .Buffer_Too_Small
-	return destination[:cursor], .None
+	return destination[:cursor]
 }
 
 @(private)
 skip_chunk_whitespace :: proc "contextless" (line: []u8, start: int) -> int {
 	cursor := start
+
 	for cursor < len(line) && (line[cursor] == ' ' || line[cursor] == '\t') {
 		cursor += 1
 	}
+
 	return cursor
 }
 
@@ -901,26 +880,32 @@ skip_chunk_whitespace :: proc "contextless" (line: []u8, start: int) -> int {
 @(private)
 valid_chunk_extensions :: proc "contextless" (line: []u8) -> bool {
 	cursor := 0
+
 	for cursor < len(line) {
 		cursor = skip_chunk_whitespace(line, cursor)
 		if cursor == len(line) || line[cursor] != ';' do return false
 		cursor = skip_chunk_whitespace(line, cursor + 1)
 		if cursor == len(line) || !is_token_char(line[cursor]) do return false
+
 		for cursor < len(line) && is_token_char(line[cursor]) {
 			cursor += 1
 		}
+
 		separator := skip_chunk_whitespace(line, cursor)
 		if separator == len(line) || line[separator] != '=' do continue
 		cursor = skip_chunk_whitespace(line, separator + 1)
 		if cursor == len(line) do return false
 		if line[cursor] != '"' {
 			if !is_token_char(line[cursor]) do return false
+
 			for cursor < len(line) && is_token_char(line[cursor]) {
 				cursor += 1
 			}
+
 			continue
 		}
 		cursor += 1
+
 		for cursor < len(line) && line[cursor] != '"' {
 			if line[cursor] == '\\' {
 				cursor += 1
@@ -930,31 +915,34 @@ valid_chunk_extensions :: proc "contextless" (line: []u8) -> bool {
 			if (value < 0x20 && value != '\t') || value == 0x7f do return false
 			cursor += 1
 		}
+
 		if cursor == len(line) do return false
 		cursor += 1
 	}
+
 	return true
 }
 
 @(private)
 valid_chunk_trailer :: proc "contextless" (line: []u8) -> bool {
-	text := transmute(string)line
+	text  := transmute(string) line
 	colon := strings.index_byte(text, ':')
 	if colon <= 0 do return false
 	name := text[:colon]
 	if !is_valid_header_name(name) || !is_valid_header_value(text[colon + 1:]) do return false
 	return !strings.ascii_equal_fold(name, "Content-Length") &&
-	       !strings.ascii_equal_fold(name, "Transfer-Encoding") &&
-	       !strings.ascii_equal_fold(name, "Host")
+	!strings.ascii_equal_fold(name, "Transfer-Encoding") &&
+	!strings.ascii_equal_fold(name, "Host")
 }
 
 @(private)
 parse_chunk_size :: proc "contextless" (line: []u8) -> (size: int, ok: bool) {
 	if len(line) == 0 do return 0, false
 	accumulator := 0
-	max_limit := 0x7FFF_FFFF_FFFF_FFFF
-	for index in 0 ..< len(line) {
-		ch := line[index]
+	max_limit   := 0x7FFF_FFFF_FFFF_FFFF
+
+	for index in 0..<len(line) {
+		ch    := line[index]
 		digit := 0
 		if ch >= '0' && ch <= '9' {
 			digit = int(ch - '0')
@@ -968,6 +956,7 @@ parse_chunk_size :: proc "contextless" (line: []u8) -> (size: int, ok: bool) {
 		if accumulator > (max_limit - digit) / 16 do return 0, false
 		accumulator = accumulator * 16 + digit
 	}
+
 	return accumulator, true
 }
 
@@ -976,9 +965,9 @@ parse_chunk_size :: proc "contextless" (line: []u8) -> (size: int, ok: bool) {
 @(require_results)
 decode_chunked :: proc "contextless" (
 	destination: []u8,
-	encoded:     []u8,
+	encoded: []u8,
 ) -> (decoded: []u8, consumed: int, err: Http_Error) {
-	in_cursor := 0
+	in_cursor  := 0
 	out_cursor := 0
 
 	for {
@@ -997,7 +986,7 @@ decode_chunked :: proc "contextless" (
 				trailer_end := find_crlf(encoded, in_cursor)
 				if trailer_end < 0 do return nil, 0, .Incomplete
 				if trailer_end == in_cursor {
-					return destination[:out_cursor], trailer_end + 2, .None
+					return destination[:out_cursor], trailer_end + 2
 				}
 				if !valid_chunk_trailer(encoded[in_cursor:trailer_end]) do return nil, 0, .Invalid_Chunk
 				in_cursor = trailer_end + 2
@@ -1009,9 +998,9 @@ decode_chunked :: proc "contextless" (
 			return nil, 0, .Invalid_Chunk
 		}
 		if len(destination) - out_cursor < chunk_size do return nil, 0, .Buffer_Too_Small
-		_ = memory.bytes_copy(destination[out_cursor : out_cursor + chunk_size], encoded[in_cursor : in_cursor + chunk_size])
+		_ = memory.bytes_copy(destination[out_cursor:out_cursor + chunk_size], encoded[in_cursor:in_cursor + chunk_size])
 		out_cursor += chunk_size
-		in_cursor += chunk_size + 2
+		in_cursor  += chunk_size + 2
 	}
 }
 
@@ -1021,10 +1010,12 @@ decode_chunked :: proc "contextless" (
 
 @(private)
 sse_field_is_single_line :: proc "contextless" (text: string) -> bool {
-	bytes := transmute([]u8)text
+	bytes := transmute([]u8) text
+
 	for ch in bytes {
 		if ch == '\r' || ch == '\n' do return false
 	}
+
 	return true
 }
 
@@ -1034,10 +1025,10 @@ sse_field_is_single_line :: proc "contextless" (text: string) -> bool {
 @(require_results)
 write_sse_event :: proc "contextless" (
 	destination: []u8,
-	data:        string,
-	event:       string = "",
-	id:          string = "",
-	retry_ms:    int = -1,
+	data: string,
+	event: string = "",
+	id: string = "",
+	retry_ms: int = -1,
 ) -> (written: []u8, err: Http_Error) {
 	if !sse_field_is_single_line(event) || !sse_field_is_single_line(id) {
 		return nil, .Invalid_Argument
@@ -1055,15 +1046,16 @@ write_sse_event :: proc "contextless" (
 	}
 	if retry_ms >= 0 {
 		if !write_string(destination, &cursor, "retry: ") do return nil, .Buffer_Too_Small
-		if !write_uint_dec(destination, &cursor, u64(retry_ms)) do return nil, .Buffer_Too_Small
+		if !strconv.write_u64_at(destination, &cursor, u64(retry_ms)) do return nil, .Buffer_Too_Small
 		if !write_string(destination, &cursor, "\n") do return nil, .Buffer_Too_Small
 	}
 
-	bytes := transmute([]u8)data
+	bytes      := transmute([]u8) data
 	line_start := 0
-	index := 0
+	index      := 0
+
 	for index <= len(bytes) {
-		at_end := index == len(bytes)
+		at_end     := index == len(bytes)
 		at_newline := !at_end && (bytes[index] == '\n' || bytes[index] == '\r')
 		if at_end || at_newline {
 			if !write_string(destination, &cursor, "data: ") do return nil, .Buffer_Too_Small
@@ -1078,7 +1070,7 @@ write_sse_event :: proc "contextless" (
 	}
 
 	if !write_string(destination, &cursor, "\n") do return nil, .Buffer_Too_Small
-	return destination[:cursor], .None
+	return destination[:cursor]
 }
 
 @(private)
@@ -1087,7 +1079,7 @@ etag_opaque :: proc "contextless" (tag: string) -> (opaque: string, ok: bool) {
 	if strings.has_prefix(trimmed, "W/") {
 		trimmed = trimmed[2:]
 	}
-	bytes := transmute([]u8)trimmed
+	bytes := transmute([]u8) trimmed
 	if len(bytes) < 2 || bytes[0] != '"' || bytes[len(bytes) - 1] != '"' {
 		return "", false
 	}
@@ -1103,10 +1095,11 @@ etag_matches :: proc "contextless" (header_value: string, current_etag: string) 
 	target_opaque, target_ok := etag_opaque(current_etag)
 	if !target_ok do return false
 
-	bytes := transmute([]u8)trimmed
-	start := 0
+	bytes     := transmute([]u8) trimmed
+	start     := 0
 	in_quotes := false
-	for index in 0 ..= len(bytes) {
+
+	for index in 0..=len(bytes) {
 		at_end := index == len(bytes)
 		if !at_end && bytes[index] == '"' {
 			in_quotes = !in_quotes
@@ -1120,6 +1113,7 @@ etag_matches :: proc "contextless" (header_value: string, current_etag: string) 
 			start = index + 1
 		}
 	}
+
 	return false
 }
 
@@ -1129,7 +1123,7 @@ etag_matches :: proc "contextless" (header_value: string, current_etag: string) 
 @(require_results)
 parse_byte_range :: proc "contextless" (
 	header_value: string,
-	total_size:   int,
+	total_size: int,
 ) -> (first_byte: int, last_byte: int, ok: bool) {
 	if total_size <= 0 do return 0, 0, false
 	trimmed := strings.trim_space(header_value)
@@ -1140,7 +1134,7 @@ parse_byte_range :: proc "contextless" (
 	dash := strings.index_byte(spec, '-')
 	if dash < 0 do return 0, 0, false
 
-	left := spec[:dash]
+	left  := spec[:dash]
 	right := spec[dash + 1:]
 	if len(left) == 0 && len(right) == 0 do return 0, 0, false
 

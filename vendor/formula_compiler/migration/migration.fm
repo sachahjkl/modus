@@ -1,0 +1,339 @@
+#module migration
+
+#import "../checker"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+
+Rules :: struct {
+	arrays:   bool,
+	fields:   bool,
+	variants: bool,
+}
+
+Result :: struct {
+	text:    string,
+	problem: string,
+	offset:  int,
+}
+
+Slot :: struct {
+	mate:        int,
+	replace:     bool,
+	replacement: string,
+}
+
+problem :: proc(token: lexer.Token, message: string) -> Result {
+	return {problem = message, offset = int(token.start)}
+}
+
+// Parse a type independently of the removed literal and directive syntax.
+valid_type :: proc(text: string, allocator: Allocator) -> bool {
+	declaration := strings.concatenate({"value: ", text}, allocator) or_else ""
+	if len(declaration) == 0 do return false
+	list  := lexer.tokenize(declaration, allocator) or_return
+	tree  := parser.parse_decls_fragment(declaration, list, allocator) or_return
+	value := tree.nodes[tree.nodes[tree.root].a]
+	return value.kind == .Decl_Var && value.a != parser.NO_NODE && value.b == parser.NO_NODE && value.next == parser.NO_NODE
+}
+
+// A grouped type must parse as the element of an array, not as a cast or a procedure expression.
+valid_element :: proc(text: string, allocator: Allocator) -> bool {
+	expression := strings.concatenate({"(", text, ").[]"}, allocator) or_else ""
+	if len(expression) == 0 do return false
+	list    := lexer.tokenize(expression, allocator) or_return
+	tree    := parser.parse_expr_fragment(expression, list, allocator) or_return
+	literal := tree.nodes[tree.nodes[tree.root].a]
+	return literal.kind == .Expr_Compound && tree.nodes[literal.a].kind == .Type_Array
+}
+
+array_literal :: proc(source: string, tokens: []lexer.Token, slots: []Slot, start: int, allocator: Allocator) -> bool {
+	if start > 0 && (tokens[start - 1].kind == .Right_Bracket || tokens[start - 1].kind == .Caret) do return false
+	first  := start + 3
+	cursor := first
+
+	for tokens[cursor].kind == .Caret || tokens[cursor].kind == .Left_Bracket {
+		if tokens[cursor].kind == .Caret {
+			cursor += 1
+		} else {
+			cursor = slots[cursor].mate + 1
+		}
+	}
+
+	wrapped := cursor != first || tokens[first].kind != .Identifier
+	switch tokens[cursor].kind {
+	case .Identifier:
+		cursor += 1
+		if tokens[cursor].kind == .Dot && tokens[cursor + 1].kind == .Identifier do cursor += 2
+	case .Keyword_Struct:
+		if tokens[cursor + 1].kind != .Left_Brace do return false
+		cursor = slots[cursor + 1].mate + 1
+	case .Keyword_Bit_Set:
+		if tokens[cursor + 1].kind != .Left_Bracket do return false
+		cursor = slots[cursor + 1].mate + 1
+	case .Keyword_Proc:
+		if tokens[cursor + 1].kind != .Left_Paren do return false
+		cursor = slots[cursor + 1].mate + 1
+	case:
+		return false
+	}
+	if tokens[cursor].kind != .Left_Brace do return false
+	last := tokens[cursor - 1]
+	if wrapped && !valid_element(source[int(tokens[first].start):int(last.start + last.length)], allocator) do return false
+
+	prefix := ""
+	if wrapped {
+		prefix = "("
+	} else if tokens[start].start > 0 && lexer.is_identifier_part(source[int(tokens[start].start) - 1]) {
+		prefix = " "
+	}
+	slots[start].replace      = true
+	slots[start].replacement  = prefix
+	slots[start + 1].replace  = true
+	slots[start + 2].replace  = true
+	slots[cursor].replace     = true
+	slots[cursor].replacement = ").[" if wrapped else ".["
+	close := slots[cursor].mate
+	slots[close].replace     = true
+	slots[close].replacement = "]"
+	return true
+}
+
+// A file can import the host under a different name. A selector alone does not identify it.
+compiler_import :: proc(source: string, tokens: []lexer.Token, slots: []Slot) -> (string, bool) {
+	receiver := ""
+	alias    := -1
+
+	for index := 0; index < len(tokens); index += 1 {
+		token := tokens[index]
+		if token.kind == .Left_Brace || token.kind == .Left_Paren || token.kind == .Left_Bracket {
+			index = slots[index].mate
+			continue
+		}
+		if token.kind != .Directive || lexer.token_text(source, token) != "#import" || tokens[index + 1].kind != .String_Literal do continue
+		path := lexer.token_text(source, tokens[index + 1])
+		if path != "\"base:compiler\"" && path != "`base:compiler`" do continue
+		if receiver != "" do return "", true
+		receiver = "compiler"
+		if index >= 2 && tokens[index - 1].kind == .Colon_Colon && tokens[index - 2].kind == .Identifier {
+			alias    = index - 2
+			receiver = lexer.token_text(source, tokens[alias])
+			if receiver == "type_info" || receiver == "field_note" || receiver == "len" do return receiver, true
+		}
+	}
+
+	if receiver == "" do return "", false
+
+	// Without name resolution a local binding can change the meaning of either side of an edit.
+	for token, index in tokens {
+		if index == alias || token.kind != .Identifier || index > 0 && tokens[index - 1].kind == .Dot do continue
+		name := lexer.token_text(source, token)
+		if name != receiver && name != "type_info" && name != "len" && name != "field_note" do continue
+		next := index + 1
+
+		for tokens[next].kind == .Comma && tokens[next + 1].kind == .Identifier do next += 2
+
+		kind := tokens[next].kind
+		if kind == .Colon || kind == .Colon_Colon || kind == .Colon_Assign || kind == .Keyword_In do return receiver, true
+	}
+
+	return receiver, false
+}
+
+field_call :: proc(source: string, tokens: []lexer.Token, slots: []Slot, start: int, name: string, allocator: Allocator) -> string {
+	open := start + 3
+	if tokens[open].kind != .Left_Paren do return "review this compiler field reference manually"
+	close  := slots[open].mate
+	prefix := "type_info"
+	suffix := ""
+	arity  := 2
+	switch name {
+	case "type_field_count": prefix = "len(type_info"; suffix = ").fields)"; arity = 1
+	case "type_field_name": suffix = "].name"
+	case "type_field_location": suffix = "].location"
+	case "type_field_type": suffix = "].type"
+	case "type_field_type_name": prefix = "type_info(type_info"; suffix = "].type).name"
+	case "type_field_note_count": prefix = "len(type_info"; suffix = "].notes)"
+	case "type_field_note": prefix = "field_note(type_info"; suffix = ")"; arity = 3
+	case "type_field_has_note": return "bind the second result of field_note manually for type_field_has_note"
+	case: return "review this unknown compiler field query manually"
+	}
+
+	// Only top-level commas separate arguments. Never move or duplicate an argument.
+	ends: [3]int
+	count := 0
+	first := open + 1
+
+	for cursor := first; cursor <= close; cursor += 1 {
+		kind := tokens[cursor].kind
+		if kind == .Left_Paren || kind == .Left_Bracket || kind == .Left_Brace {
+			cursor = slots[cursor].mate
+			continue
+		}
+		if kind == .Assign || kind == .Semicolon do return "expected positional compiler field arguments"
+		if kind != .Comma && cursor != close do continue
+		if cursor == first || count == arity do return "unexpected compiler field arguments"
+		ends[count] = cursor
+		count      += 1
+		first       = cursor + 1
+	}
+
+	if count != arity do return "unexpected compiler field arguments"
+	call := source[int(tokens[start].start):int(tokens[close].start + tokens[close].length)]
+	list, scanned := lexer.tokenize(call, allocator)
+	if !scanned do return "cannot tokenize compiler field call"
+	_, parsed := parser.parse_expr_fragment(call, list, allocator)
+	if !parsed do return "review this compiler field call manually"
+	if arity > 1 {
+		index := tokens[ends[0] + 1]
+		if ends[1] != ends[0] + 2 || index.kind != .Identifier && index.kind != .Integer {
+			return "review this field index manually; slice access requires an in-range index"
+		}
+		if index.kind == .Integer {
+			value, valid := lexer.parse_integer_literal(lexer.token_text(source, index))
+			if !valid || value >= 0xffffffff do return "field index exceeds the descriptor range"
+		}
+		slots[ends[0]].replace     = true
+		slots[ends[0]].replacement = ").fields["
+	}
+	if arity == 3 {
+		slots[ends[1]].replace     = true
+		slots[ends[1]].replacement = "],"
+	}
+	slots[start].replace     = true
+	slots[start].replacement = prefix
+	slots[start + 1].replace = true
+	slots[start + 2].replace = true
+	end := int(tokens[close].start + tokens[close].length)
+	if lexer.is_identifier_part(suffix[len(suffix) - 1]) && end < len(source) && lexer.is_identifier_part(source[end]) {
+		suffix = strings.concatenate({suffix, " "}, allocator) or_else ""
+		if suffix == "" do return "cannot allocate migrated source"
+	}
+	slots[close].replace     = true
+	slots[close].replacement = suffix
+	return ""
+}
+
+rewrite :: proc(source: string, rules: Rules, allocator: Allocator) -> Result {
+	host_fields := rules.fields && strings.contains(source, "type_field_") && strings.contains(source, "#import")
+	if !(host_fields || rules.arrays && strings.contains_byte(source, '?') ||
+		rules.fields && strings.contains(source, "#fields") ||
+		rules.variants && strings.contains(source, "#variants")) do return {text = source}
+	list, ok := lexer.tokenize(source, allocator)
+	if !ok do return { problem = "cannot tokenize the source" }
+	tokens := list.tokens
+	if checker.analysis_generated(source, tokens) do return { text = source }
+	if list.first_literal_problem != 0 do return problem(tokens[list.first_literal_problem - 1], "invalid literal")
+	slots, err := memory.make_slice(Slot, len(tokens), allocator)
+	if err != .None do return { problem = "cannot allocate migration slots" }
+
+	if failure := match_delimiters(tokens, slots); failure.problem != "" do return failure
+	return rewrite_legacy(source, rules, allocator, tokens, slots, host_fields)
+}
+
+generated :: checker.analysis_generated
+
+match_delimiters :: proc(tokens: []lexer.Token, slots: []Slot) -> Result {
+	// Until a delimiter closes, its mate links to the previous open delimiter.
+	top := -1
+
+	for token, index in tokens {
+		#partial switch token.kind {
+		case .Invalid:
+			return problem(token, "invalid token")
+		case .Left_Paren, .Left_Bracket, .Left_Brace:
+			slots[index].mate = top
+			top = index
+		case .Right_Paren, .Right_Bracket, .Right_Brace:
+			if top < 0 || !((token.kind == .Right_Paren && tokens[top].kind == .Left_Paren) ||
+				(token.kind == .Right_Bracket && tokens[top].kind == .Left_Bracket) ||
+				(token.kind == .Right_Brace && tokens[top].kind == .Left_Brace)) {
+				return problem(token, "unmatched closing delimiter")
+			}
+			previous       := slots[top].mate
+			slots[top].mate = index
+			top = previous
+		}
+	}
+
+	if top >= 0 do return problem(tokens[top], "unclosed delimiter")
+	return {}
+}
+
+rewrite_legacy :: proc(source: string, rules: Rules, allocator: Allocator, tokens: []lexer.Token, slots: []Slot, host_fields: bool) -> Result {
+	receiver  := ""
+	ambiguous := false
+	if host_fields do receiver, ambiguous = compiler_import(source, tokens, slots)
+	changed := false
+
+	for token, index in tokens {
+		if (receiver != "" || ambiguous) && token.kind == .Identifier && tokens[index + 1].kind == .Dot &&
+		tokens[index + 2].kind == .Identifier && (index == 0 || tokens[index - 1].kind != .Dot) &&
+		(receiver == "" || lexer.token_text(source, token) == receiver) {
+			member := lexer.token_text(source, tokens[index + 2])
+			if strings.has_prefix(member, "type_field_") {
+				if ambiguous do return problem(token, "review ambiguous compiler field bindings manually")
+				message := field_call(source, tokens, slots, index, member, allocator)
+				if message != "" do return problem(token, message)
+				changed = true
+			}
+		}
+		if rules.arrays && token.kind == .Left_Bracket && tokens[index + 1].kind == .Question && tokens[index + 2].kind == .Right_Bracket {
+			if !array_literal(source, tokens, slots, index, allocator) {
+				return problem(token, "review this inferred array type manually")
+			}
+			changed = true
+		}
+		if token.kind != .Directive do continue
+		name := lexer.token_text(source, token)
+		if !(rules.fields && name == "#fields" || rules.variants && name == "#variants") do continue
+		if tokens[index + 1].kind != .Left_Paren do return problem(token, "expected a parenthesized type")
+		close  := slots[index + 1].mate
+		cursor := index + 2
+		if cursor == close do return problem(token, "missing reflection type")
+
+		for cursor < close {
+			kind := tokens[cursor].kind
+			if kind == .Comma || kind == .Semicolon do return problem(token, "expected one reflection type")
+			if kind == .Left_Paren || kind == .Left_Bracket || kind == .Left_Brace do cursor = slots[cursor].mate
+			cursor += 1
+		}
+
+		argument := source[int(tokens[index + 2].start):int(tokens[close].start)]
+		if !strings.contains(argument, "#fields") && !strings.contains(argument, "#variants") && !valid_type(argument, allocator) {
+			return problem(token, "review this reflection type manually")
+		}
+		slots[index].replace     = true
+		slots[index].replacement = "type_info"
+		slots[close].replace     = true
+		slots[close].replacement = ").fields" if name == "#fields" else ").variants"
+		end := int(tokens[close].start + tokens[close].length)
+		if end < len(source) && lexer.is_identifier_part(source[end]) {
+			slots[close].replacement = ").fields " if name == "#fields" else ").variants "
+		}
+		changed = true
+	}
+
+	if !changed do return { text = source }
+	return render(source, tokens, slots, allocator)
+}
+
+render :: proc(source: string, tokens: []lexer.Token, slots: []Slot, allocator: Allocator) -> Result {
+	output := strings.builder_make(len(source), allocator)
+	cursor := 0
+
+	for slot, index in slots {
+		if !slot.replace do continue
+		token := tokens[index]
+		if int(token.start) < cursor do return problem(token, "migration edits overlap")
+		_, gap_error  := strings.builder_write_string(&output, source[cursor:int(token.start)])
+		_, edit_error := strings.builder_write_string(&output, slot.replacement)
+		if gap_error != .None || edit_error != .None do return problem(token, "cannot allocate migrated source")
+		cursor = int(token.start + token.length)
+	}
+
+	_, tail_error := strings.builder_write_string(&output, source[cursor:])
+	if tail_error != .None do return { problem = "cannot allocate migrated source" }
+	return {text = strings.to_string(&output)}
+}

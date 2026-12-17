@@ -1,0 +1,65 @@
+#module editorconfig
+
+#import "std:collections"
+#import "std:strings"
+
+// Keys use lowercase. Values retain their original case.
+Property :: struct {
+	key:   string,
+	value: string,
+}
+
+Section :: struct {
+	pattern:    string,
+	properties: []Property,
+}
+
+Configuration :: struct {
+	root:     bool,
+	sections: []Section,
+}
+
+// Parses EditorConfig text in source order without reading files.
+// The section and property slices and lowercase keys use allocator.
+// Patterns and values borrow text. Keep text valid while using the configuration.
+parse :: proc(text: string, allocator: Allocator = context.allocator) -> Configuration {
+	sections   := collections.array_make(Section, 0, allocator)
+	properties := collections.array_make(Property, 0, allocator)
+	result: Configuration
+	input   := strings.trim_prefix(text, "\xef\xbb\xbf")
+	pattern := ""
+
+	for line in strings.lines_iterator(&input) {
+		line = strings.trim_space(line)
+		if line == "" || line[0] == '#' || line[0] == ';' do continue
+		if len(line) > 2 && line[0] == '[' && line[len(line) - 1] == ']' {
+			if pattern != "" {
+				if collections.append(&sections, { pattern = pattern, properties = collections.to_slice(&properties) }) != .None do return {}
+				properties = collections.array_make(Property, 0, allocator)
+			}
+			pattern = line[1:len(line) - 1]
+			continue
+		}
+
+		separator := strings.index_byte(line, '=')
+		if separator < 0 do continue
+		key   := strings.trim_space(line[:separator])
+		value := strings.trim_space(line[separator + 1:])
+		if key == "" do continue
+		if strings.ascii_equal_fold(key, "root") {
+			if pattern == "" do result.root = strings.ascii_equal_fold(value, "true")
+			continue
+		}
+		if pattern == "" do continue
+
+		key_lower, key_error := strings.to_lower(key, allocator)
+		if key_error != .None do return {}
+		if collections.append(&properties, { key = key_lower, value = value }) != .None do return {}
+	}
+
+	if pattern != "" {
+		if collections.append(&sections, { pattern = pattern, properties = collections.to_slice(&properties) }) != .None do return {}
+	}
+	result.sections = collections.to_slice(&sections)
+	return result
+}

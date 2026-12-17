@@ -1,0 +1,187 @@
+#module ir
+
+#import "std:memory"
+#import "../backend"
+
+ORDERED_SUM_PAIR_WINDOW :: u32(64)
+
+Ordered_Sum_Term :: struct {
+	product:       Value_Id,
+	quotient:      Value_Id,
+	element:       Value_Id,
+	numerator:     Value_Id,
+	denominator:   Value_Id,
+	element_first: bool,
+}
+
+ordered_sum_term :: proc(function: ^Ir_Function, product: Value_Id, block: Block_Id) -> (term: Ordered_Sum_Term, ok: bool) #no_bounds_check {
+	if product == NO_VALUE || function.ops[product] != .Multiply || function.types[product] != .Float_64 ||
+	function.blocks[product] != block do return
+	quotient      := ir_operand(function, Value_Id(function.operand_a[product]))
+	element       := ir_operand(function, Value_Id(function.operand_b[product]))
+	element_first := function.ops[quotient] == .Load && function.ops[element] == .Divide
+	if element_first do quotient, element = element, quotient
+	if function.ops[quotient] != .Divide || function.types[quotient] != .Float_64 || function.blocks[quotient] != block ||
+	function.ops[element] != .Load || function.types[element] != .Float_64 || function.blocks[element] != block ||
+	(function.flags[element] & FLAG_VOLATILE) != 0 do return
+	numerator   := ir_operand(function, Value_Id(function.operand_a[quotient]))
+	denominator := ir_operand(function, Value_Id(function.operand_b[quotient]))
+	return Ordered_Sum_Term {product, quotient, element, numerator, denominator, element_first}, true
+}
+
+ordered_sum_window :: proc(function: ^Ir_Function, list: ^Value_List, position: u32, previous: Value_Id, low, high: Ordered_Sum_Term) -> bool #no_bounds_check {
+	// All seven definitions must be inside the window. No operation that can observe their motion can intervene.
+	remaining := u32(7)
+
+	for offset in u32(1)..=min(position, ORDERED_SUM_PAIR_WINDOW) {
+		value := list.items[position - offset]
+		if value == previous || value == low.product || value == high.product ||
+		value == low.quotient || value == high.quotient || value == low.element || value == high.element {
+			remaining -= 1
+			if remaining == 0 do return true
+		} else if function.ops[value] == .Load || ir_has_effect(function, value) {
+			return false
+		}
+	}
+
+	return false
+}
+
+ordered_sum_access :: proc(function: ^Ir_Function, value: Value_Id) -> Ir_Access {
+	access := ir_access_of(function, value)
+	if ir_is_constant(function, access.index) {
+		index := function.constants[access.index]
+		if index >= -IR_MAX_INDEX_OFFSET && index <= IR_MAX_INDEX_OFFSET &&
+		access.displacement >= -IR_MAX_DISP && access.displacement <= IR_MAX_DISP {
+			access.displacement += index * (i64(1) << access.scale)
+			access.index         = NO_VALUE
+			access.scale         = 0
+		}
+	}
+	return access
+}
+
+ordered_sum_share_offsets :: proc(function: ^Ir_Function, list: ^Value_List, first_clone: u32) #no_bounds_check {
+	for position in u32(0)..<list.count {
+		value := list.items[position]
+		if u32(value) < first_clone || function.ops[value] != .Add || function.types[value] != .Integer_64 do continue
+		left  := ir_operand(function, Value_Id(function.operand_a[value]))
+		right := ir_operand(function, Value_Id(function.operand_b[value]))
+		if function.ops[right] != .Add do left, right = right, left
+		if function.ops[right] != .Add || function.types[right] != .Integer_64 || ir_is_constant(function, left) do continue
+		base         := ir_operand(function, Value_Id(function.operand_a[right]))
+		displacement := ir_operand(function, Value_Id(function.operand_b[right]))
+		if !ir_is_constant(function, displacement) do continue
+
+		for offset in u32(1)..=min(position, ORDERED_SUM_PAIR_WINDOW) {
+			earlier := list.items[position - offset]
+			if function.ops[earlier] != .Add || function.types[earlier] != .Integer_64 do continue
+			first  := ir_operand(function, Value_Id(function.operand_a[earlier]))
+			second := ir_operand(function, Value_Id(function.operand_b[earlier]))
+			if (first == base && second == left) || (first == left && second == base) {
+				function.operand_a[value] = u32(earlier)
+				function.operand_b[value] = u32(displacement)
+				break
+			}
+		}
+	}
+}
+
+ordered_sum_pair :: proc(function: ^Ir_Function, first_clone: u32, machine: ^backend.Machine) -> (changed: bool) #no_bounds_check {
+	if .Fused_Multiply_Add in machine.operations ||
+	!backend.machine_vector_native(machine, .Divide, .Float_64, .Vector_128) ||
+	!backend.machine_vector_native(machine, .Multiply, .Float_64, .Vector_128) do return
+	count        := function.value_count
+	has_division := false
+
+	for value in first_clone..<count {
+		if function.ops[value] == .Divide && function.types[value] == .Float_64 {
+			has_division = true
+			break
+		}
+	}
+
+	if !has_division do return
+
+	raw_uses, allocated := memory.arena_allocate_bytes(function.arena, int(count), 1)
+	if !allocated do return
+	uses := raw_data(raw_uses)
+	buffer: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &buffer)
+	defer ir_operand_buffer_end(function)
+
+	for block in u32(0)..<function.block_count {
+		list := &function.block_instructions[block]
+
+		for position in u32(0)..<list.count {
+			operand_count := ir_value_operands(function, list.items[position], operands)
+
+			for index in u32(0)..<operand_count {
+				operand := operands[index]
+				if u32(operand) < count && uses[operand] < 2 do uses[operand] += 1
+			}
+		}
+	}
+
+	for block_index in u32(0)..<function.block_count {
+		block  := Block_Id(block_index)
+		list   := &function.block_instructions[block]
+		out    := Value_List {}
+		copied := u32(0)
+
+		for position in u32(0)..<list.count {
+			value := list.items[position]
+			if u32(value) < first_clone || function.ops[value] != .Add || function.types[value] != .Float_64 do continue
+			previous := ir_operand(function, Value_Id(function.operand_a[value]))
+			if u32(previous) >= count || function.ops[previous] != .Add || function.types[previous] != .Float_64 ||
+			function.blocks[previous] != block || uses[previous] != 1 do continue
+			low, low_ok   := ordered_sum_term(function, ir_operand(function, Value_Id(function.operand_b[previous])), block)
+			high, high_ok := ordered_sum_term(function, ir_operand(function, Value_Id(function.operand_b[value])), block)
+			if !low_ok || !high_ok || low.numerator != high.numerator || low.element_first != high.element_first ||
+			uses[low.product] != 1 || uses[high.product] != 1 || uses[low.quotient] != 1 || uses[high.quotient] != 1 ||
+			uses[low.element] != 1 || uses[high.element] != 1 do continue
+			left  := ordered_sum_access(function, low.element)
+			right := ordered_sum_access(function, high.element)
+			if left.base != right.base || left.index != right.index || left.scale != right.scale ||
+			left.displacement < -IR_MAX_DISP || left.displacement > IR_MAX_DISP - 8 ||
+			right.displacement != left.displacement + 8 ||
+			!ordered_sum_window(function, list, position, previous, low, high) do continue
+
+			for index in copied..<position do value_list_push(function.arena, &out, list.items[index])
+
+			lane        := u32(Ir_Type.Float_64)
+			none        := u32(NO_VALUE)
+			numerator   := ir_emit_to_list(function, &out, block, .Vector_Broadcast, .Vector_128, u32(low.numerator), none, lane, 0)
+			denominator := ir_emit_to_list(function, &out, block, .Vector_Pair, .Vector_128, u32(low.denominator), u32(high.denominator), none, 0)
+			quotient    := ir_emit_to_list(function, &out, block, .Vector_Value, .Vector_128, u32(numerator), u32(denominator), lane, u8(Vector_Op.Divide))
+			element     := ir_emit_to_list(function, &out, block, .Vector_Load, .Vector_128, u32(left.base), none, u32(left.index), u8(left.scale) << ADDRESS_SCALE_SHIFT)
+			function.constants[element]  = left.displacement
+			first_factor, second_factor := quotient, element
+			if low.element_first do first_factor, second_factor = second_factor, first_factor
+			product := ir_emit_to_list(function, &out, block, .Vector_Value, .Vector_128, u32(first_factor), u32(second_factor), lane, u8(Vector_Op.Multiply))
+			first   := ir_emit_to_list(function, &out, block, .Vector_Extract, .Float_64, u32(product), none, 0, 0)
+			sum     := ir_emit_to_list(function, &out, block, .Add, .Float_64, function.operand_a[previous], u32(first), none, 0)
+			second  := ir_emit_to_list(function, &out, block, .Vector_Extract, .Float_64, u32(product), none, 1, 0)
+			function.operand_a[value] = u32(sum)
+			function.operand_b[value] = u32(second)
+			ir_nop(function, previous)
+			ir_nop(function, low.product)
+			ir_nop(function, high.product)
+			ir_nop(function, low.quotient)
+			ir_nop(function, high.quotient)
+			ir_nop(function, low.element)
+			ir_nop(function, high.element)
+			copied = position
+		}
+
+		if out.count != 0 {
+			for index in copied..<list.count do value_list_push(function.arena, &out, list.items[index])
+
+			ordered_sum_share_offsets(function, &out, first_clone)
+			list^   = out
+			changed = true
+		}
+	}
+
+	return
+}

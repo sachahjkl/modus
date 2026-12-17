@@ -1,0 +1,323 @@
+#+build windows
+#module d3d12
+
+#import "std:render/device"
+#import "std:memory"
+#import "base:intrinsics"
+win :: #import "std:sys/windows"
+d :: #import "bindings/d3d12"
+#import "bindings/dxgi"
+
+driver :: proc() -> device.Driver {
+	return {backend = .D3D12, open = open, close = close, attach = attach, submit = submit}
+}
+
+@(private)
+State :: struct {
+	allocator: Allocator,
+	width, height, pitch: int,
+	gpu:       ^d.IDevice,
+	queue:     ^d.ICommandQueue,
+	commands:  ^d.ICommandAllocator,
+	list:      ^d.IGraphicsCommandList,
+	fence:     ^d.IFence,
+	event:     win.HANDLE,
+	serial:    u64,
+	failed:    bool,
+	signature: ^d.IRootSignature,
+	pipeline:  ^d.IPipelineState,
+	views:     ^d.IDescriptorHeap,
+	view:      d.CPU_DESCRIPTOR_HANDLE,
+	upload, words:    ^d.IResource,
+	capacity:         int,
+	target, readback: ^d.IResource,
+	chain:   ^dxgi.ISwapChain3,
+	buffers: [2]^d.IResource,
+	window:  rawptr,
+}
+
+@(private)
+release :: proc(object: ^$T) {
+	if object^ != nil {
+		object^.Release(object^)
+		object^ = nil
+	}
+}
+
+@(private)
+close :: proc(handle: rawptr) {
+	if handle == nil { return }
+	s := (^State)(handle)
+	release(&s.list)
+	release(&s.commands)
+	release(&s.views)
+	release(&s.pipeline)
+	release(&s.signature)
+	release(&s.target)
+	release(&s.readback)
+	release(&s.upload)
+	release(&s.words)
+
+	for index in 0..<len(s.buffers) { release(&s.buffers[index]) }
+
+	release(&s.chain)
+	release(&s.queue)
+	release(&s.fence)
+	if s.event != nil { win.CloseHandle(s.event) }
+	memory.free(s, s.allocator)
+}
+
+@(private)
+open :: proc(width, height, workers: int, allocator: Allocator) -> rawptr {
+	if width <= 0 || height <= 0 || max(width, height) > d.REQ_TEXTURE2D_U_OR_V_DIMENSION { return nil }
+	s, _ := memory.new(State, allocator)
+	if s == nil { return nil }
+	s.allocator, s.width, s.height = allocator, width, height
+	mask :: d.TEXTURE_DATA_PITCH_ALIGNMENT - 1
+	s.pitch = (width * 4 + mask) & ~mask
+	if !initialize(s) {
+		close(s)
+		return nil
+	}
+	return s
+}
+
+@(private)
+initialize :: proc(s: ^State) -> bool {
+	if win.FAILED(d.CreateDevice(nil, ._11_0, d.IDevice_UUID, (^rawptr)(&s.gpu))) { return false }
+	gpu   := s.gpu
+	queue := d.COMMAND_QUEUE_DESC {Type = .DIRECT}
+	if win.FAILED(gpu.CreateCommandQueue(gpu, &queue, d.ICommandQueue_UUID, (^rawptr)(&s.queue))) { return false }
+	if win.FAILED(gpu.CreateFence(gpu, 0, {}, d.IFence_UUID, (^rawptr)(&s.fence))) { return false }
+	s.event = win.CreateEventW(nil, false, false, nil)
+	if s.event == nil { return false }
+	if win.FAILED(gpu.CreateCommandAllocator(gpu, .DIRECT, d.ICommandAllocator_UUID, (^rawptr)(&s.commands))) { return false }
+	if win.FAILED(gpu.CreateCommandList(gpu, 0, .DIRECT, s.commands, nil, d.IGraphicsCommandList_UUID, (^rawptr)(&s.list))) { return false }
+	if win.FAILED(s.list.Close(s.list)) { return false }
+
+	// The fence also protects the single render target descriptor from reuse.
+	heap := d.DESCRIPTOR_HEAP_DESC {Type = .RTV, NumDescriptors = 1}
+	if win.FAILED(gpu.CreateDescriptorHeap(gpu, &heap, d.IDescriptorHeap_UUID, (^rawptr)(&s.views))) { return false }
+	s.views.GetCPUDescriptorHandleForHeapStart(s.views, &s.view)
+	return pipeline(s)
+}
+
+@(private)
+pipeline :: proc(s: ^State) -> bool {
+	parameter := d.ROOT_PARAMETER {ParameterType = .UAV, ShaderVisibility = .ALL}
+	parameter.Descriptor = {ShaderRegister = 0, RegisterSpace = 0}
+	root := d.ROOT_SIGNATURE_DESC {NumParameters = 1, pParameters = &parameter}
+	blob: ^d.IBlob
+	if win.FAILED(d.SerializeRootSignature(&root, ._1_0, &blob, nil)) { return false }
+	defer blob.Release(blob)
+	gpu := s.gpu
+	if win.FAILED(gpu.CreateRootSignature(gpu, 0, blob.GetBufferPointer(blob), blob.GetBufferSize(blob), d.IRootSignature_UUID, (^rawptr)(&s.signature))) { return false }
+
+	vertex := #load("../shaders/quad.vert.dxil")
+	pixel  := #load("../shaders/quad.frag.dxil")
+	desc := d.GRAPHICS_PIPELINE_STATE_DESC {
+		pRootSignature = s.signature,
+		VS = {pShaderBytecode = raw_data(vertex), BytecodeLength = d.SIZE_T(len(vertex))},
+		PS = {pShaderBytecode = raw_data(pixel), BytecodeLength = d.SIZE_T(len(pixel))},
+		SampleMask = max(u32), SampleDesc = {Count = 1},
+		RasterizerState = {FillMode = .SOLID, CullMode = .NONE, DepthClipEnable = true},
+		PrimitiveTopologyType = .TRIANGLE, NumRenderTargets = 1,
+	}
+	desc.RTVFormats[0] = .B8G8R8A8_UNORM
+	desc.BlendState.RenderTarget[0] = {
+		BlendEnable = true, SrcBlend = .ONE, DestBlend = .INV_SRC_ALPHA, BlendOp = .ADD,
+		SrcBlendAlpha = .ONE, DestBlendAlpha = .INV_SRC_ALPHA, BlendOpAlpha = .ADD,
+		LogicOp = .NOOP, RenderTargetWriteMask = 0xf,
+	}
+	return win.SUCCEEDED(gpu.CreateGraphicsPipelineState(gpu, &desc, d.IPipelineState_UUID, (^rawptr)(&s.pipeline)))
+}
+
+@(private)
+attach :: proc(handle: rawptr, surface: device.Surface) -> bool {
+	if handle == nil || surface.kind != .Win32 || surface.window == nil { return false }
+	s := (^State)(handle)
+	if s.failed { return false }
+	if s.window == surface.window { return true }
+	factory: ^dxgi.IFactory2
+	if win.FAILED(dxgi.CreateDXGIFactory2({}, dxgi.IFactory2_UUID, (^rawptr)(&factory))) { return false }
+	defer factory.Release(factory)
+	desc := dxgi.SWAP_CHAIN_DESC1 {
+		Width = u32(s.width), Height = u32(s.height), Format = .B8G8R8A8_UNORM,
+		SampleDesc = {Count = 1}, BufferUsage = {.RENDER_TARGET_OUTPUT}, BufferCount = len(s.buffers),
+		Scaling = .STRETCH, SwapEffect = .FLIP_DISCARD, AlphaMode = .UNSPECIFIED,
+	}
+	base: ^dxgi.ISwapChain1
+	if win.FAILED(factory.CreateSwapChainForHwnd(factory, (^dxgi.IUnknown)(s.queue), win.HWND(surface.window), &desc, nil, nil, &base)) { return false }
+	defer base.Release(base)
+	chain: ^dxgi.ISwapChain3
+	if win.FAILED(base.QueryInterface(base, dxgi.ISwapChain3_UUID, (^rawptr)(&chain))) { return false }
+	buffers: [2]^d.IResource
+
+	for index in 0..<len(buffers) {
+		if win.FAILED(chain.GetBuffer(chain, u32(index), d.IResource_UUID, (^rawptr)(&buffers[index]))) {
+			for previous in 0..<index { release(&buffers[previous]) }
+
+			chain.Release(chain)
+			return false
+		}
+	}
+
+	for index in 0..<len(s.buffers) { release(&s.buffers[index]) }
+
+	release(&s.chain)
+	s.chain, s.buffers, s.window = chain, buffers, surface.window
+	return true
+}
+
+@(private)
+resource :: proc(s: ^State, kind: d.HEAP_TYPE, desc: d.RESOURCE_DESC, initial: d.RESOURCE_STATES) -> ^d.IResource {
+	properties := d.HEAP_PROPERTIES {Type = kind}
+	result: ^d.IResource
+	if win.FAILED(s.gpu.CreateCommittedResource(s.gpu, &properties, {}, &desc, initial, nil, d.IResource_UUID, (^rawptr)(&result))) { return nil }
+	return result
+}
+
+@(private)
+buffer :: proc(s: ^State, size: int, kind: d.HEAP_TYPE) -> ^d.IResource {
+	desc := d.RESOURCE_DESC {
+		Dimension = .BUFFER, Width = u64(size), Height = 1, DepthOrArraySize = 1,
+		MipLevels = 1, SampleDesc = {Count = 1}, Layout = .ROW_MAJOR,
+	}
+	if kind == .UPLOAD { return resource(s, kind, desc, d.RESOURCE_STATE_GENERIC_READ) }
+	if kind == .DEFAULT { desc.Flags = { .ALLOW_UNORDERED_ACCESS } }
+	return resource(s, kind, desc, {.COPY_DEST})
+}
+
+@(private)
+offscreen :: proc(s: ^State) -> bool {
+	if s.target == nil {
+		desc := d.RESOURCE_DESC {
+			Dimension = .TEXTURE2D, Width = u64(s.width), Height = u32(s.height),
+			DepthOrArraySize = 1, MipLevels = 1, SampleDesc = {Count = 1},
+			Format = .B8G8R8A8_UNORM, Flags = {.ALLOW_RENDER_TARGET},
+		}
+		s.target = resource(s, .DEFAULT, desc, {.COPY_SOURCE})
+		if s.target == nil { return false }
+	}
+	if s.readback == nil { s.readback = buffer(s, s.pitch * s.height, .READBACK) }
+	return s.readback != nil
+}
+
+@(private)
+upload :: proc(s: ^State, words: []u32) -> bool {
+	size := len(words) * 4
+	if size > s.capacity {
+		release(&s.upload)
+		release(&s.words)
+		capacity  := max(size, max(4096, s.capacity * 2))
+		s.capacity = 0
+		s.upload   = buffer(s, capacity, .UPLOAD)
+		if s.upload == nil { return false }
+		s.words = buffer(s, capacity, .DEFAULT)
+		if s.words == nil { return false }
+		s.capacity = capacity
+	}
+	mapped: rawptr
+	empty := d.RANGE {}
+	if win.FAILED(s.upload.Map(s.upload, 0, &empty, &mapped)) { return false }
+	intrinsics.mem_copy(mapped, raw_data(words), size)
+	s.upload.Unmap(s.upload, 0, nil)
+	return true
+}
+
+@(private)
+transition :: proc(list: ^d.IGraphicsCommandList, item: ^d.IResource, before, after: d.RESOURCE_STATES) {
+	barrier := d.RESOURCE_BARRIER {Type = .TRANSITION}
+	barrier.Transition = {pResource = item, StateBefore = before, StateAfter = after}
+	list.ResourceBarrier(list, 1, &barrier)
+}
+
+@(private)
+record :: proc(s: ^State, frame: device.Frame, present: bool) -> bool {
+	list := s.list
+	if win.FAILED(s.commands.Reset(s.commands)) || win.FAILED(list.Reset(list, s.commands, s.pipeline)) { return false }
+	target := s.target
+	idle   := d.RESOURCE_STATES {.COPY_SOURCE}
+	if present {
+		target = s.buffers[s.chain.GetCurrentBackBufferIndex(s.chain)]
+		idle   = {}
+	}
+	transition(list, target, idle, {.RENDER_TARGET})
+	s.gpu.CreateRenderTargetView(s.gpu, target, nil, s.view)
+	list.ClearRenderTargetView(list, s.view, &frame.clear, 0, nil)
+	if frame.count > 0 {
+		list.CopyBufferRegion(list, s.words, 0, s.upload, 0, u64(len(frame.words) * 4))
+		transition(list, s.words, {.COPY_DEST}, {.UNORDERED_ACCESS})
+		list.SetGraphicsRootSignature(list, s.signature)
+		list.SetGraphicsRootUnorderedAccessView(list, 0, s.words.GetGPUVirtualAddress(s.words))
+		list.IASetPrimitiveTopology(list, .TRIANGLELIST)
+		list.OMSetRenderTargets(list, 1, &s.view, false, nil)
+		viewport := d.VIEWPORT {0, 0, f32(s.width), f32(s.height), 0, 1}
+		scissor  := win.RECT {0, 0, i32(s.width), i32(s.height)}
+		list.RSSetViewports(list, 1, &viewport)
+		list.RSSetScissorRects(list, 1, &scissor)
+		list.DrawInstanced(list, u32(frame.count * 6), 1, 0, 0)
+		transition(list, s.words, {.UNORDERED_ACCESS}, {.COPY_DEST})
+	}
+	transition(list, target, {.RENDER_TARGET}, idle)
+	if !present {
+		from := d.TEXTURE_COPY_LOCATION {pResource = target, Type = .SUBRESOURCE_INDEX}
+		to   := d.TEXTURE_COPY_LOCATION {pResource = s.readback, Type = .PLACED_FOOTPRINT}
+		to.PlacedFootprint = {Footprint = {
+				Format = .B8G8R8A8_UNORM, Width = u32(s.width), Height = u32(s.height),
+				Depth = 1, RowPitch = u32(s.pitch),
+			}}
+		list.CopyTextureRegion(list, &to, 0, 0, 0, &from, nil)
+	}
+	return win.SUCCEEDED(list.Close(list))
+}
+
+@(private)
+complete :: proc(s: ^State) -> bool {
+	s.serial += 1
+	if win.FAILED(s.queue.Signal(s.queue, s.fence, s.serial)) { return false }
+	if s.fence.GetCompletedValue(s.fence) < s.serial {
+		if win.FAILED(s.fence.SetEventOnCompletion(s.fence, s.serial, s.event)) { return false }
+		if win.WaitForSingleObject(s.event, 10000) != win.WAIT_OBJECT_0 { return false }
+	}
+	// A removed device reports UINT64_MAX for every fence.
+	return s.fence.GetCompletedValue(s.fence) == s.serial
+}
+
+@(private)
+submit :: proc(handle: rawptr, frame: device.Frame, output: []u8, stride: int) -> bool {
+	if handle == nil || frame.count < 0 || frame.count > int(max(u32)) / 6 { return false }
+	s := (^State)(handle)
+	if s.failed { return false }
+	present := len(output) == 0
+	row     := s.width * 4
+	step    := stride == 0 ?row: stride
+	if present {
+		if s.chain == nil { return false }
+	} else {
+		if step < row || len(output) < row || (len(output) - row) / step < s.height - 1 { return false }
+		if !offscreen(s) { return false }
+	}
+	if frame.count > 0 && (len(frame.words) == 0 || !upload(s, frame.words)) { return false }
+	// A failed reset or an unconfirmed submission prevents reuse of the command allocator.
+	s.failed = true
+	if !record(s, frame, present) { return false }
+	lists := [1]^d.ICommandList {(^d.ICommandList)(s.list)}
+	s.queue.ExecuteCommandLists(s.queue, 1, &lists[0])
+	presented := !present || win.SUCCEEDED(s.chain.Present(s.chain, 1, {}))
+	if !complete(s) || !presented { return false }
+	s.failed = false
+	if present { return true }
+
+	mapped: rawptr
+	if win.FAILED(s.readback.Map(s.readback, 0, nil, &mapped)) { return false }
+	source := ([^]u8)(mapped)
+
+	for y in 0..<s.height {
+		intrinsics.mem_copy(&output[y * step], source[y * s.pitch:], row)
+	}
+
+	empty := d.RANGE {}
+	s.readback.Unmap(s.readback, 0, &empty)
+	return true
+}

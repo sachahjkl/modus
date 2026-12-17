@@ -1,0 +1,95 @@
+#module checker
+
+#import "std:lang/parser"
+#import "std:memory"
+
+// An implicit member can select an enum in a union. Use the same rule for a record's positional interpretation.
+implicit_enum_member :: proc(p: ^Program, expected: Type_Id, name: string) -> (enum_type: Type_Id, found: bool) {
+	if expected == TYPE_INVALID do return TYPE_INVALID, false
+	if p.types[expected].kind == .Union {
+		ensure_type_layout(p, expected)
+		union_type := &p.types[expected]
+
+		for position in u32(0)..<union_type.field_count {
+			variant := p.fields[union_type.first_field + position].type_id
+			ensure_type_layout(p, variant)
+			if p.types[variant].kind == .Enum {
+				if _, exists := lookup_enum_member(p, variant, name); exists do return variant, true
+			}
+		}
+	}
+	if p.types[expected].kind != .Enum do return TYPE_INVALID, false
+	ensure_type_layout(p, expected)
+	_, found = lookup_enum_member(p, expected, name)
+	return expected, found
+}
+
+record_literal_field :: proc(p: ^Program, record_type: Type_Id, name: string) -> (u32, bool) {
+	if p.types[record_type].kind == .Bit_Field do return lookup_bit_field_member(p, record_type, name)
+	return lookup_struct_field(p, record_type, name)
+}
+
+record_dot_interpretations :: proc(p: ^Program, record_type: Type_Id, position: u32, name: string) -> (field: u32, named: bool, positional: bool) {
+	record      := &p.types[record_type]
+	field, named = record_literal_field(p, record_type, name)
+	if position < record.field_count {
+		_, positional = implicit_enum_member(p, p.fields[record.first_field + position].type_id, name)
+	}
+	return
+}
+
+// Constant projections can read a literal before its expression check. Use its named view without changing the AST.
+const_record_entry :: proc(p: ^Program, file: File_Id, record_type: Type_Id, position: u32, entry: parser.Ast_Node) -> (parser.Ast_Node, bool) {
+	if entry.kind != .Expr_Selector || entry.d == parser.NO_NODE do return entry, true
+	name := node_tok_text(p, file, entry.token)
+	_, named, positional := record_dot_interpretations(p, record_type, position, name)
+	if named == positional do return entry, false
+	if named {
+		entry.kind = .Field_Init
+		entry.a    = entry.d
+		entry.d    = parser.NO_NODE
+	}
+	return entry, true
+}
+
+// Check collisions only in literals with shorthand, so explicit and positional initializers retain their rules.
+check_shorthand_duplicates :: proc(bc: ^Body_Checker, node: u32, record: ^Type_Info) -> bool {
+	p    := bc.program
+	file := &p.files[bc.file_index]
+	small: [64]u8
+	seen := small[:]
+	mark := memory.arena_mark(p.arena)
+	if record.field_count > u32(len(small)) {
+		allocated: bool
+		seen, allocated = memory.arena_allocate_bytes(p.arena, int(record.field_count), 1)
+		if !allocated {
+			program_error(p, bc.file_index, error_place_node(node), "the arena of the checker is exhausted", "E5004")
+			return false
+		}
+	}
+	position := u32(0)
+
+	for current := file.ast.nodes[node].b; current != parser.NO_NODE; current = file.ast.nodes[current].next {
+		entry := &file.ast.nodes[current]
+		field := u32(0)
+		if entry.kind == .Field_Init {
+			field = file.node_symbols[current] - record.first_field
+		} else {
+			for position < record.field_count && .Placed in p.fields[record.first_field + position].flags do position += 1
+
+			if position >= record.field_count do continue
+			field     = position
+			position += 1
+		}
+		shorthand := (entry.flags & parser.NODE_FLAG_FIELD_SHORTHAND) != 0
+		if seen[field] == 2 || (shorthand && seen[field] != 0) {
+			memory.arena_reset(p.arena, mark)
+			program_error_named(p, bc.file_index, entry.token, "the field ", p.fields[record.first_field + field].name, " has more than one initializer", "E4177")
+			return false
+		}
+		seen[field] = 2 if shorthand else 1
+	}
+
+	memory.arena_reset(p.arena, mark)
+	return true
+}

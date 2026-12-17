@@ -9,10 +9,10 @@
 #import "std:lang/parser"
 #import "../checker"
 
-SWITCH_JTAB_MAX_SPAN          :: 256
-SWITCH_JTAB_MIN_CASES         :: 4
+SWITCH_JTAB_MAX_SPAN :: 256
+SWITCH_JTAB_MIN_CASES :: 4
 SWITCH_JTAB_ALWAYS_DENSE_SPAN :: 32
-SWITCH_JTAB_MIN_DENSITY_PCT   :: 40
+SWITCH_JTAB_MIN_DENSITY_PCT :: 40
 
 // Destination of a `switch`: empty for a statement, or the result address and type for a `switch` expression.
 Switch_Target :: struct {
@@ -40,12 +40,12 @@ lower_switch_subject_type :: proc(lower: ^Lowerer, node: u32) -> checker.Type_Id
 lower_switch_statement :: proc(lower: ^Lowerer, node: u32) #no_bounds_check {
 	label := lower.pending_label
 	lower.pending_label = ""
-	lower_switch_common(lower, node, label, Switch_Target{})
+	lower_switch_common(lower, node, label, Switch_Target {})
 }
 
 // Lowers a value-producing `switch` expression, writing each non-diverging arm into `dst_addr` as `target_type`.
 lower_switch_expr :: proc(lower: ^Lowerer, node: u32, dst_addr: Value_Id, target_type: checker.Type_Id) #no_bounds_check {
-	lower_switch_common(lower, node, "", Switch_Target{is_expr = true, dst_addr = dst_addr, target_type = target_type})
+	lower_switch_common(lower, node, "", Switch_Target {is_expr = true, .dst_addr, .target_type})
 }
 
 lower_switch_common :: proc(lower: ^Lowerer, node: u32, label: string, target: Switch_Target) #no_bounds_check {
@@ -83,7 +83,7 @@ lower_switch_common :: proc(lower: ^Lowerer, node: u32, label: string, target: S
 lower_switch_open :: proc(lower: ^Lowerer, label: string, is_expr: bool) -> Block_Id #no_bounds_check {
 	exit := lower_block_new(lower)
 	if !is_expr {
-		_ = lower_push(lower, &lower.loops, Loop_Target{break_block = exit, continue_block = NO_BLOCK, defer_depth = lower.scope_depth + 1, is_switch = true, label = label})
+		_ = lower_push(lower, &lower.loops, Loop_Target {break_block = exit, continue_block = NO_BLOCK, defer_depth = lower.scope_depth + 1, is_switch = true, .label})
 	}
 	return exit
 }
@@ -137,10 +137,12 @@ lower_case_body :: proc(lower: ^Lowerer, statements: u32, case_depth: u32, exit:
 	}
 	lower.fallthrough_block = NO_BLOCK
 	lower.fallthrough_depth = case_depth
+
 	for statement := statements; statement != parser.NO_NODE && !lower.failed; statement = f.ast.nodes[statement].next {
 		if lower_block_terminated(lower, lower.current_block) do break
 		lower_stmt(lower, statement)
 	}
+
 	if !lower.failed && !lower_block_terminated(lower, lower.current_block) {
 		lower_emit_defers_down_to(lower, case_depth, true)
 	} else {
@@ -153,28 +155,32 @@ lower_case_body :: proc(lower: ^Lowerer, statements: u32, case_depth: u32, exit:
 
 // The body block of each case, made before the tests so that a test of any case can jump to it.
 Switch_Cases :: struct {
-	first:        u32,         // the first case node
+	first:        u32, // the first case node
 	bodies:       [^]Block_Id, // one for each case, in the order of the source
 	count:        u32,
-	default_body: Block_Id,    // `NO_BLOCK` without `case:`
+	default_body: Block_Id, // `NO_BLOCK` without `case:`
 }
 
 lower_switch_cases :: proc(lower: ^Lowerer, first_case: u32) -> Switch_Cases #no_bounds_check {
-	f := &lower.program.files[lower.file_index]
-	cases := Switch_Cases{first = first_case, default_body = NO_BLOCK}
+	f     := &lower.program.files[lower.file_index]
+	cases := Switch_Cases {first = first_case, default_body = NO_BLOCK}
+
 	for case_node := first_case; case_node != parser.NO_NODE; case_node = f.ast.nodes[case_node].next do cases.count += 1
+
 	raw, ok := memory.arena_allocate_bytes_uninitialized(lower.arena, int(cases.count + 1) * 4, 4)
 	if !ok {
 		lower_reject(lower)
 		return cases
 	}
 	cases.bodies = ([^]Block_Id)(raw_data(raw))
-	index := u32(0)
+	index       := u32(0)
+
 	for case_node := first_case; case_node != parser.NO_NODE; case_node = f.ast.nodes[case_node].next {
 		cases.bodies[index] = lower_block_new(lower)
 		if f.ast.nodes[case_node].a == parser.NO_NODE do cases.default_body = cases.bodies[index]
 		index += 1
 	}
+
 	return cases
 }
 
@@ -191,8 +197,8 @@ lower_switch_no_match :: proc(lower: ^Lowerer, cases: Switch_Cases, exit: Block_
 
 // How a case body gets the name of a type switch.
 Case_Binding :: enum u8 {
-	None,           // a value switch
-	At_Body,        // a type switch: each entry into a body binds
+	None, // a value switch
+	At_Body, // a type switch: each entry into a body binds
 	On_Fallthrough, // a switch with patterns: its tests bind, and so do a `fallthrough` into a case and the default case
 }
 
@@ -200,13 +206,14 @@ Case_Binding :: enum u8 {
 // next case, the default case included; the returned block is the `fallthrough` of the last case, or `NO_BLOCK`. With
 // `seal`, a body is sealed when it starts, as each test that reaches it exists by then.
 lower_switch_case_bodies :: proc(lower: ^Lowerer, cases: Switch_Cases, case_depth: u32, exit: Block_Id, seal: bool, binding: Case_Binding, subject: Value_Id, union_type: checker.Type_Id, by_reference: bool, target: Switch_Target) -> Block_Id #no_bounds_check {
-	f := &lower.program.files[lower.file_index]
+	f       := &lower.program.files[lower.file_index]
 	pending := NO_BLOCK
-	index := u32(0)
+	index   := u32(0)
+
 	for case_node := cases.first; case_node != parser.NO_NODE && !lower.failed; case_node = f.ast.nodes[case_node].next {
-		body := cases.bodies[index]
+		body  := cases.bodies[index]
 		index += 1
-		lid := lower_case_binding(lower, case_node) if binding != .None else checker.NO_INDEX_U32
+		lid   := lower_case_binding(lower, case_node) if binding != .None else checker.NO_INDEX_U32
 		if pending != NO_BLOCK {
 			// Only the jumps of `fallthrough` reach `pending`: each of them exists now.
 			lower_seal_block(lower, pending)
@@ -216,12 +223,13 @@ lower_switch_case_bodies :: proc(lower: ^Lowerer, cases: Switch_Cases, case_dept
 		}
 		if seal do lower_seal_block(lower, body)
 		lower.current_block = body
-		is_default := f.ast.nodes[case_node].a == parser.NO_NODE
+		is_default         := f.ast.nodes[case_node].a == parser.NO_NODE
 		if lid != checker.NO_INDEX_U32 && (binding == .At_Body || is_default) {
 			lower_bind_variant(lower, lid, subject, union_type, by_reference)
 		}
 		pending = lower_case_body(lower, f.ast.nodes[case_node].b, case_depth, exit, target)
 	}
+
 	return pending
 }
 
@@ -236,7 +244,7 @@ lower_bind_variant :: proc(lower: ^Lowerer, lid: u32, address: Value_Id, union_t
 		lower_reject(lower)
 		return
 	}
-	rel := lid - lower.first_local
+	rel   := lid - lower.first_local
 	local := &lower.program.locals[lid]
 	if !local.is_ref && !lower.local_is_slot[rel] && !lower.local_is_i128[rel] {
 		lower_write_variable(lower, rel, lower.current_block, lower_union_payload_load(lower, address, union_type, local.type_id))
@@ -261,7 +269,7 @@ lower_type_switch :: proc(lower: ^Lowerer, node: u32, label: string, target: Swi
 	f := &p.files[lower.file_index]
 	n := f.ast.nodes[node]
 	union_type := checker.type_unwrap_distinct(p, lower_switch_subject_type(lower, node))
-	info := &p.types[union_type]
+	info       := &p.types[union_type]
 	if info.kind != .Union {
 		lower_reject(lower, node)
 		return
@@ -276,24 +284,25 @@ lower_type_switch :: proc(lower: ^Lowerer, node: u32, label: string, target: Swi
 		subject = lower_value_copy(lower, n.a, union_type)
 	}
 	if lower.failed do return
-	tag_kind := Ir_Type.Integer_64 if info.tag_size == 0 else union_tag_ir_type(info.tag_size)
-	tag := lower_load(lower, subject, tag_kind, 0 if info.tag_size == 0 else i64(info.tag_offset))
-	zero := ir_constant_new(lower.function, tag_kind, 0)
+	tag_kind   := Ir_Type.Integer_64 if info.kind_data.union_tag.size == 0 else union_tag_ir_type(info.kind_data.union_tag.size)
+	tag        := lower_load(lower, subject, tag_kind, 0 if info.kind_data.union_tag.size == 0 else i64(info.kind_data.union_tag.offset))
+	zero       := ir_constant_new(lower.function, tag_kind, 0)
 	case_depth := lower.scope_depth + 1
-	exit := lower_switch_open(lower, label, target.is_expr)
-	cases := lower_switch_cases(lower, n.b)
+	exit       := lower_switch_open(lower, label, target.is_expr)
+	cases      := lower_switch_cases(lower, n.b)
 	if lower.failed do return
 	index := u32(0)
+
 	for case_node := n.b; case_node != parser.NO_NODE && !lower.failed; case_node = f.ast.nodes[case_node].next {
-		body := cases.bodies[index]
+		body  := cases.bodies[index]
 		index += 1
+
 		for variant := f.ast.nodes[case_node].a; variant != parser.NO_NODE && !lower.failed; variant = f.ast.nodes[variant].next {
 			variant_tag := f.node_symbols[variant]
-			condition: Value_Id
-			if info.tag_size == 0 {
-				condition = lower_binary(lower, .Equal if variant_tag == 0 else .Not_Equal, .Unsigned_8, tag, zero)
+			condition: Value_Id = if info.kind_data.union_tag.size == 0 {
+				lower_binary(lower, .Equal if variant_tag == 0 else .Not_Equal, .Unsigned_8, tag, zero)
 			} else {
-				condition = lower_binary(lower, .Equal, .Unsigned_8, tag, ir_constant_new(lower.function, tag_kind, i64(variant_tag)))
+				lower_binary(lower, .Equal, .Unsigned_8, tag, ir_constant_new(lower.function, tag_kind, i64(variant_tag)))
 			}
 			miss := lower_block_new(lower)
 			lower_emit_branch(lower, condition, body, miss)
@@ -301,6 +310,7 @@ lower_type_switch :: proc(lower: ^Lowerer, node: u32, label: string, target: Swi
 			lower.current_block = miss
 		}
 	}
+
 	lower_switch_no_match(lower, cases, exit, target.is_expr)
 	pending := lower_switch_case_bodies(lower, cases, case_depth, exit, true, .At_Body, subject, union_type, by_reference, target)
 	lower_switch_close(lower, exit, pending, target.is_expr)
@@ -312,8 +322,8 @@ lower_value_switch :: proc(lower: ^Lowerer, node: u32, label: string, target: Sw
 	p := lower.program
 	f := &p.files[lower.file_index]
 	n := f.ast.nodes[node]
-	subject_type := checker.TYPE_INVALID
-	subject := NO_VALUE
+	subject_type  := checker.TYPE_INVALID
+	subject       := NO_VALUE
 	subject_extra := NO_VALUE
 	if n.a != parser.NO_NODE {
 		subject_type = f.node_types[n.a]
@@ -336,17 +346,19 @@ lower_value_switch :: proc(lower: ^Lowerer, node: u32, label: string, target: Sw
 		return
 	}
 	case_depth := lower.scope_depth + 1
-	exit := lower_switch_open(lower, label, target.is_expr)
-	cases := lower_switch_cases(lower, n.b)
+	exit       := lower_switch_open(lower, label, target.is_expr)
+	cases      := lower_switch_cases(lower, n.b)
 	if lower.failed do return
 	if table_ok {
 		lower_jump_table_switch(lower, node, cases, subject_type, subject, min_case, max_case, case_depth, exit, target)
 		return
 	}
 	index := u32(0)
+
 	for case_node := n.b; case_node != parser.NO_NODE && !lower.failed; case_node = f.ast.nodes[case_node].next {
-		body := cases.bodies[index]
+		body  := cases.bodies[index]
 		index += 1
+
 		for match := f.ast.nodes[case_node].a; match != parser.NO_NODE && !lower.failed; match = f.ast.nodes[match].next {
 			miss := lower_block_new(lower)
 			lower_switch_match(lower, match, subject_type, subject, subject_extra, body, miss)
@@ -354,6 +366,7 @@ lower_value_switch :: proc(lower: ^Lowerer, node: u32, label: string, target: Sw
 			lower.current_block = miss
 		}
 	}
+
 	lower_switch_no_match(lower, cases, exit, target.is_expr)
 	pending := lower_switch_case_bodies(lower, cases, case_depth, exit, true, .None, NO_VALUE, checker.TYPE_INVALID, false, target)
 	lower_switch_close(lower, exit, pending, target.is_expr)
@@ -364,15 +377,15 @@ lower_value_switch :: proc(lower: ^Lowerer, node: u32, label: string, target: Sw
 lower_switch_match :: proc(lower: ^Lowerer, match: u32, subject_type: checker.Type_Id, subject: Value_Id, subject_extra: Value_Id, hit: Block_Id, miss: Block_Id) #no_bounds_check {
 	lower.current_node = match
 	lower.current_file = lower.file_index
-	p := lower.program
-	f := &p.files[lower.file_index]
+	p  := lower.program
+	f  := &p.files[lower.file_index]
 	mn := f.ast.nodes[match]
 	if subject_type == checker.TYPE_INVALID {
 		lower_emit_branch(lower, lower_normalize_to_bool(lower, lower_expr_scalar(lower, match)), hit, miss)
 		return
 	}
 	inclusive := (mn.flags & parser.NODE_FLAG_RANGE_INCLUSIVE) != 0
-	signed := checker.type_is_signed(p, subject_type)
+	signed    := checker.type_is_signed(p, subject_type)
 	condition: Value_Id
 	if checker.type_is_string(p, subject_type) {
 		if mn.kind == .Switch_Range {
@@ -388,25 +401,25 @@ lower_switch_match :: proc(lower: ^Lowerer, match: u32, subject_type: checker.Ty
 		return
 	} else if type_is_int128(p, subject_type) {
 		if mn.kind == .Switch_Range {
-			low, low_extra := lower_expr_i128(lower, mn.a, subject_type)
+			low, low_extra   := lower_expr_i128(lower, mn.a, subject_type)
 			high, high_extra := lower_expr_i128(lower, mn.b, subject_type)
-			above := lower_i128_order(lower, .Greater_Equal, subject, subject_extra, low, low_extra, signed)
-			below := lower_i128_order(lower, .Less_Equal if inclusive else .Less, subject, subject_extra, high, high_extra, signed)
+			above    := lower_i128_order(lower, .Greater_Equal, subject, subject_extra, low, low_extra, signed)
+			below    := lower_i128_order(lower, .Less_Equal if inclusive else .Less, subject, subject_extra, high, high_extra, signed)
 			condition = lower_binary(lower, .Bit_And, .Unsigned_8, above, below)
 		} else {
-			low, high := lower_expr_i128(lower, match, subject_type)
+			low, high  := lower_expr_i128(lower, match, subject_type)
 			difference := lower_binary(lower, .Bit_Or, .Integer_64, lower_binary(lower, .Bit_Xor, .Integer_64, subject, low), lower_binary(lower, .Bit_Xor, .Integer_64, subject_extra, high))
-			condition = lower_binary(lower, .Equal, .Unsigned_8, difference, ir_constant_new(lower.function, .Integer_64, 0))
+			condition   = lower_binary(lower, .Equal, .Unsigned_8, difference, ir_constant_new(lower.function, .Integer_64, 0))
 		}
 	} else if mn.kind == .Switch_Range {
-		order := FLAG_SIGNED if signed else u8(0)
-		low := lower_convert(lower, lower_expr_scalar(lower, mn.a), f.node_types[mn.a], subject_type)
-		high := lower_convert(lower, lower_expr_scalar(lower, mn.b), f.node_types[mn.b], subject_type)
-		above := lower_binary(lower, .Greater_Equal, .Unsigned_8, subject, low, order)
-		below := lower_binary(lower, .Less_Equal if inclusive else .Less, .Unsigned_8, subject, high, order)
+		order    := FLAG_SIGNED if signed else u8(0)
+		low      := lower_convert(lower, lower_expr_scalar(lower, mn.a), f.node_types[mn.a], subject_type)
+		high     := lower_convert(lower, lower_expr_scalar(lower, mn.b), f.node_types[mn.b], subject_type)
+		above    := lower_binary(lower, .Greater_Equal, .Unsigned_8, subject, low, order)
+		below    := lower_binary(lower, .Less_Equal if inclusive else .Less, .Unsigned_8, subject, high, order)
 		condition = lower_binary(lower, .Bit_And, .Unsigned_8, above, below)
 	} else {
-		value := lower_convert(lower, lower_expr_scalar(lower, match), f.node_types[match], subject_type)
+		value    := lower_convert(lower, lower_expr_scalar(lower, match), f.node_types[match], subject_type)
 		condition = lower_binary(lower, .Equal, .Unsigned_8, subject, value)
 	}
 	if lower.failed do return
@@ -421,30 +434,31 @@ lower_switch_table_range :: proc(lower: ^Lowerer, node: u32, subject_type: check
 	f := &p.files[lower.file_index]
 	subject_kind, kind_ok := ir_type_from_checker(p, subject_type)
 	if !kind_ok || ir_type_is_float(subject_kind) do return false, 0, 0
-	subject_u64 := !checker.type_is_signed(p, subject_type) && ir_type_size(subject_kind) == 8
-	first_seen := false
+	subject_u64      := !checker.type_is_signed(p, subject_type) && ir_type_size(subject_kind) == 8
+	first_seen       := false
 	case_value_count := u32(0)
+
 	for case_node := f.ast.nodes[node].b; case_node != parser.NO_NODE; case_node = f.ast.nodes[case_node].next {
 		for match := f.ast.nodes[case_node].a; match != parser.NO_NODE; match = f.ast.nodes[match].next {
-			mn := f.ast.nodes[match]
+			mn        := f.ast.nodes[match]
 			low, high := i64(0), i64(0)
 			if mn.kind == .Switch_Range {
-				range_low, low_ok := lower_eval_const_int(lower, mn.a, subject_type)
+				range_low, low_ok   := lower_eval_const_int(lower, mn.a, subject_type)
 				range_high, high_ok := lower_eval_const_int(lower, mn.b, subject_type)
 				if !low_ok || !high_ok do return false, 0, 0
-				low = range_low
-				high = range_high if (mn.flags & parser.NODE_FLAG_RANGE_INCLUSIVE) != 0 else range_high - 1
+				low      = range_low
+				high     = range_high if (mn.flags & parser.NODE_FLAG_RANGE_INCLUSIVE) != 0 else range_high - 1
 				invalid := (u64(high) < u64(low)) if subject_u64 else (high < low)
 				if invalid || (u64(high) - u64(low)) >= u64(SWITCH_JTAB_MAX_SPAN) do return false, 0, 0
 			} else {
 				value, value_ok := lower_eval_const_int(lower, match, subject_type)
 				if !value_ok do return false, 0, 0
-				low = value
+				low  = value
 				high = value
 			}
 			if !first_seen {
-				min_case = low
-				max_case = high
+				min_case   = low
+				max_case   = high
 				first_seen = true
 			} else if subject_u64 {
 				if u64(low) < u64(min_case) do min_case = low
@@ -456,6 +470,7 @@ lower_switch_table_range :: proc(lower: ^Lowerer, node: u32, subject_type: check
 			case_value_count += u32(u64(high) - u64(low) + 1)
 		}
 	}
+
 	if !first_seen || (!is_threaded && case_value_count < SWITCH_JTAB_MIN_CASES) do return false, 0, 0
 	difference := u64(max_case) - u64(min_case)
 	if difference >= u64(SWITCH_JTAB_MAX_SPAN) do return false, 0, 0
@@ -473,34 +488,42 @@ lower_jump_table_switch :: proc(lower: ^Lowerer, node: u32, cases: Switch_Cases,
 	f := &p.files[lower.file_index]
 	n := f.ast.nodes[node]
 	is_threaded := (n.flags & parser.NODE_FLAG_THREADED) != 0
-	span := u32(u64(max_case) - u64(min_case) + 1)
+	span        := u32(u64(max_case) - u64(min_case) + 1)
 	dispatch_block := lower.current_block
 	// With no `case:`, a block of its own leaves the switch, so the exit stays open for the `fallthrough` of the last case.
 	default_block := cases.default_body if cases.default_body != NO_BLOCK else lower_block_new(lower)
 	table: [SWITCH_JTAB_MAX_SPAN]Block_Id
-	for entry in u32(0) ..< span do table[entry] = default_block
+
+	for entry in u32(0)..<span do table[entry] = default_block
+
 	index := u32(0)
+
 	for case_node := n.b; case_node != parser.NO_NODE; case_node = f.ast.nodes[case_node].next {
 		block := cases.bodies[index]
 		index += 1
+
 		for match := f.ast.nodes[case_node].a; match != parser.NO_NODE; match = f.ast.nodes[match].next {
 			mn := f.ast.nodes[match]
 			if mn.kind == .Switch_Range {
-				low, _ := lower_eval_const_int(lower, mn.a, subject_type)
+				low, _  := lower_eval_const_int(lower, mn.a, subject_type)
 				high, _ := lower_eval_const_int(lower, mn.b, subject_type)
-				end := high if (mn.flags & parser.NODE_FLAG_RANGE_INCLUSIVE) != 0 else high - 1
-				first := u32(u64(low) - u64(min_case))
-				for offset in u32(0) ..< u32(u64(end) - u64(low) + 1) do table[first + offset] = block
+				end     := high if (mn.flags & parser.NODE_FLAG_RANGE_INCLUSIVE) != 0 else high - 1
+				first   := u32(u64(low) - u64(min_case))
+
+				for offset in u32(0)..<u32(u64(end) - u64(low) + 1) do table[first + offset] = block
 			} else {
 				value, _ := lower_eval_const_int(lower, match, subject_type)
 				table[u32(u64(value) - u64(min_case))] = block
 			}
 		}
 	}
+
 	table_index := lower_convert(lower, subject, subject_type, checker.TYPE_I64 if checker.type_is_signed(p, subject_type) else checker.TYPE_U64)
 	if min_case != 0 do table_index = lower_binary(lower, .Subtract, .Integer_64, table_index, ir_constant_new(lower.function, .Integer_64, min_case))
 	list := ir_list_add(lower.function, span)
-	for entry in u32(0) ..< span do lower.function.extra.items[list + 1 + entry] = u32(table[entry])
+
+	for entry in u32(0)..<span do lower.function.extra.items[list + 1 + entry] = u32(table[entry])
+
 	dispatch := lower_emit(lower, .Switch, .Void)
 	lower.function.operand_a[dispatch] = u32(table_index)
 	lower.function.operand_b[dispatch] = u32(default_block)
@@ -508,36 +531,42 @@ lower_jump_table_switch :: proc(lower: ^Lowerer, node: u32, cases: Switch_Cases,
 	// One edge from the dispatch to each distinct target: the default and each case that is not the default.
 	block_list_push(lower.arena, &lower.function.block_predecessors[default_block], dispatch_block)
 	case_blocks_count := u32(0)
-	for case_index in u32(0) ..< cases.count {
+
+	for case_index in u32(0)..<cases.count {
 		if cases.bodies[case_index] == default_block do continue
 		block_list_push(lower.arena, &lower.function.block_predecessors[cases.bodies[case_index]], dispatch_block)
 		case_blocks_count += 1
 	}
+
 	if is_threaded {
-		raw_table, table_ok := memory.arena_allocate_bytes_uninitialized(lower.arena, int(span) * 4, 4)
+		raw_table, table_ok   := memory.arena_allocate_bytes_uninitialized(lower.arena, int(span) * 4, 4)
 		raw_blocks, blocks_ok := memory.arena_allocate_bytes_uninitialized(lower.arena, int(case_blocks_count + 1) * 4, 4)
 		if !table_ok || !blocks_ok {
 			lower_reject(lower, node)
 			return
 		}
 		table_copy := ([^]Block_Id)(raw_data(raw_table))[:span]
-		for entry in u32(0) ..< span do table_copy[entry] = table[entry]
+
+		for entry in u32(0)..<span do table_copy[entry] = table[entry]
+
 		blocks_copy := ([^]Block_Id)(raw_data(raw_blocks))[:case_blocks_count]
-		copied := u32(0)
-		for case_index in u32(0) ..< cases.count {
+		copied      := u32(0)
+
+		for case_index in u32(0)..<cases.count {
 			if cases.bodies[case_index] == default_block do continue
 			blocks_copy[copied] = cases.bodies[case_index]
 			copied += 1
 		}
-		if !lower_push(lower, &lower.threaded_switches, Threaded_Switch_Target{
-			subj_tid    = subject_type,
-			min_case    = min_case,
-			span        = span,
-			def_blk     = default_block,
-			table       = table_copy,
-			case_blks   = blocks_copy,
-			defer_depth = case_depth,
-		}) do return
+
+		if !lower_push(lower, &lower.threaded_switches, Threaded_Switch_Target {
+				subj_tid = subject_type,
+				.min_case,
+				.span,
+				def_blk     = default_block,
+				table       = table_copy,
+				case_blks   = blocks_copy,
+				defer_depth = case_depth,
+			}) do return
 	}
 	if cases.default_body == NO_BLOCK {
 		if !is_threaded do lower_seal_block(lower, default_block)
@@ -552,7 +581,8 @@ lower_jump_table_switch :: proc(lower: ^Lowerer, node: u32, cases: Switch_Cases,
 	if is_threaded {
 		lower.threaded_switches.count -= 1
 		lower_seal_block(lower, default_block)
-		for case_index in u32(0) ..< cases.count do lower_seal_block(lower, cases.bodies[case_index])
+
+		for case_index in u32(0)..<cases.count do lower_seal_block(lower, cases.bodies[case_index])
 	}
 	lower_switch_close(lower, exit, pending, target.is_expr)
 }
@@ -565,20 +595,22 @@ lower_pattern_switch :: proc(lower: ^Lowerer, node: u32, label: string, target: 
 	p := lower.program
 	f := &p.files[lower.file_index]
 	n := f.ast.nodes[node]
-	subject_type := lower_switch_subject_type(lower, node)
+	subject_type   := lower_switch_subject_type(lower, node)
 	is_type_switch := (n.flags & parser.NODE_FLAG_TYPE_SWITCH) != 0
-	by_reference := (n.flags & parser.NODE_FLAG_BY_REF) != 0
-	has_guard := false
+	by_reference   := (n.flags & parser.NODE_FLAG_BY_REF) != 0
+	has_guard      := false
+
 	for case_node := n.b; case_node != parser.NO_NODE; case_node = f.ast.nodes[case_node].next {
 		if f.ast.nodes[case_node].c != parser.NO_NODE do has_guard = true
 	}
+
 	read_copy := has_guard && !lower_switch_binds_reference(lower, node)
 	subject: Value_Id
 	if is_type_switch && p.types[checker.type_unwrap_distinct(p, f.node_types[n.a])].kind == .Pointer {
 		subject = lower_expr_scalar(lower, n.a)
 		if read_copy && !lower.failed {
 			pointee := subject
-			subject = lower_slot_of_type(lower, subject_type)
+			subject  = lower_slot_of_type(lower, subject_type)
 			lower_copy_aggregate(lower, subject, pointee, subject_type)
 		}
 	} else {
@@ -586,15 +618,17 @@ lower_pattern_switch :: proc(lower: ^Lowerer, node: u32, label: string, target: 
 	}
 	if lower.failed do return
 	case_depth := lower.scope_depth + 1
-	exit := lower_switch_open(lower, label, target.is_expr)
-	cases := lower_switch_cases(lower, n.b)
+	exit       := lower_switch_open(lower, label, target.is_expr)
+	cases      := lower_switch_cases(lower, n.b)
 	if lower.failed do return
 	union_type := checker.type_unwrap_distinct(p, subject_type)
-	index := u32(0)
+	index      := u32(0)
+
 	for case_node := n.b; case_node != parser.NO_NODE && !lower.failed; case_node = f.ast.nodes[case_node].next {
-		cn := f.ast.nodes[case_node]
-		body := cases.bodies[index]
+		cn    := f.ast.nodes[case_node]
+		body  := cases.bodies[index]
 		index += 1
+
 		for alternative := cn.a; alternative != parser.NO_NODE && !lower.failed; alternative = f.ast.nodes[alternative].next {
 			fail_block := lower_block_new(lower)
 			lower_pattern_test(lower, alternative, subject_type, subject, fail_block)
@@ -610,6 +644,7 @@ lower_pattern_switch :: proc(lower: ^Lowerer, node: u32, label: string, target: 
 			lower.current_block = fail_block
 		}
 	}
+
 	lower_switch_no_match(lower, cases, exit, target.is_expr)
 	binding := Case_Binding.On_Fallthrough if is_type_switch else Case_Binding.None
 	pending := lower_switch_case_bodies(lower, cases, case_depth, exit, true, binding, subject, union_type, by_reference, target)
@@ -620,10 +655,12 @@ lower_pattern_switch :: proc(lower: ^Lowerer, node: u32, label: string, target: 
 lower_switch_binds_reference :: proc(lower: ^Lowerer, node: u32) -> bool #no_bounds_check {
 	f := &lower.program.files[lower.file_index]
 	if (f.ast.nodes[node].flags & parser.NODE_FLAG_BY_REF) != 0 do return true
+
 	for case_node := f.ast.nodes[node].b; case_node != parser.NO_NODE; case_node = f.ast.nodes[case_node].next {
 		for alternative := f.ast.nodes[case_node].a; alternative != parser.NO_NODE; alternative = f.ast.nodes[alternative].next {
 			if lower_pattern_binds_reference(lower, alternative) do return true
 		}
 	}
+
 	return false
 }

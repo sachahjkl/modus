@@ -1,0 +1,289 @@
+#module commands
+
+#import "std:devenv/actions"
+#import "std:devenv/edits"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:text/strconv"
+
+#import "../checker"
+
+@(private = "file")
+Migration_Action_Request :: struct {
+	owner:     string,
+	id:        string,
+	offset:    u32,
+	length:    u32,
+	arguments: []actions.Argument,
+}
+
+@(private = "file")
+migration_action_options :: proc(options: Migrate_Options, streams: Streams, allocator: Allocator, request: ^Migration_Action_Request) -> bool {
+	command :: "formula migrate"
+	if len(options.paths) != 1 do return migration_error(streams, command, "actions require one .fm source file")
+	if options.enabled || len(options.rule) != 0 do return migration_error(streams, command, "actions cannot use --enabled or --rule")
+	if options.check && options.apply do return migration_error(streams, command, "select only one of --check or --apply")
+	if len(options.offset) > 1 || len(options.length) > 1 do return migration_error(streams, command, "supply one --offset and one --length at most")
+	if len(options.length) != 0 && len(options.offset) == 0 do return migration_error(streams, command, "--length requires --offset")
+	if options.list_actions {
+		if len(options.action) != 0 || len(options.argument) != 0 || options.fix_all || options.check || options.apply {
+			return migration_error(streams, command, "--list-actions cannot select, check or apply an action")
+		}
+	} else {
+		if len(options.action) != 1 do return migration_error(streams, command, "select one --action OWNER:ID")
+		identity  := options.action[0]
+		separator := strings.index_byte(identity, ':')
+		if separator <= 0 || !actions.valid_id(identity[:separator]) || !actions.valid_id(identity[separator + 1:]) {
+			return migration_error(streams, command, "--action requires OWNER:ID")
+		}
+		request.owner = identity[:separator]
+		request.id    = identity[separator + 1:]
+		if options.fix_all {
+			if len(options.offset) != 0 || len(options.argument) != 0 {
+				return migration_error(streams, command, "--fix-all covers the document and does not accept a selection or arguments")
+			}
+		} else if len(options.offset) == 0 do return migration_error(streams, command, "--action requires --offset or --fix-all")
+	}
+
+	if len(options.offset) != 0 {
+		offset, ok := strconv.parse_u64(options.offset[0], 10)
+		if !ok || offset > u64(~u32(0)) do return migration_error(streams, command, "--offset requires a non-negative byte offset")
+		request.offset = u32(offset)
+	}
+	if len(options.length) != 0 {
+		length, ok := strconv.parse_u64(options.length[0], 10)
+		if !ok || length > u64(~u32(0)) do return migration_error(streams, command, "--length requires a non-negative byte length")
+		request.length = u32(length)
+	}
+	if len(options.argument) > actions.MAX_PARAMETERS do return migration_error(streams, command, "too many --argument values")
+	arguments, allocation_error := memory.make_slice(actions.Argument, len(options.argument), allocator)
+	if allocation_error != .None do return migration_error(streams, command, "cannot allocate action arguments")
+
+	for argument, index in options.argument {
+		separator := strings.index_byte(argument, '=')
+		if separator <= 0 || !actions.valid_id(argument[:separator]) do return migration_error(streams, command, "--argument requires id=value")
+		arguments[index] = {id = argument[:separator], value = argument[separator + 1:]}
+	}
+
+	request.arguments = arguments
+	return true
+}
+
+@(private = "file")
+migration_list_actions :: proc(arena: ^memory.Arena, streams: Streams, available: []checker.Available_Action) {
+	allocator := memory.arena_allocator(arena)
+
+	for item in available {
+		mark := memory.arena_mark(arena)
+		defer memory.arena_reset(arena, mark)
+
+		action  := strings.builder_make(48, allocator)
+		_, _     = strings.builder_write_u64(&action, u64(item.offset))
+		_        = strings.builder_write_byte(&action, ':')
+		_, _     = strings.builder_write_u64(&action, u64(item.length))
+		_, _     = strings.builder_write_string(&action, "  refactor  " if item.action.kind == .Refactor else "  quick-fix  ")
+		subject := strings.concatenate({item.owner, ":", item.action.id}, allocator) or_else ""
+		detail  := strings.builder_make(128, allocator)
+		_, _     = strings.builder_write_string(&detail, "  ")
+		_, _     = strings.builder_write_string(&detail, item.action.title)
+		if actions.Action_Scope.Document in item.action.scopes do _, _ = strings.builder_write_string(&detail, "  [fix-all]")
+
+		for parameter in item.action.parameters {
+			_, _ = strings.builder_write_string(&detail, "  ")
+			_, _ = strings.builder_write_string(&detail, parameter.id)
+			switch parameter.kind {
+			case .Text: _, _ = strings.builder_write_string(&detail, "=<text>")
+			case .Identifier: _, _ = strings.builder_write_string(&detail, "=<identifier>")
+			case .Boolean: _, _ = strings.builder_write_string(&detail, "=<true|false>")
+			case .Choice:
+				_, _ = strings.builder_write_string(&detail, "=<")
+
+				for choice, index in parameter.choices {
+					if index != 0 do _, _ = strings.builder_write_string(&detail, "|")
+					_, _ = strings.builder_write_string(&detail, choice.id)
+				}
+
+				_, _ = strings.builder_write_string(&detail, ">")
+			}
+			if parameter.presence != .Required do _, _ = strings.builder_write_string(&detail, "?")
+		}
+
+		command_result(streams, strings.to_string(&action), subject, strings.to_string(&detail))
+	}
+}
+
+@(private = "file")
+migration_action_failure :: proc(streams: Streams, path, message: string, exit_code: int = 1) -> int {
+	_ = migration_error(streams, path, message)
+	return exit_code
+}
+
+@(private = "file")
+migration_action_file :: proc(program: ^checker.Program, path: string) -> checker.File_Id {
+	for index in u32(0)..<program.file_count {
+		if program.files[index].origin_file == checker.File_Id(index) && program.files[index].path == path do return checker.File_Id(index)
+	}
+
+	return checker.NO_FILE
+}
+
+@(private = "file")
+migration_plan_action :: proc(run: ^Migration, path: string, settings: ^Compile_Settings, request: Migration_Action_Request) -> int {
+	streams := run.streams
+	mark    := memory.arena_mark(run.arena)
+	defer memory.arena_reset(run.arena, mark)
+	program, ok := checker.program_create(run.arena)
+	if !ok do return migration_action_failure(streams, path, "cannot create the checker")
+	defer checker.program_destroy(&program)
+	apply_cli_options(&program, settings)
+	analysis: checker.Migration_Analysis
+	program.migration      = &analysis
+	program.retain_actions = true
+	if !migration_check_program(&program, path, streams) do return 1
+
+	file := migration_action_file(&program, path)
+	if file == checker.NO_FILE do return migration_action_failure(streams, path, "the checker did not load this source file")
+	source := program.files[file].ast.source
+	if u64(len(source)) > u64(~u32(0)) do return migration_action_failure(streams, path, "the source exceeds the action byte range")
+	offset := int(request.offset)
+	length := int(request.length) if len(run.options.offset) != 0 else len(source)
+	if offset > len(source) || length > len(source) - offset {
+		return migration_action_failure(streams, path, "selection is outside the source file", 2)
+	}
+	if !edits.valid_range(source, u32(offset), u32(length)) {
+		return migration_action_failure(streams, path, "selection splits a UTF-8 character", 2)
+	}
+	allocator         := memory.arena_allocator(run.arena)
+	available, listed := checker.list_actions(&program, file, u32(offset), u32(length), allocator)
+	if !listed do return migration_action_failure(streams, path, "cannot list actions")
+	if run.options.list_actions {
+		migration_list_actions(run.arena, streams, available)
+		return 0
+	}
+
+	match := -1
+
+	for item, index in available {
+		if item.owner != request.owner || item.action.id != request.id do continue
+		if match != -1 do return migration_action_failure(streams, path, "more than one occurrence matches; narrow the byte selection")
+		match = index
+		// The checker expands this identity to all eligible occurrences for Fix All.
+		if run.options.fix_all do break
+	}
+
+	if match == -1 do return migration_action_failure(streams, path, "the selected action is not available")
+	selected := available[match]
+	scope    := actions.Action_Scope.Document if run.options.fix_all else actions.Action_Scope.Occurrence
+	if !(scope in selected.action.scopes) do return migration_action_failure(streams, path, "the selected action does not support --fix-all", 2)
+	plans, problem, resolved := checker.resolve_action(&program, file, selected, request.arguments, scope, allocator)
+	if !resolved || len(plans) != 1 || plans[0].file != file {
+		if problem.code != .None {
+			return migration_action_failure(streams, problem.id if problem.id != "" else path, actions.error_message(problem), 2)
+		}
+		return migration_action_failure(streams, path, "cannot resolve the selected action to a valid edit plan")
+	}
+	return 0 if migration_stage(run, path, source, plans[0].result) else 1
+}
+
+// Resolve another inline pass from the updated, checked source. A missing occurrence is a fixed point.
+@(private)
+migration_inline_pass :: proc(program: ^checker.Program, file: checker.File_Id, owner: string, source: string, allocator: Allocator) -> (string, bool) {
+	if file == checker.NO_FILE || u64(len(source)) > u64(~u32(0)) do return "", false
+	available, listed := checker.list_actions(program, file, 0, u32(len(source)), memory.arena_allocator(program.arena))
+	if !listed do return "", false
+
+	for item in available {
+		if item.owner != owner || item.action.id != checker.INLINE_ACTION_ID do continue
+		plans, _, ok := checker.resolve_action(program, file, item, nil, .Document, allocator)
+		if !ok || len(plans) != 1 || plans[0].file != file do return "", false
+		return plans[0].result, true
+	}
+
+	return source, true
+}
+
+// Each pass checks its input before resolving edits. The last pass must confirm the fixed point.
+@(private)
+migration_repeat_inline :: proc(initial: string, state: ^$State, recheck: proc(state: ^State, source: string, allocator: Allocator) -> (string, bool), allocator: Allocator) -> (string, bool) {
+	source := initial
+
+	for _ in 0..<8 {
+		result, ok := recheck(state, source, allocator)
+		if !ok do return "", false
+		if result == source do return source, true
+		source = result
+	}
+
+	return "", false
+}
+
+@(private = "file")
+Migration_Action_Verification :: struct {
+	arena:    ^memory.Arena,
+	settings: ^Compile_Settings,
+	streams:  Streams,
+	path:     string,
+	owner:    string,
+}
+
+@(private = "file")
+migration_verify_action :: proc(state: ^Migration_Action_Verification, source: string, allocator: Allocator) -> (string, bool) {
+	mark := memory.arena_mark(state.arena)
+	defer memory.arena_reset(state.arena, mark)
+	program, ok := checker.program_create(state.arena)
+	if !ok do return "", migration_error(state.streams, state.path, "cannot create the checker")
+	defer checker.program_destroy(&program)
+	apply_cli_options(&program, state.settings)
+	// Policy errors must not block a quick fix for one finding while another remains.
+	analysis: checker.Migration_Analysis
+	if state.owner != "" {
+		program.migration      = &analysis
+		program.retain_actions = true
+	} else {
+		program.analysis_disabled = true
+	}
+	overrides        := [1]checker.Source_Override {{path = state.path, .source}}
+	program.overrides = overrides[:]
+	if !migration_check_program(&program, state.path, state.streams) do return "", false
+	if state.owner == "" do return source, true
+	file := migration_action_file(&program, state.path)
+	return migration_inline_pass(&program, file, state.owner, source, allocator)
+}
+
+@(private)
+migrate_actions :: proc(options: Migrate_Options, streams: Streams) -> Migrate_Result {
+	arena, ok := command_arena_reserve()
+	if !ok do return { exit_code = arena_failed(streams) }
+	defer command_arena_release(&arena)
+	allocator := memory.arena_allocator(&arena)
+	request: Migration_Action_Request
+	if !migration_action_options(options, streams, allocator, &request) do return { exit_code = 2 }
+	path := checker.path_normalize(&arena, options.paths[0])
+	info, inspect_error := os.lstat(path, allocator)
+	if inspect_error != .None || info.type != .Regular || !strings.has_suffix(path, ".fm") || strings.has_suffix(path, ".generated.fm") {
+		return {exit_code = migration_action_failure(streams, path, "expected a regular, non-generated .fm source file")}
+	}
+	settings, settings_ok := settings_make(&arena, {target = options.target}, {}, options.modules, {}, streams)
+	if !settings_ok do return { exit_code = 2 }
+	storage, reserved := command_arena_reserve()
+	if !reserved do return { exit_code = arena_failed(streams) }
+	defer command_arena_release(&storage)
+	run := Migration {arena = &arena, .streams, .options}
+	run.changes.allocator = memory.arena_allocator(&storage)
+	status := migration_plan_action(&run, path, &settings, request)
+	if status != 0 || run.changes.count == 0 do return { exit_code = status }
+	change       := &run.changes.data[0]
+	verification := Migration_Action_Verification {arena = &arena, settings = &settings, .streams, path = change.path}
+	if options.fix_all && request.id == checker.INLINE_ACTION_ID {
+		verification.owner = request.owner
+		result, stable    := migration_repeat_inline(change.text, &verification, migration_verify_action, run.changes.allocator)
+		if !stable do return { exit_code = migration_action_failure(streams, path, "fix-all did not reach a checked fixed point") }
+		if result == change.original do return {}
+		change.text = result
+	} else {
+		if _, verified := migration_verify_action(&verification, change.text, run.changes.allocator); !verified do return { exit_code = 1 }
+	}
+	if !migration_publish(&run) || options.check do return { exit_code = 1 }
+	return {}
+}

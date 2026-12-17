@@ -1,0 +1,22 @@
+#module wayland
+
+// Shapes from wp_cursor_shape_device_v1.
+Cursor_Shape :: enum u32 {
+	Default = 1, Pointer = 4, Text = 9, Not_Allowed = 15, Grab = 16, Grabbing = 17,
+	Resize_X = 26, Resize_Y = 27, Zoom_In = 33, Zoom_Out = 34,
+}
+
+// Only the surface with pointer focus can change the cursor.
+set_cursor :: proc(window: ^Window, shape: Cursor_Shape) -> bool {
+	connection := window.connection
+	if connection.pointer_focus != window || connection.cursor_manager == 0 do return true
+	if connection.cursor_shape == u32(shape) do return true
+	stream := &connection.stream
+	if connection.cursor == 0 {
+		connection.cursor = allocate_id(stream)
+		if !request(stream, connection.cursor_manager, 1, { connection.cursor, connection.pointer }) do return false
+	}
+	if !request(stream, connection.cursor, 1, { connection.pointer_enter_serial, u32(shape) }) do return false
+	connection.cursor_shape = u32(shape)
+	return true
+}

@@ -14,8 +14,8 @@
 Role :: enum u8 {
 	Text,
 	Command, // a command, or the program and its command: the accent
-	Flag,    // the flag style
-	Value,   // the number style
+	Flag, // the flag style
+	Value, // the number style
 }
 
 // One part of a line of a message.
@@ -49,7 +49,7 @@ Message :: struct {
 
 @(private)
 line_start :: proc "contextless" (message: ^Message, label: Label) {
-	message.lines[message.count] = Message_Line{label = label}
+	message.lines[message.count] = Message_Line {label = label}
 	message.count += 1
 }
 
@@ -57,23 +57,25 @@ line_start :: proc "contextless" (message: ^Message, label: Label) {
 line_add :: proc "contextless" (message: ^Message, text: string, role: Role = .Text) {
 	line := &message.lines[message.count - 1]
 	if len(text) == 0 || line.count >= LINE_PARTS do return
-	line.parts[line.count] = Part{text = text, role = role}
+	line.parts[line.count] = Part {text = text, role = role}
 	line.count += 1
 }
 
 @(private)
 joined :: proc(parts: []string, separator: string, allocator: Allocator, location: Source_Place) -> string {
 	builder := strings.builder_make(0, allocator, location)
+
 	for part, index in parts {
 		if index > 0 do _, _ = strings.builder_write_string(&builder, separator, location)
 		_, _ = strings.builder_write_string(&builder, part, location)
 	}
+
 	return strings.to_string(&builder)
 }
 
 @(private)
 help_lists :: proc(command_line: string, what: string, allocator: Allocator, location: Source_Place) -> string {
-	parts := [3]string{command_line, " --help lists each ", what}
+	parts := [3]string {command_line, " --help lists each ", what}
 	return joined(parts[:], "", allocator, location)
 }
 
@@ -83,7 +85,7 @@ error_message :: proc(error: Parse_Error, program: string, allocator: Allocator,
 	message: Message
 	command_line := program
 	if len(error.command) > 0 {
-		parts := [2]string{program, error.command}
+		parts       := [2]string {program, error.command}
 		command_line = joined(parts[:], " ", allocator, location)
 	}
 	line_start(&message, .Error)
@@ -143,13 +145,13 @@ error_message :: proc(error: Parse_Error, program: string, allocator: Allocator,
 		}
 		line_start(&message, .Note)
 		if error.value_kind == .Choice {
-			parts := [4]string{"the values of ", error.flag, " are ", joined(error.values, ", ", allocator, location)}
+			parts := [4]string {"the values of ", error.flag, " are ", joined(error.values, ", ", allocator, location)}
 			line_add(&message, joined(parts[:], "", allocator, location))
 		} else if error.value_kind == .Integer {
-			parts := [2]string{error.flag, " takes a whole number"}
+			parts := [2]string {error.flag, " takes a whole number"}
 			line_add(&message, joined(parts[:], "", allocator, location))
 		} else {
-			parts := [2]string{error.flag, " takes no value"}
+			parts := [2]string {error.flag, " takes no value"}
 			line_add(&message, joined(parts[:], "", allocator, location))
 		}
 	case .Extra_Argument:
@@ -158,7 +160,7 @@ error_message :: proc(error: Parse_Error, program: string, allocator: Allocator,
 		line_start(&message, .Note)
 		line_add(&message, help_lists(command_line, "argument", allocator, location))
 	case .Missing_Argument:
-		parts := [3]string{"<", error.argument, ">"}
+		parts := [3]string {"<", error.argument, ">"}
 		line_add(&message, command_line, .Command)
 		line_add(&message, " needs ")
 		line_add(&message, joined(parts[:], "", allocator, location), .Value)
@@ -176,7 +178,7 @@ role_style :: proc "contextless" (role: Role, theme: widgets.Theme) -> style.Sty
 	case .Text:
 		return {}
 	case .Command:
-		return style.Style{foreground = theme.accent.foreground, attributes = theme.accent.attributes + {.Bold}}
+		return style.Style {foreground = theme.accent.foreground, attributes = theme.accent.attributes + {.Bold}}
 	case .Flag:
 		return theme.flag
 	case .Value:
@@ -189,8 +191,9 @@ role_style :: proc "contextless" (role: Role, theme: widgets.Theme) -> style.Sty
 // its role, the text of the error is strong, and each marked part takes the style of its role; with no escape sequence
 // (a pipe), the same characters.
 write_message :: proc(message: Message, capabilities: style.Capabilities, theme: widgets.Theme, writer: io.Writer) -> io.Error {
-	output := style.Output{writer = writer}
-	for line_index in 0 ..< message.count {
+	output := style.Output {writer = writer}
+
+	for line_index in 0..<message.count {
 		line := message.lines[line_index]
 		text_style: style.Style
 		switch line.label {
@@ -207,14 +210,17 @@ write_message :: proc(message: Message, capabilities: style.Capabilities, theme:
 			style.output_span(&output, theme.strong, "note:", capabilities)
 			style.output_write(&output, " ")
 		}
-		for part_index in 0 ..< line.count {
-			part := line.parts[part_index]
+
+		for part_index in 0..<line.count {
+			part       := line.parts[part_index]
 			part_style := text_style if part.role == .Text else role_style(part.role, theme)
 			if part.role != .Text do part_style.attributes += text_style.attributes
 			style.output_span(&output, part_style, part.text, capabilities)
 		}
+
 		style.output_write(&output, "\n")
 	}
+
 	return output.error
 }
 
@@ -222,11 +228,13 @@ write_message :: proc(message: Message, capabilities: style.Capabilities, theme:
 // backticks. A test names a message in this form.
 line_markdown :: proc(line: Message_Line, allocator: Allocator, location := #caller_location) -> string {
 	builder := strings.builder_make(0, allocator, location)
-	for part_index in 0 ..< line.count {
+
+	for part_index in 0..<line.count {
 		part := line.parts[part_index]
 		if part.role != .Text do _ = strings.builder_write_byte(&builder, '\x60', location)
 		_, _ = strings.builder_write_string(&builder, part.text, location)
 		if part.role != .Text do _ = strings.builder_write_byte(&builder, '\x60', location)
 	}
+
 	return strings.to_string(&builder)
 }

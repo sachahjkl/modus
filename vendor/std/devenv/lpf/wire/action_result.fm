@@ -1,0 +1,234 @@
+#module wire
+
+#import "std:bytes"
+#import "std:devenv/actions"
+#import "std:devenv/edits"
+
+@(private = "file")
+ACTION_RESULT_HEADER_SIZE :: 16
+@(private = "file")
+ACTION_DOCUMENT_SIZE :: 24
+@(private = "file")
+ACTION_EDIT_SIZE :: 16
+
+Action_Document :: struct {
+	base_rev: u64,
+	doc_id:   u32,
+	edits:    []Edit_Input,
+}
+
+Action_Error :: struct {
+	id, message: string,
+}
+
+Action_Document_Record :: struct {
+	base_rev: u64,
+	doc_id:   u32,
+	first_edit, edit_count: int,
+}
+
+Decoded_Action_Result :: struct {
+	document_count, edit_count, error_count: int,
+	@(private) document_records, edit_records, error_records, pool: []u8,
+}
+
+encode_action_result :: proc "contextless" (buffer: []u8, documents: []Action_Document, errors: []Action_Error) -> ([]u8, bool) {
+	if len(documents) > MAX_ACTION_DOCUMENTS || len(errors) > MAX_ACTION_ERRORS do return nil, false
+	if (len(documents) == 0) == (len(errors) == 0) do return nil, false
+	edit_count := 0
+
+	for document in documents {
+		if len(document.edits) == 0 || len(document.edits) > MAX_ACTION_EDITS - edit_count do return nil, false
+		edit_count += len(document.edits)
+	}
+
+	edit_start  := ACTION_RESULT_HEADER_SIZE + len(documents) * ACTION_DOCUMENT_SIZE
+	error_start := edit_start + edit_count * ACTION_EDIT_SIZE
+	pool_start  := error_start + len(errors) * ACTION_PAIR_SIZE
+	if pool_start > min(len(buffer), MAX_ACTION_PAYLOAD) do return nil, false
+	writer     := Action_Pool_Writer {buffer = buffer[pool_start:min(len(buffer), MAX_ACTION_PAYLOAD)]}
+	edit_index := 0
+
+	for document, index in documents {
+		record := buffer[ACTION_RESULT_HEADER_SIZE + index * ACTION_DOCUMENT_SIZE:]
+		bytes.unchecked_put_u64_le(record, document.base_rev)
+		bytes.unchecked_put_u32_le(record[8:], document.doc_id)
+		bytes.unchecked_put_u32_le(record[12:], u32(edit_index))
+		bytes.unchecked_put_u32_le(record[16:], u32(len(document.edits)))
+		bytes.unchecked_put_u32_le(record[20:], 0)
+
+		for edit in document.edits {
+			entry := buffer[edit_start + edit_index * ACTION_EDIT_SIZE:]
+			bytes.unchecked_put_u32_le(entry, edit.start)
+			bytes.unchecked_put_u32_le(entry[4:], edit.old_len)
+			action_write_text(&writer, entry[8:], edit.new_text)
+			edit_index += 1
+		}
+	}
+
+	for error, index in errors {
+		record := buffer[error_start + index * ACTION_PAIR_SIZE:]
+		action_write_text(&writer, record, error.id)
+		action_write_text(&writer, record[8:], error.message)
+	}
+
+	if writer.failed do return nil, false
+	bytes.unchecked_put_u32_le(buffer, u32(len(documents)))
+	bytes.unchecked_put_u32_le(buffer[4:], u32(edit_count))
+	bytes.unchecked_put_u32_le(buffer[8:], u32(len(errors)))
+	bytes.unchecked_put_u32_le(buffer[12:], u32(writer.length))
+	payload := buffer[:pool_start + writer.length]
+	if _, ok := decode_action_result(payload); !ok do return nil, false
+	return payload, true
+}
+
+action_document :: proc "contextless" (result: Decoded_Action_Result, index: int) -> (Action_Document_Record, bool) {
+	if index < 0 || index >= len(result.document_records) / ACTION_DOCUMENT_SIZE do return {}, false
+	record := result.document_records[index * ACTION_DOCUMENT_SIZE:]
+	if bytes.unchecked_get_u32_le(record[20:]) != 0 do return {}, false
+	doc_id := bytes.unchecked_get_u32_le(record[8:])
+	if doc_id & 0x0000_fc00 != 0 do return {}, false
+	first_edit := u64(bytes.unchecked_get_u32_le(record[12:]))
+	edit_count := u64(bytes.unchecked_get_u32_le(record[16:]))
+	if edit_count == 0 || first_edit + edit_count > u64(len(result.edit_records) / ACTION_EDIT_SIZE) do return {}, false
+	return Action_Document_Record {
+		base_rev   = bytes.unchecked_get_u64_le(record),
+		doc_id     = doc_id,
+		first_edit = int(first_edit),
+		edit_count = int(edit_count),
+	}, true
+}
+
+action_edit :: proc "contextless" (result: Decoded_Action_Result, index: int) -> (Edit_Input, bool) {
+	if index < 0 || index >= len(result.edit_records) / ACTION_EDIT_SIZE do return {}, false
+	record   := result.edit_records[index * ACTION_EDIT_SIZE:]
+	text, ok := action_read_text(result.pool, record[8:])
+	return Edit_Input {start = bytes.unchecked_get_u32_le(record), old_len = bytes.unchecked_get_u32_le(record[4:]), new_text = text}, ok
+}
+
+action_error :: proc "contextless" (result: Decoded_Action_Result, index: int) -> (Action_Error, bool) {
+	if index < 0 || index >= len(result.error_records) / ACTION_PAIR_SIZE do return {}, false
+	record    := result.error_records[index * ACTION_PAIR_SIZE:]
+	id, id_ok := action_read_text(result.pool, record)
+	message, message_ok := action_read_text(result.pool, record[8:])
+	return Action_Error {id = id, message = message}, id_ok && message_ok
+}
+
+// Keep the borrowed payload unchanged. Check revisions and span boundaries against the snapshots.
+// Collapse identical edits before applying the plan.
+decode_action_result :: proc "contextless" (payload: []u8) -> (Decoded_Action_Result, bool) {
+	if len(payload) < ACTION_RESULT_HEADER_SIZE || len(payload) > MAX_ACTION_PAYLOAD do return {}, false
+	document_count := u64(bytes.unchecked_get_u32_le(payload))
+	edit_count     := u64(bytes.unchecked_get_u32_le(payload[4:]))
+	error_count    := u64(bytes.unchecked_get_u32_le(payload[8:]))
+	pool_length    := u64(bytes.unchecked_get_u32_le(payload[12:]))
+	if document_count > MAX_ACTION_DOCUMENTS || edit_count > MAX_ACTION_EDITS || error_count > MAX_ACTION_ERRORS do return {}, false
+	if (document_count == 0) == (error_count == 0) do return {}, false
+	edit_start  := ACTION_RESULT_HEADER_SIZE + document_count * ACTION_DOCUMENT_SIZE
+	error_start := edit_start + edit_count * ACTION_EDIT_SIZE
+	pool_start  := error_start + error_count * ACTION_PAIR_SIZE
+	if pool_start + pool_length != u64(len(payload)) do return {}, false
+	result := Decoded_Action_Result {
+		document_count = int(document_count), edit_count = int(edit_count), error_count = int(error_count),
+		document_records = payload[ACTION_RESULT_HEADER_SIZE:int(edit_start)],
+		edit_records     = payload[int(edit_start):int(error_start)],
+		error_records    = payload[int(error_start):int(pool_start)],
+		pool = payload[int(pool_start):],
+	}
+	document_ids: [MAX_ACTION_DOCUMENTS]u32 = ---
+	edit_index := 0
+
+	for index in 0..<result.document_count {
+		document, ok := action_document(result, index)
+		if !ok || document.first_edit != edit_index do return {}, false
+
+		for previous in document_ids[:index] {
+			if previous == document.doc_id do return {}, false
+		}
+
+		document_ids[index] = document.doc_id
+		check: edits.Ordered_Check
+
+		for _ in 0..<document.edit_count {
+			edit, edit_ok := action_edit(result, edit_index)
+			if !edit_ok do return {}, false
+			selection := edits.check_ordered(&check, {offset = edit.start, length = edit.old_len, replacement = edit.new_text})
+			if selection == .Invalid do return {}, false
+			edit_index += 1
+		}
+	}
+
+	if u64(edit_index) != edit_count do return {}, false
+
+	error_ids: [MAX_ACTION_ERRORS]string = ---
+
+	for index in 0..<result.error_count {
+		error, ok := action_error(result, index)
+		if !ok || !actions.valid_id(error.id) || !actions.valid_label(error.message) do return {}, false
+
+		for previous in error_ids[:index] {
+			if previous == error.id do return {}, false
+		}
+
+		error_ids[index] = error.id
+	}
+
+	return result, true
+}
+
+// Check which documents an ordinary resolution or discovery can return.
+action_result_matches_request :: proc "contextless" (
+	result: Decoded_Action_Result, request: Msg_Header, negotiated_caps: u32, scope: actions.Action_Scope = .Occurrence,
+) -> bool {
+	if request.kind == .Discover_Action_Targets {
+		return action_targets_enabled(negotiated_caps) && result.error_count > 0 && result.document_count == 0
+	}
+	if request.kind != .Resolve_Action || negotiated_caps & CAP_ACTIONS == 0 do return false
+
+	for index in 0..<result.document_count {
+		document, ok := action_document(result, index)
+		if !ok do return false
+		if document.doc_id == request.doc_id {
+			if document.base_rev != request.rev do return false
+		} else if scope == .Document || negotiated_caps & CAP_ACTION_WORKSPACE == 0 {
+			return false
+		}
+	}
+
+	return true
+}
+
+// Check the returned plan against the exact bindings sent by the host.
+// Field errors carry no edits and do not have to cover the targets.
+targeted_action_result_matches_request :: proc "contextless" (
+	result: Decoded_Action_Result, request: Msg_Header, targets: []Action_Target_Document, negotiated_caps: u32,
+) -> bool {
+	if request.kind != .Resolve_Targeted_Action || !action_targets_enabled(negotiated_caps) ||
+	len(targets) > MAX_ACTION_TARGETS do return false
+	if result.error_count > 0 do return result.document_count == 0
+	if result.document_count < len(targets) || result.document_count > len(targets) + 1 do return false
+	matched_count := 0
+
+	for index in 0..<result.document_count {
+		document, ok := action_document(result, index)
+		if !ok do return false
+		if document.doc_id == request.doc_id {
+			if document.base_rev != request.rev do return false
+			continue
+		}
+
+		found := false
+
+		for target in targets {
+			if document.doc_id != target.doc_id do continue
+			if document.base_rev != target.rev do return false
+			matched_count += 1
+			found = true
+			break
+		}
+
+		if !found do return false
+	}
+
+	return matched_count == len(targets)
+}

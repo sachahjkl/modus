@@ -29,14 +29,14 @@ x86_intrinsic_name :: proc(builtin: u32, called: string) -> string {
 x86_scope_error :: proc(p: ^Program, file_index: File_Id, token: u32, prefix: string, name: string) {
 	if p.parallel_mode || p.suppress_errors {
 		// No message is written: the serial check gives it.
-		program_error(p, file_index, token, "")
+		program_error(p, file_index, token, "", "E6203")
 		return
 	}
-	b := strings.builder_make(0, memory.arena_allocator(p.arena))
+	b   := strings.builder_make(0, memory.arena_allocator(p.arena))
 	_, _ = strings.builder_write_string(&b, prefix)
 	_, _ = strings.builder_write_string(&b, name)
 	_, _ = strings.builder_write_string(&b, " needs a scope that only amd64 builds: put it under #if target.ARCH == .amd64")
-	program_error(p, file_index, token, strings.to_string(&b))
+	program_error(p, file_index, token, strings.to_string(&b), "E6203")
 }
 
 // Checks the call of an x86 intrinsic whose name is at `token` of the body of `bc`.
@@ -54,7 +54,7 @@ check_x86_scope :: proc(bc: ^Body_Checker, token: u32, builtin: u32) {
 // when that count proves nothing.
 @(cold)
 amd64_scope_proven :: proc(p: ^Program, file_index: File_Id, token: u32) -> bool {
-	f := &p.files[file_index]
+	f      := &p.files[file_index]
 	origin := f.origin_file
 	if file_proves_amd64(p, origin) do return true
 	o := &p.files[origin]
@@ -74,7 +74,7 @@ amd64_scope_proven :: proc(p: ^Program, file_index: File_Id, token: u32) -> bool
 // Reports whether the tags of a file say that only amd64 builds it: the architecture tag of its name, or a `#+build`
 // line with the term `amd64` in each clause.
 file_proves_amd64 :: proc(p: ^Program, file_index: File_Id) -> bool {
-	f := &p.files[file_index]
+	f    := &p.files[file_index]
 	tags := build_tags.name_tags(f.path[path_last_sep(f.path) + 1:])
 	if tags.fault == .None && tags.architecture == "amd64" do return true
 	return build_tags.lines_read(build_target_of(p), f.ast.source).amd64_only
@@ -93,7 +93,7 @@ condition_proves_amd64 :: proc(p: ^Program, file_index: File_Id, condition: u32,
 		return condition_proves_amd64(p, file_index, n.a, true) || condition_proves_amd64(p, file_index, n.b, true)
 	}
 	if operator != ("==" if true_branch else "!=") do return false
-	left := f.ast.nodes[n.a]
+	left  := f.ast.nodes[n.a]
 	right := f.ast.nodes[n.b]
 	if left.kind != .Expr_Selector || left.a == parser.NO_NODE || node_tok_text(p, file_index, left.token) != "ARCH" do return false
 	if right.kind != .Expr_Selector || right.a != parser.NO_NODE || node_tok_text(p, file_index, right.token) != "amd64" do return false
@@ -109,6 +109,7 @@ condition_proves_amd64 :: proc(p: ^Program, file_index: File_Id, condition: u32,
 declarations_prove_amd64 :: proc(p: ^Program, file_index: File_Id, head: u32, offset: u32, token: u32) -> bool {
 	f := &p.files[file_index]
 	declaration := head
+
 	for declaration != parser.NO_NODE {
 		n := f.ast.nodes[declaration]
 		if offset >= n.span_start && offset < n.span_end {
@@ -118,6 +119,7 @@ declarations_prove_amd64 :: proc(p: ^Program, file_index: File_Id, head: u32, of
 		}
 		declaration = n.next
 	}
+
 	return false
 }
 
@@ -144,11 +146,13 @@ when_declaration_proves_amd64 :: proc(p: ^Program, file_index: File_Id, node: u3
 declarations_hold_offset :: proc(p: ^Program, file_index: File_Id, head: u32, offset: u32) -> bool {
 	f := &p.files[file_index]
 	declaration := head
+
 	for declaration != parser.NO_NODE {
 		n := f.ast.nodes[declaration]
 		if offset >= n.span_start && offset < n.span_end do return true
 		declaration = n.next
 	}
+
 	return false
 }
 
@@ -176,25 +180,31 @@ node_finds_token :: proc(p: ^Program, file_index: File_Id, node: u32, token: u32
 		if in_then do return true, then_scope
 		return list_finds_token(p, file_index, n.c, token, proven || condition_proves_amd64(p, file_index, n.a, false))
 	}
-	mask := parser.node_child_mask(n.kind)
-	children := [5]u32{n.a, n.b, n.c, n.d, n.modify_block}
-	child_bits := [5]u8{parser.AST_CHILD_A, parser.AST_CHILD_B, parser.AST_CHILD_C, parser.AST_CHILD_D, parser.AST_CHILD_MODIFY}
-	for index in 0 ..< 5 {
-		if (mask & child_bits[index]) == 0 do continue
-		in_child, child_scope := list_finds_token(p, file_index, children[index], token, proven)
+	mask     := parser.node_child_mask(n.kind)
+	children := [4]u32 {n.a, n.b, n.c, n.d}
+
+	for child, index in children {
+		if (mask & (u8(1) << u32(index))) == 0 do continue
+		in_child, child_scope := list_finds_token(p, file_index, child, token, proven)
 		if in_child do return true, child_scope
+	}
+
+	if n.attribute_metadata != parser.NO_NODE {
+		return list_finds_token(p, file_index, parser.attribute_modify_block(f.ast.nodes, n.attribute_metadata), token, proven)
 	}
 	return false, false
 }
 
 @(private = "file")
 list_finds_token :: proc(p: ^Program, file_index: File_Id, head: u32, token: u32, proven: bool) -> (found: bool, scope: bool) {
-	f := &p.files[file_index]
+	f    := &p.files[file_index]
 	node := head
+
 	for node != parser.NO_NODE {
 		in_node, node_scope := node_finds_token(p, file_index, node, token, proven)
 		if in_node do return true, node_scope
 		node = f.ast.nodes[node].next
 	}
+
 	return false, false
 }

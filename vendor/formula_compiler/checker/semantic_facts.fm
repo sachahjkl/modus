@@ -1,0 +1,205 @@
+#module checker
+
+#import "std:lang/parser"
+
+Semantic_Type :: struct {
+	kind:         Type_Kind,
+	element_type: Type_Id,
+	index_enum:   Type_Id,
+	array_length: u32,
+	first_field:  u32,
+	field_count:  u32,
+	is_soa:       bool,
+	is_aosoa:     bool,
+	is_raw_union: bool,
+	has_placed_fields: bool,
+	is_c_vararg:       bool,
+}
+
+semantic_type_info :: proc(view: Semantic_View, type: Type_Id) -> Semantic_Type {
+	program := semantic_program(view)
+	if program == nil || !type_id_valid(program, type) do return {}
+	info := &program.types[type]
+	return {
+		kind = info.kind, element_type = info.element_type, index_enum = info.index_enum,
+		array_length = info.array_length, first_field = info.first_field, field_count = info.field_count,
+		is_soa = info.is_soa, is_aosoa = info.is_aosoa, is_raw_union = info.is_raw_union,
+		has_placed_fields = info.has_placed_fields, is_c_vararg = info.is_c_vararg,
+	}
+}
+
+semantic_underlying_type :: proc(view: Semantic_View, type: Type_Id) -> Type_Id {
+	program := semantic_program(view)
+	if program == nil || !type_id_valid(program, type) do return TYPE_INVALID
+	return type_unwrap_distinct(program, type)
+}
+
+semantic_is_untyped :: proc(view: Semantic_View, type: Type_Id) -> bool {
+	program := semantic_program(view)
+	return program != nil && type_id_valid(program, type) && type_is_untyped(program, type)
+}
+
+Semantic_Field :: struct {
+	name:      string,
+	type_id:   Type_Id,
+	is_placed: bool,
+}
+
+semantic_field :: proc(view: Semantic_View, field: u32) -> Semantic_Field {
+	program := semantic_program(view)
+	if program == nil || field >= program.field_count do return {}
+	info := &program.fields[field]
+	return {name = info.name, type_id = info.type_id, is_placed = .Placed in info.flags}
+}
+
+Semantic_Symbol :: struct {
+	kind:       Symbol_Kind,
+	name:       string,
+	file_index: File_Id,
+	decl_node:  u32,
+	type_id:    Type_Id,
+	is_polymorphic: bool,
+	is_expand:      bool,
+	removed:        bool,
+	const_is_load:  bool,
+	comptime_arg_mask: u32,
+}
+
+// Use a symbol ID from semantic_symbol to inspect its declaration, including in another file.
+semantic_symbol_info :: proc(view: Semantic_View, symbol: u32) -> Semantic_Symbol {
+	program := semantic_program(view)
+	if program == nil || symbol == 0 || symbol >= program.symbol_count do return { file_index = NO_FILE }
+	info := &program.symbols[symbol]
+	return {
+		kind = info.kind, name = info.name, file_index = info.file_index, decl_node = info.decl_node,
+		type_id = info.type_id, is_polymorphic = info.is_polymorphic, is_expand = info.is_expand,
+		removed = info.removed, const_is_load = info.const_is_load, comptime_arg_mask = info.comptime_arg_mask,
+	}
+}
+
+Semantic_Local :: struct {
+	name:        string,
+	type_id:     Type_Id,
+	is_ref:      bool,
+	is_soa_ref:  bool,
+	is_readonly: bool,
+	static_symbol: u32,
+}
+
+semantic_local :: proc(view: Semantic_View, symbol: u32) -> (Semantic_Local, bool) {
+	program := semantic_program(view)
+	if program == nil || symbol < LOCAL_SYMBOL_BASE || symbol - LOCAL_SYMBOL_BASE >= program.local_count do return {}, false
+	info := &program.locals[symbol - LOCAL_SYMBOL_BASE]
+	return {name = info.name, type_id = info.type_id, is_ref = info.is_ref, is_soa_ref = info.is_soa_ref,
+		is_readonly = info.is_readonly, static_symbol = info.static_symbol}, true
+}
+
+semantic_module_symbol :: proc(view: Semantic_View, name: string) -> u32 {
+	file := semantic_source_file(view)
+	if file == nil do return 0
+	return lookup_module_symbol_in_file(semantic_program(view), file.module_index, semantic_file(view), name)
+}
+
+semantic_declaration :: proc(view: Semantic_View, node: u32) -> Semantic_Symbol {
+	entry := semantic_node(view, node)
+	#partial switch entry.kind {
+	case .Decl_Var, .Decl_Const, .Decl_Proc:
+		symbol := semantic_symbol_info(view, semantic_module_symbol(view, semantic_token_text(view, entry.token)))
+		if symbol.file_index == semantic_file(view) && symbol.decl_node == node do return symbol
+	}
+	return {file_index = NO_FILE}
+}
+
+semantic_is_zero_literal :: proc(view: Semantic_View, node: u32) -> bool {
+	#partial switch semantic_node_kind(view, node) {
+	case .Expr_Int, .Expr_Float, .Expr_Bool, .Expr_Nil:
+		return expr_is_zero_value(semantic_program(view), semantic_file(view), node)
+	}
+	return false
+}
+
+semantic_names_parametric_type :: proc(view: Semantic_View, node: u32) -> bool {
+	file := semantic_source_file(view)
+	return file != nil && semantic_node_kind(view, node) == .Expr_Call &&
+	call_names_parametric_type(semantic_program(view), semantic_file(view), file.module_index, node, false)
+}
+
+semantic_imports_intrinsics :: proc(view: Semantic_View, alias: string) -> bool {
+	program := semantic_program(view)
+	if program == nil do return false
+	target, imported := lookup_import(program, semantic_file(view), alias, false)
+	return imported && program.modules[target].is_intrinsics
+}
+
+semantic_record_entry :: proc(view: Semantic_View, type: Type_Id, position: u32, entry: parser.Ast_Node) -> (parser.Ast_Node, bool) {
+	program := semantic_program(view)
+	if entry.token >= semantic_token_count(view) || !semantic_record_layout_ready(program, type, position) do return entry, false
+	return const_record_entry(program, semantic_file(view), type, position, entry)
+}
+
+semantic_record_field :: proc(view: Semantic_View, type: Type_Id, name: string) -> (u32, bool) {
+	program := semantic_program(view)
+	if !semantic_record_layout_ready(program, type, NO_INDEX_U32) do return 0, false
+	return record_literal_field(program, type, name)
+}
+
+semantic_record_dot :: proc(view: Semantic_View, type: Type_Id, position: u32, name: string) -> (field: u32, named: bool, positional: bool) {
+	program := semantic_program(view)
+	if !semantic_record_layout_ready(program, type, position) do return 0, false, false
+	return record_dot_interpretations(program, type, position, name)
+}
+
+// The checker can settle layouts during lookup. A semantic query uses only layouts already settled.
+@(private = "file")
+semantic_record_layout_ready :: proc(program: ^Program, type: Type_Id, position: u32) -> bool {
+	if program == nil || !type_id_valid(program, type) do return false
+	record := &program.types[type]
+	if !record.layout_done || (record.kind != .Struct && record.kind != .Bit_Field) do return false
+	if position >= record.field_count do return true
+	expected := program.fields[record.first_field + position].type_id
+	info     := &program.types[expected]
+	if info.kind == .Enum do return info.layout_done
+	if info.kind != .Union do return true
+	if !info.layout_done do return false
+
+	for index in u32(0)..<info.field_count {
+		variant := program.fields[info.first_field + index].type_id
+		if !program.types[variant].layout_done do return false
+	}
+
+	return true
+}
+
+semantic_variadic :: proc(view: Semantic_View, type: Type_Id) -> (index: u32, found: bool) {
+	program := semantic_program(view)
+	if program == nil do return NO_INDEX_U32, false
+	return proc_variadic_index(program, type)
+}
+
+semantic_can_borrow_array :: proc(view: Semantic_View, node: u32, slice_type: Type_Id) -> bool {
+	program    := semantic_program(view)
+	array_type := semantic_type(view, node)
+	return program != nil && node != parser.NO_NODE && node < semantic_node_count(view) &&
+	type_id_valid(program, array_type) && type_id_valid(program, slice_type) &&
+	!program.types[array_type].is_aosoa &&
+	can_borrow_array_argument(program, semantic_file(view), node, slice_type, array_type)
+}
+
+// The instance type alone cannot distinguish []$Element from a parameter that infers the whole argument type.
+semantic_slice_parameter_pattern :: proc(view: Semantic_View, symbol, position: u32) -> bool {
+	template := semantic_symbol_info(view, symbol)
+	if template.kind != .Proc do return false
+	document    := semantic_document(view, template.file_index) or_return
+	declaration := semantic_node(document, template.decl_node)
+	if parser.attribute_modify_block(semantic_source_file(document).ast.nodes, declaration.attribute_metadata) != parser.NO_NODE do return false
+	parameter := declaration.a
+
+	for _ in 0..<position {
+		if parameter == parser.NO_NODE do return false
+		parameter = semantic_node_next(document, parameter)
+	}
+
+	if parameter == parser.NO_NODE do return false
+	pattern := semantic_node(document, semantic_node(document, parameter).a)
+	return pattern.kind == .Type_Slice && pattern.flags == 0
+}

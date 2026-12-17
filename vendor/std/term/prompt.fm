@@ -34,6 +34,7 @@
 #import "std:term/widgets"
 
 // Why a prompt gave no answer.
+@(error)
 Prompt_Error :: enum u8 {
 	None         = 0,
 	No_Terminal  = 1, // the standard input or the standard error is no terminal: nothing was read
@@ -54,22 +55,22 @@ KEY_BYTES :: 64
 
 // Asks a question that takes yes or no; Enter gives `default_yes`.
 confirm :: proc(question: string, default_yes: bool, location := #caller_location) -> (answer: bool, err: Prompt_Error) {
-	state := widgets.Confirm{question = question, default_yes = default_yes}
-	err = prompt_run(&state, location)
+	state := widgets.Confirm {question = question, default_yes = default_yes}
+	err    = prompt_run(&state, location)
 	return state.answer, err
 }
 
 // Asks for one of options and returns its index.
 choose :: proc(question: string, options: []string, location := #caller_location) -> (index: int, err: Prompt_Error) {
-	state := widgets.Choice{question = question, options = options}
-	err = prompt_run(&state, location)
+	state := widgets.Choice {question = question, options = options}
+	err    = prompt_run(&state, location)
 	return state.selected, err
 }
 
 // Asks for a line of text, which lives in buffer: a character that does not fit is not taken.
 read_line :: proc(question: string, buffer: []u8, location := #caller_location) -> (text: string, err: Prompt_Error) {
-	state := widgets.Line_Input{question = question, buffer = buffer}
-	err = prompt_run(&state, location)
+	state := widgets.Line_Input {question = question, buffer = buffer}
+	err    = prompt_run(&state, location)
 	return widgets.line_input_text(state), err
 }
 
@@ -84,7 +85,7 @@ prompt_run :: proc(prompt: Prompt, location: Source_Place) -> Prompt_Error {
 	hides := prompt_hides_cursor(prompt)
 	if hides do guard_hide_cursor(.Error)
 	defer if hides do guard_show_cursor()
-	input := os.stdin
+	input  := os.stdin
 	output := os.stderr
 	return prompt_drive(prompt, os.file_to_reader(&input), os.file_to_writer(&output), capabilities, location = location)
 }
@@ -109,17 +110,18 @@ prompt_drive :: proc(prompt: Prompt, reader: io.Reader, writer: io.Writer, capab
 	result := Prompt_Error.Input_Failed
 	keys: [KEY_BYTES]u8
 	read_end := 0
-	offset := 0
+	offset   := 0
+
 	for {
 		if offset >= read_end {
 			count, read_error := io.read(reader, keys[:])
 			if read_error != .None || count <= 0 do break
 			read_end = count
-			offset = 0
+			offset   = 0
 		}
 		key, used := widgets.key_decode(keys[offset:read_end])
-		offset += max(used, 1)
-		status := prompt_update(prompt, key)
+		offset    += max(used, 1)
+		status    := prompt_update(prompt, key)
 		if status == .Pending && key.kind == .Other do continue
 		prompt_draw(prompt, theme, capabilities, &view, &inline, writer, location)
 		if status == .Done {
@@ -131,6 +133,7 @@ prompt_drive :: proc(prompt: Prompt, reader: io.Reader, writer: io.Writer, capab
 			break
 		}
 	}
+
 	_, _ = io.write_string(writer, "\n")
 	if hides do _, _ = io.write_string(writer, CURSOR_SHOW)
 	return result
@@ -139,8 +142,8 @@ prompt_drive :: proc(prompt: Prompt, reader: io.Reader, writer: io.Writer, capab
 @(private = "file")
 prompt_update :: proc "contextless" (prompt: Prompt, key: widgets.Key) -> widgets.Prompt_Status {
 	switch state in prompt {
-	case ^widgets.Confirm:    return widgets.confirm_update(state, key)
-	case ^widgets.Choice:     return widgets.choice_update(state, key)
+	case ^widgets.Confirm: return widgets.confirm_update(state, key)
+	case ^widgets.Choice: return widgets.choice_update(state, key)
 	case ^widgets.Line_Input: return widgets.line_input_update(state, key)
 	}
 	return .Cancelled
@@ -150,11 +153,11 @@ prompt_update :: proc "contextless" (prompt: Prompt, key: widgets.Key) -> widget
 @(private = "file")
 prompt_draw :: proc(prompt: Prompt, theme: widgets.Theme, capabilities: Capabilities, view: ^strings.Builder, inline: ^Inline_View, writer: io.Writer, location: Source_Place) {
 	strings.clear(view)
-	view_writer := strings.builder_to_writer(view)
+	view_writer   := strings.builder_to_writer(view)
 	cursor_column := -1
 	switch state in prompt {
-	case ^widgets.Confirm:    _ = widgets.confirm_view(state^, theme, capabilities, view_writer)
-	case ^widgets.Choice:     _ = widgets.choice_view(state^, theme, capabilities, view_writer)
+	case ^widgets.Confirm: _ = widgets.confirm_view(state^, theme, capabilities, view_writer)
+	case ^widgets.Choice: _ = widgets.choice_view(state^, theme, capabilities, view_writer)
 	case ^widgets.Line_Input:
 		_ = widgets.line_input_view(state^, theme, capabilities, view_writer)
 		if state.status == .Pending do cursor_column = widgets.line_input_cursor_column(state^)

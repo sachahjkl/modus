@@ -19,7 +19,7 @@ FIBER_ENTRY_SHADOW_BYTES :: 0
 Platform_Reactor :: struct {
 	epoll_descriptor: i32,
 	wake_descriptor:  i32,
-	open:             bool,
+	open: bool,
 }
 
 @(private)
@@ -64,7 +64,7 @@ Platform_Fault_Guard :: struct {
 
 	// Naked `rt_sigreturn` trampoline required by Linux x86-64 `SA_RESTORER`.
 	@(private)
-	linux_rt_sigreturn_trampoline :: proc #abi(abi.Naked) () {
+	linux_rt_sigreturn_trampoline :: proc #abi(abi.Naked)() {
 		_ = intrinsics.syscall(linux.SYS_RT_SIGRETURN)
 	}
 
@@ -82,7 +82,7 @@ Platform_Fault_Guard :: struct {
 			return
 		}
 
-		fault_address := info != nil ? info.address : uintptr(0)
+		fault_address := info != nil ?info.address: uintptr(0)
 		kind := Fiber_Fault_Kind.Access_Violation
 		if signal_number == i32(linux.Signal.SIGFPE) {
 			kind = .Divide_By_Zero
@@ -94,15 +94,15 @@ Platform_Fault_Guard :: struct {
 			kind = .Stack_Overflow
 		}
 
-		active.fault = Fiber_Fault{
-			kind          = kind,
+		active.fault = Fiber_Fault {
+			kind = kind,
 			fault_address = fault_address,
 		}
 		active.state = .Faulted
 
 		scheduler := active.scheduler
-		frame := &scheduler.scheduler_frame
-		ucontext := (^Linux_UContext)(raw_context)
+		frame     := &scheduler.scheduler_frame
+		ucontext  := (^Linux_UContext)(raw_context)
 		ucontext.gregs[REG_RIP] = frame.caller_rip
 		ucontext.gregs[REG_RSP] = frame.caller_rsp
 		ucontext.gregs[REG_RBP] = frame.caller_rbp
@@ -113,7 +113,7 @@ Platform_Fault_Guard :: struct {
 		ucontext.gregs[REG_R15] = frame.r15
 		ucontext.gregs[REG_RDI] = frame.rdi
 		ucontext.gregs[REG_RSI] = frame.rsi
-		current_fiber_tls = nil
+		current_fiber_tls       = nil
 	}
 }
 
@@ -134,7 +134,7 @@ platform_stack_alloc :: proc(total_size: int) -> rawptr {
 platform_stack_free :: proc(base: rawptr, total_size: int) {
 	if base == nil || total_size <= 0 do return
 	region := ([^]u8)(base)[:total_size]
-	_ = linux.memory_free(region)
+	_       = linux.memory_free(region)
 }
 
 @(private)
@@ -145,10 +145,10 @@ platform_fault_guard_install :: proc(guard: ^Platform_Fault_Guard) -> bool {
 		if !ok || len(alt_region) < ALT_SIGNAL_STACK_BYTES do return false
 		alt_base := raw_data(alt_region)
 
-		alt := linux.Sig_Alt_Stack{
+		alt := linux.Sig_Alt_Stack {
 			stack_pointer = alt_base,
 			flags         = 0,
-			size          = uintptr(ALT_SIGNAL_STACK_BYTES),
+			size = uintptr(ALT_SIGNAL_STACK_BYTES),
 		}
 		if linux.sigaltstack(&alt, nil) != .NONE {
 			_ = linux.memory_free(alt_region)
@@ -156,8 +156,8 @@ platform_fault_guard_install :: proc(guard: ^Platform_Fault_Guard) -> bool {
 		}
 
 		action: linux.Sig_Action
-		action.handler = rawptr(linux_fiber_signal_handler)
-		action.flags = linux.SA_SIGINFO | linux.SA_ONSTACK | linux.SA_NODEFER | linux.SA_RESTORER
+		action.handler  = rawptr(linux_fiber_signal_handler)
+		action.flags    = linux.SA_SIGINFO | linux.SA_ONSTACK | linux.SA_NODEFER | linux.SA_RESTORER
 		action.restorer = rawptr(linux_rt_sigreturn_trampoline)
 		_ = linux.rt_sigaction(.SIGSEGV, &action, nil)
 		_ = linux.rt_sigaction(.SIGFPE, &action, nil)
@@ -166,7 +166,7 @@ platform_fault_guard_install :: proc(guard: ^Platform_Fault_Guard) -> bool {
 
 		guard.alt_stack_base = alt_base
 		guard.alt_stack_size = ALT_SIGNAL_STACK_BYTES
-		guard.installed = true
+		guard.installed      = true
 		return true
 	} else {
 		// Non-amd64 ucontext fault recovery is not implemented yet.
@@ -177,11 +177,11 @@ platform_fault_guard_install :: proc(guard: ^Platform_Fault_Guard) -> bool {
 @(private)
 platform_fault_guard_uninstall :: proc(guard: ^Platform_Fault_Guard) {
 	if guard == nil || !guard.installed do return
-	disable := linux.Sig_Alt_Stack{flags = linux.SS_DISABLE}
-	_ = linux.sigaltstack(&disable, nil)
+	disable := linux.Sig_Alt_Stack {flags = linux.SS_DISABLE}
+	_        = linux.sigaltstack(&disable, nil)
 	if guard.alt_stack_base != nil {
 		region := ([^]u8)(guard.alt_stack_base)[:guard.alt_stack_size]
-		_ = linux.memory_free(region)
+		_       = linux.memory_free(region)
 	}
 	guard^ = {}
 }
@@ -196,7 +196,7 @@ platform_reactor_init :: proc(reactor: ^Platform_Reactor) -> bool {
 		_ = linux.file_close(i32(ep))
 		return false
 	}
-	event := linux.Epoll_Event{
+	event := linux.Epoll_Event {
 		events = linux.EPOLLIN,
 		data   = 0, // tag 0 reserved for wakeup eventfd
 	}
@@ -206,7 +206,7 @@ platform_reactor_init :: proc(reactor: ^Platform_Reactor) -> bool {
 		return false
 	}
 	reactor.epoll_descriptor = i32(ep)
-	reactor.wake_descriptor = i32(wake)
+	reactor.wake_descriptor  = i32(wake)
 	reactor.open = true
 	return true
 }
@@ -214,17 +214,17 @@ platform_reactor_init :: proc(reactor: ^Platform_Reactor) -> bool {
 @(private)
 platform_reactor_destroy :: proc(reactor: ^Platform_Reactor) {
 	if reactor == nil || !reactor.open do return
-	_ = linux.file_close(reactor.wake_descriptor)
-	_ = linux.file_close(reactor.epoll_descriptor)
+	_        = linux.file_close(reactor.wake_descriptor)
+	_        = linux.file_close(reactor.epoll_descriptor)
 	reactor^ = {}
 }
 
 @(private)
 platform_reactor_wake :: proc(reactor: ^Platform_Reactor) {
 	if reactor == nil || !reactor.open do return
-	one := u64(1)
-	bytes := transmute([8]u8)one
-	_, _ = linux.write(reactor.wake_descriptor, bytes[:])
+	one   := u64(1)
+	bytes := transmute([8]u8) one
+	_, _   = linux.write(reactor.wake_descriptor, bytes[:])
 }
 
 @(private)
@@ -234,8 +234,8 @@ platform_reactor_arm :: proc(reactor: ^Platform_Reactor, descriptor: uintptr, wr
 		_ = linux.epoll_ctl(reactor.epoll_descriptor, linux.EPOLL_CTL_DEL, i32(item.armed_descriptor), nil)
 		item.armed_descriptor = 0
 	}
-	events := (writable ? (linux.EPOLLOUT | linux.EPOLLERR | linux.EPOLLHUP) : (linux.EPOLLIN | linux.EPOLLRDHUP | linux.EPOLLERR | linux.EPOLLHUP)) | linux.EPOLLONESHOT
-	ev := linux.Epoll_Event{
+	events := (writable ? (linux.EPOLLOUT | linux.EPOLLERR | linux.EPOLLHUP): (linux.EPOLLIN | linux.EPOLLRDHUP | linux.EPOLLERR | linux.EPOLLHUP)) | linux.EPOLLONESHOT
+	ev := linux.Epoll_Event {
 		events = events,
 		data   = u64(uintptr(item)),
 	}
@@ -269,12 +269,14 @@ platform_reactor_disarm :: proc(reactor: ^Platform_Reactor, descriptor: uintptr)
 }
 
 @(private)
+@(contract = "blocking")
 platform_reactor_poll :: proc(scheduler: ^Scheduler, timeout_milliseconds: i32) {
 	if scheduler == nil || !scheduler.reactor.open do return
 	events: [256]linux.Epoll_Event
 	count := linux.epoll_wait(scheduler.reactor.epoll_descriptor, events[:], timeout_milliseconds)
 	if count <= 0 do return
-	for index in 0 ..< int(count) {
+
+	for index in 0..<int(count) {
 		ev := events[index]
 		if ev.data == 0 {
 			// Drain eventfd counter.
@@ -282,7 +284,7 @@ platform_reactor_poll :: proc(scheduler: ^Scheduler, timeout_milliseconds: i32) 
 			_, _ = linux.read(scheduler.reactor.wake_descriptor, drain[:])
 			continue
 		}
-		item := (^Fiber)(rawptr(uintptr(ev.data)))
+		item   := (^Fiber)(rawptr(uintptr(ev.data)))
 		status := Wait_Status.Ready
 		if (ev.events & linux.EPOLLERR) != 0 {
 			status = .Error

@@ -1,0 +1,477 @@
+#module window
+
+#import "std:memory"
+#import "std:render"
+#import "std:sys/windows"
+#import "std:text/utf16"
+#import "std:ui"
+
+@(private)
+window_procedure :: proc "win64" (window: windows.HWND, message: u32, word: uintptr, parameter: int) -> int {
+	// Synchronous notifications can arrive inside a system call without a Formula context.
+	if message == windows.WM_CLOSE {
+		_ = windows.PostMessageW(window, windows.WM_APP, 0, 0)
+		return 0
+	}
+	if message == windows.WM_KILLFOCUS {
+		_ = windows.PostMessageW(window, windows.WM_APP + 1, 0, 0)
+	}
+	if message == windows.WM_DPICHANGED {
+		bounds := (^windows.RECT)(rawptr(parameter))
+		_       = windows.SetWindowPos(window, nil, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, windows.SWP_NOZORDER | windows.SWP_NOACTIVATE)
+		_       = windows.InvalidateRect(window, nil, windows.FALSE)
+		return 0
+	}
+	native := (^Native_Window)(rawptr(windows.GetWindowLongPtrW(window, windows.GWLP_USERDATA)))
+	if native != nil {
+		saved := native.saved_context
+		push_context saved {
+			if native.host.state.title_bar {
+				result, handled := caption_message(native, message, word, parameter)
+				if handled do return result
+			}
+			if message == windows.WM_SETCURSOR && (parameter & 0xFFFF) == windows.HTCLIENT {
+				set_client_cursor(.Arrow if native.caption_pressed != 0 else native.host.state.cursor)
+				return 1
+			}
+		}
+	}
+	if message == windows.WM_SIZE {
+		if native != nil do native.dirty = true
+		if word != windows.SIZE_MINIMIZED do _ = windows.InvalidateRect(window, nil, windows.FALSE)
+		return 0
+	}
+	// DefWindowProc runs its own message loop while the user drags a border.
+	if message == windows.WM_ENTERSIZEMOVE || message == windows.WM_EXITSIZEMOVE || message == windows.WM_PAINT {
+		if native != nil {
+			if message != windows.WM_PAINT {
+				native.sizing = message == windows.WM_ENTERSIZEMOVE
+			} else if native.sizing && !native.painting {
+				saved := native.saved_context
+				push_context saved {
+					if !paint_window(native) do native.host.failed = true
+				}
+				return 0
+			}
+		}
+	}
+	if message == windows.WM_PAINT {
+		_ = windows.PostMessageW(window, windows.WM_APP + 2, 0, 0)
+	}
+	return windows.DefWindowProcW(window, message, word, parameter)
+}
+
+@(private)
+virtual_key :: proc(code: uintptr, control: bool) -> ui.Key {
+	if control {
+		switch code {
+		case windows.VK_OEM_PLUS, windows.VK_ADD: return .Zoom_In
+		case windows.VK_OEM_MINUS, windows.VK_SUBTRACT: return .Zoom_Out
+		case '0', windows.VK_NUMPAD0: return .Zoom_Reset
+		}
+	}
+	if code >= 'A' && code <= 'Z' do return ui.Key(int(ui.Key.A) + int(code) - 'A')
+	if code >= windows.VK_F1 && code <= windows.VK_F12 do return ui.Key(int(ui.Key.F1) + int(code) - windows.VK_F1)
+	switch code {
+	case windows.VK_TAB: return .Tab
+	case windows.VK_RETURN: return .Enter
+	case windows.VK_ESCAPE: return .Escape
+	case windows.VK_SPACE: return .Space
+	case windows.VK_LEFT: return .Left
+	case windows.VK_RIGHT: return .Right
+	case windows.VK_UP: return .Up
+	case windows.VK_DOWN: return .Down
+	case windows.VK_HOME: return .Home
+	case windows.VK_END: return .End
+	case windows.VK_BACK: return .Backspace
+	case windows.VK_DELETE: return .Delete
+	}
+	return .None
+}
+
+@(private)
+clipboard_write :: proc(window: windows.HWND, text: string) {
+	count := utf16.encode_count(text) + 1
+	block := windows.GlobalAlloc(windows.GMEM_MOVEABLE, uint(count * 2))
+	if block == nil do return
+	transferred := false
+	defer {
+		if !transferred do _ = windows.GlobalFree(block)
+	}
+	data := windows.GlobalLock(block)
+	if data == nil do return
+	_, encoded := utf16.encode_terminated(([^]u16)(data)[:count], text)
+	_ = windows.GlobalUnlock(block)
+	if !encoded || !bool(windows.OpenClipboard(window)) do return
+	defer _ = windows.CloseClipboard()
+	if bool(windows.EmptyClipboard()) {
+		transferred = windows.SetClipboardData(windows.CF_UNICODETEXT, block) != nil
+	}
+}
+
+@(private)
+clipboard_read :: proc(window: windows.HWND, allocator: Allocator) -> string {
+	if !bool(windows.OpenClipboard(window)) do return ""
+	defer _ = windows.CloseClipboard()
+	block := windows.GetClipboardData(windows.CF_UNICODETEXT)
+	if block == nil do return ""
+	data := windows.GlobalLock(block)
+	if data == nil do return ""
+	defer _ = windows.GlobalUnlock(block)
+	units := ([^]u16)(data)[:int(windows.GlobalSize(block) / 2)]
+	count := 0
+
+	for count < len(units) && units[count] != 0 do count += 1
+
+	text, _ := utf16.decode_alloc(units[:count], .Replace, allocator)
+	return text
+}
+
+@(private)
+deliver :: proc(host: ^Host, window: windows.HWND, event: ui.Event) -> bool {
+	if !dispatch(host, event) do return false
+	if len(host.state.clipboard.copy) != 0 do clipboard_write(window, host.state.clipboard.copy)
+	if host.state.clipboard.paste {
+		text := clipboard_read(window, host.allocator)
+		if len(text) != 0 {
+			defer memory.free_string(text, host.allocator)
+			return dispatch(host, {kind = .Paste, text = text})
+		}
+	}
+	return true
+}
+
+@(private)
+Native_Window :: struct {
+	saved_context:    Context,
+	sizing, painting: bool,
+	host:   ^Host,
+	owner:  ^Native_Window,
+	handle: windows.HWND,
+	high_surrogate: u16,
+	wheel:         int,
+	wheel_control: bool,
+	tracking, dirty:  bool,
+	caption_tracking: bool,
+	caption_hover, caption_pressed: int,
+	caption_buttons: [len(CAPTION_HITS)]ui.Rect,
+	caption_drag:    ui.Rect,
+}
+
+@(private)
+paint_window :: proc(native: ^Native_Window) -> bool {
+	window := native.handle
+	host   := native.host
+	native.painting = true
+	defer native.painting = false
+	region: windows.PAINTSTRUCT
+	device := windows.BeginPaint(window, &region)
+	if device == nil do return false
+	defer _ = windows.EndPaint(window, &region)
+	if host.closing || bool(windows.IsIconic(window)) do return true
+	client: windows.RECT
+	if !bool(windows.GetClientRect(window, &client)) do return false
+	width, height := int(client.right), int(client.bottom)
+	if width <= 0 || height <= 0 do return true
+	host.state.maximized = bool(windows.IsZoomed(window))
+	dpi := int(windows.GetDpiForWindow(window))
+	if dpi <= 0 do return false
+	resized        := width != host.renderer.width || height != host.renderer.height
+	previous_scale := host.state.scale_120
+	if !prepare_frame(host, width, height, (dpi * 120 + 48) / 96) do return false
+	if resized && host.driver.attach != nil {
+		host.direct = render.attach(&host.renderer, {kind = .Win32, window = rawptr(window)})
+		if !host.direct do return false
+	}
+	if resized || previous_scale != host.state.scale_120 || native.dirty || host.direct {
+		previous_cursor := host.state.cursor
+		if !paint(host) {
+			host.closing = true
+			return !host.failed
+		}
+		native.dirty = false
+		if host.state.title_bar do update_caption_hit_areas(native, width)
+		if host.state.cursor != previous_cursor do refresh_client_cursor(native)
+	}
+	if !host.direct do _ = windows.framebuffer_present(windows.Handle(device), host.pixels, width, height)
+	return true
+}
+
+@(private)
+open_window :: proc(native: ^Native_Window, title: string, window_class: ^windows.WNDCLASSEXW) -> bool {
+	host        := native.host
+	name, error := utf16.encode_alloc(title, host.allocator)
+	if error != .None do return false
+	defer memory.free_slice(name, host.allocator)
+	style := windows.WS_CAPTION | windows.WS_SYSMENU
+	owner: windows.HWND
+	if native.owner == nil {
+		style = windows.WS_OVERLAPPEDWINDOW
+	} else {
+		style |= windows.WS_POPUP
+		owner  = native.owner.handle
+	}
+	window := windows.CreateWindowExW(0, window_class.lpszClassName, windows.wstring(&name[0]), style,
+		windows.CW_USEDEFAULT, windows.CW_USEDEFAULT, i32(host.width), i32(host.height), owner, nil, window_class.hInstance, nil)
+	if window == nil do return false
+	native.handle        = window
+	native.saved_context = context
+	_ = windows.SetWindowLongPtrW(window, windows.GWLP_USERDATA, int(rawptr(native)))
+	if host.refresh_milliseconds > 0 && windows.SetTimer(window, 1, u32(host.refresh_milliseconds), nil) == 0 do return false
+	dpi := windows.GetDpiForWindow(owner if owner != nil else window)
+	if dpi == 0 || max(host.width, host.height) * int(dpi) > 2147483647 * 96 do return false
+	bounds := windows.RECT {right = i32((host.width * int(dpi) + 48) / 96), bottom = i32((host.height * int(dpi) + 48) / 96)}
+	if !host.state.title_bar && !bool(windows.AdjustWindowRectExForDpi(&bounds, style, windows.FALSE, 0, dpi)) do return false
+	width  := bounds.right - bounds.left
+	height := bounds.bottom - bounds.top
+	x, y: i32
+	flags := windows.SWP_NOZORDER | windows.SWP_NOACTIVATE
+	if host.state.title_bar do flags |= windows.SWP_FRAMECHANGED
+	if owner == nil {
+		monitor := windows.MonitorFromWindow(window, windows.MONITOR_DEFAULTTONEAREST)
+		info    := windows.MONITORINFO {cbSize = u32(size_of(windows.MONITORINFO))}
+		frame: windows.RECT
+		if !bool(windows.GetMonitorInfoW(monitor, &info)) || !bool(windows.GetWindowRect(window, &frame)) do return false
+		work  := info.rcWork
+		width  = min(width, work.right - work.left)
+		height = min(height, work.bottom - work.top)
+		x      = max(work.left, min(frame.left, work.right - width))
+		y      = max(work.top, min(frame.top, work.bottom - height))
+	} else {
+		frame: windows.RECT
+		if !bool(windows.GetWindowRect(owner, &frame)) do return false
+		x = frame.left + (frame.right - frame.left - width) / 2
+		y = frame.top + (frame.bottom - frame.top - height) / 2
+	}
+	if !bool(windows.SetWindowPos(window, nil, x, y, width, height, flags)) do return false
+	if owner != nil {
+		if windows.GetCapture() == owner do _ = windows.ReleaseCapture()
+		_ = windows.EnableWindow(owner, windows.FALSE)
+	}
+	_ = windows.ShowWindow(window, windows.SW_SHOWNORMAL)
+	if owner != nil do _ = windows.SetFocus(window)
+	_ = windows.InvalidateRect(window, nil, windows.FALSE)
+	return paint_window(native)
+}
+
+@(private)
+close_window :: proc(native: ^Native_Window) -> ^Native_Window {
+	owner := native.owner
+	// Win32 chooses the next active window during destruction.
+	if owner != nil do _ = windows.EnableWindow(owner.handle, windows.TRUE)
+	if native.handle != nil do _ = windows.DestroyWindow(native.handle)
+	if owner != nil {
+		memory.free_ptr(native, owner.host.allocator)
+		dismiss_child(owner.host)
+		_ = windows.SetFocus(owner.handle)
+		owner.dirty = true
+		_ = windows.InvalidateRect(owner.handle, nil, windows.FALSE)
+	}
+	return owner
+}
+
+@(private)
+run_host :: proc(host: ^Host, title: string) -> bool {
+	if host.backend != .Auto && host.backend != .Win32 do return false
+	previous := windows.SetThreadDpiAwarenessContext(windows.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+	if previous == nil do return false
+	defer _ = windows.SetThreadDpiAwarenessContext(previous)
+	class_name := utf16.literal("Formula.UI.Window")
+	instance   := windows.GetModuleHandleW(nil)
+	icon_name  := windows.LPCWSTR(rawptr(uintptr(1)))
+	icon := windows.LoadImageW(instance, icon_name, windows.IMAGE_ICON,
+		windows.GetSystemMetrics(windows.SM_CXICON), windows.GetSystemMetrics(windows.SM_CYICON), 0)
+	icon_small := windows.LoadImageW(instance, icon_name, windows.IMAGE_ICON,
+		windows.GetSystemMetrics(windows.SM_CXSMICON), windows.GetSystemMetrics(windows.SM_CYSMICON), 0)
+	window_class := windows.WNDCLASSEXW {
+		cbSize        = u32(size_of(windows.WNDCLASSEXW)),
+		style         = windows.CS_DBLCLKS,
+		lpfnWndProc   = window_procedure,
+		hInstance     = instance,
+		hCursor       = windows.LoadCursorW(nil, cursor_resource(.Arrow)),
+		hIcon         = windows.HICON(icon),
+		hIconSm       = windows.HICON(icon_small),
+		lpszClassName = windows.wstring(&class_name[0]),
+	}
+	// The class stays registered for subsequent calls to run.
+	if windows.RegisterClassExW(&window_class) == 0 {
+		error := windows.GetLastError()
+		if icon != nil do _ = windows.DestroyIcon(windows.HICON(icon))
+		if icon_small != nil do _ = windows.DestroyIcon(windows.HICON(icon_small))
+		if error != 1410 do return false
+	}
+	root := Native_Window {host = host}
+	top  := &root
+	defer {
+		for top != nil do top = close_window(top)
+	}
+	if !open_window(top, title, &window_class) do return false
+	message: windows.MSG
+
+	for {
+		// A timer or paint pass can close an owner while its modal is active.
+		for native := top; native != nil; {
+			owner := native.owner
+			if native.host.failed do return false
+			if native.host.closing {
+				for top != native do top = close_window(top)
+
+				top = close_window(top)
+			}
+			native = owner
+		}
+
+		if top == nil do return true
+		if top.host.child != nil {
+			child, error := memory.new(Native_Window, top.host.allocator)
+			if error != .None do return false
+			child.owner = top
+			child.host  = top.host.child
+			top         = child
+			if !child.host.closing && !open_window(child, child.host.title, &window_class) do return false
+			continue
+		}
+		if !bool(windows.PeekMessageW(&message, nil, 0, 0, windows.PM_REMOVE)) {
+			if !bool(windows.WaitMessage()) do return false
+			continue
+		}
+		if message.message == windows.WM_QUIT do return true
+		native := top
+
+		for native != nil && native.handle != message.hwnd do native = native.owner
+
+		if native == nil {
+			_ = windows.TranslateMessage(&message)
+			_ = windows.DispatchMessageW(&message)
+			continue
+		}
+		host   := native.host
+		window := native.handle
+		event: ui.Event
+		bytes: [6]u8
+		kind := message.message
+		// Input queued before EnableWindow must not reach a disabled owner.
+		if native != top && ((kind >= windows.WM_KEYFIRST && kind <= windows.WM_KEYLAST) ||
+			(kind >= windows.WM_NCMOUSEMOVE && kind <= windows.WM_NCMBUTTONDOWN) ||
+			(kind >= windows.WM_MOUSEFIRST && kind <= windows.WM_MOUSEHWHEEL) || kind == windows.WM_MOUSELEAVE) {
+			continue
+		}
+		if native.caption_pressed != 0 && (kind == windows.WM_MOUSEMOVE || kind == windows.WM_LBUTTONUP) {
+			_ = windows.DispatchMessageW(&message)
+			continue
+		}
+		switch kind {
+		case windows.WM_TIMER:
+			if message.wParam != 1 do continue
+			event.kind = .Tick
+		case windows.WM_APP, windows.WM_CLOSE:
+			host.closing = true
+			continue
+		case windows.WM_APP + 1:
+			native.high_surrogate = 0
+			native.wheel    = 0
+			native.tracking = false
+			caption_hover(native, 0)
+			if windows.GetCapture() == window do _ = windows.ReleaseCapture()
+			event.kind = .Blur
+		case windows.WM_APP + 2:
+			_ = windows.InvalidateRect(window, nil, windows.FALSE)
+			continue
+		case windows.WM_PAINT:
+			if !paint_window(native) do return false
+			continue
+		case windows.WM_KEYDOWN, windows.WM_SYSKEYDOWN:
+			control := host.zoom != nil && windows.GetKeyState(windows.VK_CONTROL) < 0 &&
+			windows.GetKeyState(windows.VK_MENU) >= 0 && windows.GetKeyState(0x5B) >= 0 && windows.GetKeyState(0x5C) >= 0
+			event.key = virtual_key(message.wParam, control)
+			if event.key == .None || (kind == windows.WM_SYSKEYDOWN && event.key == .F4) {
+				_ = windows.TranslateMessage(&message)
+				_ = windows.DispatchMessageW(&message)
+				continue
+			}
+			event.kind = .Key_Down
+		case windows.WM_CHAR:
+			unit := u16(message.wParam)
+			if utf16.is_high_surrogate(u32(unit)) {
+				native.high_surrogate = unit
+				continue
+			}
+			units := [2]u16 {native.high_surrogate, unit}
+			native.high_surrogate = 0
+			if unit < 32 || unit == 127 do continue
+			start := 1
+			if units[0] != 0 do start = 0
+			count, ok := utf16.decode(bytes[:], units[start:], .Replace)
+			if !ok do continue
+			event.kind = .Text
+			event.text = transmute(string) bytes[:count]
+		case windows.WM_MOUSELEAVE:
+			native.tracking = false
+			if native.caption_hover != 0 do continue
+			event.kind = .Move
+			event.x    = -1
+			event.y    = -1
+		case windows.WM_MOUSEMOVE, windows.WM_LBUTTONDOWN, windows.WM_LBUTTONDBLCLK, windows.WM_LBUTTONUP, windows.WM_MOUSEWHEEL, windows.WM_RBUTTONDOWN:
+			point := message_point(message.lParam)
+			event.x, event.y     = int(point.x), int(point.y)
+			native.caption_hover = 0
+			switch kind {
+			case windows.WM_RBUTTONDOWN:
+				event.kind = .Context_Menu
+			case windows.WM_MOUSEMOVE:
+				if !native.tracking {
+					track := windows.TRACKMOUSEEVENT {cbSize = u32(size_of(windows.TRACKMOUSEEVENT)), dwFlags = windows.TME_LEAVE, hwndTrack = window}
+					native.tracking = bool(windows.TrackMouseEvent(&track))
+				}
+				event.kind = .Move
+			case windows.WM_LBUTTONDOWN, windows.WM_LBUTTONDBLCLK:
+				_ = windows.SetCapture(window)
+				event.kind   = .Press
+				event.clicks = 1
+				if kind == windows.WM_LBUTTONDBLCLK do event.clicks = 2
+			case windows.WM_LBUTTONUP:
+				if windows.GetCapture() == window do _ = windows.ReleaseCapture()
+				event.kind = .Release
+			case windows.WM_MOUSEWHEEL:
+				if !bool(windows.ScreenToClient(window, &point)) do continue
+				control := message.wParam & windows.MK_CONTROL != 0
+				if control != native.wheel_control {
+					native.wheel_control = control
+					native.wheel         = 0
+				}
+				event.x       = int(point.x)
+				event.y       = int(point.y)
+				native.wheel += int(i16((message.wParam >> 16) & 0xFFFF))
+				event.wheel   = native.wheel / int(windows.WHEEL_DELTA)
+				native.wheel %= int(windows.WHEEL_DELTA)
+				if event.wheel == 0 do continue
+				event.kind = .Wheel
+			}
+			scale  := f64(max(1, host.state.scale_120)) / 120
+			event.x = logical_coordinate(event.x, scale)
+			event.y = logical_coordinate(event.y, scale)
+		case:
+			_ = windows.DispatchMessageW(&message)
+			continue
+		}
+		if event.kind == .Wheel {
+			if message.wParam & windows.MK_SHIFT != 0 do event.modifiers += { .Shift }
+			if message.wParam & windows.MK_CONTROL != 0 do event.modifiers += { .Ctrl }
+		} else {
+			if windows.GetKeyState(windows.VK_SHIFT) < 0 do event.modifiers += { .Shift }
+			if windows.GetKeyState(windows.VK_CONTROL) < 0 do event.modifiers += { .Ctrl }
+		}
+		if windows.GetKeyState(windows.VK_MENU) < 0 do event.modifiers += { .Alt }
+		if windows.GetKeyState(0x5B) < 0 || windows.GetKeyState(0x5C) < 0 do event.modifiers += { .Super }
+		if event.kind == .Key_Down || event.kind == .Text do event.repeated = (message.lParam & (1 << 30)) != 0
+		if !deliver(host, window, event) do host.closing = true
+		if (event.kind == .Move && kind != windows.WM_MOUSELEAVE) || event.kind == .Press || event.kind == .Release {
+			set_client_cursor(host.state.cursor)
+		}
+		if event.kind == .Key_Down && !host.closing && !host.state.consumed && host.state.event.kind == .Key_Down {
+			if event.key != .Zoom_In && event.key != .Zoom_Out && event.key != .Zoom_Reset do _ = windows.TranslateMessage(&message)
+		}
+		if !native.dirty do _ = windows.InvalidateRect(window, nil, windows.FALSE)
+		native.dirty = true
+	}
+}

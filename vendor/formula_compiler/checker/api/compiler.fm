@@ -1,0 +1,123 @@
+#module compiler
+
+Workspace :: distinct int
+Workspace_Mode :: enum int { Add, Modify }
+Workspace_System :: enum int { Default, Linux, Windows, Modus, Freestanding }
+Host_Os :: enum int { Unknown, Linux, Windows }
+Collection :: struct { name: string, folder: string }
+Workspace_Options :: struct {
+	system:      Workspace_System,
+	mode:        Workspace_Mode,
+	collections: []Collection,
+}
+
+Message_Kind :: enum int { Complete, Typechecked, Phase, Output, Parsed }
+Phase :: enum int { None, Typechecked_All, Generated_All, Parsed_All }
+Declaration_Kind :: enum int { Constant, Variable, Procedure, Type }
+Source_Span :: struct { file: string, start: int, end: int }
+
+Type_Ref :: struct {
+	workspace:  Workspace,
+	generation: u32,
+	index:      int,
+	kind:       Type_Kind,
+	name:       string,
+	size:       int,
+	alignment:  int,
+}
+
+Field :: struct { name: string, type: Type_Ref, offset: int }
+
+Declaration :: struct {
+	workspace:  Workspace,
+	generation: u32,
+	index:      int,
+	name:       string,
+	module:     string,
+	kind:       Declaration_Kind,
+	type:       Type_Ref,
+	span:       Source_Span,
+}
+
+Severity :: enum u8 { Error, Warning, Suggestion, Silent }
+Note_Kind :: enum u8 { Help, Note, Expected }
+Diagnostic_Note :: struct {
+	kind:        Note_Kind,
+	message:     string,
+	replacement: string,
+	exact_edit:  bool,
+	file:        string,
+	line:        int,
+}
+
+Diagnostic :: struct {
+	severity: Severity,
+	rule_id:  string,
+	message:  string,
+	span:     Source_Span,
+	line:     int,
+	column:   int,
+	notes:    []Diagnostic_Note,
+}
+
+Input :: struct { path: string, hash: string }
+Modification_Kind :: enum u8 { Remove, Replace, Body }
+Modification :: struct {
+	module:      string,
+	name:        string,
+	phase:       Message_Kind,
+	kind:        Modification_Kind,
+	before_hash: string,
+	after_hash:  string,
+}
+
+Procedure :: struct {
+	name:        string,
+	module:      string,
+	symbol:      int,
+	span:        Source_Span,
+	output_name: string,
+	start:       int,
+	size:        int,
+	is_foreign:  bool,
+}
+
+Foreign_Import :: struct { name: string, library: string, place: int, slot: int }
+Module_Import :: struct {
+	source_module: string,
+	target_module: string,
+	source_index:  int,
+	target_index:  int,
+}
+
+Output :: struct {
+	available:         bool,
+	code_size:         int,
+	rodata_start:      int,
+	rodata_size:       int,
+	data_start:        int,
+	context_place:     int,
+	startup_place:     int,
+	arguments_place:   int,
+	environment_place: int,
+}
+
+Build_Result :: struct {
+	ok: bool,
+	diagnostics:   []Diagnostic,
+	declarations:  []Declaration,
+	inputs:        []Input,
+	modifications: []Modification,
+	procedures:    []Procedure,
+	foreign_imports: []Foreign_Import,
+	imports:         []Module_Import,
+	output: Output,
+}
+
+Message :: struct {
+	kind:        Message_Kind,
+	declaration: Declaration,
+	phase:       Phase,
+	checked:     int,
+	result:      Build_Result,
+}

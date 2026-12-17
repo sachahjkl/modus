@@ -1,0 +1,250 @@
+#module migration
+
+#import "../checker"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:strings"
+
+@(private)
+yield_fixed_array :: proc(view: checker.Semantic_View, type: checker.Type_Id) -> bool {
+	info := checker.semantic_type_info(view, type)
+	return info.kind == .Array && info.index_enum == checker.TYPE_INVALID && !info.is_soa && !info.is_aosoa
+}
+
+@(private)
+yield_scalar :: proc(view: checker.Semantic_View, type: checker.Type_Id) -> bool {
+	#partial switch checker.semantic_type_info(view, checker.semantic_underlying_type(view, type)).kind {
+	case .Int, .Float, .Bool, .String, .Enum, .Untyped_Int, .Untyped_Float, .Untyped_Bool, .Untyped_String:
+		return true
+	}
+	return false
+}
+
+@(private)
+yield_local :: proc(view: checker.Semantic_View, node: u32) -> bool {
+	symbol := checker.semantic_symbol(view, node)
+	local, is_local := checker.semantic_local(view, symbol)
+	return is_local && !local.is_ref && !local.is_soa_ref && local.static_symbol == 0
+}
+
+@(private)
+yield_number :: proc(view: checker.Semantic_View, node: u32, expected: u64) -> bool {
+	item := checker.semantic_node(view, node)
+	if item.kind != .Expr_Int do return false
+	value, valid := lexer.parse_integer_literal(checker.semantic_token_text(view, item.token))
+	return valid && value == expected
+}
+
+// `len` must resolve to the builtin and take a single plain identifier.
+@(private)
+yield_length_argument :: proc(view: checker.Semantic_View, node: u32, first: u32) -> u32 {
+	item := checker.semantic_node(view, node)
+	if item.kind != .Expr_Call || item.token != first + 1 || item.b == parser.NO_NODE do return parser.NO_NODE
+	if checker.semantic_symbol(view, node) != checker.BUILTIN_SYMBOL_BASE + checker.BUILTIN_LEN &&
+	checker.semantic_symbol(view, item.a) != checker.BUILTIN_SYMBOL_BASE + checker.BUILTIN_LEN do return parser.NO_NODE
+	callee   := checker.semantic_node(view, item.a)
+	argument := checker.semantic_node(view, item.b)
+	if callee.kind != .Expr_Ident || callee.token != first || argument.kind != .Expr_Ident ||
+	argument.token != first + 2 || argument.next != parser.NO_NODE ||
+	checker.semantic_token_kind(view, first + 3) != .Right_Paren do return parser.NO_NODE
+	return item.b
+}
+
+// A deliberately small value grammar keeps evaluation independent of storage and call effects.
+// The depth limit makes long operator chains ineligible without recursing over their full length.
+@(private)
+yield_value :: proc(view: checker.Semantic_View, node: u32, destination: u32, depth: int = 0) -> bool {
+	if node == parser.NO_NODE || depth == 64 || !yield_scalar(view, checker.semantic_type(view, node)) do return false
+	item := checker.semantic_node(view, node)
+	#partial switch item.kind {
+	case .Expr_Int, .Expr_Float, .Expr_Bool, .Expr_String, .Expr_Char:
+		return true
+	case .Expr_Ident:
+		return checker.semantic_symbol(view, node) != destination && yield_local(view, node)
+	case .Expr_Binary:
+		return yield_value(view, item.a, destination, depth + 1) &&
+		yield_value(view, item.b, destination, depth + 1)
+	case .Expr_Unary:
+		#partial switch checker.semantic_token_kind(view, item.token) {
+		case .Plus, .Minus, .Bang, .Tilde:
+			return yield_value(view, item.a, destination, depth + 1)
+		}
+	}
+	return false
+}
+
+@(private = "file")
+yield_construction :: proc(batch: ^checker.Batch, view: checker.Semantic_View, declaration: u32) {
+	text := checker.semantic_source(view)
+	decl := checker.semantic_node(view, declaration)
+	loop := checker.semantic_node(view, decl.next)
+	if decl.flags != 0 || decl.attribute_metadata != parser.NO_NODE || decl.b == parser.NO_NODE ||
+	decl.c != parser.NO_NODE || decl.a == parser.NO_NODE || checker.semantic_node_next(view, decl.a) != parser.NO_NODE ||
+	loop.kind != .Stmt_For_Range || loop.flags != 0 || loop.attribute_metadata != parser.NO_NODE ||
+	checker.semantic_type(view, decl.next) != checker.TYPE_INT || !yield_local(view, decl.a) do return
+	array := checker.semantic_node(view, decl.b)
+	type  := checker.semantic_type(view, decl.a)
+	if array.kind != .Type_Array || array.flags != 0 || !yield_fixed_array(view, type) do return
+	array_type := checker.semantic_type_info(view, type)
+	if !yield_scalar(view, array_type.element_type) ||
+	!yield_number(view, array.a, u64(array_type.array_length)) do return
+	element   := checker.semantic_node(view, array.b)
+	first     := decl.token
+	for_token := loop.token - 1
+	if checker.semantic_token_kind(view, first + 1) != .Colon || array.token != first + 2 ||
+	checker.semantic_node(view, array.a).token != first + 3 || checker.semantic_token_kind(view, first + 4) != .Right_Bracket ||
+	element.kind != .Type_Named || element.a != 0 || element.b != parser.NO_NODE || element.token != first + 5 ||
+	checker.semantic_token_kind(view, for_token) != .Keyword_For ||
+	!(for_token == first + 6 || (for_token == first + 7 && checker.semantic_token_kind(view, first + 6) == .Semicolon)) ||
+	checker.semantic_token_kind(view, loop.token + 1) != .Keyword_In || checker.semantic_node(view, loop.a).token != loop.token + 2 ||
+	!yield_number(view, loop.a, 0) || checker.semantic_token_kind(view, loop.token + 3) != .Dot_Dot_Less do return
+
+	destination := checker.semantic_symbol(view, decl.a)
+	upper       := loop.token + 4
+	last_bound  := upper
+	length      := checker.semantic_token_text(view, checker.semantic_node(view, array.a).token)
+	if !yield_number(view, loop.b, u64(array_type.array_length)) || checker.semantic_node(view, loop.b).token != upper {
+		argument := yield_length_argument(view, loop.b, upper)
+		if argument == parser.NO_NODE || checker.semantic_symbol(view, argument) != destination do return
+		last_bound += 3
+	} else {
+		length = checker.semantic_token_text(view, upper)
+	}
+	block := checker.semantic_node(view, loop.c)
+	open  := last_bound + 1
+	if block.kind != .Stmt_Block || block.token != open || block.a == parser.NO_NODE ||
+	checker.semantic_token_kind(view, open) != .Left_Brace do return
+
+	assignment := block.a
+
+	for checker.semantic_node_next(view, assignment) != parser.NO_NODE {
+		step := checker.semantic_node(view, assignment)
+		if step.kind != .Stmt_Var_Decl || step.flags != 0 || step.attribute_metadata != parser.NO_NODE ||
+		step.b != parser.NO_NODE || step.a == parser.NO_NODE || checker.semantic_node_next(view, step.a) != parser.NO_NODE ||
+		step.c == parser.NO_NODE || checker.semantic_node_next(view, step.c) != parser.NO_NODE ||
+		!yield_value(view, step.c, destination) do return
+		assignment = step.next
+	}
+
+	store := checker.semantic_node(view, assignment)
+	if store.kind != .Stmt_Assign || store.flags != 0 || store.attribute_metadata != parser.NO_NODE ||
+	checker.semantic_token_kind(view, store.token) != .Assign || store.a == parser.NO_NODE || checker.semantic_node_next(view, store.a) != parser.NO_NODE ||
+	store.b == parser.NO_NODE || checker.semantic_node_next(view, store.b) != parser.NO_NODE ||
+	!yield_value(view, store.b, destination) do return
+	target := checker.semantic_node(view, store.a)
+	if target.kind != .Expr_Index || checker.semantic_node_kind(view, target.a) != .Expr_Ident || checker.semantic_node_kind(view, target.b) != .Expr_Ident ||
+	checker.semantic_symbol(view, target.a) != destination || checker.semantic_symbol(view, target.b) != checker.semantic_symbol(view, decl.next) ||
+	checker.semantic_type(view, store.a) != array_type.element_type do return
+	target_first := checker.semantic_node(view, target.a).token
+	if target_first + 4 != store.token || target.token != target_first + 1 || checker.semantic_node(view, target.b).token != target_first + 2 ||
+	checker.semantic_token_kind(view, target_first + 3) != .Right_Bracket do return
+	close := checker.semantic_group_close(view, open)
+	if close <= store.token + 1 || !expression_clear_gaps(view, first, close) do return
+
+	if strings.contains_byte(text[checker.semantic_token(view, first).start:checker.semantic_token(view, element.token).start], '\n') ||
+	strings.contains_byte(text[checker.semantic_token(view, upper).start:checker.semantic_token(view, open).start], '\n') do return
+	separator := text[checker.semantic_token(view, element.token).start + checker.semantic_token(view, element.token).length:checker.semantic_token(view, for_token).start]
+	newline   := strings.index_byte(separator, '\n')
+	if newline >= 0 && strings.contains_byte(separator[newline + 1:], '\n') do return
+	prefix := text[checker.semantic_token(view, for_token).start:checker.semantic_token(view, upper).start]
+	right  := checker.semantic_token(view, store.token + 1).start
+	if strings.contains_byte(text[checker.semantic_token(view, target_first).start:right], '\n') do return
+	body     := text[checker.semantic_token(view, open).start:checker.semantic_token(view, target_first).start]
+	tail_end := checker.semantic_token(view, close).start + checker.semantic_token(view, close).length
+	tail     := text[right:tail_end]
+	if assignment == block.a {
+		if target_first != open + 1 do return
+		body = text[checker.semantic_token(view, open).start + checker.semantic_token(view, open).length:checker.semantic_token(view, target_first).start]
+		if !strings.contains_byte(body, '\n') do body = " "
+		expression_last := close - 1
+		if checker.semantic_token_kind(view, expression_last) == .Semicolon do expression_last -= 1
+		if checker.semantic_token_kind(view, expression_last) == .Semicolon do return
+		expression_end := checker.semantic_token(view, expression_last).start + checker.semantic_token(view, expression_last).length
+		if checker.semantic_token_kind(view, close - 1) == .Semicolon &&
+		strings.contains_byte(text[expression_end:checker.semantic_token(view, close - 1).start], '\n') do return
+		closing_gap := text[checker.semantic_token(view, close - 1).start + checker.semantic_token(view, close - 1).length:checker.semantic_token(view, close).start]
+		if strings.contains_byte(closing_gap, '\n') {
+			tail = strings.concatenate({text[right:expression_end], closing_gap}, batch.scratch) or_else ""
+			if tail == "" do return
+		} else {
+			tail = text[right:expression_end]
+		}
+	}
+	marker := " yield " if assignment != block.a else " yield"
+	replacement := strings.concatenate({
+			checker.semantic_token_text(view, first), " := ", checker.semantic_token_text(view, element.token), ".[",
+			prefix, length, marker, body, tail, "]",
+		}, batch.scratch) or_else ""
+	if replacement == "" do return
+	start := int(checker.semantic_token(view, first).start)
+	checker.report(batch, start, int(tail_end) - start, "the loop can construct the array with `yield`", replacement)
+}
+
+@(private = "file")
+yield_collection :: proc(batch: ^checker.Batch, view: checker.Semantic_View, literal: u32) {
+	item := checker.semantic_node(view, literal)
+	if item.c == parser.NO_NODE || item.d == parser.NO_NODE || item.b == parser.NO_NODE ||
+	!yield_fixed_array(view, checker.semantic_type(view, literal)) do return
+	bounds  := checker.semantic_node(view, item.c)
+	binding := checker.semantic_node(view, item.d)
+	if bounds.kind != .Switch_Range || bounds.flags != 0 || binding.next != parser.NO_NODE ||
+	!yield_number(view, bounds.a, 0) || !yield_local(view, item.d) ||
+	bounds.token != binding.token + 3 || checker.semantic_node(view, bounds.a).token != bounds.token - 1 ||
+	checker.semantic_token_kind(view, binding.token + 1) != .Keyword_In do return
+	argument := yield_length_argument(view, bounds.b, bounds.token + 1)
+	if argument == parser.NO_NODE || !yield_local(view, argument) ||
+	!yield_fixed_array(view, checker.semantic_type(view, argument)) do return
+	if checker.semantic_type_info(view, checker.semantic_type(view, literal)).array_length !=
+	checker.semantic_type_info(view, checker.semantic_type(view, argument)).array_length do return
+	value := checker.semantic_node(view, item.b)
+	index := checker.semantic_node(view, value.a) if value.kind == .Expr_Selector else value
+	if index.kind != .Expr_Index || checker.semantic_node_kind(view, index.a) != .Expr_Ident || checker.semantic_node_kind(view, index.b) != .Expr_Ident ||
+	checker.semantic_symbol(view, index.a) != checker.semantic_symbol(view, argument) ||
+	checker.semantic_symbol(view, index.b) != checker.semantic_symbol(view, item.d) ||
+	!yield_scalar(view, checker.semantic_type(view, item.b)) do return
+	if value.kind == .Expr_Selector {
+		// Copying the row must not move relative storage or introduce a volatile read.
+		record := checker.semantic_type_info(view, checker.semantic_type(view, value.a))
+		if record.kind != .Struct || record.is_raw_union || record.has_placed_fields do return
+		field := checker.semantic_symbol(view, item.b)
+		if field < record.first_field || field >= record.first_field + record.field_count do return
+
+		for offset in u32(0)..<record.field_count {
+			if !yield_scalar(view, checker.semantic_field(view, record.first_field + offset).type_id) do return
+		}
+	}
+
+	first    := binding.token
+	receiver := checker.semantic_node(view, index.a).token
+	last     := receiver + 3
+	if checker.semantic_token_text(view, bounds.token + 5) != "yield" || receiver != bounds.token + 6 ||
+	index.token != receiver + 1 || checker.semantic_node(view, index.b).token != receiver + 2 ||
+	checker.semantic_token_kind(view, last) != .Right_Bracket ||
+	(value.kind == .Expr_Selector && (value.token != last + 2 || checker.semantic_token_kind(view, last + 1) != .Dot)) ||
+	!expression_clear_gaps(view, first, last) do return
+	text      := checker.semantic_source(view)
+	end       := checker.semantic_token(view, last).start + checker.semantic_token(view, last).length
+	bound_end := checker.semantic_token(view, bounds.token + 4).start + checker.semantic_token(view, bounds.token + 4).length
+	if strings.contains_byte(text[checker.semantic_token(view, first).start:bound_end], '\n') ||
+	strings.contains_byte(text[checker.semantic_token(view, receiver).start:end], '\n') do return
+	collection := checker.semantic_token_text(view, checker.semantic_node(view, argument).token)
+	// Only the new binding is used in the yield expression. The collection is
+	// resolved before the binding enters scope.
+	name        := "row" if collection == "rows" else "element"
+	yield_start := checker.semantic_token(view, bounds.token + 5).start
+	gap         := text[bound_end:yield_start]
+	if gap == "" do gap = " "
+	replacement := strings.concatenate({name, " in ", collection, gap, text[yield_start:checker.semantic_token(view, receiver).start], name},
+		batch.scratch) or_else ""
+	if replacement == "" do return
+	start := int(checker.semantic_token(view, first).start)
+	checker.report(batch, start, int(end) - start, "the computed array can yield each element directly", replacement)
+}
+
+check_loop_yield :: proc(batch: ^checker.Batch) {
+	for node in batch.nodes do yield_construction(batch, batch.view, node)
+}
+
+check_element_yield :: proc(batch: ^checker.Batch) {
+	for node in batch.nodes do yield_collection(batch, batch.view, node)
+}

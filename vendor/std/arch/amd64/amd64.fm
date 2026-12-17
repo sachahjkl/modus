@@ -21,7 +21,7 @@
 // 	amd64.emit_mov_immediate(&buffer, amd64.RAX, 42) // mov eax, 42
 // 	amd64.emit_add_immediate(&buffer, amd64.R12, 8) // add r12, 8
 // 	amd64.emit_ret(&buffer)
-// 	expected := [?]u8{0xB8, 42, 0, 0, 0, 0x49, 0x83, 0xC4, 8, 0xC3}
+// 	expected := u8.[0xB8, 42, 0, 0, 0, 0x49, 0x83, 0xC4, 8, 0xC3]
 // 	assert(buffer.length == len(expected))
 // 	for byte, index in expected do assert(buffer.data[index] == byte)
 // 	return 0
@@ -41,8 +41,8 @@ RSP :: u8(4) // the stack pointer; as a base it needs a SIB byte
 RBP :: u8(5) // the frame pointer; as a base it needs a displacement
 RSI :: u8(6) // the source of a string instruction
 RDI :: u8(7) // the destination of a string instruction
-R8  :: u8(8) // a general register
-R9  :: u8(9) // a general register
+R8 :: u8(8) // a general register
+R9 :: u8(9) // a general register
 R10 :: u8(10) // a general register
 R11 :: u8(11) // a general register
 R12 :: u8(12) // a general register; as a base it needs a SIB byte
@@ -52,17 +52,17 @@ R15 :: u8(15) // a general register
 NO_REGISTER :: u8(0xFF) // no register: a value in memory, or a choice not made yet
 
 // x86-64 condition code suffixes (for SETcc 0F 90+cc and Jcc 0F 80+cc).
-CC_E  :: u8(0x04) // ==
+CC_E :: u8(0x04) // ==
 CC_NE :: u8(0x05) // !=
-CC_B  :: u8(0x02) // <  unsigned
+CC_B :: u8(0x02) // <  unsigned
 CC_AE :: u8(0x03) // >= unsigned
 CC_BE :: u8(0x06) // <= unsigned
-CC_A  :: u8(0x07) // >  unsigned
-CC_L  :: u8(0x0C) // <  signed
+CC_A :: u8(0x07) // >  unsigned
+CC_L :: u8(0x0C) // <  signed
 CC_GE :: u8(0x0D) // >= signed
 CC_LE :: u8(0x0E) // <= signed
-CC_G  :: u8(0x0F) // >  signed
-CC_P  :: u8(0x0A) // parity (unordered NaN)
+CC_G :: u8(0x0F) // >  signed
+CC_P :: u8(0x0A) // parity (unordered NaN)
 CC_NP :: u8(0x0B) // not parity (ordered)
 
 // The numbers of the vector registers 0 and 1, which the emit procedures of vectors take as any number from 0 to 15
@@ -72,6 +72,9 @@ XMM1 :: u8(1) // the vector register 1
 
 // The least capacity of a `Byte_Buffer`, in bytes.
 BYTE_BUFFER_MINIMUM_CAPACITY :: u32(256)
+
+// Keep the code base aligned when an image writer extends the buffer with data sections.
+BYTE_BUFFER_ALIGNMENT :: 16
 
 // A growable buffer of bytes: the code that the encoder writes. It grows by doubling, into new memory of its allocator;
 // after a failed growth `overflowed` is true and each later write is lost.
@@ -88,18 +91,20 @@ Byte_Buffer :: struct {
 buffer_make :: proc(initial_capacity: u32, allocator: Allocator = context.allocator, location := #caller_location) -> (buffer: Byte_Buffer, ok: bool) {
 	capacity := initial_capacity
 	if capacity < BYTE_BUFFER_MINIMUM_CAPACITY do capacity = BYTE_BUFFER_MINIMUM_CAPACITY
-	bytes, error := memory.allocate_bytes_non_zeroed(int(capacity), 8, allocator, location)
-	if error != .None do return Byte_Buffer{}, false
-	return Byte_Buffer{allocator = allocator, location = location, data = raw_data(bytes), length = 0, capacity = capacity}, true
+	bytes, error := memory.allocate_bytes_non_zeroed(int(capacity), BYTE_BUFFER_ALIGNMENT, allocator, location)
+	if error != .None do return Byte_Buffer {}, false
+	return Byte_Buffer {allocator = allocator, location = location, data = raw_data(bytes), length = 0, capacity = capacity}, true
 }
 
 @(private = "file", cold, force_no_inline)
 buffer_grow_at :: proc(buffer: ^Byte_Buffer, extra: u32, location: Source_Place) -> bool {
 	new_capacity := buffer.capacity
+
 	for new_capacity < buffer.length + extra {
 		new_capacity *= 2
 	}
-	bytes, error := memory.allocate_bytes_non_zeroed(int(new_capacity), 8, buffer.allocator, location)
+
+	bytes, error := memory.allocate_bytes_non_zeroed(int(new_capacity), BYTE_BUFFER_ALIGNMENT, buffer.allocator, location)
 	if error != .None {
 		buffer.overflowed = true
 		return false
@@ -107,7 +112,7 @@ buffer_grow_at :: proc(buffer: ^Byte_Buffer, extra: u32, location: Source_Place)
 	if buffer.length > 0 {
 		_ = memory.bytes_copy(bytes[:buffer.length], buffer.data[:buffer.length])
 	}
-	buffer.data = raw_data(bytes)
+	buffer.data     = raw_data(bytes)
 	buffer.capacity = new_capacity
 	return true
 }
@@ -127,11 +132,11 @@ buffer_reserve :: proc(buffer: ^Byte_Buffer, extra: u32, location := #caller_loc
 }
 
 // Writes the bytes of `source` at the end of `buffer`.
-buffer_append_bytes :: proc(buffer: #no_alias ^Byte_Buffer, source: #no_alias []u8, location := #caller_location) #no_bounds_check {
+buffer_append_bytes :: proc(buffer: #no_alias ^Byte_Buffer, source: #no_alias[]u8, location := #caller_location) #no_bounds_check {
 	length := u32(len(source))
 	if length == 0 do return
 	if #unlikely(!buffer_reserve(buffer, length, location)) do return
-	_ = memory.bytes_copy(buffer.data[buffer.length : buffer.length + length], source)
+	_ = memory.bytes_copy(buffer.data[buffer.length:buffer.length + length], source)
 	buffer.length += length
 }
 
@@ -139,16 +144,19 @@ buffer_append_bytes :: proc(buffer: #no_alias ^Byte_Buffer, source: #no_alias []
 buffer_append_zeros :: proc(buffer: ^Byte_Buffer, count: u32, location := #caller_location) #no_bounds_check {
 	if count == 0 do return
 	if #unlikely(!buffer_reserve(buffer, count, location)) do return
-	destination := buffer.data[buffer.length : buffer.length + count]
+	destination := buffer.data[buffer.length:buffer.length + count]
 	i := u32(0)
+
 	for i + 8 <= count {
 		intrinsics.unaligned_store((^u64)(&destination[i]), 0)
 		i += 8
 	}
+
 	for i < count {
 		destination[i] = 0
 		i += 1
 	}
+
 	buffer.length += count
 }
 
@@ -159,7 +167,7 @@ emit_u8 :: proc(buffer: ^Byte_Buffer, value: u8) #no_bounds_check {
 		if !buffer_grow(buffer, 1) do return
 	}
 	buffer.data[length] = value
-	buffer.length = length + 1
+	buffer.length       = length + 1
 }
 
 // Writes a 16-bit value at the end of `buffer`, in little-endian order, as each value of this module.
@@ -204,11 +212,19 @@ emit_u64 :: proc(buffer: ^Byte_Buffer, value: u64) #no_bounds_check {
 
 // Writes a 32-bit value at `offset` of `buffer`, over bytes that it already holds.
 patch_u32 :: proc(buffer: ^Byte_Buffer, offset: u32, value: u32) #no_bounds_check {
+	if #unlikely(buffer.overflowed || offset > buffer.length || buffer.length - offset < 4) {
+		buffer.overflowed = true
+		return
+	}
 	intrinsics.unaligned_store((^u32)(&buffer.data[offset]), value)
 }
 
 // Writes a 64-bit value at `offset` of `buffer`, over bytes that it already holds.
 patch_u64 :: proc(buffer: ^Byte_Buffer, offset: u32, value: u64) #no_bounds_check {
+	if #unlikely(buffer.overflowed || offset > buffer.length || buffer.length - offset < 8) {
+		buffer.overflowed = true
+		return
+	}
 	intrinsics.unaligned_store((^u64)(&buffer.data[offset]), value)
 }
 
@@ -227,7 +243,7 @@ emit_rex :: proc(buffer: ^Byte_Buffer, w: bool, r: u8, x: u8, b: u8) #no_bounds_
 			if !buffer_grow(buffer, 1) do return
 		}
 		buffer.data[length] = rex
-		buffer.length = length + 1
+		buffer.length       = length + 1
 	}
 }
 
@@ -243,7 +259,7 @@ emit_rex_force :: proc(buffer: ^Byte_Buffer, w: bool, r: u8, x: u8, b: u8) #no_b
 		if !buffer_grow(buffer, 1) do return
 	}
 	buffer.data[length] = rex
-	buffer.length = length + 1
+	buffer.length       = length + 1
 }
 
 // Writes the ModRM byte: the mode `mod`, the register or the opcode extension `register`, and the operand `rm`.
@@ -253,7 +269,7 @@ emit_modrm :: proc(buffer: ^Byte_Buffer, mod: u8, register: u8, rm: u8) #no_boun
 		if !buffer_grow(buffer, 1) do return
 	}
 	buffer.data[length] = (mod << 6) | ((register & 7) << 3) | (rm & 7)
-	buffer.length = length + 1
+	buffer.length       = length + 1
 }
 
 // Emits ModRM + SIB (when needed for RSP/R12) + minimal disp0/disp8/disp32 for `[base + displacement]`.
@@ -280,7 +296,7 @@ emit_memory_operand :: proc(buffer: ^Byte_Buffer, register: u8, base: u8, displa
 			length += 1
 		}
 		buffer.data[length] = u8(i8(displacement))
-		buffer.length = length + 1
+		buffer.length       = length + 1
 		return
 	}
 	buffer.data[length] = MODRM_DISP32 | ((register & 7) << 3) | (base & 7)
@@ -303,19 +319,19 @@ emit_memory_operand_indexed :: proc(buffer: ^Byte_Buffer, register: u8, base: u8
 	}
 	sib := (scale_shift << 6) | ((index & 7) << 3) | (base & 7)
 	if displacement == 0 && (base & 7) != 5 {
-		buffer.data[length] = ((register & 7) << 3) | 4
+		buffer.data[length]     = ((register & 7) << 3) | 4
 		buffer.data[length + 1] = sib
 		buffer.length = length + 2
 		return
 	}
 	if i64(displacement) >= DISP8_MIN && i64(displacement) <= DISP8_MAX {
-		buffer.data[length] = MODRM_DISP8 | ((register & 7) << 3) | 4
+		buffer.data[length]     = MODRM_DISP8 | ((register & 7) << 3) | 4
 		buffer.data[length + 1] = sib
 		buffer.data[length + 2] = u8(i8(displacement))
 		buffer.length = length + 3
 		return
 	}
-	buffer.data[length] = MODRM_DISP32 | ((register & 7) << 3) | 4
+	buffer.data[length]     = MODRM_DISP32 | ((register & 7) << 3) | 4
 	buffer.data[length + 1] = sib
 	intrinsics.unaligned_store((^u32)(&buffer.data[length + 2]), u32(displacement))
 	buffer.length = length + 6
@@ -455,9 +471,9 @@ emit_lea_rip :: proc(buffer: ^Byte_Buffer, destination: u8) -> u32 {
 	return patch_at
 }
 
-// lea destination, [base + displacement]
-emit_lea :: proc(buffer: ^Byte_Buffer, destination: u8, base: u8, displacement: i32) {
-	emit_rex(buffer, true, destination, 0, base)
+// LEA with a 32- or 64-bit destination. A 32-bit destination clears the high half.
+emit_lea :: proc(buffer: ^Byte_Buffer, destination: u8, base: u8, displacement: i32, wide := true) {
+	emit_rex(buffer, wide, destination, 0, base)
 	emit_u8(buffer, OPCODE_LEA)
 	emit_memory_operand(buffer, destination, base, displacement)
 }
@@ -752,13 +768,13 @@ emit_alu_memory_register :: proc(buffer: ^Byte_Buffer, opcode: u8, base: u8, ind
 // (`ALU_EXTENSION_CMP`): one byte of immediate when it fits a signed byte, else the size of the operand, 4 bytes at
 // most, which 8 bytes sign-extend. `immediate` holds the bits of the operand. `index` is `NO_REGISTER` for none.
 emit_alu_memory_immediate :: proc(buffer: ^Byte_Buffer, extension: u8, base: u8, index: u8, scale_shift: u8, displacement: i32, size: u32, immediate: i32) {
-	short := size > 1 && i64(immediate) >= DISP8_MIN && i64(immediate) <= DISP8_MAX
+	short  := size > 1 && i64(immediate) >= DISP8_MIN && i64(immediate) <= DISP8_MAX
 	opcode := OPCODE_ALU_IMM8 if short else OPCODE_ALU_IMM32
 	emit_sized_memory_operation(buffer, opcode, OPCODE_ALU_RM8_IMM8, extension, false, base, index, scale_shift, displacement, size)
 	switch {
 	case size == 1 || short: emit_u8(buffer, u8(immediate))
-	case size == 2:          emit_u16(buffer, u16(immediate))
-	case:                    emit_i32(buffer, immediate)
+	case size == 2: emit_u16(buffer, u16(immediate))
+	case: emit_i32(buffer, immediate)
 	}
 }
 
@@ -805,6 +821,28 @@ emit_sse_scalar :: proc(buffer: ^Byte_Buffer, is_f64: bool, opcode: u8, destinat
 	emit_u8(buffer, OPCODE_ESCAPE)
 	emit_u8(buffer, opcode)
 	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+}
+
+// SSE2 scalar binary operation with a memory source.
+emit_sse_scalar_memory :: proc(buffer: ^Byte_Buffer, is_f64: bool, opcode: u8, destination: u8, base, index, scale: u8, displacement: i32) {
+	emit_u8(buffer, PREFIX_REPNE if is_f64 else PREFIX_REPE)
+	emit_rex(buffer, false, destination, 0 if index == NO_REGISTER else index, base)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, opcode)
+	if index == NO_REGISTER do emit_memory_operand(buffer, destination, base, displacement)
+	else do emit_memory_operand_indexed(buffer, destination, base, index, scale, displacement)
+}
+
+// Returns the displacement offset of an instruction-relative SSE2 scalar source.
+emit_sse_scalar_rip :: proc(buffer: ^Byte_Buffer, opcode, destination: u8) -> u32 {
+	emit_u8(buffer, PREFIX_REPNE)
+	emit_rex(buffer, false, destination, 0, 0)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 0, destination, 5)
+	displacement := buffer.length
+	emit_u32(buffer, 0)
+	return displacement
 }
 
 // movaps destination_xmm, source_xmm (full-register XMM copy with zero partial-register dependency).
@@ -978,6 +1016,29 @@ emit_pshufd :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_xmm: u8, i
 	emit_u8(buffer, immediate)
 }
 
+// Logical shift of each packed doubleword. The VEX form puts the destination in vvvv.
+emit_packed_word_shift :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8, count: u8, left: bool, vex: bool) {
+	extension := u8(6) if left else u8(2)
+	if vex {
+		emit_vex(buffer, VEX_MAP_0F, false, false, VEX_PP_66, extension, 0, source, destination)
+	} else {
+		emit_movdqa(buffer, destination, source)
+		emit_u8(buffer, PREFIX_OPERAND_SIZE)
+		emit_rex(buffer, false, extension, 0, destination)
+		emit_u8(buffer, OPCODE_ESCAPE)
+	}
+	emit_u8(buffer, 0x72)
+	emit_modrm(buffer, 3, extension, source if vex else destination)
+	emit_u8(buffer, count)
+}
+
+emit_vpshufd :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8, control: u8) {
+	emit_vex(buffer, VEX_MAP_0F, false, false, VEX_PP_66, destination, 0, source, 0)
+	emit_u8(buffer, SSE_PSHUFD)
+	emit_modrm(buffer, 3, destination, source)
+	emit_u8(buffer, control)
+}
+
 // bsf destination, source (64-bit)
 emit_bsf :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8) {
 	emit_rex(buffer, true, destination, 0, source)
@@ -999,15 +1060,15 @@ emit_bsr :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8) {
 // ============================================================================
 
 // The opcode maps of a VEX prefix (its field `mmmmm`): the maps of the escapes `0F`, `0F 38` and `0F 3A`.
-VEX_MAP_0F   :: u8(1)
+VEX_MAP_0F :: u8(1)
 VEX_MAP_0F38 :: u8(2) // the map of the escape `0F 38`
 VEX_MAP_0F3A :: u8(3) // the map of the escape `0F 3A`
 
 // The implied prefixes of a VEX prefix (its field `pp`): none, `0x66`, `0xF3` and `0xF2`.
 VEX_PP_NONE :: u8(0)
-VEX_PP_66   :: u8(1) // the implied prefix `0x66`
-VEX_PP_F3   :: u8(2) // the implied prefix `0xF3`
-VEX_PP_F2   :: u8(3) // the implied prefix `0xF2`
+VEX_PP_66 :: u8(1) // the implied prefix `0x66`
+VEX_PP_F3 :: u8(2) // the implied prefix `0xF3`
+VEX_PP_F2 :: u8(3) // the implied prefix `0xF2`
 
 // Emits a minimal 2-byte (C5) or 3-byte (C4) x86-64 VEX prefix.
 emit_vex :: proc(buffer: ^Byte_Buffer, mmmmm: u8, w: bool, l: bool, pp: u8, register: u8, index: u8, rm: u8, vvvv: u8) #no_bounds_check {
@@ -1306,11 +1367,11 @@ emit_evex :: proc(buffer: ^Byte_Buffer, mm: u8, w: bool, pp: u8, register: u8, i
 	r_inv := VEX_R_INVERTED if (register & 8) == 0 else u8(0)
 	// The bit X extends the index of a memory operand, or a vector register of `rm` past 15: a base is a general
 	// register, below 16.
-	x_inv := VEX_X_INVERTED if (index & 8) == 0 && (rm & 16) == 0 else u8(0)
-	b_inv := VEX_B_INVERTED if (rm & 8) == 0 else u8(0)
+	x_inv  := VEX_X_INVERTED if (index & 8) == 0 && (rm & 16) == 0 else u8(0)
+	b_inv  := VEX_B_INVERTED if (rm & 8) == 0 else u8(0)
 	rp_inv := EVEX_R_PRIME_INVERTED if (register & 16) == 0 else u8(0)
-	w_bit := VEX_W_BIT if w else u8(0)
-	v_inv := ((~vvvv) & 0x0F) << 3
+	w_bit  := VEX_W_BIT if w else u8(0)
+	v_inv  := ((~vvvv) & 0x0F) << 3
 	vp_inv := EVEX_V_PRIME_INVERTED if (vvvv & 16) == 0 else u8(0)
 	emit_u8(buffer, EVEX)
 	emit_u8(buffer, r_inv | x_inv | b_inv | rp_inv | (mm & 3))
@@ -1354,12 +1415,12 @@ emit_evex_memory_operand_indexed :: proc(buffer: ^Byte_Buffer, register: u8, bas
 	}
 	sib := (scale_shift << 6) | ((index & 7) << 3) | (base & 7)
 	if displacement == 0 && (base & 7) != 5 {
-		buffer.data[length] = ((register & 7) << 3) | 4
+		buffer.data[length]     = ((register & 7) << 3) | 4
 		buffer.data[length + 1] = sib
 		buffer.length = length + 2
 		return
 	}
-	buffer.data[length] = MODRM_DISP32 | ((register & 7) << 3) | 4
+	buffer.data[length]     = MODRM_DISP32 | ((register & 7) << 3) | 4
 	buffer.data[length + 1] = sib
 	intrinsics.unaligned_store((^u32)(&buffer.data[length + 2]), u32(displacement))
 	buffer.length = length + 6
@@ -1657,7 +1718,7 @@ emit_jcc :: proc(buffer: ^Byte_Buffer, cc: u8) -> u32 {
 
 // Patches a rel32 branch at `patch_offset` to jump to `target_offset`.
 patch_rel32 :: proc(buffer: ^Byte_Buffer, patch_offset: u32, target_offset: u32) {
-	rel := i32(target_offset) - i32(patch_offset + 4)
+	rel := i64(target_offset) - i64(patch_offset) - 4
 	patch_u32(buffer, patch_offset, u32(rel))
 }
 
@@ -1681,6 +1742,13 @@ emit_jmp_register :: proc(buffer: ^Byte_Buffer, register: u8) {
 	if (register & 8) != 0 do emit_u8(buffer, REX_B)
 	emit_u8(buffer, OPCODE_GROUP5)
 	emit_modrm(buffer, 3, 4, register)
+}
+
+// jmp [base + index * 8 + displacement]
+emit_jmp_indexed :: proc(buffer: ^Byte_Buffer, base, index: u8, displacement: i32) {
+	emit_rex(buffer, false, 4, index, base)
+	emit_u8(buffer, OPCODE_GROUP5)
+	emit_memory_operand_indexed(buffer, 4, base, index, 3, displacement)
 }
 
 // ret

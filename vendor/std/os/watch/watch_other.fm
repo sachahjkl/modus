@@ -11,7 +11,7 @@ platform_watcher_create :: proc(path: string, allocator: Allocator, location: So
 	_ = path
 	_ = allocator
 	_ = location
-	return Watcher{}, .Unsupported
+	return Watcher {}, .Unsupported
 }
 
 @(private)

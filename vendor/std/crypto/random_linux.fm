@@ -8,6 +8,7 @@
 rand_bytes :: proc "contextless" (dst: []u8) {
 	if len(dst) == 0 do return
 	offset := 0
+
 	for offset < len(dst) {
 		result := linux.getrandom(dst[offset:])
 		if result > 0 {

@@ -1,0 +1,82 @@
+#module reflect
+
+// Names the source field for a destination field.
+Rename :: struct { from: string }
+
+// Marks a source field that the destination discards.
+Drop :: struct {}
+
+// Supplies the conversion for a destination field whose type changed.
+Convert :: struct ($Input: typeid, $Output: typeid) {
+	apply: proc(value: Input) -> Output,
+}
+
+@(private)
+migration_has_conversion :: proc(conversion: $Conversion) -> bool {
+	return conversion.apply != nil
+}
+
+@(private)
+migration_count :: proc($Destination: typeid, name: string) -> int {
+	count := 0
+
+	#for target in type_info(Destination).fields {
+		key :: target.note(Rename).from if target.has_note(Rename) else target.name
+		if key == name do count += 1
+	}
+
+	return count
+}
+
+@(private)
+migration_has_source :: proc($Source: typeid, name: string) -> bool {
+	#for original in type_info(Source).fields {
+		if original.name == name do return true
+	}
+
+	return false
+}
+
+// Copies matching fields from source into a copy of defaults. New fields keep their defaults.
+// Put Rename and Convert on destination fields. Put Drop on unused source fields.
+// Each source field must have exactly one destination or an explicit Drop.
+migrate :: proc(source: $Source, defaults: $Destination) -> Destination {
+	result := defaults
+
+	#for target in type_info(Destination).fields {
+		#if target.has_note(Rename) {
+			#assert(#run migration_has_source(Source, target.note(Rename).from), "migration rename names no source field") // expected-error: #assert condition failed: migration rename names no source field
+		}
+	}
+
+	#for original in type_info(Source).fields {
+		#if original.has_note(Drop) {
+			#assert(#run migration_count(Destination, original.name) == 0, "migration consumes a dropped field") // expected-error: #assert condition failed: migration consumes a dropped field
+		} else {
+			#assert(#run migration_count(Destination, original.name) > 0, "migration loses a source field without Drop") // expected-error: #assert condition failed: migration loses a source field without Drop
+			#assert(#run migration_count(Destination, original.name) <= 1, "migration consumes a source field twice") // expected-error: #assert condition failed: migration consumes a source field twice
+		}
+
+		#for target in type_info(Destination).fields {
+			key :: target.note(Rename).from if target.has_note(Rename) else target.name
+			#if key == original.name {
+				#if original.type == target.type {
+					result.(target) = source.(original)
+				} else {
+					Input :: original.type
+					Output :: target.type
+					Conversion :: Convert(Input, Output)
+					#if target.has_note(Conversion) {
+						conversion :: target.note(Conversion)
+						#assert(#run migration_has_conversion(conversion), "migration requires a non-nil conversion") // expected-error: #assert condition failed: migration requires a non-nil conversion
+						result.(target) = conversion.apply(source.(original))
+					} else {
+						#assert(false, "migration changes a field type without a matching Convert") // expected-error: #assert condition failed: migration changes a field type without a matching Convert
+					}
+				}
+			}
+		}
+	}
+
+	return result
+}

@@ -67,19 +67,19 @@ Access_Flags :: bit_set[Access_Flag; i32]
 Mode_Flags :: Access_Flags
 
 // File existence check flag set for `access`.
-F_OK :: Access_Flags{}
+F_OK :: Access_Flags {}
 
 // Wait option bit positions for `waitpid` (Linux x86-64 ABI).
 Wait_Flag :: enum i32 {
-	NOHANG    = 0,        // return immediately if no child has exited (WNOHANG = 1)
-	UNTRACED  = 1,        // also return if a child has stopped (WUNTRACED = 2)
+	NOHANG    = 0, // return immediately if no child has exited (WNOHANG = 1)
+	UNTRACED  = 1, // also return if a child has stopped (WUNTRACED = 2)
 	STOPPED   = UNTRACED, // alias for UNTRACED (WSTOPPED = 2)
-	EXITED    = 2,        // wait for terminated children (WEXITED = 4)
-	CONTINUED = 3,        // also return if a stopped child has been resumed (WCONTINUED = 8)
-	NOWAIT    = 24,       // leave child in a waitable state (WNOWAIT = 0x01000000)
-	NOTHREAD  = 29,       // do not wait on children of other threads (__WNOTHREAD = 0x20000000)
-	ALL       = 30,       // wait on all children regardless of type (__WALL = 0x40000000)
-	CLONE     = 31,       // wait on clone children only (__WCLONE = 0x80000000)
+	EXITED    = 2, // wait for terminated children (WEXITED = 4)
+	CONTINUED = 3, // also return if a stopped child has been resumed (WCONTINUED = 8)
+	NOWAIT    = 24, // leave child in a waitable state (WNOWAIT = 0x01000000)
+	NOTHREAD  = 29, // do not wait on children of other threads (__WNOTHREAD = 0x20000000)
+	ALL       = 30, // wait on all children regardless of type (__WALL = 0x40000000)
+	CLONE     = 31, // wait on clone children only (__WCLONE = 0x80000000)
 }
 
 // Bit set of wait option flags passed to `waitpid`.
@@ -131,7 +131,7 @@ O_Flags :: linux.Open_Flags
 #assert(size_of(O_Flags) == 4)
 
 // Multi-bit Linux `open` flag combination synchronizing data and metadata (`O_SYNC`).
-O_SYNC    :: linux.OPEN_FLAGS_SYNC
+O_SYNC :: linux.OPEN_FLAGS_SYNC
 // Multi-bit Linux `open` flag combination creating an unnamed temporary file (`O_TMPFILE`).
 O_TMPFILE :: linux.OPEN_FLAGS_TMPFILE
 
@@ -151,13 +151,13 @@ SA_Flag :: enum u32 {
 	EXPOSE_TAGBITS = 11,
 	RESTORER       = 26,
 	ONSTACK        = 27,
-	STACK          = ONSTACK,
-	RESTART        = 28,
-	INTERRUPT      = 29,
-	NODEFER        = 30,
-	NOMASK         = NODEFER,
-	RESETHAND      = 31,
-	ONESHOT        = RESETHAND,
+	STACK     = ONSTACK,
+	RESTART   = 28,
+	INTERRUPT = 29,
+	NODEFER   = 30,
+	NOMASK    = NODEFER,
+	RESETHAND = 31,
+	ONESHOT   = RESETHAND,
 }
 
 // Signal action option bit set stored in `sigaction_t.sa_flags` (4 bytes).
@@ -337,57 +337,57 @@ sockaddr_un :: linux.Sock_Addr_Un
 
 // Socket address family parameter for `socket` (AF_*, Linux x86-64 ABI).
 AF :: enum i32 {
-	UNSPEC     = 0,
-	UNIX       = 1,
-	LOCAL      = UNIX,
-	FILE       = UNIX,
-	INET       = 2,
-	AX25       = 3,
-	IPX        = 4,
-	APPLETALK  = 5,
-	NETROM     = 6,
-	BRIDGE     = 7,
-	ATMPVC     = 8,
-	X25        = 9,
-	INET6      = 10,
-	ROSE       = 11,
-	DECnet     = 12,
-	DECNET     = DECnet,
-	NETBEUI    = 13,
-	SECURITY   = 14,
-	KEY        = 15,
-	NETLINK    = 16,
-	ROUTE      = NETLINK,
-	PACKET     = 17,
-	ASH        = 18,
-	ECONET     = 19,
-	ATMSVC     = 20,
-	RDS        = 21,
-	SNA        = 22,
-	IRDA       = 23,
-	PPPOX      = 24,
-	WANPIPE    = 25,
-	LLC        = 26,
-	IB         = 27,
-	MPLS       = 28,
-	CAN        = 29,
-	TIPC       = 30,
-	BLUETOOTH  = 31,
-	IUCV       = 32,
-	RXRPC      = 33,
-	ISDN       = 34,
-	PHONET     = 35,
-	IEEE802154 = 36,
-	CAIF       = 37,
-	ALG        = 38,
-	NFC        = 39,
-	VSOCK      = 40,
-	KCM        = 41,
-	QIPCRTR    = 42,
-	SMC        = 43,
-	XDP        = 44,
-	MCTP       = 45,
-	MAX        = 46,
+	UNSPEC     = linux.AF_UNSPEC,
+	UNIX       = linux.AF_UNIX,
+	LOCAL      = linux.AF_LOCAL,
+	FILE       = linux.AF_FILE,
+	INET       = linux.AF_INET,
+	AX25       = linux.AF_AX25,
+	IPX        = linux.AF_IPX,
+	APPLETALK  = linux.AF_APPLETALK,
+	NETROM     = linux.AF_NETROM,
+	BRIDGE     = linux.AF_BRIDGE,
+	ATMPVC     = linux.AF_ATMPVC,
+	X25        = linux.AF_X25,
+	INET6      = linux.AF_INET6,
+	ROSE       = linux.AF_ROSE,
+	DECnet     = linux.AF_DECnet,
+	DECNET     = linux.AF_DECNET,
+	NETBEUI    = linux.AF_NETBEUI,
+	SECURITY   = linux.AF_SECURITY,
+	KEY        = linux.AF_KEY,
+	NETLINK    = linux.AF_NETLINK,
+	ROUTE      = linux.AF_ROUTE,
+	PACKET     = linux.AF_PACKET,
+	ASH        = linux.AF_ASH,
+	ECONET     = linux.AF_ECONET,
+	ATMSVC     = linux.AF_ATMSVC,
+	RDS        = linux.AF_RDS,
+	SNA        = linux.AF_SNA,
+	IRDA       = linux.AF_IRDA,
+	PPPOX      = linux.AF_PPPOX,
+	WANPIPE    = linux.AF_WANPIPE,
+	LLC        = linux.AF_LLC,
+	IB         = linux.AF_IB,
+	MPLS       = linux.AF_MPLS,
+	CAN        = linux.AF_CAN,
+	TIPC       = linux.AF_TIPC,
+	BLUETOOTH  = linux.AF_BLUETOOTH,
+	IUCV       = linux.AF_IUCV,
+	RXRPC      = linux.AF_RXRPC,
+	ISDN       = linux.AF_ISDN,
+	PHONET     = linux.AF_PHONET,
+	IEEE802154 = linux.AF_IEEE802154,
+	CAIF       = linux.AF_CAIF,
+	ALG        = linux.AF_ALG,
+	NFC        = linux.AF_NFC,
+	VSOCK      = linux.AF_VSOCK,
+	KCM        = linux.AF_KCM,
+	QIPCRTR    = linux.AF_QIPCRTR,
+	SMC        = linux.AF_SMC,
+	XDP        = linux.AF_XDP,
+	MCTP       = linux.AF_MCTP,
+	MAX        = linux.AF_MAX,
 }
 #assert(size_of(AF) == 4)
 
@@ -421,7 +421,7 @@ Map_Flags :: linux.Map_Flags
 #assert(size_of(Map_Flags) == 4)
 
 // Multi-bit Linux `mmap` flag combination matching MAP_SHARED_VALIDATE (0x03).
-MAP_SHARED_VALIDATE :: Map_Flags{.SHARED, .PRIVATE}
+MAP_SHARED_VALIDATE :: Map_Flags {.SHARED, .PRIVATE}
 
 // Socket option identifiers for `setsockopt` and `getsockopt` (SO_*, Linux x86-64 ABI).
 Sock_Option :: linux.Sock_Option
@@ -497,7 +497,7 @@ msghdr :: struct {
 // ============================================================================
 
 // Standard input POSIX file descriptor.
-STDIN_FILENO  :: FD(0)
+STDIN_FILENO :: FD(0)
 // Standard output POSIX file descriptor.
 STDOUT_FILENO :: FD(1)
 // Standard error POSIX file descriptor.
@@ -505,11 +505,11 @@ STDERR_FILENO :: FD(2)
 
 // Dynamic loader flag bit positions matching Linux x86-64 glibc ABI (RTLD_*).
 RTLD_Flag_Bits :: enum i32 {
-	LAZY     = 0,  // 0x1
-	NOW      = 1,  // 0x2
-	NOLOAD   = 2,  // 0x4
-	DEEPBIND = 3,  // 0x8
-	GLOBAL   = 8,  // 0x100
+	LAZY     = 0, // 0x1
+	NOW      = 1, // 0x2
+	NOLOAD   = 2, // 0x4
+	DEEPBIND = 3, // 0x8
+	GLOBAL   = 8, // 0x100
 	NODELETE = 12, // 0x1000
 }
 
@@ -518,19 +518,19 @@ RTLD_Flags :: bit_set[RTLD_Flag_Bits; i32]
 #assert(size_of(RTLD_Flags) == 4)
 
 // Resolves symbols lazily on first call (`dlopen`).
-RTLD_LAZY     :: RTLD_Flags{.LAZY}
+RTLD_LAZY :: RTLD_Flags {.LAZY}
 // Resolves all undefined symbols before `dlopen` returns.
-RTLD_NOW      :: RTLD_Flags{.NOW}
+RTLD_NOW :: RTLD_Flags {.NOW}
 // Tests whether a shared object is already loaded without loading it (`dlopen`).
-RTLD_NOLOAD   :: RTLD_Flags{.NOLOAD}
+RTLD_NOLOAD :: RTLD_Flags {.NOLOAD}
 // Places lookup scope of the loaded library ahead of global scope (`dlopen`).
-RTLD_DEEPBIND :: RTLD_Flags{.DEEPBIND}
+RTLD_DEEPBIND :: RTLD_Flags {.DEEPBIND}
 // Keeps loaded library symbols private to the returned handle (`dlopen`).
-RTLD_LOCAL    :: RTLD_Flags{}
+RTLD_LOCAL :: RTLD_Flags {}
 // Makes loaded library symbols available to subsequently loaded libraries (`dlopen`).
-RTLD_GLOBAL   :: RTLD_Flags{.GLOBAL}
+RTLD_GLOBAL :: RTLD_Flags {.GLOBAL}
 // Prevents unloading the library during `dlclose`.
-RTLD_NODELETE :: RTLD_Flags{.NODELETE}
+RTLD_NODELETE :: RTLD_Flags {.NODELETE}
 
 // Restores the default signal disposition (`signal` and `sigaction_t`).
 SIG_DFL :: uintptr(0)
@@ -538,15 +538,15 @@ SIG_DFL :: uintptr(0)
 SIG_IGN :: uintptr(1)
 
 // Interrupt from keyboard signal number.
-SIGINT  :: Signal.SIGINT
+SIGINT :: Signal.SIGINT
 // Illegal instruction signal number.
-SIGILL  :: Signal.SIGILL
+SIGILL :: Signal.SIGILL
 // Abort signal number.
 SIGABRT :: Signal.SIGABRT
 // Bus error signal number.
-SIGBUS  :: Signal.SIGBUS
+SIGBUS :: Signal.SIGBUS
 // Floating-point exception signal number.
-SIGFPE  :: Signal.SIGFPE
+SIGFPE :: Signal.SIGFPE
 // Invalid memory reference signal number.
 SIGSEGV :: Signal.SIGSEGV
 // Broken pipe signal number.
@@ -557,7 +557,7 @@ SIGTERM :: Signal.SIGTERM
 SIGCHLD :: Signal.SIGCHLD
 
 // Event mask indicating data is ready to read (`poll`).
-POLLIN  :: linux.POLLIN
+POLLIN :: linux.POLLIN
 // Event mask indicating writing will not block (`poll`).
 POLLOUT :: linux.POLLOUT
 // Event mask indicating an error condition (`poll`).
@@ -566,60 +566,60 @@ POLLERR :: linux.POLLERR
 POLLHUP :: linux.POLLHUP
 
 // Reads file descriptor flags (`fcntl`).
-F_GETFD    :: linux.F_GETFD
+F_GETFD :: linux.F_GETFD
 // Writes file descriptor flags (`fcntl`).
-F_SETFD    :: linux.F_SETFD
+F_SETFD :: linux.F_SETFD
 // Reads open file status flags (`fcntl`).
-F_GETFL    :: linux.F_GETFL
+F_GETFL :: linux.F_GETFL
 // Writes open file status flags (`fcntl`).
-F_SETFL    :: linux.F_SETFL
+F_SETFL :: linux.F_SETFL
 // Close-on-exec descriptor flag (`F_GETFD`, `F_SETFD`).
 FD_CLOEXEC :: linux.FD_CLOEXEC
 // Non-blocking file status flag (`F_GETFL`, `F_SETFL`).
 O_NONBLOCK :: linux.O_NONBLOCK
 
 // Bitmask extracting the file type field from `stat_t.st_mode`.
-S_IFMT   :: linux.S_IFMT
+S_IFMT :: linux.S_IFMT
 // File type bits identifying a FIFO (named pipe).
-S_IFIFO  :: linux.S_IFIFO
+S_IFIFO :: linux.S_IFIFO
 // File type bits identifying a character special device.
-S_IFCHR  :: linux.S_IFCHR
+S_IFCHR :: linux.S_IFCHR
 // File type bits identifying a directory.
-S_IFDIR  :: linux.S_IFDIR
+S_IFDIR :: linux.S_IFDIR
 // File type bits identifying a block special device.
-S_IFBLK  :: linux.S_IFBLK
+S_IFBLK :: linux.S_IFBLK
 // File type bits identifying a regular file.
-S_IFREG  :: linux.S_IFREG
+S_IFREG :: linux.S_IFREG
 // File type bits identifying a symbolic link.
-S_IFLNK  :: linux.S_IFLNK
+S_IFLNK :: linux.S_IFLNK
 // File type bits identifying a socket.
 S_IFSOCK :: linux.S_IFSOCK
 
 // Owner read, write, and execute permission bits for `mode_t`.
-S_IRWXU :: mode_t{.IRUSR, .IWUSR, .IXUSR}
+S_IRWXU :: mode_t {.IRUSR, .IWUSR, .IXUSR}
 // Group read, write, and execute permission bits for `mode_t`.
-S_IRWXG :: mode_t{.IRGRP, .IWGRP, .IXGRP}
+S_IRWXG :: mode_t {.IRGRP, .IWGRP, .IXGRP}
 // Other read, write, and execute permission bits for `mode_t`.
-S_IRWXO :: mode_t{.IROTH, .IWOTH, .IXOTH}
+S_IRWXO :: mode_t {.IROTH, .IWOTH, .IXOTH}
 
 // Generic socket option level (`setsockopt`, `getsockopt`).
-SOL_SOCKET       :: linux.SOL_SOCKET
+SOL_SOCKET :: linux.SOL_SOCKET
 // TCP protocol number and socket option level.
-IPPROTO_TCP      :: linux.IPPROTO_TCP
+IPPROTO_TCP :: linux.IPPROTO_TCP
 // Disables Nagle's algorithm on TCP sockets.
-TCP_NODELAY      :: linux.TCP_NODELAY
+TCP_NODELAY :: linux.TCP_NODELAY
 // Ancillary control message type for passing file descriptors over Unix sockets.
-SCM_RIGHTS       :: i32(1)
+SCM_RIGHTS :: i32(1)
 // Unix domain socket address family value matching `sa_family_t`.
-AF_UNIX          :: u16(linux.AF_UNIX)
+AF_UNIX :: u16(linux.AF_UNIX)
 // Connection-oriented byte stream socket type.
-SOCK_STREAM      :: linux.SOCK_STREAM
+SOCK_STREAM :: linux.SOCK_STREAM
 // Sets close-on-exec on a newly created socket descriptor.
-SOCK_CLOEXEC     :: linux.SOCK_CLOEXEC
+SOCK_CLOEXEC :: linux.SOCK_CLOEXEC
 // Sets non-blocking mode on a newly created socket descriptor.
-SOCK_NONBLOCK    :: linux.SOCK_NONBLOCK
+SOCK_NONBLOCK :: linux.SOCK_NONBLOCK
 // Suppresses SIGPIPE when writing to a disconnected stream socket.
-MSG_NOSIGNAL     :: linux.MSG_NOSIGNAL
+MSG_NOSIGNAL :: linux.MSG_NOSIGNAL
 // Sets close-on-exec on descriptors received via `SCM_RIGHTS`.
 MSG_CMSG_CLOEXEC :: linux.MSG_CMSG_CLOEXEC
 
@@ -631,39 +631,25 @@ MAP_FAILED :: rawptr(~uintptr(0))
 // ============================================================================
 
 // Reports whether mode identifies a FIFO (named pipe).
-S_ISFIFO :: proc "contextless" (mode: mode_t) -> bool {
-	return (transmute(u32)mode & S_IFMT) == S_IFIFO
-}
+S_ISFIFO :: linux.S_ISFIFO
 
 // Reports whether mode identifies a character special device.
-S_ISCHR :: proc "contextless" (mode: mode_t) -> bool {
-	return (transmute(u32)mode & S_IFMT) == S_IFCHR
-}
+S_ISCHR :: linux.S_ISCHR
 
 // Reports whether mode identifies a directory.
-S_ISDIR :: proc "contextless" (mode: mode_t) -> bool {
-	return (transmute(u32)mode & S_IFMT) == S_IFDIR
-}
+S_ISDIR :: linux.S_ISDIR
 
 // Reports whether mode identifies a block special device.
-S_ISBLK :: proc "contextless" (mode: mode_t) -> bool {
-	return (transmute(u32)mode & S_IFMT) == S_IFBLK
-}
+S_ISBLK :: linux.S_ISBLK
 
 // Reports whether mode identifies a regular file.
-S_ISREG :: proc "contextless" (mode: mode_t) -> bool {
-	return (transmute(u32)mode & S_IFMT) == S_IFREG
-}
+S_ISREG :: linux.S_ISREG
 
 // Reports whether mode identifies a symbolic link.
-S_ISLNK :: proc "contextless" (mode: mode_t) -> bool {
-	return (transmute(u32)mode & S_IFMT) == S_IFLNK
-}
+S_ISLNK :: linux.S_ISLNK
 
 // Reports whether mode identifies a socket.
-S_ISSOCK :: proc "contextless" (mode: mode_t) -> bool {
-	return (transmute(u32)mode & S_IFMT) == S_IFSOCK
-}
+S_ISSOCK :: linux.S_ISSOCK
 
 // ============================================================================
 // Syscall-Backed Descriptor and Process Procedures
@@ -688,7 +674,7 @@ set_syscall_errno :: proc "contextless" (status: i64) {
 // Opens pathname with flags and optional permission mode, returning a descriptor or -1 on error.
 open :: proc "contextless" (pathname: cstring, flags: O_Flags, mode: mode_t = {}) -> FD {
 	if pathname == nil do return -1
-	status := linux.file_open(([^]u8)(pathname), transmute(i32)flags, transmute(u32)mode)
+	status := linux.file_open(([^]u8)(pathname), transmute(i32) flags, transmute(u32) mode)
 	if status < 0 {
 		set_syscall_errno(status)
 		return -1
@@ -730,7 +716,7 @@ ftruncate :: proc "contextless" (fd: FD, length: off_t) -> Result {
 // Returns the mapped address or `MAP_FAILED` on error.
 mmap :: proc "contextless" (addr: rawptr, length: uint, prot: Prot_Flags, flags: Map_Flags, fd: FD, offset: off_t) -> rawptr {
 	if length == 0 do return MAP_FAILED
-	status := linux.memory_map_raw(addr, length, transmute(i32)prot, transmute(i32)flags, fd, offset)
+	status := linux.memory_map_raw(addr, length, transmute(i32) prot, transmute(i32) flags, fd, offset)
 	if status < 0 && status >= -4095 {
 		set_syscall_errno(status)
 		return MAP_FAILED
@@ -844,7 +830,7 @@ unlink :: proc "contextless" (path: cstring) -> Result {
 // Changes file mode bits of path to mode, returning a `Result`.
 chmod :: proc "contextless" (path: cstring, mode: mode_t) -> Result {
 	if path == nil do return .FAIL
-	status := linux.file_mode_set(([^]u8)(path), transmute(u32)mode)
+	status := linux.file_mode_set(([^]u8)(path), transmute(u32) mode)
 	if status < 0 {
 		set_syscall_errno(status)
 		return .FAIL
@@ -966,7 +952,7 @@ raise :: proc "contextless" (sig: Signal) -> Result {
 // Waits for state changes in child process pid and writes wait status to status (`wait4`).
 // Returns the child PID, 0 when `.NOHANG` is set and no child changed state, or -1 on error.
 waitpid :: proc "contextless" (pid: pid_t, status: ^i32, options: Wait_Flags = {}) -> pid_t {
-	res := linux.process_wait(pid, status, transmute(i32)options)
+	res := linux.process_wait(pid, status, transmute(i32) options)
 	if res < 0 {
 		set_syscall_errno(res)
 		return -1
@@ -1005,7 +991,7 @@ clock_gettime :: proc "contextless" (clock_id: Clock, ts: ^timespec_t) -> Result
 		set_syscall_errno(-i64(i32(err)))
 		return .FAIL
 	}
-	ts.tv_sec = i64(raw_ts.time_sec)
+	ts.tv_sec  = i64(raw_ts.time_sec)
 	ts.tv_nsec = i64(raw_ts.time_nsec)
 	return .OK
 }
@@ -1034,7 +1020,7 @@ connect :: proc "contextless" (fd: FD, addr: ^sockaddr, addrlen: socklen_t) -> R
 // Sends a scatter-gather message with optional ancillary control data on fd, returning bytes sent or -1 on error.
 sendmsg :: proc "contextless" (fd: FD, msg: ^msghdr, flags: Msg_Flags = {}) -> int {
 	if msg == nil do return -1
-	status := linux.socket_send_message(fd, rawptr(msg), transmute(i32)flags)
+	status := linux.socket_send_message(fd, rawptr(msg), transmute(i32) flags)
 	if status < 0 {
 		set_syscall_errno(status)
 		return -1
@@ -1046,7 +1032,7 @@ sendmsg :: proc "contextless" (fd: FD, msg: ^msghdr, flags: Msg_Flags = {}) -> i
 send :: proc "contextless" (fd: FD, buf: rawptr, length: uint, flags: Msg_Flags = {}) -> int {
 	if length == 0 do return 0
 	if buf == nil do return -1
-	status := linux.socket_send_to(fd, ([^]u8)(buf)[:length], transmute(i32)flags, nil, 0)
+	status := linux.socket_send_to(fd, ([^]u8)(buf)[:length], transmute(i32) flags, nil, 0)
 	if status < 0 {
 		set_syscall_errno(status)
 		return -1
@@ -1058,7 +1044,7 @@ send :: proc "contextless" (fd: FD, buf: rawptr, length: uint, flags: Msg_Flags 
 recv :: proc "contextless" (fd: FD, buf: rawptr, length: uint, flags: Msg_Flags = {}) -> int {
 	if length == 0 do return 0
 	if buf == nil do return -1
-	status := linux.socket_receive_from(fd, ([^]u8)(buf)[:length], transmute(i32)flags, nil, nil)
+	status := linux.socket_receive_from(fd, ([^]u8)(buf)[:length], transmute(i32) flags, nil, nil)
 	if status < 0 {
 		set_syscall_errno(status)
 		return -1
@@ -1090,23 +1076,27 @@ getsockopt :: proc "contextless" (fd: FD, level: i32, option: Sock_Option, value
 @(private)
 parse_ipv4_bytes :: proc "contextless" (raw: [^]u8, out: ^[4]u8) -> bool {
 	cursor := 0
-	for octet in 0 ..< 4 {
+
+	for octet in 0..<4 {
 		if octet > 0 {
 			if raw[cursor] != '.' do return false
 			cursor += 1
 		}
 		if raw[cursor] < '0' || raw[cursor] > '9' do return false
 		if raw[cursor] == '0' && raw[cursor + 1] >= '0' && raw[cursor + 1] <= '9' do return false
-		value := 0
+		value  := 0
 		digits := 0
+
 		for raw[cursor] >= '0' && raw[cursor] <= '9' {
-			value = value * 10 + int(raw[cursor] - '0')
+			value   = value * 10 + int(raw[cursor] - '0')
 			digits += 1
 			if digits > 3 || value > 255 do return false
 			cursor += 1
 		}
+
 		out[octet] = u8(value)
 	}
+
 	return raw[cursor] == 0
 }
 
@@ -1123,15 +1113,16 @@ parse_ipv6_bytes :: proc "contextless" (raw: [^]u8, out: ^[16]u8) -> bool {
 	groups: [8]u16
 	group_count := 0
 	compress_at := -1
-	cursor := 0
+	cursor      := 0
 
 	if raw[cursor] == 0 do return false
 	if raw[cursor] == ':' {
 		if raw[cursor + 1] != ':' do return false
 		compress_at = 0
-		cursor = 2
+		cursor      = 2
 		if raw[cursor] == 0 {
-			for index in 0 ..< 16 { out[index] = 0 }
+			for index in 0..<16 { out[index] = 0 }
+
 			return true
 		}
 	}
@@ -1140,7 +1131,8 @@ parse_ipv6_bytes :: proc "contextless" (raw: [^]u8, out: ^[16]u8) -> bool {
 		if group_count >= 8 do return false
 		// Check for embedded dotted-quad IPv4 suffix (for example ::ffff:127.0.0.1).
 		v4_probe := cursor
-		has_dot := false
+		has_dot  := false
+
 		for raw[v4_probe] != 0 && raw[v4_probe] != ':' {
 			if raw[v4_probe] == '.' {
 				has_dot = true
@@ -1148,29 +1140,32 @@ parse_ipv6_bytes :: proc "contextless" (raw: [^]u8, out: ^[16]u8) -> bool {
 			}
 			v4_probe += 1
 		}
+
 		if has_dot {
 			if group_count > 6 do return false
 			v4: [4]u8
 			if !parse_ipv4_bytes(([^]u8)(uintptr(raw) + uintptr(cursor)), &v4) do return false
-			groups[group_count] = (u16(v4[0]) << 8) | u16(v4[1])
+			groups[group_count]     = (u16(v4[0]) << 8) | u16(v4[1])
 			groups[group_count + 1] = (u16(v4[2]) << 8) | u16(v4[3])
 			group_count += 2
 			break
 		}
 
 		value: u32 = 0
-		digits := 0
+		digits    := 0
+
 		for {
 			nib := hex_nibble(raw[cursor])
 			if nib < 0 do break
-			value = (value << 4) | u32(nib)
+			value   = (value << 4) | u32(nib)
 			digits += 1
 			if digits > 4 do return false
 			cursor += 1
 		}
+
 		if digits == 0 do return false
 		groups[group_count] = u16(value)
-		group_count += 1
+		group_count        += 1
 
 		if raw[cursor] == 0 do break
 		if raw[cursor] != ':' do return false
@@ -1179,7 +1174,7 @@ parse_ipv6_bytes :: proc "contextless" (raw: [^]u8, out: ^[16]u8) -> bool {
 		if raw[cursor] == ':' {
 			if compress_at >= 0 do return false
 			compress_at = group_count
-			cursor += 1
+			cursor     += 1
 			if raw[cursor] == 0 do break
 		}
 	}
@@ -1188,10 +1183,12 @@ parse_ipv6_bytes :: proc "contextless" (raw: [^]u8, out: ^[16]u8) -> bool {
 	if compress_at >= 0 {
 		if group_count >= 8 do return false
 		zero_groups := 8 - group_count
-		for index in 0 ..< compress_at {
+
+		for index in 0..<compress_at {
 			expanded[index] = groups[index]
 		}
-		for index in compress_at ..< group_count {
+
+		for index in compress_at..<group_count {
 			expanded[index + zero_groups] = groups[index]
 		}
 	} else {
@@ -1199,10 +1196,11 @@ parse_ipv6_bytes :: proc "contextless" (raw: [^]u8, out: ^[16]u8) -> bool {
 		expanded = groups
 	}
 
-	for index in 0 ..< 8 {
-		out[index * 2] = u8(expanded[index] >> 8)
+	for index in 0..<8 {
+		out[index * 2]     = u8(expanded[index] >> 8)
 		out[index * 2 + 1] = u8(expanded[index] & 0xFF)
 	}
+
 	return true
 }
 
@@ -1261,7 +1259,7 @@ CMSG_NXTHDR :: proc "contextless" (msg: ^msghdr, cmsg: ^cmsghdr) -> ^cmsghdr {
 	if msg == nil || cmsg == nil || msg.msg_control == nil do return nil
 	if cmsg.cmsg_len < size_of(cmsghdr) do return nil
 	next_addr := uintptr(cmsg) + uintptr(CMSG_ALIGN(cmsg.cmsg_len))
-	end_addr := uintptr(msg.msg_control) + uintptr(msg.msg_controllen)
+	end_addr  := uintptr(msg.msg_control) + uintptr(msg.msg_controllen)
 	if next_addr + uintptr(size_of(cmsghdr)) > end_addr do return nil
 	return (^cmsghdr)(next_addr)
 }
@@ -1275,29 +1273,29 @@ libc :: #foreign "system:c"
 @(default_calling_convention = "c")
 #foreign libc {
 	// Loads a shared object by name and flags, returning a handle or nil.
-	dlopen           :: proc(filename: cstring, flags: RTLD_Flags) -> Symbol_Table ---
+	dlopen :: proc(filename: cstring, flags: RTLD_Flags) -> Symbol_Table ---
 	// Resolves symbol inside a shared object handle returned by `dlopen`.
-	dlsym            :: proc(handle: Symbol_Table, symbol: cstring) -> rawptr ---
+	dlsym :: proc(handle: Symbol_Table, symbol: cstring) -> rawptr ---
 	// Decrements the reference count of a handle returned by `dlopen`.
-	dlclose          :: proc(handle: Symbol_Table) -> i32 ---
+	dlclose :: proc(handle: Symbol_Table) -> i32 ---
 	// Returns a human-readable string describing the most recent dynamic loader error, or nil.
-	dlerror          :: proc() -> cstring ---
+	dlerror :: proc() -> cstring ---
 	// Looks up an environment variable by NUL-terminated name, returning its value or nil.
-	getenv           :: proc(name: cstring) -> cstring ---
+	getenv :: proc(name: cstring) -> cstring ---
 	// Releases memory previously allocated by libc heap functions.
-	free             :: proc(ptr: rawptr) ---
+	free :: proc(ptr: rawptr) ---
 	// Installs or queries the signal action for signum.
-	sigaction        :: proc(signum: Signal, act: ^sigaction_t, oldact: ^sigaction_t) -> Result ---
+	sigaction :: proc(signum: Signal, act: ^sigaction_t, oldact: ^sigaction_t) -> Result ---
 	// Sets a signal handler disposition for signum, returning the previous handler.
-	signal           :: proc(signum: Signal, handler: rawptr) -> rawptr ---
+	signal :: proc(signum: Signal, handler: rawptr) -> rawptr ---
 	// Renames or moves oldpath to newpath, replacing an existing destination.
-	rename           :: proc(oldpath: cstring, newpath: cstring) -> i32 ---
+	rename :: proc(oldpath: cstring, newpath: cstring) -> i32 ---
 	// Resolves canonical absolute path into resolved_path (or allocates when nil), returning resolved path or nil.
-	realpath         :: proc(path: cstring, resolved_path: [^]u8) -> cstring ---
+	realpath :: proc(path: cstring, resolved_path: [^]u8) -> cstring ---
 	// Returns current Unix epoch time in seconds and optionally stores it in tloc.
-	time             :: proc(tloc: ^i64) -> i64 ---
+	time :: proc(tloc: ^i64) -> i64 ---
 	// Converts Unix epoch seconds in timer to local broken-down time in result, returning result or nil.
-	localtime_r      :: proc(timer: ^i64, result: ^tm) -> ^tm ---
+	localtime_r :: proc(timer: ^i64, result: ^tm) -> ^tm ---
 	// Returns the address of the calling thread's error number storage.
 	__errno_location :: proc() -> ^i32 ---
 }
@@ -1317,7 +1315,7 @@ libc :: #foreign "system:c"
 		effective_envp := envp
 		if effective_envp == nil || effective_envp == environ {
 			if ep := (^[^]cstring)(dlsym(nil, "environ")); ep != nil {
-				environ = ep^
+				environ        = ep^
 				effective_envp = ep^
 			}
 		}

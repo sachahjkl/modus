@@ -1,0 +1,46 @@
+#module migration
+
+#import "../checker"
+#import "std:lang/parser"
+
+@(private = "file")
+expression_if_kinds := [1]parser.Node_Kind {.Stmt_If}
+
+@(private = "file")
+expression_block_kinds := [1]parser.Node_Kind {.Stmt_Block}
+
+@(private = "file")
+expression_binary_kinds := [1]parser.Node_Kind {.Expr_Binary}
+
+@(private = "file")
+expression_unary_kinds := [1]parser.Node_Kind {.Expr_Unary}
+
+@(private = "file")
+expression_conversion_kinds := [2]parser.Node_Kind {.Expr_Call, .Expr_Cast}
+
+@(private = "file")
+expression_variable_kinds := [2]parser.Node_Kind {.Stmt_Var_Decl, .Decl_Var}
+
+@(private = "file")
+expression_assignment_kinds := [1]parser.Node_Kind {.Stmt_Assign}
+
+@(private = "file")
+expression_return_kinds := [1]parser.Node_Kind {.Stmt_Return}
+
+@(private = "file")
+expression_catalog := [10]checker.Rule {
+	{id = "A1007", name = "boolean-return", trigger = {kinds = expression_if_kinds[:]}, check = check_boolean_return},
+	{id = "A1008", name = "compare-true", trigger = {kinds = expression_binary_kinds[:]}, check = check_compare_true},
+	{id = "A1009", name = "compare-false", trigger = {kinds = expression_binary_kinds[:]}, check = check_compare_false},
+	{id = "A1010", name = "double-negation", trigger = {kinds = expression_unary_kinds[:]}, check = check_double_negation},
+	{id = "A1011", name = "redundant-conversion", trigger = {kinds = expression_conversion_kinds[:]}, check = check_redundant_conversion},
+	{id = "A1012", name = "redundant-zero", trigger = {kinds = expression_variable_kinds[:]}, check = check_redundant_zero},
+	{id = "A1013", name = "compound-assignment", trigger = {kinds = expression_assignment_kinds[:]}, check = check_compound_assignment},
+	{id = "A1014", name = "else-after-return", trigger = {kinds = expression_block_kinds[:]}, check = check_else_after_return},
+	{id = "A1015", name = "boolean-identity", trigger = {kinds = expression_binary_kinds[:]}, check = check_boolean_identity},
+	{id = "A1016", name = "implicit-success", trigger = {kinds = expression_return_kinds[:]}, check = check_implicit_success},
+}
+
+expression_rules :: proc() -> []checker.Rule {
+	return expression_catalog[:]
+}

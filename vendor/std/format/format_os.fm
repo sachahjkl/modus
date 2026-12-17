@@ -31,32 +31,32 @@ console_sink_flush :: proc(sink: ^Console_Sink) {
 @(private)
 console_sink_write :: proc(sink: ^Console_Sink, source: []u8) -> (count: int, err: io.Error) {
 	if sink == nil do return 0, .Invalid_Argument
-	if len(source) == 0 do return 0, .None
+	if len(source) == 0 do return 0
 	if len(source) <= len(sink.buffer) - sink.used {
-		_ = memory.bytes_copy(sink.buffer[sink.used : sink.used + len(source)], source)
+		_ = memory.bytes_copy(sink.buffer[sink.used:sink.used + len(source)], source)
 		sink.used += len(source)
-		return len(source), .None
+		return len(source)
 	}
 	console_sink_flush(sink)
 	if len(source) >= len(sink.buffer) {
 		write_console_bytes(sink.is_error, source)
-		return len(source), .None
+		return len(source)
 	}
-	_ = memory.bytes_copy(sink.buffer[:len(source)], source)
+	_         = memory.bytes_copy(sink.buffer[:len(source)], source)
 	sink.used = len(source)
-	return len(source), .None
+	return len(source)
 }
 
 @(private)
 console_sink_stream_proc :: proc(
 	stream_data: rawptr,
-	mode:        io.Stream_Mode,
-	payload:     []u8,
-	offset:      i64,
-	whence:      io.Seek_From,
+	mode: io.Stream_Mode,
+	payload: []u8,
+	offset: i64,
+	whence: io.Seek_From,
 ) -> (n: i64, err: io.Error) {
-	_ = offset
-	_ = whence
+	_     = offset
+	_     = whence
 	sink := (^Console_Sink)(stream_data)
 	if sink == nil do return 0, .Invalid_Argument
 	switch mode {
@@ -69,10 +69,10 @@ console_sink_stream_proc :: proc(
 		return i64(written), write_err
 	case .Flush:
 		console_sink_flush(sink)
-		return 0, .None
+		return 0
 	case .Close, .Destroy:
 		console_sink_flush(sink)
-		return 0, .None
+		return 0
 	case .Read, .Read_Byte, .Seek, .Size:
 		return 0, .Unsupported
 	}
@@ -81,11 +81,11 @@ console_sink_stream_proc :: proc(
 
 @(private)
 print_to_console :: proc(is_error: bool, append_newline: bool, template: string, args: []any) {
-	sink := Console_Sink{is_error = is_error}
-	writer := io.Writer(io.Stream{
-		procedure = console_sink_stream_proc,
-		data      = rawptr(&sink),
-	})
+	sink := Console_Sink {is_error = is_error}
+	writer := io.Writer(io.Stream {
+			procedure = console_sink_stream_proc,
+			data      = rawptr(&sink),
+		})
 	_, err := format_template_to_writer(writer, template, args)
 	if err == .None && append_newline {
 		_ = io.stream_write_byte(writer, '\n')
@@ -115,6 +115,7 @@ eprintln :: proc(template: string, args: ..any) {
 
 // Formats template with args into a temporary string allocated on `context.temp_allocator`.
 // Returns an empty string on format error or allocation failure.
+@(contract = "temporary")
 temp :: proc(template: string, args: ..any, location := #caller_location) -> string {
 	return format_to_allocated_string(template, args, false, context.temp_allocator, location)
 }

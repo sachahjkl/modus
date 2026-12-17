@@ -33,19 +33,19 @@ Digest :: [64]u8
 Digest_384 :: [48]u8
 
 @(private)
-INITIAL_HASH :: [8]u64{
+INITIAL_HASH :: [8]u64 {
 	0x6A09E667F3BCC908, 0xBB67AE8584CAA73B, 0x3C6EF372FE94F82B, 0xA54FF53A5F1D36F1,
 	0x510E527FADE682D1, 0x9B05688C2B3E6C1F, 0x1F83D9ABFB41BD6B, 0x5BE0CD19137E2179,
 }
 
 @(private)
-INITIAL_HASH_384 :: [8]u64{
+INITIAL_HASH_384 :: [8]u64 {
 	0xCBBB9D5DC1059ED8, 0x629A292A367CD507, 0x9159015A3070DD17, 0x152FECD8F70E5939,
 	0x67332667FFC00B31, 0x8EB44A8768581511, 0xDB0C2E0D64F98FA7, 0x47B5481DBEFA4FA4,
 }
 
 @(private)
-ROUND_CONSTANTS :: [80]u64{
+ROUND_CONSTANTS :: [80]u64 {
 	0x428A2F98D728AE22, 0x7137449123EF65CD, 0xB5C0FBCFEC4D3B2F, 0xE9B5DBA58189DBBC,
 	0x3956C25BF348B538, 0x59F111F1B605D019, 0x923F82A4AF194F9B, 0xAB1C5ED5DA6D8118,
 	0xD807AA98A3030242, 0x12835B0145706FBE, 0x243185BE4EE4B28C, 0x550C7DC3D5FFB4E2,
@@ -70,11 +70,11 @@ ROUND_CONSTANTS :: [80]u64{
 
 // Streaming SHA-512 hasher state.
 State :: struct {
-	hash:             [8]u64,
+	hash: [8]u64,
 	total_bytes_low:  u64,
 	total_bytes_high: u64,
-	buffer:           [BLOCK_SIZE]u8,
-	buffer_length:    int,
+	buffer:        [BLOCK_SIZE]u8,
+	buffer_length: int,
 }
 
 @(private)
@@ -88,14 +88,16 @@ compress :: proc "contextless" (state: ^State, block: []u8) {
 	defer {
 		#secure schedule = {}
 	}
-	for index in 0 ..< 16 {
+
+	for index in 0..<16 {
 		schedule[index] = byte_codec.unchecked_get_u64_be(block[index * 8:])
 	}
-	for index in 16 ..< 80 {
+
+	for index in 16..<80 {
 		w15 := schedule[index - 15]
-		w2 := schedule[index - 2]
-		s0 := rotate_right_64(w15, 1) ~ rotate_right_64(w15, 8) ~ (w15 >> 7)
-		s1 := rotate_right_64(w2, 19) ~ rotate_right_64(w2, 61) ~ (w2 >> 6)
+		w2  := schedule[index - 2]
+		s0  := rotate_right_64(w15, 1) ~ rotate_right_64(w15, 8) ~ (w15 >> 7)
+		s1  := rotate_right_64(w2, 19) ~ rotate_right_64(w2, 61) ~ (w2 >> 6)
 		schedule[index] = schedule[index - 16] + s0 + schedule[index - 7] + s1
 	}
 
@@ -109,13 +111,14 @@ compress :: proc "contextless" (state: ^State, block: []u8) {
 	h := state.hash[7]
 
 	constants := ROUND_CONSTANTS
-	for index in 0 ..< 80 {
-		sum1 := rotate_right_64(e, 14) ~ rotate_right_64(e, 18) ~ rotate_right_64(e, 41)
-		choose := (e & f) ~ ((~e) & g)
-		temp1 := h + sum1 + choose + constants[index] + schedule[index]
-		sum0 := rotate_right_64(a, 28) ~ rotate_right_64(a, 34) ~ rotate_right_64(a, 39)
+
+	for index in 0..<80 {
+		sum1     := rotate_right_64(e, 14) ~ rotate_right_64(e, 18) ~ rotate_right_64(e, 41)
+		choose   := (e & f) ~ ((~e) & g)
+		temp1    := h + sum1 + choose + constants[index] + schedule[index]
+		sum0     := rotate_right_64(a, 28) ~ rotate_right_64(a, 34) ~ rotate_right_64(a, 39)
 		majority := (a & b) ~ (a & c) ~ (b & c)
-		temp2 := sum0 + majority
+		temp2    := sum0 + majority
 
 		h = g
 		g = f
@@ -139,7 +142,7 @@ compress :: proc "contextless" (state: ^State, block: []u8) {
 
 // Initializes a streaming `State` with NIST FIPS 180-4 initial hash values.
 init :: proc "contextless" () -> State {
-	return State{hash = INITIAL_HASH}
+	return State {hash = INITIAL_HASH}
 }
 
 // Feeds data into a streaming `State`.
@@ -154,11 +157,13 @@ update :: proc "contextless" (state: ^State, data: []u8) {
 	cursor := 0
 	if state.buffer_length > 0 {
 		needed := BLOCK_SIZE - state.buffer_length
-		take := len(data)
+		take   := len(data)
 		if needed < take do take = needed
-		for index in 0 ..< take {
+
+		for index in 0..<take {
 			state.buffer[state.buffer_length + index] = data[index]
 		}
+
 		state.buffer_length += take
 		cursor += take
 		if state.buffer_length == BLOCK_SIZE {
@@ -168,52 +173,57 @@ update :: proc "contextless" (state: ^State, data: []u8) {
 	}
 
 	for cursor + BLOCK_SIZE <= len(data) {
-		compress(state, data[cursor : cursor + BLOCK_SIZE])
+		compress(state, data[cursor:cursor + BLOCK_SIZE])
 		cursor += BLOCK_SIZE
 	}
 
 	remaining := len(data) - cursor
 	if remaining > 0 {
-		for index in 0 ..< remaining {
+		for index in 0..<remaining {
 			state.buffer[index] = data[cursor + index]
 		}
+
 		state.buffer_length = remaining
 	}
 }
 
 // Finalizes a streaming `State`, returns its 64-byte digest, and wipes state with `#secure`.
 final :: proc "contextless" (state: ^State) -> Digest {
-	if state == nil do return Digest{}
+	if state == nil do return Digest {}
 	defer {
 		#secure state^ = {}
 	}
 
 	total_bits_high := (state.total_bytes_high << 3) | (state.total_bytes_low >> 61)
-	total_bits_low := state.total_bytes_low << 3
+	total_bits_low  := state.total_bytes_low << 3
 
 	padding_index := state.buffer_length
 	state.buffer[padding_index] = 0x80
 	padding_index += 1
 
 	if padding_index > 112 {
-		for index in padding_index ..< BLOCK_SIZE {
+		for index in padding_index..<BLOCK_SIZE {
 			state.buffer[index] = 0
 		}
+
 		compress(state, state.buffer[:])
 		padding_index = 0
 	}
 
-	for index in padding_index ..< 112 {
+	for index in padding_index..<112 {
 		state.buffer[index] = 0
 	}
+
 	byte_codec.unchecked_put_u64_be(state.buffer[112:], total_bits_high)
 	byte_codec.unchecked_put_u64_be(state.buffer[120:], total_bits_low)
 	compress(state, state.buffer[:])
 
 	digest: Digest
-	for index in 0 ..< 8 {
+
+	for index in 0..<8 {
 		byte_codec.unchecked_put_u64_be(digest[index * 8:], state.hash[index])
 	}
+
 	return digest
 }
 
@@ -226,15 +236,15 @@ hash_bytes :: proc "contextless" (data: []u8) -> Digest {
 
 // Computes the 64-byte SHA-512 digest of a string and wipes all intermediate state.
 hash_string :: proc "contextless" (text: string) -> Digest {
-	return hash_bytes(transmute([]u8)text)
+	return hash_bytes(transmute([]u8) text)
 }
 
 // Computes the 64-byte SHA-512 digest of a `[]u8` or `string` and wipes all intermediate state.
-hash :: proc{hash_bytes, hash_string}
+hash :: proc { hash_bytes, hash_string }
 
 // Initializes a streaming `State` with NIST FIPS 180-4 SHA-384 initial hash values.
 init_384 :: proc "contextless" () -> State {
-	return State{hash = INITIAL_HASH_384}
+	return State {hash = INITIAL_HASH_384}
 }
 
 // Finalizes a streaming SHA-384 `State`, returns its 48-byte digest, and wipes state with `#secure`.
@@ -244,9 +254,11 @@ final_384 :: proc "contextless" (state: ^State) -> Digest_384 {
 		#secure full = {}
 	}
 	digest: Digest_384
-	for index in 0 ..< DIGEST_384_SIZE {
+
+	for index in 0..<DIGEST_384_SIZE {
 		digest[index] = full[index]
 	}
+
 	return digest
 }
 
@@ -259,8 +271,8 @@ hash_384_bytes :: proc "contextless" (data: []u8) -> Digest_384 {
 
 // Computes the 48-byte SHA-384 digest of a string and wipes all intermediate state.
 hash_384_string :: proc "contextless" (text: string) -> Digest_384 {
-	return hash_384_bytes(transmute([]u8)text)
+	return hash_384_bytes(transmute([]u8) text)
 }
 
 // Computes the 48-byte SHA-384 digest of a `[]u8` or `string` and wipes all intermediate state.
-hash_384 :: proc{hash_384_bytes, hash_384_string}
+hash_384 :: proc { hash_384_bytes, hash_384_string }

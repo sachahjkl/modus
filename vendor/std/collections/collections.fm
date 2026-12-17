@@ -58,7 +58,7 @@
 
 #import "base:intrinsics"
 
-std_hash :: #import "std:hash"
+#import "std:hash/fnv"
 
 // ============================================================================
 // Key Hashing and Equality Helpers
@@ -67,14 +67,14 @@ std_hash :: #import "std:hash"
 // Hash function for u64 keys using SplitMix64 mixing.
 hash_u64 :: proc "contextless" (key: u64) -> u64 {
 	value := key + 0x9E3779B97F4A7C15
-	value = (value ~ (value >> 30)) * 0xBF58476D1CE4E5B9
-	value = (value ~ (value >> 27)) * 0x94D049BB133111EB
+	value  = (value ~ (value >> 30)) * 0xBF58476D1CE4E5B9
+	value  = (value ~ (value >> 27)) * 0x94D049BB133111EB
 	return value ~ (value >> 31)
 }
 
 // Hash function for string keys using 64-bit FNV-1a.
 hash_string :: proc "contextless" (key: string) -> u64 {
-	return std_hash.fnv1a_64_string(key)
+	return fnv.fnv1a_64_string(key)
 }
 
 // Hash function for integer keys using SplitMix64 mixing.
@@ -93,50 +93,63 @@ hash_any_key :: proc "contextless" (key: $Key) -> u64 {
 	} else #if intrinsics.type_is_simple_compare(Key) {
 		local := key
 		bytes := ([^]u8)(&local)[:size_of(Key)]
-		#if size_of(Key) <= 8 {
+		#if size_of(Key) == 8 {
+			return hash_u64(u64(intrinsics.unaligned_load((^u64le)(&local))))
+		} else #if size_of(Key) == 4 {
+			return hash_u64(u64(intrinsics.unaligned_load((^u32le)(&local))))
+		} else #if size_of(Key) == 2 {
+			return hash_u64(u64(intrinsics.unaligned_load((^u16le)(&local))))
+		} else #if size_of(Key) < 8 {
 			word := u64(0)
-			for index in 0 ..< len(bytes) {
+
+			for index in 0..<len(bytes) {
 				word |= u64(bytes[index]) << u64(index * 8)
 			}
+
 			return hash_u64(word)
 		} else {
-			return std_hash.fnv1a_64(bytes)
+			return fnv.fnv1a_64_bytes(bytes)
 		}
 	} else #if intrinsics.type_is_string(Key) {
-		return std_hash.fnv1a_64_string(string(key))
+		return fnv.fnv1a_64_string(string(key))
 	} else #if intrinsics.type_is_float(Key) {
 		value := f64(key)
 		if value == 0 do value = 0
-		bits := transmute(u64)value
+		bits := transmute(u64) value
 		if value != value do bits = KEY_NAN_BITS
 		return hash_u64(bits)
 	} else #if intrinsics.type_is_struct(Key) {
 		result := u64(0)
-		#for field in #fields(Key) {
+
+		#for field in type_info(Key).fields {
 			result = hash_u64(result ~ hash_any_key(key.(field)))
 		}
+
 		return result
 	} else #if intrinsics.type_is_union(Key) {
-		#for variant in #variants(Key) {
+		#for variant in type_info(Key).variants {
 			Variant :: variant.type
 			if payload, holds := key.(Variant); holds {
 				return hash_u64(hash_u64(u64(variant.tag)) ~ hash_any_key(payload))
 			}
 		}
+
 		return 0
 	} else #if intrinsics.type_is_array(Key) {
 		result := u64(0)
+
 		for element in key {
 			result = hash_u64(result ~ hash_any_key(element))
 		}
+
 		return result
 	} else #if intrinsics.type_is_simd_vector(Key) {
 		Element :: intrinsics.type_elem_type(Key)
-		return hash_any_key(transmute([size_of(Key) / size_of(Element)]Element)key)
+		return hash_any_key(transmute([size_of(Key) / size_of(Element)]Element) key)
 	} else {
 		local := key
 		bytes := ([^]u8)(&local)[:size_of(Key)]
-		return std_hash.fnv1a_64(bytes)
+		return fnv.fnv1a_64_bytes(bytes)
 	}
 }
 
@@ -145,7 +158,7 @@ hash_any_key :: proc "contextless" (key: $Key) -> u64 {
 KEY_NAN_BITS :: u64(0x7FF8_0000_0000_0000)
 
 // Computes a deterministic 64-bit hash for a `string` or `u64` key.
-hash :: proc{
+hash :: proc {
 	hash_string,
 	hash_u64,
 }
@@ -160,33 +173,37 @@ equal_any_key :: proc "contextless" (left: $Key, right: Key) -> bool {
 	} else #if intrinsics.type_is_float(Key) {
 		return left == right || (left != left && right != right)
 	} else #if intrinsics.type_is_struct(Key) {
-		#for field in #fields(Key) {
+		#for field in type_info(Key).fields {
 			if !equal_any_key(left.(field), right.(field)) do return false
 		}
+
 		return true
 	} else #if intrinsics.type_is_union(Key) {
-		#for variant in #variants(Key) {
+		#for variant in type_info(Key).variants {
 			Variant :: variant.type
 			if left_payload, left_holds := left.(Variant); left_holds {
 				right_payload, right_holds := right.(Variant)
 				return right_holds && equal_any_key(left_payload, right_payload)
 			}
 		}
+
 		// The left union is nil: the right one must hold no variant.
-		#for variant in #variants(Key) {
+		#for variant in type_info(Key).variants {
 			Variant :: variant.type
 			if _, right_holds := right.(Variant); right_holds do return false
 		}
+
 		return true
 	} else #if intrinsics.type_is_array(Key) {
 		for element, index in left {
 			if !equal_any_key(element, right[index]) do return false
 		}
+
 		return true
 	} else #if intrinsics.type_is_simd_vector(Key) {
 		Element :: intrinsics.type_elem_type(Key)
 		Lanes :: [size_of(Key) / size_of(Element)]Element
-		return equal_any_key(transmute(Lanes)left, transmute(Lanes)right)
+		return equal_any_key(transmute(Lanes) left, transmute(Lanes) right)
 	} else {
 		return left == right
 	}
@@ -197,29 +214,29 @@ equal_any_key :: proc "contextless" (left: $Key, right: Key) -> bool {
 // ============================================================================
 
 // Appends one element to an `Array` or `Fixed_Array`.
-append :: proc{
+append :: proc {
 	array_append,
 	fixed_array_append,
 }
 
 // Pushes an element onto the back of a `Queue` or `Ring_Buffer`.
-push :: proc{
+push :: proc {
 	queue_push_back,
 	ring_push,
 }
 
 // Prepends an element onto the front of a `Queue`.
-push_front :: proc{
+push_front :: proc {
 	queue_push_front,
 }
 
 // Appends an element onto the back of a `Queue`.
-push_back :: proc{
+push_back :: proc {
 	queue_push_back,
 }
 
 // Removes and returns the popped element from an `Array` (back), `Fixed_Array` (back), `Queue` (front), or `Ring_Buffer` (front).
-pop :: proc{
+pop :: proc {
 	array_pop,
 	fixed_array_pop,
 	queue_pop_front,
@@ -227,32 +244,32 @@ pop :: proc{
 }
 
 // Removes and returns the front element from a `Queue` or `Ring_Buffer`.
-pop_front :: proc{
+pop_front :: proc {
 	queue_pop_front,
 	ring_pop,
 }
 
 // Removes and returns the back element from a `Queue`.
-pop_back :: proc{
+pop_back :: proc {
 	queue_pop_back,
 }
 
 // Returns the front element of a `Fixed_Array`, `Queue`, or `Ring_Buffer` without removing it.
-front :: proc{
+front :: proc {
 	fixed_array_front,
 	queue_front,
 	ring_peek_front,
 }
 
 // Returns the back element of a `Fixed_Array`, `Queue`, or `Ring_Buffer` without removing it.
-back :: proc{
+back :: proc {
 	fixed_array_back,
 	queue_back,
 	ring_peek_back,
 }
 
 // Clears all elements from a collection while keeping its allocated storage.
-clear :: proc{
+clear :: proc {
 	array_clear,
 	fixed_array_clear,
 	map_clear,
@@ -265,25 +282,25 @@ clear :: proc{
 }
 
 // Ensures an `Array`, `Map`, or `Queue` can hold at least minimum_capacity entries without reallocating.
-reserve :: proc{
+reserve :: proc {
 	array_reserve,
 	map_reserve,
 	queue_reserve,
 }
 
 // Resizes an `Array` or `Bit_Array` to a new element or bit count.
-resize :: proc{
+resize :: proc {
 	array_resize,
 	bit_array_resize,
 }
 
 // Shrinks backing capacity of an `Array`.
-shrink :: proc{
+shrink :: proc {
 	array_shrink,
 }
 
 // Releases backing storage owned by an allocator-backed collection and resets it to empty.
-destroy :: proc{
+destroy :: proc {
 	array_destroy,
 	map_destroy,
 	queue_destroy,
@@ -292,40 +309,40 @@ destroy :: proc{
 }
 
 // Returns a slice view over the live elements of an `Array` or `Fixed_Array`.
-to_slice :: proc{
+to_slice :: proc {
 	array_to_slice,
 	fixed_array_to_slice,
 }
 
 // Reads a value from a `Map`, `Fixed_Map`, or a bit from a `Bit_Array`.
-get :: proc{
+get :: proc {
 	map_get,
 	fixed_map_get,
 	bit_array_get,
 }
 
 // Writes an entry into a `Map`, `Fixed_Map`, or a bit into a `Bit_Array`.
-set :: proc{
+set :: proc {
 	map_set,
 	fixed_map_set,
 	bit_array_set,
 }
 
 // Removes a key from a `Map` or `Fixed_Map`.
-remove :: proc{
+remove :: proc {
 	map_remove,
 	fixed_map_remove,
 }
 
 // Reports whether a key or string is stored in a `Map`, `Fixed_Map`, or `Interner`.
-has :: proc{
+has :: proc {
 	map_has,
 	fixed_map_has,
 	interner_has,
 }
 
 // Returns the current element, entry, byte, string, or bit count of a collection.
-count :: proc{
+count :: proc {
 	array_len,
 	fixed_array_len,
 	map_len,

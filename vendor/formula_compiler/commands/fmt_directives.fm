@@ -1,0 +1,100 @@
+#module commands
+
+#import "std:collections"
+#import "std:lang/lexer"
+#import "std:strings"
+
+@(private)
+Fmt_Protected_Range :: struct {
+	start, end: int,
+	render_start, render_end: int,
+}
+
+@(private = "file")
+fmt_add_protection :: proc(ranges: ^collections.Array(Fmt_Protected_Range), start, end: int) -> bool {
+	if ranges.count > 0 {
+		last := &ranges.data[ranges.count - 1]
+		if start <= last.end {
+			last.end = max(last.end, end)
+			return true
+		}
+	}
+	return collections.array_append(ranges, Fmt_Protected_Range {.start, .end}) == .None
+}
+
+@(private = "file")
+fmt_next_physical_line :: proc "contextless" (source: string, start: int) -> int {
+	newline := strings.index_byte(source[start:], '\n')
+	return len(source) if newline < 0 else start + newline + 1
+}
+
+// Only trivia can contain a marker. The lexer has already validated each gap.
+@(private)
+fmt_find_protection :: proc(source: string, tokens: []lexer.Token, allocator: Allocator) -> (ranges: []Fmt_Protected_Range, status: Fmt_Status) {
+	if !strings.contains(source, "// fmt:") do return nil, .Ready
+	protected := collections.array_make(Fmt_Protected_Range, 0, allocator)
+	off       := -1
+	cursor    := 0
+
+	for token in tokens {
+		limit := int(token.start)
+
+		for cursor + 1 < limit {
+			if source[cursor] == '#' && source[cursor + 1] == '+' {
+				cursor = fmt_next_physical_line(source, cursor)
+				continue
+			}
+			if source[cursor] != '/' {
+				cursor += 1
+				continue
+			}
+			if source[cursor + 1] == '*' {
+				cursor += 2
+				depth  := 1
+
+				for depth > 0 && cursor + 1 < limit {
+					if source[cursor] == '/' && source[cursor + 1] == '*' {
+						depth  += 1
+						cursor += 2
+					} else if source[cursor] == '*' && source[cursor + 1] == '/' {
+						depth  -= 1
+						cursor += 2
+					} else {
+						cursor += 1
+					}
+				}
+
+				continue
+			}
+			start := cursor
+			next  := fmt_next_physical_line(source, start)
+			end   := next
+			if source[end - 1] == '\n' do end -= 1
+			cursor  = next
+			marker := strings.trim(source[start:end], " \t")
+			if marker != "// fmt:skip" && marker != "// fmt:off" && marker != "// fmt:on" do continue
+			line_start := strings.last_index_byte(source[:start], '\n') + 1
+			if strings.trim(source[line_start:start], " \t") != "" do continue
+
+			switch marker {
+			case "// fmt:skip":
+				if off >= 0 do continue
+				if next == len(source) do return nil, .Unmatched_Directive
+				if !fmt_add_protection(&protected, next, fmt_next_physical_line(source, next)) do return nil, .Cannot_Format
+			case "// fmt:off":
+				if off >= 0 do return nil, .Unmatched_Directive
+				off = line_start
+			case "// fmt:on":
+				if off < 0 do return nil, .Unmatched_Directive
+				if !fmt_add_protection(&protected, off, next) do return nil, .Cannot_Format
+				off = -1
+			case:
+			}
+		}
+
+		cursor = int(token.start + token.length)
+	}
+
+	if off >= 0 do return nil, .Unmatched_Directive
+	return protected.data[:protected.count], .Ready
+}

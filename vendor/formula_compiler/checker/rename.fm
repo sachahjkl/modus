@@ -1,0 +1,320 @@
+#module checker
+
+#import "std:collections"
+#import "std:devenv/edits"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:os"
+#import "std:sort"
+
+// A list request has no entry graph yet. Only offer a single identifier token.
+rename_candidate :: proc(program: ^Program, file: File_Id, start, length: u32) -> (offset, span: u32, found: bool) {
+	if program == nil || u32(file) >= program.file_count do return 0, 0, false
+	source := &program.files[file]
+	if !edits.valid_range(source.ast.source, start, length) do return 0, 0, false
+	index := rename_token_at(source.ast.tokens, start)
+	if index >= len(source.ast.tokens) do return 0, 0, false
+	token := source.ast.tokens[index]
+	if token.kind != .Identifier || start < token.start || u64(start) + u64(length) > u64(token.start) + u64(token.length) do return 0, 0, false
+	if !rename_name_allowed(lexer.token_text(source.ast.source, token)) do return 0, 0, false
+	return token.start, token.length, true
+}
+
+@(private = "file")
+rename_token_at :: proc(tokens: []lexer.Token, offset: u32) -> int {
+	return sort.lower_bound(tokens, lexer.Token { start = offset }, proc(token, cursor: lexer.Token) -> bool {
+			return u64(token.start) + u64(token.length) <= u64(cursor.start)
+		})
+}
+
+@(private = "file")
+rename_name_allowed :: proc(name: string) -> bool {
+	return name != "_" && name != "main" && lexer.valid_identifier(name)
+}
+
+@(private = "file")
+rename_editable :: proc(program: ^Program, file: File_Id) -> bool {
+	source := &program.files[file]
+	return source.origin_file == file && source.path != "" && program.modules[source.module_index].owned &&
+	!analysis_generated(source.ast.source, source.ast.tokens)
+}
+
+@(private = "file")
+rename_declaration :: proc(program: ^Program, symbol: u32) -> (lexer.Token, bool) {
+	if symbol == 0 || symbol >= program.symbol_count do return {}, false
+	entry := &program.symbols[symbol]
+	if entry.kind != .Proc || !entry.checked || entry.removed || entry.is_polymorphic || entry.is_expand ||
+	entry.is_foreign || entry.is_asm || entry.is_export || entry.is_init || entry.is_test ||
+	symbol_has_link_name(entry) || entry.alias_target != 0 || !rename_name_allowed(entry.name) ||
+	u32(entry.file_index) >= program.file_count || !rename_editable(program, entry.file_index) do return {}, false
+	file := &program.files[entry.file_index]
+	if entry.decl_node == parser.NO_NODE || entry.decl_node >= file.ast.node_count do return {}, false
+	node := file.ast.nodes[entry.decl_node]
+	if node.kind != .Decl_Proc || node.c == parser.NO_NODE || int(node.token) >= len(file.ast.tokens) ||
+	file.node_symbols[entry.decl_node] != symbol do return {}, false
+	token := file.ast.tokens[node.token]
+	return token, token.kind == .Identifier && lexer.token_text(file.ast.source, token) == entry.name
+}
+
+@(private = "file")
+rename_selector_module :: proc(program: ^Program, file: File_Id, node: parser.Ast_Node) -> Module_Id {
+	source := &program.files[file]
+	if node.a == parser.NO_NODE || node.a >= source.ast.node_count || source.node_types[node.a] != TYPE_INVALID do return NO_MODULE
+	base := source.ast.nodes[node.a]
+	if base.kind != .Expr_Ident do return NO_MODULE
+	module, _ := lookup_import(program, file, node_tok_text(program, file, base.token), mark_used = false)
+	return module
+}
+
+@(private = "file")
+rename_symbol_at :: proc(program: ^Program, file: File_Id, offset: u32) -> u32 {
+	start, _, found := rename_candidate(program, file, offset, 0)
+	if !found || start != offset do return 0
+	source := &program.files[file]
+	token  := u32(rename_token_at(source.ast.tokens, offset))
+	name   := lexer.token_text(source.ast.source, source.ast.tokens[token])
+	symbol := u32(0)
+
+	for node, index in source.ast.nodes[:source.ast.node_count] {
+		if node.token != token do continue
+		id := source.node_symbols[index]
+		if id == 0 || id >= program.symbol_count || program.symbols[id].name != name do continue
+		entry := &program.symbols[id]
+		#partial switch node.kind {
+		case .Decl_Proc:
+			if entry.file_index != file || entry.decl_node != u32(index) do continue
+		case .Expr_Ident:
+			if entry.module_index != source.module_index do continue
+		case .Expr_Selector:
+			if rename_selector_module(program, file, node) != entry.module_index do continue
+		case: continue
+		}
+		if symbol != 0 && symbol != id do return 0
+		symbol = id
+	}
+
+	return symbol
+}
+
+@(private = "file")
+Rename_Role :: enum u8 { Unset, Other, Bound, Unknown }
+
+@(private = "file")
+rename_role :: proc(program: ^Program, file: File_Id, index, symbol: u32) -> Rename_Role {
+	source := &program.files[file]
+	node   := source.ast.nodes[index]
+	entry  := &program.symbols[symbol]
+	id     := source.node_symbols[index]
+	#partial switch node.kind {
+	case .Decl_Proc:
+		if file == entry.file_index && index == entry.decl_node do return .Bound
+		if source.module_index == entry.module_index && id == 0 do return .Unknown
+	case .Expr_Ident:
+		if source.module_index != entry.module_index do return .Other
+		if node.token > 0 && source.ast.tokens[node.token - 1].kind == .Dot do return .Unknown
+		if id == symbol do return .Bound
+		if id == 0 && source.node_types[index] == TYPE_INVALID do return .Unknown
+	case .Expr_Selector:
+		if rename_selector_module(program, file, node) != entry.module_index do return .Other
+		if id == symbol do return .Bound
+		if id == 0 do return .Unknown
+	}
+	return .Other
+}
+
+@(private = "file")
+rename_file_can_name :: proc(program: ^Program, file: File_Id, module: Module_Id) -> bool {
+	source := &program.files[file]
+	if source.module_index == module do return true
+	origin := &program.files[source.origin_file]
+
+	for index in origin.first_import..<origin.first_import + origin.import_count {
+		if program.imports[index].target_module == module do return true
+	}
+
+	return false
+}
+
+@(private = "file")
+rename_collect_file :: proc(program: ^Program, file: File_Id, symbol: u32, name: string,
+	result: ^collections.Array(Targeted_Edit), scratch: Allocator) -> bool {
+	source := &program.files[file]
+	entry  := &program.symbols[symbol]
+	if !rename_file_can_name(program, file, entry.module_index) do return true
+	roles: []Rename_Role
+	has_shadowing_alias := false
+	has_direct_use      := false
+	has_edits := false
+
+	for node, index in source.ast.nodes[:source.ast.node_count] {
+		if node.kind == .Invalid || int(node.token) >= len(source.ast.tokens) do continue
+		if node.kind == .Expr_Code {
+			// A code value can resolve its names in the scope that inserts it.
+			for token in source.ast.tokens[node.a:node.b + 1] {
+				if token.kind == .Identifier && lexer.token_text(source.ast.source, token) == entry.name do return false
+			}
+		}
+		token := source.ast.tokens[node.token]
+		if token.kind != .Identifier || lexer.token_text(source.ast.source, token) != entry.name do continue
+		role := rename_role(program, file, u32(index), symbol)
+		if role == .Unknown do return false
+		if roles == nil {
+			allocation_error: memory.Allocator_Error
+			roles, allocation_error = memory.make_slice(Rename_Role, len(source.ast.tokens), scratch)
+			if allocation_error != .None do return false
+		}
+		if roles[node.token] != .Unset && roles[node.token] != role do return false
+		roles[node.token] = role
+		if role == .Bound do has_edits = true
+		// A constant alias can record its procedure value instead of its lexical binding.
+		if node.kind == .Stmt_Const_Decl || node.kind == .Decl_Const do has_shadowing_alias = true
+		if node.kind == .Expr_Ident && role == .Bound do has_direct_use = true
+	}
+
+	if !has_edits do return true
+	if !rename_editable(program, file) || has_shadowing_alias && has_direct_use do return false
+
+	for role, index in roles {
+		if role != .Bound do continue
+		token := source.ast.tokens[index]
+		item  := Targeted_Edit {.file, edit = {offset = token.start, length = token.length, replacement = name}}
+		if collections.array_append(result, item) != .None do return false
+	}
+
+	return true
+}
+
+@(private = "file")
+rename_collect :: proc(program: ^Program, symbol: u32, name: string, storage: Allocator) -> ([]Targeted_Edit, bool) {
+	if program == nil || program.error_count != 0 || program.table_full do return nil, false
+	if _, proven := rename_declaration(program, symbol); !proven do return nil, false
+	result  := collections.Array(Targeted_Edit) {allocator = storage}
+	scratch := memory.growing_arena_make(os.page_allocator())
+	defer memory.growing_arena_destroy(&scratch)
+	allocator := memory.growing_arena_allocator(&scratch)
+
+	for index in u32(0)..<program.file_count {
+		mark  := memory.growing_arena_mark(&scratch)
+		valid := rename_collect_file(program, File_Id(index), symbol, name, &result, allocator)
+		memory.growing_arena_reset(&scratch, mark)
+		if !valid do return nil, false
+	}
+
+	return result.data[:result.count], result.count > 0
+}
+
+// Return the files with proved edits, in File_Id order. The caller checks write access and file identities.
+rename_targets :: proc(program: ^Program, file: File_Id, offset: u32, allocator: Allocator) -> ([]File_Id, bool) {
+	storage := memory.growing_arena_make(os.page_allocator())
+	defer memory.growing_arena_destroy(&storage)
+	proposed := rename_collect(program, rename_symbol_at(program, file, offset), "", memory.growing_arena_allocator(&storage)) or_return
+	count    := 0
+	previous := NO_FILE
+
+	for item in proposed {
+		if item.file == previous do continue
+		count   += 1
+		previous = item.file
+	}
+
+	files, allocation_error := memory.make_slice_non_zeroed(File_Id, count, allocator)
+	if allocation_error != .None do return nil, false
+	count    = 0
+	previous = NO_FILE
+
+	for item in proposed {
+		if item.file == previous do continue
+		files[count] = item.file
+		count       += 1
+		previous     = item.file
+	}
+
+	return files, true
+}
+
+// The caller must recheck the complete entry graph using all plan results before it sends any edits.
+rename_plan :: proc(program: ^Program, file: File_Id, offset: u32, name: string, allocator: Allocator) -> ([]Document_Plan, bool) {
+	if !rename_name_allowed(name) do return nil, false
+	symbol := rename_symbol_at(program, file, offset)
+	if symbol == 0 || program.symbols[symbol].name == name do return nil, false
+	storage := memory.growing_arena_make(os.page_allocator())
+	defer memory.growing_arena_destroy(&storage)
+	temporary := memory.growing_arena_allocator(&storage)
+	proposed  := rename_collect(program, symbol, name, temporary) or_return
+	return plan_action_documents(program, proposed, temporary, allocator, outer_first = false, require_warnings = false)
+}
+
+@(private = "file")
+rename_file_with_path :: proc(program: ^Program, path: string) -> File_Id {
+	found := NO_FILE
+
+	for index in u32(0)..<program.file_count {
+		file   := File_Id(index)
+		source := &program.files[file]
+		if source.origin_file != file || source.path != path do continue
+		if found != NO_FILE do return NO_FILE
+		found = file
+	}
+
+	return found
+}
+
+// Compare the complete proved reference sets after translating every edited span to its new offset.
+rename_verify :: proc(original, proposed: ^Program, file: File_Id, offset: u32, plans: []Document_Plan) -> bool {
+	if proposed == nil || proposed.error_count != 0 || len(plans) == 0 || len(plans[0].edits) == 0 do return false
+	symbol := rename_symbol_at(original, file, offset)
+	if symbol == 0 do return false
+	name := plans[0].edits[0].replacement
+	if !rename_name_allowed(name) || name == original.symbols[symbol].name do return false
+	storage := memory.growing_arena_make(os.page_allocator())
+	defer memory.growing_arena_destroy(&storage)
+	temporary   := memory.growing_arena_allocator(&storage)
+	before      := rename_collect(original, symbol, name, temporary) or_return
+	declaration := &original.symbols[symbol]
+	declaration_token, _ := rename_declaration(original, symbol)
+	translated := collections.Array(Targeted_Edit) {allocator = temporary}
+	new_symbol := u32(0)
+	cursor     := 0
+
+	for plan in plans {
+		if len(plan.edits) == 0 || cursor >= len(before) || plan.file != before[cursor].file do return false
+		source      := &original.files[plan.file]
+		destination := rename_file_with_path(proposed, source.path)
+		if destination == NO_FILE || proposed.files[destination].ast.source != plan.result do return false
+		delta := 0
+
+		for edit in plan.edits {
+			if cursor >= len(before) || before[cursor].file != plan.file || before[cursor].edit != edit do return false
+			position := int(edit.offset) + delta
+			if position < 0 || position > U32_MAX do return false
+			if plan.file == declaration.file_index && edit.offset == declaration_token.start {
+				new_symbol = rename_symbol_at(proposed, destination, u32(position))
+				new_declaration, proved := rename_declaration(proposed, new_symbol)
+				if !proved || proposed.symbols[new_symbol].file_index != destination || new_declaration.start != u32(position) do return false
+			}
+			item := Targeted_Edit {file = destination, edit = {offset = u32(position), length = u32(len(name)), replacement = name}}
+			if collections.array_append(&translated, item) != .None do return false
+			cursor += 1
+			delta  += len(name) - int(edit.length)
+		}
+
+		_, result, written := action_plan(source.ast.source, plan.edits, temporary)
+		if !written || result != plan.result do return false
+	}
+
+	if cursor != len(before) || new_symbol == 0 || proposed.symbols[new_symbol].name != name do return false
+	after := rename_collect(proposed, new_symbol, name, temporary) or_return
+	if len(after) != translated.count do return false
+	ordered := translated.data[:translated.count]
+	sort.intro_sort(ordered, proc(left, right: Targeted_Edit) -> bool {
+			if left.file != right.file do return left.file < right.file
+			return left.edit.offset < right.edit.offset
+		})
+
+	for item, index in after {
+		if item != ordered[index] do return false
+	}
+
+	return true
+}

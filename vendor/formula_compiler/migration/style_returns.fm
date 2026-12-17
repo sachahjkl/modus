@@ -1,0 +1,327 @@
+#module migration
+
+#import "../checker"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+
+@(private = "file")
+style_if_return_kinds := [1]parser.Node_Kind {.Stmt_If}
+
+@(private = "file")
+style_direct_return_kinds := [1]parser.Node_Kind {.Stmt_Block}
+
+@(private = "file")
+style_min_max_kinds := [1]parser.Node_Kind {.Expr_Ternary}
+
+@(private = "file")
+style_return_catalog := [3]checker.Rule {
+	{id = "A3005", name = "prefer-if-expression", trigger = {kinds = style_if_return_kinds[:]}, check = check_if_expression},
+	{id = "A3006", name = "prefer-direct-return", trigger = {kinds = style_direct_return_kinds[:]}, check = check_direct_return},
+	{id = "A3007", name = "prefer-min-max", trigger = {kinds = style_min_max_kinds[:]}, check = check_min_max},
+}
+
+style_return_rules :: proc() -> []checker.Rule {
+	return style_return_catalog[:]
+}
+
+@(private = "file")
+style_return_scalar :: proc(view: checker.Semantic_View, type: checker.Type_Id) -> bool {
+	kind := checker.semantic_type_info(view, type).kind
+	return kind == .Bool || kind == .Int || kind == .Float || kind == .Enum
+}
+
+// A short value can move without moving an early exit, expansion or location query.
+@(private = "file")
+style_return_value :: proc(view: checker.Semantic_View, index: u32, depth: int = 0) -> bool {
+	if index == parser.NO_NODE || depth == 8 do return false
+	entry := checker.semantic_node(view, index)
+	if entry.flags != 0 do return false
+	#partial switch entry.kind {
+	case .Expr_Ident:
+		return entry.b == 0 && checker.semantic_symbol(view, index) != 0
+	case .Expr_Int, .Expr_Float, .Expr_Bool, .Expr_Char:
+		return true
+	case .Expr_Unary:
+		operator := checker.semantic_token_kind(view, entry.token)
+		return (operator == .Plus || operator == .Minus || operator == .Bang || operator == .Tilde) &&
+		style_return_value(view, entry.a, depth + 1)
+	case .Expr_Binary:
+		return style_return_value(view, entry.a, depth + 1) && style_return_value(view, entry.b, depth + 1)
+	case .Expr_Call:
+		callee := checker.semantic_symbol(view, entry.a)
+		if callee != checker.semantic_symbol(view, index) do return false
+		symbol := checker.semantic_symbol_info(view, callee)
+		if symbol.kind != .Proc || symbol.removed || symbol.is_polymorphic || symbol.is_expand || symbol.comptime_arg_mask != 0 ||
+		checker.semantic_has_caller_location_parameter(view, symbol.type_id) do return false
+		// A direct name or a qualified procedure name has no operand to evaluate.
+		target := checker.semantic_node(view, entry.a)
+		if target.kind != .Expr_Ident && target.kind != .Expr_Selector do return false
+
+		for argument := entry.b; argument != parser.NO_NODE; argument = checker.semantic_node_next(view, argument) {
+			if !style_return_value(view, argument, depth + 1) do return false
+		}
+
+		return true
+	}
+	return false
+}
+
+@(private = "file")
+style_return_end :: proc(view: checker.Semantic_View, index, first: u32) -> (last: u32, valid: bool) {
+	if !style_return_value(view, index) do return 0, false
+	offset, length := checker.semantic_node_span(view, index)
+	if length <= 0 || offset != int(checker.semantic_token(view, first).start) do return 0, false
+
+	for token in first..<min(first + 20, checker.semantic_token_count(view)) {
+		item := checker.semantic_token(view, token)
+		end  := int(item.start + item.length)
+		if end == offset + length {
+			return token, expression_clear_gaps(view, first, token, horizontal = true)
+		}
+		if end > offset + length do break
+	}
+
+	return 0, false
+}
+
+@(private = "file")
+style_return_branch :: proc(view: checker.Semantic_View, index: u32) -> (value, first, last, opening, closing: u32, valid: bool) {
+	if index == parser.NO_NODE do return 0, 0, 0, 0, 0, false
+	branch    := checker.semantic_node(view, index)
+	statement := branch
+	opening    = branch.token
+	if branch.flags != 0 || branch.next != parser.NO_NODE do return 0, 0, 0, 0, 0, false
+	if branch.kind == .Stmt_Block {
+		if checker.semantic_token_kind(view, opening) != .Left_Brace || branch.a == parser.NO_NODE do return 0, 0, 0, 0, 0, false
+		statement = checker.semantic_node(view, branch.a)
+	} else {
+		if opening == 0 || checker.semantic_token_kind(view, opening - 1) != .Keyword_Do do return 0, 0, 0, 0, 0, false
+		opening -= 1
+	}
+	if statement.kind != .Stmt_Return || statement.flags != 0 || statement.next != parser.NO_NODE || statement.a == parser.NO_NODE ||
+	checker.semantic_node_next(view, statement.a) != parser.NO_NODE do return 0, 0, 0, 0, 0, false
+	value       = statement.a
+	first       = statement.token + 1
+	last, valid = style_return_end(view, value, first)
+	if !valid do return 0, 0, 0, 0, 0, false
+	closing = last
+	if branch.kind == .Stmt_Block {
+		closing = checker.semantic_group_close(view, opening)
+		valid   = closing == last + 1 || (closing == last + 2 && checker.semantic_token_kind(view, last + 1) == .Semicolon)
+	}
+	return
+}
+
+@(private = "file")
+check_if_expression :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for index in batch.nodes {
+		entry := checker.semantic_node(view, index)
+		if entry.flags != 0 || entry.c == parser.NO_NODE || entry.d != parser.NO_NODE ||
+		checker.semantic_token_kind(view, entry.token) != .Keyword_If ||
+		checker.semantic_type(view, entry.a) != checker.TYPE_BOOL do continue
+		// A1007 owns the guard followed by a separate return. An explicit else is required here.
+		then_value, then_first, then_last, then_open, then_close, then_valid := style_return_branch(view, entry.b)
+		else_value, else_first, else_last, else_open, else_close, else_valid := style_return_branch(view, entry.c)
+		if !then_valid || !else_valid || then_close + 2 != else_open ||
+		checker.semantic_token_kind(view, then_close + 1) != .Keyword_Else do continue
+		type := checker.semantic_type(view, then_value)
+		if !style_return_scalar(view, type) || type != checker.semantic_type(view, else_value) ||
+		checker.semantic_boxes_any(view, then_value) || checker.semantic_boxes_any(view, else_value) do continue
+		condition_first := entry.token + 1
+		condition_last, condition_valid := style_return_end(view, entry.a, condition_first)
+		if !condition_valid || condition_last + 1 != then_open || !expression_clear_gaps(view, entry.token, else_close) do continue
+		replacement, failure := strings.concatenate({
+				"return ", expression_text(view, then_first, then_last), " if ",
+				expression_text(view, condition_first, condition_last), " else ",
+				expression_text(view, else_first, else_last),
+			}, batch.scratch)
+		if failure == .None do expression_report_tokens(batch, entry.token, else_close, "use an if expression for the returned value", replacement)
+	}
+}
+
+// Inlining changes the expected type of the initializer. A concrete name or
+// direct procedure call supplies its own type; a literal can take a new type.
+@(private = "file")
+style_direct_value :: proc(view: checker.Semantic_View, index: u32, depth: int = 0) -> bool {
+	if index == parser.NO_NODE || depth == 8 do return false
+	entry := checker.semantic_node(view, index)
+	#partial switch entry.kind {
+	case .Expr_Call:
+		return true
+	case .Expr_Binary:
+		operator := checker.semantic_token_kind(view, entry.token)
+		type     := checker.semantic_type(view, index)
+		// The left operand fixes the arithmetic type, including the type of a literal on the right.
+		return (operator == .Plus || operator == .Minus || operator == .Star) &&
+		checker.semantic_type_info(view, type).kind == .Int && checker.semantic_type(view, entry.a) == type &&
+		style_direct_value(view, entry.a, depth + 1)
+	case .Expr_Ident:
+		binding         := checker.semantic_symbol(view, index)
+		local, is_local := checker.semantic_local(view, binding)
+		if is_local do return local.type_id == checker.semantic_type(view, index)
+		symbol := checker.semantic_symbol_info(view, binding)
+		return (symbol.kind == .Const || symbol.kind == .Global) && symbol.type_id == checker.semantic_type(view, index) &&
+		!checker.semantic_is_untyped(view, symbol.type_id)
+	}
+	return false
+}
+
+@(private = "file")
+check_direct_return :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for index in batch.nodes {
+		block := checker.semantic_node(view, index)
+		if block.flags != 0 || checker.semantic_token_kind(view, block.token) != .Left_Brace do continue
+
+		for next := block.a; next != parser.NO_NODE; {
+			statement := next
+			entry     := checker.semantic_node(view, statement)
+			next       = entry.next
+			if entry.kind != .Stmt_Var_Decl || entry.flags != 0 || entry.next == parser.NO_NODE ||
+			entry.a == parser.NO_NODE || entry.c == parser.NO_NODE do continue
+			returned := checker.semantic_node(view, entry.next)
+			if returned.kind != .Stmt_Return || returned.flags != 0 || returned.a == parser.NO_NODE || returned.next != parser.NO_NODE do continue
+			name  := checker.semantic_node(view, entry.a)
+			use   := checker.semantic_node(view, returned.a)
+			value := checker.semantic_node(view, entry.c)
+			if name.next != parser.NO_NODE || value.next != parser.NO_NODE || use.next != parser.NO_NODE ||
+			use.kind != .Expr_Ident || use.b != 0 || use.token != returned.token + 1 do continue
+			binding := checker.semantic_symbol(view, entry.a)
+			type    := checker.semantic_type(view, statement)
+			if binding == 0 || binding != checker.semantic_symbol(view, returned.a) ||
+			!style_return_scalar(view, type) || type != checker.semantic_type(view, entry.c) ||
+			type != checker.semantic_type(view, returned.a) || checker.semantic_boxes_any(view, returned.a) ||
+			!style_direct_value(view, entry.c) do continue
+			// Inferred declarations and simple explicitly typed declarations have one assignment token.
+			first := entry.token + 2
+			if entry.b != parser.NO_NODE {
+				declared := checker.semantic_node(view, entry.b)
+				if declared.kind != .Type_Named || declared.a != 0 || declared.token != entry.token + 2 ||
+				checker.semantic_token_kind(view, entry.token + 3) != .Assign do continue
+				first = entry.token + 4
+			} else if checker.semantic_token_kind(view, entry.token + 1) != .Colon_Assign {
+				continue
+			}
+			last, valid := style_return_end(view, entry.c, first)
+			if !valid || (last + 1 != returned.token && (last + 2 != returned.token ||
+					checker.semantic_token_kind(view, last + 1) != .Semicolon)) ||
+			!expression_clear_gaps(view, entry.token, use.token) do continue
+			replacement, failure := strings.concatenate({"return ", expression_text(view, first, last)}, batch.scratch)
+			if failure == .None do expression_report_tokens(batch, entry.token, use.token, "return the initializer directly", replacement)
+		}
+	}
+}
+
+@(private = "file")
+style_min_max_operand :: proc(view: checker.Semantic_View, index: u32, type: checker.Type_Id) -> bool {
+	entry := checker.semantic_node(view, index)
+	if entry.flags != 0 || checker.semantic_type(view, index) != type do return false
+	if entry.kind == .Expr_Int do return true
+	if entry.kind != .Expr_Ident || entry.b != 0 do return false
+	local, is_local := checker.semantic_local(view, checker.semantic_symbol(view, index))
+	return is_local && local.type_id == type && !local.is_ref && !local.is_soa_ref && local.static_symbol == 0
+}
+
+@(private = "file")
+style_same_operand :: proc(view: checker.Semantic_View, left, right: u32) -> bool {
+	left_node  := checker.semantic_node(view, left)
+	right_node := checker.semantic_node(view, right)
+	if left_node.kind != right_node.kind do return false
+	if left_node.kind == .Expr_Int {
+		return checker.semantic_token_text(view, left_node.token) == checker.semantic_token_text(view, right_node.token)
+	}
+	return checker.semantic_symbol(view, left) == checker.semantic_symbol(view, right)
+}
+
+// Only checked builtin references are harmless. Other occurrences can bind
+// the new callee, including fields exposed by using and generated names.
+@(private = "file")
+style_min_max_available :: proc(batch: ^checker.Batch, name: string, builtin: u32) -> bool {
+	view := batch.view
+	if checker.semantic_module_symbol(view, name) != 0 do return false
+	references: []bool
+
+	for index in u32(0)..<checker.semantic_token_count(view) {
+		kind := checker.semantic_token_kind(view, index)
+		if kind == .Keyword_Using do return false
+		if kind == .Directive {
+			directive := checker.semantic_token_text(view, index)
+			if directive == "#insert" || directive == "#expand" do return false
+		}
+		if kind != .Identifier || checker.semantic_token_text(view, index) != name do continue
+		if len(references) == 0 {
+			allocated, failure := memory.make_slice(bool, int(checker.semantic_token_count(view)), batch.scratch)
+			if failure != .None do return false
+			references = allocated
+
+			for node in u32(1)..<checker.semantic_node_count(view) {
+				entry := checker.semantic_node(view, node)
+				if entry.kind == .Expr_Ident && checker.semantic_symbol(view, node) == builtin &&
+				entry.token < u32(len(references)) do references[entry.token] = true
+			}
+		}
+		if !references[index] do return false
+	}
+
+	return true
+}
+
+@(private = "file")
+check_min_max :: proc(batch: ^checker.Batch) {
+	view := batch.view
+	available: [2]bool
+	checked: [2]bool
+
+	for index in batch.nodes {
+		entry     := checker.semantic_node(view, index)
+		condition := checker.semantic_node(view, entry.a)
+		if entry.flags != 0 || condition.kind != .Expr_Binary || condition.flags != 0 ||
+		checker.semantic_type(view, entry.a) != checker.TYPE_BOOL do continue
+		operator := checker.semantic_token_kind(view, condition.token)
+		less     := operator == .Less || operator == .Less_Equal
+		if !less && operator != .Greater && operator != .Greater_Equal do continue
+		type := checker.semantic_type(view, index)
+		if !((type >= checker.TYPE_I8 && type <= checker.TYPE_UINTPTR) || type == checker.TYPE_I128 || type == checker.TYPE_U128) ||
+		!style_min_max_operand(view, condition.a, type) || !style_min_max_operand(view, condition.b, type) ||
+		!style_min_max_operand(view, entry.b, type) || !style_min_max_operand(view, entry.c, type) do continue
+		left  := checker.semantic_node(view, condition.a)
+		right := checker.semantic_node(view, condition.b)
+		if left.kind == .Expr_Int && right.kind == .Expr_Int do continue
+		ordered := style_same_operand(view, condition.a, entry.b) && style_same_operand(view, condition.b, entry.c)
+		if !ordered && !(style_same_operand(view, condition.b, entry.b) && style_same_operand(view, condition.a, entry.c)) do continue
+		then_token := checker.semantic_node(view, entry.b).token
+		else_token := checker.semantic_node(view, entry.c).token
+		first      := then_token
+		if left.token + 1 != condition.token || condition.token + 1 != right.token do continue
+		#partial switch checker.semantic_token_kind(view, entry.token) {
+		case .Keyword_If:
+			if then_token + 1 != entry.token || entry.token + 1 != left.token || right.token + 2 != else_token ||
+			checker.semantic_token_kind(view, right.token + 1) != .Keyword_Else do continue
+		case .Question:
+			if right.token + 1 != entry.token || entry.token + 1 != then_token || then_token + 2 != else_token ||
+			checker.semantic_token_kind(view, then_token + 1) != .Colon do continue
+			first = left.token
+		case:
+			continue
+		}
+		if !expression_clear_gaps(view, first, else_token, horizontal = true) do continue
+		minimum := less == ordered
+		slot    := 0 if minimum else 1
+		name    := "min" if minimum else "max"
+		if !checked[slot] {
+			checked[slot]   = true
+			builtin        := checker.BUILTIN_MIN if minimum else checker.BUILTIN_MAX
+			available[slot] = style_min_max_available(batch, name, checker.BUILTIN_SYMBOL_BASE + builtin)
+		}
+		if !available[slot] do continue
+		replacement, failure := strings.concatenate({
+				name, "(", checker.semantic_token_text(view, left.token), ", ", checker.semantic_token_text(view, right.token), ")",
+			}, batch.scratch)
+		message := "use the integer min builtin" if minimum else "use the integer max builtin"
+		if failure == .None do expression_report_tokens(batch, first, else_token, message, replacement)
+	}
+}

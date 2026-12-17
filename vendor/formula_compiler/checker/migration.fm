@@ -1,0 +1,205 @@
+#module checker
+
+edit_checks :: #import "std:devenv/edits"
+#import "std:memory"
+#import "std:slice"
+#import "std:sort"
+
+Action_Edit :: edit_checks.Text_Edit
+
+Migration_Analysis :: struct {
+	forced:   bool,
+	findings: []Found_Diagnostic,
+}
+
+// Collect the same exact edits that the language provider publishes.
+// A caller must check the edited program before publishing any source.
+migration_diagnostic_fixes :: proc(program: ^Program, analysis: ^Migration_Analysis, rule_ids: []string) -> bool {
+	items := memory.arena_allocate_slice(program.arena, Found_Diagnostic, int(program.diagnostic_count)) or_return
+	count := 0
+
+	for diagnostic in program.diagnostics[:program.diagnostic_count] {
+		if !slice.contains(rule_ids, diagnostic.rule_id) do continue
+
+		for note in diagnostic.notes {
+			if !note.exact_edit do continue
+
+			for index in u32(0)..<program.file_count {
+				file := &program.files[index]
+				if file.path != diagnostic.path || raw_data(file.ast.source) != raw_data(diagnostic.source) ||
+				file.origin_file != File_Id(index) do continue
+				items[count] = {
+					file_index = File_Id(index), offset = u32(diagnostic.offset), length = u32(diagnostic.length),
+					replacement = note.replace, has_replacement = true,
+				}
+				count += 1
+				break
+			}
+
+			break
+		}
+	}
+
+	analysis.findings = migration_sort_findings(items[:count])
+	return count > 0
+}
+
+@(private)
+migration_sort_findings :: proc(items: []Found_Diagnostic) -> []Found_Diagnostic {
+	count := 0
+
+	for item in items {
+		if !item.has_replacement do continue
+		items[count] = item
+		count       += 1
+	}
+
+	edits := items[:count]
+	// A longer edit at the same offset encloses the shorter edit. Ties keep registry order.
+	slice.stable_sort_by(edits, proc(left, right: Found_Diagnostic) -> bool {
+			if left.file_index != right.file_index do return left.file_index < right.file_index
+			return edit_checks.span_before(left.offset, left.length, right.offset, right.length)
+		})
+	return edits
+}
+
+// Plans one document change without modifying edits. The ordered edits borrow the replacement strings.
+// In outer-first mode, an enclosing edit takes precedence over edits strictly within its span.
+action_plan :: proc(source: string, edits: []Action_Edit, allocator: Allocator, outer_first: bool = false) -> (ordered: []Action_Edit, result: string, ok: bool) {
+	view, source_valid := edit_checks.contiguous(source)
+	if !source_valid do return nil, "", false
+	sorted, allocation_error := slice.clone(edits, allocator)
+	if allocation_error != .None do return nil, "", false
+	keep_sorted := false
+	defer if !keep_sorted do memory.free_slice(sorted, allocator)
+
+	count: int
+	valid: bool
+	if outer_first {
+		slice.sort_by(sorted, proc(left, right: Action_Edit) -> bool {
+				return edit_checks.span_before(left.offset, left.length, right.offset, right.length)
+			})
+		count, valid = migration_select(view, sorted, allocator)
+	} else {
+		count, valid = edit_checks.order_and_select(view, sorted)
+	}
+
+	if !valid do return nil, "", false
+	selected := sorted[:count]
+	if count != len(sorted) {
+		selected, allocation_error = slice.clone(selected, allocator)
+		if allocation_error != .None do return nil, "", false
+	}
+
+	text, written := action_rewrite(source, selected, allocator)
+	if !written {
+		if count != len(sorted) do memory.free_slice(selected, allocator)
+		return nil, "", false
+	}
+	keep_sorted = count == len(sorted)
+	return selected, text, true
+}
+
+// Keeps the enclosing edits so the next migration pass can check nested matches again.
+@(private = "file")
+migration_select :: proc(source: edit_checks.Source_View, edits: []Action_Edit, allocator: Allocator, skip_unchanged: bool = false) -> (int, bool) {
+	if len(edits) == 0 do return 0, true
+
+	single_end: [1]u32
+	active_ends := single_end[:]
+	if len(edits) > 1 {
+		ends, allocation_error := memory.make_slice_non_zeroed(u32, len(edits), allocator)
+		if allocation_error != .None do return 0, false
+		active_ends = ends
+	}
+	defer if len(active_ends) > 1 do memory.free_slice(active_ends, allocator)
+
+	depth := 0
+	count := 0
+	previous: Action_Edit
+	have_previous := false
+
+	for edit in edits {
+		selection := edit_checks.check_source(source, edit)
+		if selection == .Invalid do return 0, false
+		if skip_unchanged && selection == .Unchanged do continue
+		end := edit.offset + edit.length
+
+		if have_previous && edit.offset == previous.offset && edit.length == previous.length {
+			if edit.replacement != previous.replacement do return 0, false
+			continue
+		}
+		previous      = edit
+		have_previous = true
+
+		for depth > 0 && edit.offset >= active_ends[depth - 1] {
+			depth -= 1
+		}
+
+		if depth == 0 {
+			if selection != .Unchanged {
+				edits[count] = edit
+				count       += 1
+			}
+		} else if end > active_ends[depth - 1] {
+			return 0, false
+		}
+
+		// Track skipped ranges too, so one outer edit cannot hide a partial overlap.
+		if edit.length != 0 {
+			active_ends[depth] = end
+			depth += 1
+		}
+	}
+
+	return count, true
+}
+
+@(private = "file")
+action_rewrite :: proc(source: string, edits: []Action_Edit, allocator: Allocator) -> (string, bool) {
+	if len(edits) == 0 do return source, true
+	length, valid := edit_checks.result_size(len(source), edits)
+	if !valid do return "", false
+
+	output, allocation_error := memory.make_slice_non_zeroed(u8, length, allocator)
+	if allocation_error != .None do return "", false
+	cursor  := 0
+	written := 0
+
+	for edit in edits {
+		start   := int(edit.offset)
+		written += copy(output[written:], transmute([]u8) source[cursor:start])
+		written += copy(output[written:], transmute([]u8) edit.replacement)
+		cursor   = start + int(edit.length)
+	}
+
+	_ = copy(output[written:], transmute([]u8) source[cursor:])
+	return transmute(string) output, true
+}
+
+migration_rewrite :: proc(analysis: ^Migration_Analysis, file: File_Id, source: string, allocator: Allocator) -> (string, bool) {
+	first := sort.lower_bound(analysis.findings, Found_Diagnostic { file_index = file }, proc(left, right: Found_Diagnostic) -> bool {
+			return left.file_index < right.file_index
+		})
+	last := first
+
+	for last < len(analysis.findings) && analysis.findings[last].file_index == file {
+		last += 1
+	}
+
+	if first == last do return source, true
+
+	edits, allocation_error := memory.make_slice_non_zeroed(Action_Edit, last - first, allocator)
+	if allocation_error != .None do return "", false
+	defer memory.free_slice(edits, allocator)
+
+	for finding, index in analysis.findings[first:last] {
+		edits[index] = Action_Edit {offset = finding.offset, length = finding.length, replacement = finding.replacement}
+	}
+
+	view, source_valid := edit_checks.contiguous(source)
+	if !source_valid do return "", false
+	count, valid := migration_select(view, edits, allocator, skip_unchanged = true)
+	if !valid do return "", false
+	return action_rewrite(source, edits[:count], allocator)
+}

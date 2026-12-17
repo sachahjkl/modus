@@ -1,0 +1,31 @@
+#module checker
+
+#import "std:lang/parser"
+
+// Consult the checked symbol table without resolving declarations.
+semantic_names_enum :: proc(view: Semantic_View, node: u32, type: Type_Id) -> bool {
+	program := semantic_program(view)
+	file    := semantic_source_file(view)
+	if file == nil || !type_id_valid(program, type) || program.types[type].kind != .Enum do return false
+	entry  := semantic_node(view, node)
+	name   := semantic_token_text(view, entry.token)
+	symbol := u32(0)
+	if entry.kind == .Expr_Ident {
+		symbol = lookup_module_symbol_in_file(program, file.module_index, semantic_file(view), name)
+		if symbol == 0 do return primitive_type_lookup(name) == type
+	} else if entry.kind == .Expr_Selector && entry.a != parser.NO_NODE {
+		base := semantic_node(view, entry.a)
+		if base.kind != .Expr_Ident do return false
+		module := lookup_import(program, semantic_file(view), semantic_token_text(view, base.token), false) or_return
+		symbol  = lookup_module_symbol(program, module, name)
+	}
+	return symbol != 0 && program.symbols[symbol].kind == .Type && program.symbols[symbol].type_id == type
+}
+
+semantic_single_result :: proc(view: Semantic_View, type: Type_Id) -> Type_Id {
+	program := semantic_program(view)
+	if program == nil || !type_id_valid(program, type) do return TYPE_INVALID
+	signature := &program.types[type]
+	if signature.kind != .Proc || signature.kind_data.procedure_returns.count != 1 do return TYPE_INVALID
+	return signature.kind_data.procedure_returns.type_id
+}

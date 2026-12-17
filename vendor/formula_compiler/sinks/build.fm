@@ -26,9 +26,9 @@ DIAGNOSTIC_CONTEXT_LINES :: 2
 @(private)
 build_start :: proc(display: ^Display, start: trace.Build) {
 	sync.mutex_lock(&display.lock)
-	display.build = start
-	display.phases = {}
-	display.lines = 0
+	display.build     = start
+	display.phases    = {}
+	display.lines     = 0
 	display.measuring = start.measure
 	sync.mutex_unlock(&display.lock)
 	// The measure sink draws the table of a measure; its phases have no line.
@@ -59,7 +59,7 @@ phase_start :: proc(display: ^Display, start: trace.Phase_Begin) {
 	if display.measuring || int(start.phase) >= trace.PHASE_COUNT do return
 	sync.mutex_lock(&display.lock)
 	defer sync.mutex_unlock(&display.lock)
-	display.phases[start.phase] = Phase_State{started = true, total = start.total}
+	display.phases[start.phase] = Phase_State {started = true, total = start.total}
 }
 
 // The counts of the phase that runs, which the region reads when it draws.
@@ -68,7 +68,7 @@ counter_start :: proc(display: ^Display, counter: trace.Counter) {
 	if int(counter.phase) >= trace.PHASE_COUNT do return
 	sync.mutex_lock(&display.lock)
 	defer sync.mutex_unlock(&display.lock)
-	display.phases[counter.phase].done = counter.done
+	display.phases[counter.phase].done  = counter.done
 	display.phases[counter.phase].known = counter.known
 }
 
@@ -76,13 +76,13 @@ counter_start :: proc(display: ^Display, counter: trace.Counter) {
 phase_end :: proc(display: ^Display, end: trace.Phase_Result, nanoseconds: i64) {
 	if display.measuring || int(end.phase) >= trace.PHASE_COUNT do return
 	sync.mutex_lock(&display.lock)
-	state := &display.phases[end.phase]
+	state        := &display.phases[end.phase]
 	state.started = true
-	state.ended = true
-	state.done = nil
-	state.known = nil
-	state.count = end.count
-	state.total = end.count
+	state.ended   = true
+	state.done    = nil
+	state.known   = nil
+	state.count   = end.count
+	state.total   = end.count
 	state.nanoseconds = nanoseconds
 	sync.mutex_unlock(&display.lock)
 	if display.form != .Plain || display.quiet do return
@@ -107,8 +107,8 @@ build_render :: proc(data: rawptr, elapsed: temporal.Duration, capabilities: sty
 	display := (^Display)(data)
 	sync.mutex_lock(&display.lock)
 	defer sync.mutex_unlock(&display.lock)
-	theme := display.theme
-	output := style.Output{writer = writer}
+	theme  := display.theme
+	output := style.Output {.writer}
 	style.output_write(&output, " ")
 	style.output_span(&output, theme.accent, widgets.spinner_frame(widgets.SPINNER_BRAILLE_SIX, elapsed), capabilities)
 	style.output_write(&output, " ")
@@ -123,7 +123,8 @@ build_render :: proc(data: rawptr, elapsed: temporal.Duration, capabilities: sty
 	number_add(&details, widgets.SEPARATOR)
 	counted_text(&details, display.build.threads, "thread")
 	style.output_span(&output, theme.muted, number_string(&details), capabilities)
-	for phase_index in 0 ..< trace.PHASE_COUNT {
+
+	for phase_index in 0..<trace.PHASE_COUNT {
 		phase := trace.Phase(phase_index)
 		state := display.phases[phase]
 		if !state.started do continue
@@ -144,7 +145,7 @@ build_render :: proc(data: rawptr, elapsed: temporal.Duration, capabilities: sty
 		} else {
 			// The workers raise the counts; a count of the procedures checked again after a rollback stays under its
 			// total.
-			done := state.count
+			done  := state.count
 			total := state.total
 			if state.known != nil do total = max(total, int(state.known.load(.Relaxed)))
 			if state.done != nil do done = min(int(state.done.load(.Relaxed)), total)
@@ -180,9 +181,9 @@ build_end :: proc(display: ^Display, end: trace.Build_Result, nanoseconds: i64) 
 	}
 	// An internal error is shown as one, with no count line, when the program has no error.
 	if end.errors == 0 && end.internal_errors > 0 do return
-	output := line_begin(display)
+	output       := line_begin(display)
 	capabilities := text_capabilities(display)
-	theme := display.theme
+	theme        := display.theme
 	count: Number_Text
 	if end.errors > 0 {
 		counted_text(&count, end.errors, "error")
@@ -244,9 +245,9 @@ build_end :: proc(display: ^Display, end: trace.Build_Result, nanoseconds: i64) 
 // wrote its output.
 @(private)
 warnings_failed_write :: proc(display: ^Display, end: trace.Build_Result) {
-	output := line_begin(display)
+	output       := line_begin(display)
 	capabilities := text_capabilities(display)
-	theme := display.theme
+	theme        := display.theme
 	count: Number_Text
 	counted_text(&count, end.warnings, "warning")
 	if display.form == .Plain {
@@ -280,7 +281,7 @@ warnings_failed_write :: proc(display: ^Display, end: trace.Build_Result) {
 @(private)
 build_success_write :: proc(display: ^Display, end: trace.Build_Result, nanoseconds: i64) {
 	output := line_begin(display)
-	verb := "Built" if len(end.output) > 0 else "Checked"
+	verb   := "Built" if len(end.output) > 0 else "Checked"
 	time: Number_Text
 	seconds_text(&time, nanoseconds)
 	size: [32]u8
@@ -291,7 +292,7 @@ build_success_write :: proc(display: ^Display, end: trace.Build_Result, nanoseco
 		style.output_write(&output, end.output if len(end.output) > 0 else end.root)
 		if len(end.output) > 0 {
 			style.output_write(&output, " (")
-			style.output_write(&output, widgets.format_size(size[:], end.output_bytes))
+			style.output_write(&output, widgets.format_size(size, end.output_bytes))
 			style.output_write(&output, ")")
 		}
 		style.output_write(&output, " in ")
@@ -310,7 +311,7 @@ build_success_write :: proc(display: ^Display, end: trace.Build_Result, nanoseco
 	}
 	// ✓ Built build/formula  5.7 MiB  in 0.32 s
 	capabilities := display.capabilities
-	theme := display.theme
+	theme        := display.theme
 	// A warning drew its frame above: a line apart, as before the count line of a failure.
 	if display.frames > 0 do style.output_write(&output, "\n")
 	style.output_write(&output, " ")
@@ -321,7 +322,7 @@ build_success_write :: proc(display: ^Display, end: trace.Build_Result, nanoseco
 	style.output_span(&output, path_style(display), end.output if len(end.output) > 0 else end.root, capabilities)
 	if len(end.output) > 0 {
 		style.output_write(&output, "  ")
-		style.output_span(&output, theme.number, widgets.format_size(size[:], end.output_bytes), capabilities)
+		style.output_span(&output, theme.number, widgets.format_size(size, end.output_bytes), capabilities)
 	}
 	style.output_write(&output, "  in ")
 	style.output_span(&output, theme.number, number_string(&time), capabilities)
@@ -364,50 +365,55 @@ diagnostic_write :: proc(display: ^Display, diagnostic: ^trace.Diagnostic) {
 		return
 	}
 	capabilities := display.capabilities
-	theme := display.theme
+	theme        := display.theme
 	if display.frames > 0 do style.output_write(&output, "\n")
 	display.frames += 1
-	severity := widgets.Severity.Warning if diagnostic.severity == .Warning else widgets.Severity.Error
+	severity: widgets.Severity
+	switch diagnostic.severity {
+	case .Error: severity = .Error
+	case .Warning: severity = .Warning
+	case .Suggestion: severity = .Suggestion
+	case .Silent: return
+	}
 	// The notes, as the frame writes them: the declaration that a note names is its muted detail. One builder for each
 	// detail, as a builder that grows moves its text.
 	footnotes, _ := memory.make_slice(widgets.Footnote, len(diagnostic.notes), context.temp_allocator)
-	for index in 0 ..< len(footnotes) {
+
+	for index in 0..<len(footnotes) {
 		note := &diagnostic.notes[index]
 		// The two enumerations have the same values: help, note, expected.
-		footnotes[index] = widgets.Footnote{kind = widgets.Footnote_Kind(u8(note.kind)), text = note.message}
+		footnotes[index] = widgets.Footnote {kind = widgets.Footnote_Kind(u8(note.kind)), text = note.message}
 		if note.declared_line > 0 {
 			detail := strings.builder_make(0, context.temp_allocator)
 			trace.note_declaration_text(&detail, note)
 			footnotes[index].detail = strings.to_string(&detail)
 		}
 	}
-	if diagnostic.line > 0 && len(diagnostic.path) > 0 {
-		frame := widgets.Diagnostic{severity = severity, path = diagnostic.path, line = diagnostic.line, column = diagnostic.column, message = diagnostic.message, footnotes = footnotes, context_lines = DIAGNOSTIC_CONTEXT_LINES}
-		labels: [1]widgets.Label
-		lines := strings.builder_make(0, context.temp_allocator)
-		if first_line, column, found := frame_lines(diagnostic^, &lines); found {
-			labels[0] = widgets.Label{line = diagnostic.line, column = column, length = diagnostic.length}
-			frame.source = strings.to_string(&lines)
-			frame.first_line = first_line
-			frame.labels = labels[:]
-		}
-		_ = widgets.diagnostic(frame, theme, capabilities, output.writer)
-		strings.destroy(&lines)
-	} else {
-		// No place: `path: error: message`, or `error: message`.
-		if len(diagnostic.path) > 0 {
-			style.output_span(&output, path_style(display), diagnostic.path, capabilities)
-			style.output_write(&output, ": ")
-		}
-		style.output_span(&output, theme.error if severity == .Error else theme.warning, trace.severity_name(diagnostic.severity), capabilities)
-		style.output_write(&output, ": ")
-		style.output_span(&output, theme.strong, diagnostic.message, capabilities)
-		_ = widgets.diagnostic_footnotes(footnotes, theme, capabilities, output.writer)
+
+	frame := widgets.Diagnostic {
+		.severity, rule_id = diagnostic.rule_id, path = diagnostic.path, line = diagnostic.line,
+		column = diagnostic.column, message = diagnostic.message, .footnotes, context_lines = DIAGNOSTIC_CONTEXT_LINES,
 	}
+	labels: [1]widgets.Label
+	lines := strings.builder_make(0, context.temp_allocator)
+	if diagnostic.line > 0 && diagnostic.path != "" {
+		if first_line, column, found := frame_lines(diagnostic^, &lines); found {
+			labels[0]        = widgets.Label {line = diagnostic.line, .column, length = diagnostic.length}
+			frame.source     = strings.to_string(&lines)
+			frame.first_line = first_line
+			frame.labels     = labels[:]
+		}
+	} else {
+		theme.path = path_style(display)
+	}
+	_ = widgets.diagnostic(frame, theme, capabilities, output.writer)
+	strings.destroy(&lines)
 	style.output_write(&output, "\n")
+
 	for footnote in footnotes {
 		if len(footnote.detail) > 0 do memory.free_string(footnote.detail, context.temp_allocator)
 	}
+
 	memory.free_slice(footnotes, context.temp_allocator)
 	line_emit(display, .Error)
 }
@@ -418,13 +424,14 @@ diagnostic_write :: proc(display: ^Display, diagnostic: ^trace.Diagnostic) {
 // line of the place.
 @(private)
 frame_lines :: proc(diagnostic: trace.Diagnostic, lines: ^strings.Builder) -> (first_line: int, column: int, found: bool) {
-	source := diagnostic.source
-	first_line = max(diagnostic.line - DIAGNOSTIC_CONTEXT_LINES, 1)
-	start := 0
-	end := -1
+	source      := diagnostic.source
+	first_line   = max(diagnostic.line - DIAGNOSTIC_CONTEXT_LINES, 1)
+	start       := 0
+	end         := -1
 	place_start := 0
-	number := 1
-	for index in 0 ..< len(source) {
+	number      := 1
+
+	for index in 0..<len(source) {
 		if source[index] != '\n' do continue
 		number += 1
 		if number == first_line do start = index + 1
@@ -434,22 +441,27 @@ frame_lines :: proc(diagnostic: trace.Diagnostic, lines: ^strings.Builder) -> (f
 			break
 		}
 	}
+
 	if end < 0 {
 		// The place is on the last line, which ends the source with no newline.
 		if number != diagnostic.line do return 0, 0, false
 		end = len(source)
 	}
-	for index in start ..< end {
+
+	for index in start..<end {
 		if source[index] == '\t' {
 			_, _ = strings.builder_write_string(lines, "    ")
 		} else {
 			_ = strings.builder_write_byte(lines, source[index])
 		}
 	}
+
 	column = 1
-	for index in place_start ..< min(place_start + diagnostic.column - 1, end) {
+
+	for index in place_start..<min(place_start + diagnostic.column - 1, end) {
 		column += 4 if source[index] == '\t' else 1
 	}
+
 	return first_line, column, true
 }
 
@@ -467,11 +479,11 @@ internal_error_write :: proc(display: ^Display, failure: ^trace.Internal_Error) 
 		return
 	}
 	capabilities := display.capabilities
-	theme := display.theme
+	theme        := display.theme
 	if display.frames > 0 do style.output_write(&output, "\n")
 	display.frames += 1
-	body := strings.builder_make(0, context.temp_allocator)
-	body_output := style.Output{writer = strings.builder_to_writer(&body)}
+	body        := strings.builder_make(0, context.temp_allocator)
+	body_output := style.Output {writer = strings.builder_to_writer(&body)}
 	// The problem in the words of the user, then the code and its place, how to report the bug, and the line of the
 	// compiler for the developers of formula (src/md/features/recordings.md, scene 10).
 	problem := strings.builder_make(0, context.temp_allocator)
@@ -521,8 +533,8 @@ internal_error_write :: proc(display: ^Display, failure: ^trace.Internal_Error) 
 		style.output_span(&body_output, theme.muted, ": ", capabilities)
 		style.output_span(&body_output, theme.muted, failure.allocation, capabilities)
 	}
-	content := widgets.Box{title = "Bug in formula", body = strings.to_string(&body), border_style = theme.error, maximum_width = INTERNAL_ERROR_BOX_WIDTH}
-	_ = widgets.box(content, theme, capabilities, output.writer)
+	content := widgets.Box {title = "Bug in formula", body = strings.to_string(&body), border_style = theme.error, maximum_width = INTERNAL_ERROR_BOX_WIDTH}
+	_        = widgets.box(content, theme, capabilities, output.writer)
 	strings.destroy(&body)
 	style.output_write(&output, "\n")
 	line_emit(display, .Error)

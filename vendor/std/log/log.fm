@@ -59,12 +59,12 @@ Options :: bit_set[Option; u32]
 #assert(size_of(Options) == 4)
 
 // Default record formatting options used when none are specified.
-DEFAULT_OPTIONS :: Options{.Level}
+DEFAULT_OPTIONS :: Options {.Level}
 
 // Key-value pair attached to a structured log record.
 Field :: struct {
 	key:   string, // field name emitted in key=value output
-	value: any,    // dynamically typed value formatted via `std:format`
+	value: any, // dynamically typed value formatted via `std:format`
 }
 
 // Dispatch operation requested from a `Logger_Proc` callback.
@@ -78,19 +78,19 @@ Logger_Mode :: enum u8 {
 // For `.Log`, emits the record and returns whether emission succeeded;
 // `message` and `fields` are valid only for the duration of the callback.
 Logger_Proc :: #type proc(
-	data:     rawptr,
-	mode:     Logger_Mode,
-	level:    Level,
-	message:  string,
-	fields:   []Field,
+	data: rawptr,
+	mode: Logger_Mode,
+	level: Level,
+	message: string,
+	fields: []Field,
 	location: Source_Place,
 ) -> bool
 
 // Configuration for a freestanding logger that writes logfmt lines to an `io.Writer`.
 Writer_Logger :: struct {
 	writer:       io.Writer, // destination byte stream
-	lowest_level: Level,     // minimum severity forwarded to writer
-	options:      Options,   // formatting flags; empty defaults to `DEFAULT_OPTIONS`
+	lowest_level: Level, // minimum severity forwarded to writer
+	options:      Options, // formatting flags; empty defaults to `DEFAULT_OPTIONS`
 }
 
 @(private)
@@ -117,34 +117,34 @@ Logfmt_Quote_Writer :: struct {
 // Returns the short uppercase label for `level`.
 level_name :: proc "contextless" (level: Level) -> string {
 	switch level {
-	case .Trace:   return "TRACE"
-	case .Debug:   return "DEBUG"
-	case .Info:    return "INFO"
+	case .Trace: return "TRACE"
+	case .Debug: return "DEBUG"
+	case .Info: return "INFO"
 	case .Warning: return "WARN"
-	case .Error:   return "ERROR"
-	case .Fatal:   return "FATAL"
-	case .Silent:  return "SILENT"
+	case .Error: return "ERROR"
+	case .Fatal: return "FATAL"
+	case .Silent: return "SILENT"
 	}
 	return "UNKNOWN"
 }
 
 // Constructs a structured `Field` from key and value.
 field :: proc "contextless" (key: string, value: any) -> Field {
-	return Field{key = key, value = value}
+	return Field {key = key, value = value}
 }
 
 // Builds a `Logger` handle for `context.logger` from a `Logger_Proc` and caller state pointer.
 logger_make :: proc "contextless" (procedure: Logger_Proc, data: rawptr = nil) -> Logger {
-	if procedure == nil do return Logger{}
-	return Logger{
-		procedure = transmute(rawptr)procedure,
+	if procedure == nil do return Logger {}
+	return Logger {
+		procedure = transmute(rawptr) procedure,
 		data      = data,
 	}
 }
 
 // Returns a silent no-op `Logger` handle.
 nil_logger :: proc "contextless" () -> Logger {
-	return Logger{}
+	return Logger {}
 }
 
 @(private)
@@ -155,11 +155,11 @@ level_passes :: proc "contextless" (level: Level, lowest_level: Level) -> bool {
 
 @(private)
 writer_logger_proc :: proc(
-	data:     rawptr,
-	mode:     Logger_Mode,
-	level:    Level,
-	message:  string,
-	fields:   []Field,
+	data: rawptr,
+	mode: Logger_Mode,
+	level: Level,
+	message: string,
+	fields: []Field,
 	location: Source_Place,
 ) -> bool {
 	state := (^Writer_Logger)(data)
@@ -174,9 +174,9 @@ writer_logger_proc :: proc(
 
 // Wraps state as a built-in `Logger` handle writing formatted lines to `state.writer`.
 writer_logger :: proc "contextless" (state: ^Writer_Logger) -> Logger {
-	if state == nil do return Logger{}
-	return Logger{
-		procedure = transmute(rawptr)writer_logger_proc,
+	if state == nil do return Logger {}
+	return Logger {
+		procedure = transmute(rawptr) writer_logger_proc,
 		data      = rawptr(state),
 	}
 }
@@ -185,7 +185,7 @@ writer_logger :: proc "contextless" (state: ^Writer_Logger) -> Logger {
 is_enabled :: proc(level: Level) -> bool {
 	if level == .Silent do return false
 	if context.logger.procedure == nil do return false
-	callback := transmute(Logger_Proc)context.logger.procedure
+	callback := transmute(Logger_Proc) context.logger.procedure
 	return callback(context.logger.data, .Is_Enabled, level, "", nil, {})
 }
 
@@ -202,8 +202,8 @@ format_message_buffer :: proc(buffer: []u8, template: string, args: []any) -> st
 log_record :: proc(level: Level, message: string, fields: []Field, location: Source_Place) {
 	if level == .Silent do return
 	if context.logger.procedure == nil do return
-	callback := transmute(Logger_Proc)context.logger.procedure
-	_ = callback(context.logger.data, .Log, level, message, fields, location)
+	callback := transmute(Logger_Proc) context.logger.procedure
+	_         = callback(context.logger.data, .Log, level, message, fields, location)
 }
 
 @(private)
@@ -297,7 +297,7 @@ record_write_bytes :: proc(state: ^Record_Writer_State, data: []u8) -> bool {
 	if state.err != .None do return false
 	if len(data) == 0 do return true
 	count, write_err := io.write_all(state.writer, data)
-	state.written += count
+	state.written    += count
 	if write_err != .None {
 		state.err = write_err
 		return false
@@ -308,9 +308,9 @@ record_write_bytes :: proc(state: ^Record_Writer_State, data: []u8) -> bool {
 @(private)
 record_write_byte :: proc(state: ^Record_Writer_State, value: u8) -> bool {
 	if state.err != .None do return false
-	single := [1]u8{value}
+	single := [1]u8 {value}
 	count, write_err := io.write_all(state.writer, single[:])
-	state.written += count
+	state.written    += count
 	if write_err != .None {
 		state.err = write_err
 		return false
@@ -320,17 +320,19 @@ record_write_byte :: proc(state: ^Record_Writer_State, value: u8) -> bool {
 
 @(private)
 record_write_string :: proc(state: ^Record_Writer_State, text: string) -> bool {
-	return record_write_bytes(state, transmute([]u8)text)
+	return record_write_bytes(state, transmute([]u8) text)
 }
 
 @(private)
 needs_quoting :: proc "contextless" (bytes: []u8) -> bool {
 	if len(bytes) == 0 do return true
+
 	for byte_value in bytes {
 		if byte_value <= 0x20 || byte_value == '"' || byte_value == '=' || byte_value == '\\' || byte_value == 0x7F {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -349,8 +351,8 @@ write_escaped_logfmt_byte :: proc(state: ^Record_Writer_State, byte_value: u8) -
 		return record_write_string(state, `\t`)
 	case:
 		if byte_value < 0x20 || byte_value == 0x7F {
-			hex := transmute([]u8)string(HEX_DIGITS_LOWER)
-			escaped := [4]u8{'\\', 'x', hex[(byte_value >> 4) & 0xF], hex[byte_value & 0xF]}
+			hex     := transmute([]u8) string(HEX_DIGITS_LOWER)
+			escaped := [4]u8 {'\\', 'x', hex[(byte_value >> 4) & 0xF], hex[byte_value & 0xF]}
 			return record_write_bytes(state, escaped[:])
 		}
 		return record_write_byte(state, byte_value)
@@ -363,22 +365,24 @@ write_logfmt_bytes :: proc(state: ^Record_Writer_State, bytes: []u8) -> bool {
 		return record_write_bytes(state, bytes)
 	}
 	if !record_write_byte(state, '"') do return false
+
 	for byte_value in bytes {
 		if !write_escaped_logfmt_byte(state, byte_value) do return false
 	}
+
 	return record_write_byte(state, '"')
 }
 
 @(private)
 logfmt_quote_stream_proc :: proc(
 	stream_data: rawptr,
-	mode:        io.Stream_Mode,
-	payload:     []u8,
-	offset:      i64,
-	whence:      io.Seek_From,
+	mode: io.Stream_Mode,
+	payload: []u8,
+	offset: i64,
+	whence: io.Seek_From,
 ) -> (n: i64, err: io.Error) {
-	_ = offset
-	_ = whence
+	_     = offset
+	_     = whence
 	sink := (^Logfmt_Quote_Writer)(stream_data)
 	if sink == nil || sink.state == nil do return 0, .Invalid_Argument
 	switch mode {
@@ -388,15 +392,16 @@ logfmt_quote_stream_proc :: proc(
 				return 0, sink.state.err
 			}
 		}
-		return i64(len(payload)), .None
+
+		return i64(len(payload))
 	case .Write_Byte:
 		if len(payload) == 0 do return 0, .Invalid_Argument
 		if !write_escaped_logfmt_byte(sink.state, payload[0]) {
 			return 0, sink.state.err
 		}
-		return 1, .None
+		return 1
 	case .Flush, .Close, .Destroy:
-		return 0, .None
+		return 0
 	case .Read, .Read_Byte, .Seek, .Size:
 		return 0, .Unsupported
 	}
@@ -417,7 +422,7 @@ write_logfmt_value :: proc(state: ^Record_Writer_State, value: any, depth: int =
 	if value.id == typeid_of(string) {
 		if value.data == nil do return record_write_string(state, `""`)
 		text := (^string)(value.data)^
-		return write_logfmt_bytes(state, transmute([]u8)text)
+		return write_logfmt_bytes(state, transmute([]u8) text)
 	}
 	if value.id == typeid_of([]u8) {
 		if value.data == nil do return record_write_string(state, `""`)
@@ -428,15 +433,15 @@ write_logfmt_value :: proc(state: ^Record_Writer_State, value: any, depth: int =
 	scratch: [256]u8
 	formatted, err := format.to_buffer(scratch[:], "{}", value)
 	if err == .None {
-		return write_logfmt_bytes(state, transmute([]u8)formatted)
+		return write_logfmt_bytes(state, transmute([]u8) formatted)
 	}
 	if err == .Short_Buffer {
 		if !record_write_byte(state, '"') do return false
-		quoting := Logfmt_Quote_Writer{state = state}
-		quote_writer := io.Writer(io.Stream{
-			procedure = logfmt_quote_stream_proc,
-			data      = rawptr(&quoting),
-		})
+		quoting := Logfmt_Quote_Writer {state = state}
+		quote_writer := io.Writer(io.Stream {
+				procedure = logfmt_quote_stream_proc,
+				data      = rawptr(&quoting),
+			})
 		_, write_err := format.write_writer(quote_writer, "{}", value)
 		if write_err != .None {
 			if state.err == .None do state.err = write_err
@@ -450,15 +455,17 @@ write_logfmt_value :: proc(state: ^Record_Writer_State, value: any, depth: int =
 
 @(private)
 short_file_name :: proc "contextless" (path: string) -> string {
-	bytes := transmute([]u8)path
+	bytes := transmute([]u8) path
 	last_separator := -1
-	for index in 0 ..< len(bytes) {
+
+	for index in 0..<len(bytes) {
 		if bytes[index] == '/' || bytes[index] == '\\' {
 			last_separator = index
 		}
 	}
+
 	if last_separator >= 0 && last_separator + 1 < len(bytes) {
-		return transmute(string)bytes[last_separator + 1:]
+		return transmute(string) bytes[last_separator + 1:]
 	}
 	return path
 }
@@ -466,13 +473,13 @@ short_file_name :: proc "contextless" (path: string) -> string {
 @(private)
 level_ansi_color :: proc "contextless" (level: Level) -> string {
 	switch level {
-	case .Trace:   return "\x1b[90m"
-	case .Debug:   return "\x1b[36m"
-	case .Info:    return "\x1b[32m"
+	case .Trace: return "\x1b[90m"
+	case .Debug: return "\x1b[36m"
+	case .Info: return "\x1b[32m"
 	case .Warning: return "\x1b[33m"
-	case .Error:   return "\x1b[31m"
-	case .Fatal:   return "\x1b[1;31m"
-	case .Silent:  return ""
+	case .Error: return "\x1b[31m"
+	case .Fatal: return "\x1b[1;31m"
+	case .Silent: return ""
 	}
 	return ""
 }
@@ -488,21 +495,21 @@ write_record_separator :: proc(state: ^Record_Writer_State, has_content: ^bool) 
 
 @(private)
 format_record_with_options :: proc(
-	writer:   io.Writer,
-	level:    Level,
-	message:  string,
-	fields:   []Field,
-	options:  Options,
+	writer: io.Writer,
+	level: Level,
+	message: string,
+	fields: []Field,
+	options: Options,
 	location: Source_Place,
 ) -> (written: int, err: io.Error) {
 	if io.Stream(writer).procedure == nil do return 0, .Invalid_Argument
 
 	effective_options := options
-	if effective_options == (Options{}) {
+	if effective_options == (Options {}) {
 		effective_options = DEFAULT_OPTIONS
 	}
 
-	state := Record_Writer_State{writer = writer}
+	state       := Record_Writer_State {writer = writer}
 	has_content := false
 
 	if .Level in effective_options {
@@ -524,11 +531,11 @@ format_record_with_options :: proc(
 	if .Long_File_Path in effective_options && len(location.file) > 0 {
 		if !write_record_separator(&state, &has_content) do return state.written, state.err
 		if !record_write_string(&state, "file=") do return state.written, state.err
-		if !write_logfmt_bytes(&state, transmute([]u8)location.file) do return state.written, state.err
+		if !write_logfmt_bytes(&state, transmute([]u8) location.file) do return state.written, state.err
 	} else if .Short_File_Path in effective_options && len(location.file) > 0 {
 		if !write_record_separator(&state, &has_content) do return state.written, state.err
 		if !record_write_string(&state, "file=") do return state.written, state.err
-		if !write_logfmt_bytes(&state, transmute([]u8)short_file_name(location.file)) do return state.written, state.err
+		if !write_logfmt_bytes(&state, transmute([]u8) short_file_name(location.file)) do return state.written, state.err
 	}
 
 	if .Line in effective_options && location.line > 0 {
@@ -542,13 +549,13 @@ format_record_with_options :: proc(
 	if .Procedure in effective_options && len(location.procedure) > 0 {
 		if !write_record_separator(&state, &has_content) do return state.written, state.err
 		if !record_write_string(&state, "proc=") do return state.written, state.err
-		if !write_logfmt_bytes(&state, transmute([]u8)location.procedure) do return state.written, state.err
+		if !write_logfmt_bytes(&state, transmute([]u8) location.procedure) do return state.written, state.err
 	}
 
 	if len(message) > 0 {
 		if !write_record_separator(&state, &has_content) do return state.written, state.err
 		if !record_write_string(&state, "msg=") do return state.written, state.err
-		if !write_logfmt_bytes(&state, transmute([]u8)message) do return state.written, state.err
+		if !write_logfmt_bytes(&state, transmute([]u8) message) do return state.written, state.err
 	}
 
 	for entry in fields {
@@ -559,15 +566,15 @@ format_record_with_options :: proc(
 		if !write_logfmt_value(&state, entry.value) do return state.written, state.err
 	}
 
-	return state.written, .None
+	return state.written
 }
 
 // Formats a structured `level=... msg=... key=value` record into writer.
 format_record :: proc(
-	writer:  io.Writer,
-	level:   Level,
+	writer: io.Writer,
+	level: Level,
 	message: string,
-	fields:  ..Field,
+	fields: ..Field,
 ) -> (written: int, err: io.Error) {
 	return format_record_with_options(writer, level, message, fields, DEFAULT_OPTIONS, {})
 }

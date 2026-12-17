@@ -1,0 +1,132 @@
+#module collections
+
+// Give each edge its own storage. The revision belongs to the last successful
+// computation of its consumer, even when another consumer reads the same node.
+Memo_Dependency :: struct {
+	node:     int,
+	revision: u64,
+}
+
+// The first changed dependency in declaration order at the last computation
+// attempt. A node of -1 indicates an input or the initial computation.
+Memo_Reason :: struct {
+	node:     int,
+	previous: u64,
+	current:  u64,
+}
+
+// Start with zeroed nodes. Assign a fixed slice of dependencies to each
+// computed node. Nodes without dependencies are inputs. Keep values immutable
+// and use value types supported by `equal_any_key`. Revision zero means absent.
+Memo_Node :: struct ($Value: typeid) {
+	dependencies: []Memo_Dependency,
+	value:        Value,
+	revision:     u64,
+	reason:       Memo_Reason,
+
+	// Intrusive work lists bound stack use and visit shared subgraphs once.
+	active:   bool,
+	done:     bool,
+	parent:   int,
+	next:     int,
+	previous: int,
+}
+
+// The refresh stops at the first error in depth-first dependency order.
+@(error)
+Memo_Error :: enum {
+	None,
+	Invalid_Node,
+	Missing_Input,
+	Cycle,
+	Failed,
+}
+
+// Publishes a leaf value. Returns false for a computed node or invalid index.
+// Equal values retain their revision. Start a fresh graph before revision overflow.
+memo_set :: proc(nodes: []Memo_Node($Value), index: int, value: Value) -> bool {
+	if index < 0 || index >= len(nodes) do return false
+	node := &nodes[index]
+	if len(node.dependencies) != 0 do return false
+	if node.revision == 0 || !equal_any_key(node.value, value) {
+		node.reason    = {node = -1, previous = node.revision, current = node.revision + 1}
+		node.value     = value
+		node.revision += 1
+	}
+	return true
+}
+
+// Refreshes the requested result and returns its index or the offending index
+// (the repeated node for a cycle). Only read the result after success.
+// The callback reads refreshed dependencies and returns a candidate and success.
+// Do not modify or reenter the graph during refresh. A failed computation keeps
+// its old value and snapshots. Successful dependencies remain published.
+memo_refresh :: proc(
+	nodes: []Memo_Node($Value), root: int, state: ^$State,
+	compute: proc(state: ^State, nodes: []Memo_Node(Value), index: int) -> (Value, bool),
+) -> (Memo_Error, int) {
+	if root < 0 || root >= len(nodes) do return .Invalid_Node, root
+	visited := -1
+	defer {
+		for visited >= 0 {
+			node       := &nodes[visited]
+			node.active = false
+			node.done   = false
+			visited     = node.previous
+		}
+	}
+
+	index := root
+	nodes[root].parent = -1
+
+	for index >= 0 {
+		node := &nodes[index]
+		if !node.active {
+			node.active   = true
+			node.previous = visited
+			visited       = index
+			node.next     = 0
+		}
+		if node.next < len(node.dependencies) {
+			child     := node.dependencies[node.next].node
+			node.next += 1
+			if child < 0 || child >= len(nodes) do return .Invalid_Node, child
+			if nodes[child].active do return .Cycle, child
+			if nodes[child].done do continue
+			nodes[child].parent = index
+			index = child
+			continue
+		}
+
+		if len(node.dependencies) == 0 {
+			if node.revision == 0 do return .Missing_Input, index
+		} else {
+			reason := Memo_Reason {node = -1}
+			if node.revision != 0 {
+				for edge in node.dependencies {
+					current := nodes[edge.node].revision
+					if edge.revision == current do continue
+					reason = {node = edge.node, previous = edge.revision, current = current}
+					break
+				}
+			}
+			if node.revision == 0 || reason.node >= 0 {
+				node.reason    = reason
+				candidate, ok := compute(state, nodes, index)
+				if !ok do return .Failed, index
+				if node.revision == 0 || !equal_any_key(node.value, candidate) {
+					node.value     = candidate
+					node.revision += 1
+				}
+
+				// Even an equal result acknowledges its new inputs.
+				for &edge in node.dependencies do edge.revision = nodes[edge.node].revision
+			}
+		}
+		node.active = false
+		node.done   = true
+		index       = node.parent
+	}
+
+	return .None, root
+}

@@ -31,17 +31,17 @@ PAGE_SIZE :: 4096
 WAIT_FOREVER :: u64(0xFFFF_FFFF_FFFF_FFFF)
 
 // Fixed virtual addresses established by the Modus kernel for every process.
-TIME_ADDRESS     :: uintptr(0x0000_7FFF_FFFE_0000)
+TIME_ADDRESS :: uintptr(0x0000_7FFF_FFFE_0000)
 THREAD_AREA_BASE :: uintptr(0x0000_7FFF_FFBE_0000)
-CONTEXT_ADDRESS  :: THREAD_AREA_BASE - 2 * PAGE_SIZE
+CONTEXT_ADDRESS :: THREAD_AREA_BASE - 2 * PAGE_SIZE
 
 // Fixed handle/value table capacities and system handle slot indices in `Context`.
-CONTEXT_HANDLES          :: 20
-CONTEXT_VALUES           :: 24
-CONTEXT_LOG              :: 14 // Kernel log handle slot in `Context.handles`.
-CONTEXT_BUDGET           :: 15 // Process memory/object budget handle slot in `Context.handles`.
-CONTEXT_VALUE_SEED       :: 9  // First of 4 u64 words holding the 32-byte process random seed.
-CONTEXT_VALUE_SEED_COUNT :: 4  // 4 * 8 = 32 bytes.
+CONTEXT_HANDLES :: 20
+CONTEXT_VALUES :: 24
+CONTEXT_LOG :: 14 // Kernel log handle slot in `Context.handles`.
+CONTEXT_BUDGET :: 15 // Process memory/object budget handle slot in `Context.handles`.
+CONTEXT_VALUE_SEED :: 9 // First of 4 u64 words holding the 32-byte process random seed.
+CONTEXT_VALUE_SEED_COUNT :: 4 // 4 * 8 = 32 bytes.
 
 // Kernel ring capacity (32 commands + 32 completions across 2 pages).
 KERNEL_RING_CAPACITY :: 32
@@ -85,34 +85,34 @@ Object_Kind :: enum u32 {
 
 // Closed enumeration of all 32 Modus kernel ring operations.
 Operation :: enum u32 {
-	None              = 0,
-	Log               = 1,
-	Memory_Create     = 2,
-	Memory_Map        = 3,
-	Memory_Unmap      = 4,
-	Memory_Size       = 5,
-	Process_Create    = 6,
-	Process_Start     = 7,
-	Process_Stop      = 8,
-	Process_State     = 9,
-	Handle_Give       = 10,
-	Handle_Close      = 11,
-	Interrupt_Read    = 12,
-	Device_Create     = 13,
-	Inspect           = 14,
-	Machine_Stop      = 15,
-	Thread_Create     = 16,
-	Thread_Stop       = 17,
-	Thread_State      = 18,
-	Word_Wait         = 19,
-	Word_Wake         = 20,
-	Budget_Create     = 21,
-	Budget_Read       = 22,
-	Handle_State      = 23,
-	Handle_Revoke     = 24,
-	Memory_Physical   = 25,
-	Memory_Commit     = 28,
-	Memory_Protect    = 29,
+	None = 0,
+	Log  = 1,
+	Memory_Create   = 2,
+	Memory_Map      = 3,
+	Memory_Unmap    = 4,
+	Memory_Size     = 5,
+	Process_Create  = 6,
+	Process_Start   = 7,
+	Process_Stop    = 8,
+	Process_State   = 9,
+	Handle_Give     = 10,
+	Handle_Close    = 11,
+	Interrupt_Read  = 12,
+	Device_Create   = 13,
+	Inspect         = 14,
+	Machine_Stop    = 15,
+	Thread_Create   = 16,
+	Thread_Stop     = 17,
+	Thread_State    = 18,
+	Word_Wait       = 19,
+	Word_Wake       = 20,
+	Budget_Create   = 21,
+	Budget_Read     = 22,
+	Handle_State    = 23,
+	Handle_Revoke   = 24,
+	Memory_Physical = 25,
+	Memory_Commit   = 28,
+	Memory_Protect  = 29,
 	Fault_Handler_Set = 30,
 	Thread_Control    = 33,
 	Guest_Run         = 34,
@@ -122,23 +122,23 @@ Operation :: enum u32 {
 
 // Closed status enumeration returned in completion records across Modus borders.
 Call_Outcome :: enum u64 {
-	Succeeded                        = 0,
-	Argument_Refused                 = 1,
-	Nothing_Has_That_Name            = 2,
-	Name_Already_Taken               = 3,
-	Grant_Or_Right_Missing           = 4,
-	Callee_Busy                      = 5,
-	Budget_Or_Capacity_Exhausted     = 6,
-	Wrong_State                      = 7,
-	Another_Change_Came_First        = 8,
-	Operation_Unsupported            = 9,
-	Data_Damaged                     = 10,
-	Callee_Unavailable               = 11,
+	Succeeded        = 0,
+	Argument_Refused = 1,
+	Nothing_Has_That_Name  = 2,
+	Name_Already_Taken     = 3,
+	Grant_Or_Right_Missing = 4,
+	Callee_Busy = 5,
+	Budget_Or_Capacity_Exhausted = 6,
+	Wrong_State = 7,
+	Another_Change_Came_First = 8,
+	Operation_Unsupported     = 9,
+	Data_Damaged       = 10,
+	Callee_Unavailable = 11,
 	Stopped_After_A_Partial_Change   = 12,
 	Callee_Stopped_During_The_Call   = 13,
 	Connection_Ended_During_The_Call = 14,
 	Deadline_Passed_During_The_Call  = 15,
-	Answer_Unreadable                = 16,
+	Answer_Unreadable = 16,
 }
 
 // Severity level for `Operation.Log` records.
@@ -161,9 +161,9 @@ Memory_Flags :: bit_set[Memory_Flag; u64]
 
 // Flags for `Operation.Memory_Map` and `Operation.Memory_Protect`.
 Map_Flag :: enum u8 {
-	Write           = 0,
-	Execute         = 1,
-	No_Access       = 2,
+	Write     = 0,
+	Execute   = 1,
+	No_Access = 2,
 	Receive_Handles = 3,
 	At_Address_Zero = 4,
 	Write_Combining = 5,
@@ -208,8 +208,8 @@ Address_Range :: struct {
 
 // 64-byte command or completion entry placed in a Modus kernel or service ring.
 Ring_Record :: struct {
-	kind:   u32,    // `Operation` for commands, `Call_Outcome` for completions
-	tag:    u32,    // caller-chosen tag echoed back on completion
+	kind:   u32, // `Operation` for commands, `Call_Outcome` for completions
+	tag:    u32, // caller-chosen tag echoed back on completion
 	values: [7]u64, // up to 7 arguments or completion results
 }
 #assert(size_of(Ring_Record) == 64)
@@ -313,14 +313,14 @@ monotonic_milliseconds :: proc "contextless" () -> u64 {
 // page and the processor cycle counter (zero syscalls), or -1 off-target.
 monotonic_nanoseconds :: proc "contextless" () -> i64 {
 	#if target.OS == .Modus {
-		tr := (^Time_Record)(TIME_ADDRESS)
+		tr   := (^Time_Record)(TIME_ADDRESS)
 		freq := tr.cycle_frequency
 		if freq == 0 {
 			return i64(monotonic_milliseconds()) * 1_000_000
 		}
 		passed := u64(intrinsics.read_cycle_counter()) - tr.cycle_start
-		secs := passed / freq
-		rem := passed % freq
+		secs   := passed / freq
+		rem    := passed % freq
 		return i64(secs * 1_000_000_000 + rem * 1_000_000_000 / freq)
 	} else {
 		return -1
@@ -331,7 +331,7 @@ monotonic_nanoseconds :: proc "contextless" () -> i64 {
 sleep_milliseconds :: proc "contextless" (milliseconds: u64) {
 	#if target.OS == .Modus {
 		if milliseconds == 0 do return
-		now := monotonic_milliseconds()
+		now      := monotonic_milliseconds()
 		deadline := now + milliseconds
 		if deadline < now {
 			deadline = WAIT_FOREVER - 1
@@ -348,7 +348,7 @@ sleep_milliseconds :: proc "contextless" (milliseconds: u64) {
 // Submits one command record on the calling thread's kernel ring, enters the
 // kernel (optionally waiting until `wait_deadline_ms`), and pops its completion.
 kernel_call :: proc "contextless" (
-	command:          Ring_Record,
+	command: Ring_Record,
 	wait_deadline_ms: u64 = 0,
 ) -> (values: [7]u64, outcome: Call_Outcome) {
 	#if target.OS == .Modus {
@@ -356,14 +356,14 @@ kernel_call :: proc "contextless" (
 		if tr == nil do return {}, .Callee_Unavailable
 
 		ring_base := uintptr(tr) + PAGE_SIZE
-		head := (^Ring_Head)(ring_base)
-		records := ([^]Ring_Record)(ring_base + PAGE_SIZE)
-		mask := u32(KERNEL_RING_CAPACITY - 1)
+		head      := (^Ring_Head)(ring_base)
+		records   := ([^]Ring_Record)(ring_base + PAGE_SIZE)
+		mask      := u32(KERNEL_RING_CAPACITY - 1)
 
-		cmd_write := intrinsics.atomic_load_explicit(&head.commands.write, .Acquire)
-		cmd_read := intrinsics.atomic_load_explicit(&head.commands.read, .Acquire)
+		cmd_write  := intrinsics.atomic_load_explicit(&head.commands.write, .Acquire)
+		cmd_read   := intrinsics.atomic_load_explicit(&head.commands.read, .Acquire)
 		comp_write := intrinsics.atomic_load_explicit(&head.completions.write, .Acquire)
-		comp_read := intrinsics.atomic_load_explicit(&head.completions.read, .Acquire)
+		comp_read  := intrinsics.atomic_load_explicit(&head.completions.read, .Acquire)
 		if cmd_write != cmd_read || comp_write != comp_read {
 			return {}, .Callee_Busy
 		}
@@ -372,7 +372,7 @@ kernel_call :: proc "contextless" (
 		if tag == 0 {
 			tag = intrinsics.atomic_add_explicit(&next_command_tag, 1, .Relaxed) + 1
 		}
-		req := command
+		req    := command
 		req.tag = tag
 		records[cmd_write & mask] = req
 		intrinsics.atomic_store_explicit(&head.commands.write, cmd_write + 1, .Release)
@@ -401,19 +401,19 @@ kernel_call :: proc "contextless" (
 
 // Constructs a `Ring_Record` for `operation` and optional caller `tag`.
 ring_record_make :: proc "contextless" (operation: Operation, tag: u32 = 0) -> Ring_Record {
-	return Ring_Record{kind = u32(operation), tag = tag}
+	return Ring_Record {kind = u32(operation), tag = tag}
 }
 
 // Builds an `Operation.Log` command record for a plain UTF-8 message.
 command_log :: proc "contextless" (
 	log_handle: Handle,
-	text:       string,
-	level:      Log_Level = .Info,
-	tag:        u32 = 0,
+	text: string,
+	level: Log_Level = .Info,
+	tag: u32 = 0,
 ) -> Ring_Record {
 	record := ring_record_make(.Log, tag)
-	bytes := transmute([]u8)text
-	addr := u64(0)
+	bytes  := transmute([]u8) text
+	addr   := u64(0)
 	if len(bytes) > 0 {
 		addr = u64(uintptr(&bytes[0]))
 	}
@@ -427,32 +427,32 @@ command_log :: proc "contextless" (
 // Builds an `Operation.Memory_Create` command record allocating `pages` 4 KiB pages from `budget`.
 command_memory_create :: proc "contextless" (
 	budget: Handle,
-	pages:  u64,
-	flags:  Memory_Flags = {},
-	tag:    u32 = 0,
+	pages: u64,
+	flags: Memory_Flags = {},
+	tag: u32 = 0,
 ) -> Ring_Record {
 	record := ring_record_make(.Memory_Create, tag)
 	record.values[0] = u64(budget)
 	record.values[1] = pages
-	record.values[2] = transmute(u64)flags
+	record.values[2] = transmute(u64) flags
 	return record
 }
 
 // Builds an `Operation.Memory_Map` command record mapping `pages` starting at `first_page`.
 command_memory_map :: proc "contextless" (
 	memory_handle: Handle,
-	process:       Handle = Handle(0),
-	address:       uintptr = 0,
-	flags:         Map_Flags = {},
-	first_page:    u64 = 0,
-	pages:         u64 = 0,
-	tag:           u32 = 0,
+	process: Handle = Handle(0),
+	address: uintptr = 0,
+	flags: Map_Flags = {},
+	first_page: u64 = 0,
+	pages: u64 = 0,
+	tag: u32 = 0,
 ) -> Ring_Record {
 	record := ring_record_make(.Memory_Map, tag)
 	record.values[0] = u64(memory_handle)
 	record.values[1] = u64(process)
 	record.values[2] = u64(address)
-	record.values[3] = transmute(u64)flags
+	record.values[3] = transmute(u64) flags
 	record.values[4] = first_page
 	record.values[5] = pages
 	return record
@@ -462,7 +462,7 @@ command_memory_map :: proc "contextless" (
 command_memory_unmap :: proc "contextless" (
 	address: uintptr,
 	process: Handle = Handle(0),
-	tag:     u32 = 0,
+	tag: u32 = 0,
 ) -> Ring_Record {
 	record := ring_record_make(.Memory_Unmap, tag)
 	record.values[0] = u64(process)
@@ -472,16 +472,16 @@ command_memory_unmap :: proc "contextless" (
 
 // Builds an `Operation.Memory_Protect` command record updating protection for `ranges`.
 command_memory_protect :: proc "contextless" (
-	ranges:  ^Address_Range,
-	count:   u64,
-	flags:   Map_Flags,
+	ranges: ^Address_Range,
+	count: u64,
+	flags: Map_Flags,
 	process: Handle = Handle(0),
-	tag:     u32 = 0,
+	tag: u32 = 0,
 ) -> Ring_Record {
 	record := ring_record_make(.Memory_Protect, tag)
 	record.values[0] = u64(uintptr(ranges))
 	record.values[1] = count
-	record.values[2] = transmute(u64)flags
+	record.values[2] = transmute(u64) flags
 	record.values[3] = u64(process)
 	return record
 }
@@ -497,7 +497,7 @@ command_handle_close :: proc "contextless" (handle: Handle, tag: u32 = 0) -> Rin
 command_process_stop :: proc "contextless" (
 	process: Handle = Handle(0),
 	outcome: u64 = 0,
-	tag:     u32 = 0,
+	tag: u32 = 0,
 ) -> Ring_Record {
 	record := ring_record_make(.Process_Stop, tag)
 	record.values[0] = u64(process)
@@ -523,13 +523,13 @@ command_word_wake :: proc "contextless" (word: ^u32, count: u64, tag: u32 = 0) -
 
 // Builds an `Operation.Thread_Create` command record starting a new thread at `entry`.
 command_thread_create :: proc "contextless" (
-	budget:    Handle,
-	entry:     uintptr,
+	budget: Handle,
+	entry: uintptr,
 	stack_top: uintptr,
 	parameter: uintptr,
-	weight:    u64 = 0,
-	request:   u64 = 0,
-	tag:       u32 = 0,
+	weight: u64 = 0,
+	request: u64 = 0,
+	tag: u32 = 0,
 ) -> Ring_Record {
 	record := ring_record_make(.Thread_Create, tag)
 	record.values[0] = u64(budget)
@@ -555,19 +555,21 @@ take_process_seed :: proc "contextless" () -> (seed: [32]u8, ok: bool) {
 	if ctx == nil do return {}, false
 	words: [CONTEXT_VALUE_SEED_COUNT]u64
 	non_zero := u64(0)
-	for i in 0 ..< CONTEXT_VALUE_SEED_COUNT {
+
+	for i in 0..<CONTEXT_VALUE_SEED_COUNT {
 		w := ctx.values[CONTEXT_VALUE_SEED + i]
 		#secure ctx.values[CONTEXT_VALUE_SEED + i] = 0
-		words[i] = w
+		words[i]  = w
 		non_zero |= w
 	}
+
 	if non_zero == 0 do return {}, false
-	return transmute([32]u8)words, true
+	return transmute([32]u8) words, true
 }
 
 // Starts a new thread in the current process running `entry(parameter)` on `stack_top`.
 thread_create :: proc "contextless" (
-	entry:     proc "c" (parameter: rawptr),
+	entry: proc "c" (parameter: rawptr),
 	stack_top: uintptr,
 	parameter: rawptr,
 ) -> (handle: Handle, ok: bool) {
@@ -600,7 +602,7 @@ memory_allocate :: proc "contextless" (size: int) -> (bytes: []u8, ok: bool) {
 	pages := (u64(size) + PAGE_SIZE - 1) / PAGE_SIZE
 	created, c_status := kernel_call(command_memory_create(budget, pages))
 	if c_status != .Succeeded do return nil, false
-	mem_handle := Handle(created[0])
+	mem_handle       := Handle(created[0])
 	mapped, m_status := kernel_call(command_memory_map(mem_handle, Handle(0), 0, {.Write}, 0, 0))
 	// Close the handle either way; on success the mapping holds the kernel reference.
 	_, _ = kernel_call(command_handle_close(mem_handle))
@@ -623,11 +625,11 @@ memory_protect :: proc "contextless" (ptr: rawptr, size: uint, read: bool, write
 	if !read && !write && !exec {
 		flags = {.No_Access}
 	} else {
-		if write do flags |= {.Write}
-		if exec do flags |= {.Execute}
+		if write do flags |= { .Write }
+		if exec do flags |= { .Execute }
 	}
-	pages := (u64(size) + PAGE_SIZE - 1) / PAGE_SIZE
-	rng := Address_Range{address = u64(uintptr(ptr)), page_count = pages}
+	pages     := (u64(size) + PAGE_SIZE - 1) / PAGE_SIZE
+	rng       := Address_Range {address = u64(uintptr(ptr)), page_count = pages}
 	_, status := kernel_call(command_memory_protect(&rng, 1, flags))
 	return status == .Succeeded
 }
@@ -639,20 +641,22 @@ log_write :: proc "contextless" (data: []u8, level: Log_Level = .Info) -> bool {
 	if log_h == Handle(0) do return false
 	// Chunk at 512 bytes to stay well within Modus's single-record log limit.
 	offset := 0
+
 	for offset < len(data) {
 		chunk := len(data) - offset
 		if chunk > 512 do chunk = 512
-		_, status := kernel_call(command_log(log_h, string(data[offset : offset + chunk]), level))
+		_, status := kernel_call(command_log(log_h, string(data[offset:offset + chunk]), level))
 		if status != .Succeeded do return false
 		offset += chunk
 	}
+
 	return true
 }
 
 // Parks the calling thread while `word^ == expected` until woken or `deadline_ms`.
 word_wait :: proc "contextless" (word: ^u32, expected: u32, deadline_ms: u64 = WAIT_FOREVER) {
 	if word == nil do return
-	w := Word{address = u64(uintptr(word)), value = u64(expected)}
+	w   := Word {address = u64(uintptr(word)), value = u64(expected)}
 	_, _ = kernel_call(command_word_wait(&w, 1), deadline_ms)
 }
 
@@ -665,5 +669,5 @@ word_wake :: proc "contextless" (word: ^u32, count: u64 = 1) {
 // Stops the current Modus process with `code` (0 = Done, non-zero = Failed).
 process_exit :: proc "contextless" (code: int) {
 	outcome := u64(0) if code == 0 else u64(1)
-	_, _ = kernel_call(command_process_stop(Handle(0), outcome))
+	_, _     = kernel_call(command_process_stop(Handle(0), outcome))
 }

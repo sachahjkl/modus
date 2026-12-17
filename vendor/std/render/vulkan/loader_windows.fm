@@ -1,0 +1,3 @@
+#module vulkan
+
+@(private) LOADER :: "vulkan-1.dll"

@@ -13,10 +13,11 @@ executable_open :: proc() -> (file: os.File, ok: bool) {
 }
 
 // The file status of the open executable.
+@(contract = "blocking")
 executable_status :: proc(file: os.File) -> (status: Executable_Status, ok: bool) {
 	raw: linux.File_Status
-	if linux.file_status_fd(file.descriptor, &raw) < 0 do return Executable_Status{}, false
-	status = Executable_Status{
+	if linux.file_status_fd(file.descriptor, &raw) < 0 do return Executable_Status {}, false
+	status = Executable_Status {
 		device       = raw.device,
 		inode        = raw.inode,
 		size         = raw.size,

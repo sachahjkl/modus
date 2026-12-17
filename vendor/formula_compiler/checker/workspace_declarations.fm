@@ -1,0 +1,59 @@
+#module checker
+
+workspace_declaration_index :: proc(writer: Workspace_Writer, state: ^Workspace_State, handle: i64, declaration: Comptime_Value) -> i64 {
+	if state == nil || state.sub == nil do return -1
+	program         := writer.ev.program
+	owner, owner_ok := constant_object_field(program, declaration, 0)
+	generation, generation_ok := constant_object_field(program, declaration, 1)
+	symbol, symbol_ok         := constant_object_field(program, declaration, 2)
+	if !owner_ok || !generation_ok || !symbol_ok do return -1
+	if owner.int_val != handle || generation.int_val != i64(state.generation) do return -1
+	if symbol.int_val <= 0 || symbol.int_val >= i64(state.sub.symbol_count) do return -1
+	symbol_index := u32(symbol.int_val)
+
+	// Edits in the current wave do not need a search.
+	current := state.last_decl
+	if current >= 0 && current < i64(len(state.decl_syms)) && state.decl_syms[current] == symbol_index do return current
+
+	for candidate, index in state.decl_syms {
+		if candidate == symbol_index do return i64(index)
+	}
+
+	return -1
+}
+
+workspace_fields :: proc(writer: Workspace_Writer, reference: Comptime_Value) -> Comptime_Value {
+	program         := writer.ev.program
+	owner, owner_ok := constant_object_field(program, reference, 0)
+	generation, generation_ok := constant_object_field(program, reference, 1)
+	type_index, index_ok      := constant_object_field(program, reference, 2)
+	if !owner_ok || !generation_ok || !index_ok || owner.int_val <= 0 || owner.int_val > i64(program.workspace_count) {
+		return workspace_slice(writer, "Field", 0)
+	}
+	state := workspace_get(program, owner.int_val)
+	if state.sub == nil || generation.int_val != i64(state.generation) || type_index.int_val <= 0 || type_index.int_val >= i64(state.sub.type_count) {
+		return workspace_slice(writer, "Field", 0)
+	}
+	child  := state.sub
+	layout := &child.types[Type_Id(type_index.int_val)]
+	count  := 0
+	// Match the kinds that fill Type_Info.fields. Do not resolve a type in the Parsed window.
+	#partial switch layout.kind {
+	case .Struct, .Bit_Field, .Tuple, .Any, .Proc, .Closure:
+		if layout.layout_done do count = int(layout.field_count)
+	}
+	fields := workspace_slice(writer, "Field", count)
+
+	for index in 0..<count {
+		source := &child.fields[layout.first_field + u32(index)]
+		field  := workspace_item(writer, fields, index)
+		workspace_put(writer, field, 0, {kind = .String, type_id = TYPE_STRING, str_val = source.name})
+		field_type := workspace_type_data(state, owner.int_val, source.type_id)
+		nested     := workspace_record(writer, "Type_Ref")
+		workspace_write_record(writer, nested, &field_type)
+		workspace_put(writer, field, 1, nested)
+		workspace_put(writer, field, 2, {kind = .Int, type_id = TYPE_INT, int_val = i64(source.offset)})
+	}
+
+	return fields
+}

@@ -1,0 +1,211 @@
+#module build_profile
+
+#import "std:lang/lexer"
+#import "std:memory"
+#import "std:sort"
+#import "std:strings"
+#import "std:text/utf8"
+
+Code_Text :: struct {
+	lines:   []Code_Line,
+	columns: int,
+}
+
+Code_Line :: struct {
+	text:         string,
+	columns:      int,
+	byte_offsets: []int,
+	start:        int,
+	styles:       []Code_Style,
+	source_line:  int,
+}
+
+Code_Syntax :: enum u8 { Plain, Formula, Ir, Assembly }
+
+Code_Style :: enum u8 { Plain, Keyword, Literal, String, Comment, Reference }
+
+// Each column is one glyph cell, including a grapheme with more than one byte.
+code_line_slice :: proc(line: Code_Line, first_column, end_column: int) -> string {
+	first := max(0, min(first_column, line.columns))
+	end   := max(first, min(end_column, line.columns))
+	if len(line.byte_offsets) == 0 do return line.text[first:end]
+	return line.text[line.byte_offsets[first]:line.byte_offsets[end]]
+}
+
+// Use an arena that can retire the entire index. The index owns a copy of the input.
+code_text_index :: proc(text: string, allocator: Allocator, syntax: Code_Syntax = .Plain, scratch: Allocator = context.allocator) -> (Code_Text, memory.Allocator_Error) {
+	owned, copy_error := strings.replace_all(text, "\t", "    ", allocator)
+	if copy_error != .None do return {}, copy_error
+	count  := 0
+	cursor := owned
+
+	for {
+		_, found := strings.lines_iterator(&cursor)
+		if !found do break
+		count += 1
+	}
+
+	if count == 0 do return {}
+	lines, allocation := memory.make_slice(Code_Line, count, allocator)
+	if allocation != .None do return {}, allocation
+	result := Code_Text {.lines}
+	cursor  = owned
+	styles: []Code_Style
+	if syntax != .Plain {
+		style_error: memory.Allocator_Error
+		styles, style_error = memory.make_slice(Code_Style, len(owned), allocator)
+		if style_error != .None do return {}, style_error
+	}
+	source_styles: []Code_Style
+	if syntax == .Formula {
+		source_styles = code_formula_styles(owned, scratch)
+	}
+	defer if len(source_styles) > 0 do memory.free_slice(source_styles, scratch)
+
+	for index in 0..<count {
+		start       := len(owned) - len(cursor)
+		raw, _      := strings.lines_iterator(&cursor)
+		line        := &lines[index]
+		line.text    = raw
+		line.start   = start
+		line.columns = len(raw)
+		if !utf8.is_ascii(raw) || strings.index_byte(raw, '\r') >= 0 {
+			columns, _, _         := utf8.grapheme_count(raw)
+			offsets, offset_error := memory.make_slice_non_zeroed(int, columns + 1, allocator)
+			if offset_error != .None do return {}, offset_error
+			iterator := utf8.decode_grapheme_iterator_make(raw)
+
+			for column in 0..<columns {
+				offsets[column] = iterator.byte_pos
+				_, _, _         = utf8.decode_grapheme_iterate(&iterator)
+			}
+
+			offsets[columns]  = len(raw)
+			line.byte_offsets = offsets
+			line.columns      = columns
+		}
+		result.columns = max(result.columns, line.columns)
+		if len(styles) == 0 do continue
+		line.styles = styles[start:start + line.columns]
+		if len(source_styles) > 0 {
+			for column in 0..<line.columns {
+				byte := column if len(line.byte_offsets) == 0 else line.byte_offsets[column]
+				line.styles[column] = source_styles[start + byte]
+			}
+		} else if syntax == .Ir || syntax == .Assembly {
+			code_generated_styles(line, syntax)
+		}
+	}
+
+	return result
+}
+
+@(private = "file")
+code_formula_styles :: proc(source: string, scratch: Allocator) -> []Code_Style {
+	list, ok := lexer.tokenize(source, scratch)
+	if !ok do return nil
+	defer memory.free_slice(list.tokens, scratch)
+	styles, error := memory.make_slice(Code_Style, len(source), scratch)
+	if error != .None do return nil
+	previous := 0
+
+	for token in list.tokens[:list.count] {
+		start := int(token.start)
+		end   := start + int(token.length)
+
+		// The lexer leaves only whitespace and comments between tokens.
+		for position in previous..<start {
+			if source[position] > ' ' do styles[position] = .Comment
+		}
+
+		if token.kind == .End_Of_File do break
+		style := Code_Style.Plain
+		#partial switch token.kind {
+		case .Directive, .At: style = .Keyword
+		case .Integer, .Float, .Keyword_True, .Keyword_False, .Keyword_Nil: style = .Literal
+		case .String_Literal, .Character_Literal: style = .String
+		case:
+			if token.kind >= .Keyword_Proc && token.kind <= .Keyword_Or_Continue do style = .Keyword
+		}
+
+		for position in start..<end do styles[position] = style
+
+		previous = end
+	}
+
+	return styles
+}
+
+@(private = "file")
+code_generated_styles :: proc(line: ^Code_Line, syntax: Code_Syntax) {
+	// Both printers write ASCII syntax. Non-ASCII text has no generated token columns.
+	if len(line.byte_offsets) > 0 do return
+	text       := line.text
+	separator  := strings.index_byte(text, ':')
+	assign     := strings.index(text, " = ")
+	word_count := 0
+	mnemonic_words := 1
+	if syntax == .Assembly && separator >= 0 && separator + 2 < len(text) {
+		instruction := text[separator + 2:]
+		if strings.has_prefix(instruction, "lock ") || strings.has_prefix(instruction, "rep ") || strings.has_prefix(instruction, "repne ") do mnemonic_words = 2
+	}
+
+	for start := 0; start < len(text); {
+		character := text[start]
+		if !lexer.is_identifier_part(character) && character != '"' {
+			start += 1
+			continue
+		}
+		end   := start + 1
+		style := Code_Style.Plain
+		if character == '"' {
+			for end < len(text) && text[end] != '"' do end += 1
+
+			end   = min(end + 1, len(text))
+			style = .String
+		} else {
+			for end < len(text) && lexer.is_identifier_part(text[end]) do end += 1
+
+			if character >= '0' && character <= '9' {
+				style = .Literal
+			} else if syntax == .Assembly {
+				if start < separator {
+					style = .Literal
+				} else if word_count <= mnemonic_words {
+					style = .Keyword
+				} else {
+					style = .Reference
+				}
+			} else if assign >= 0 && start == assign + 3 {
+				style = .Keyword
+			} else if assign >= 0 && start > separator && start < assign {
+				style = .String
+			} else if end - start > 1 && (character == 'v' || character == 'b' || character == 'r') && text[start + 1] >= '0' && text[start + 1] <= '9' {
+				style = .Reference
+			}
+		}
+
+		for column in start..<end do line.styles[column] = style
+
+		word_count += 1
+		start       = end
+	}
+}
+
+// Find an exact row start in the tab-expanded text.
+code_row_at :: proc(text: Code_Text, byte_offset: int) -> (int, bool) {
+	if byte_offset < 0 do return 0, false
+	return sort.binary_search(text.lines, Code_Line { start = byte_offset }, proc(left, right: Code_Line) -> int {
+			return left.start - right.start
+		})
+}
+
+// For each displayed source line, index the first generated row plus one. Zero means no match.
+code_source_rows :: proc(text: Code_Text, first_line: int, targets: []int) {
+	if first_line <= 0 do return
+
+	for line, index in text.lines {
+		target := line.source_line - first_line
+		if target >= 0 && target < len(targets) && targets[target] == 0 do targets[target] = index + 1
+	}
+}

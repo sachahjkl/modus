@@ -1,0 +1,127 @@
+#module build_profile
+
+#import "std:memory"
+#import "std:slice"
+
+Layout_Field :: struct {
+	name, type_name: string,
+	offset, size:    int,
+}
+
+Layout_Kind :: enum { Field, Gap, Tail }
+
+Layout_Range :: struct {
+	kind:         Layout_Kind,
+	field:        int,
+	offset, size: int,
+}
+
+Layout_Placement :: struct {
+	field, offset, alignment: int,
+}
+
+Layout_Suggestion :: struct {
+	ordinary:      bool,
+	size, savings: int,
+	order:         []Layout_Placement,
+}
+
+// Check the original layout before simulating a stable order by descending alignment.
+// The caller must exclude records with special layout directives or field semantics.
+// Only an order that saves bytes is allocated. Free it with memory.free_slice.
+layout_suggestion :: proc(size, alignment: int, fields: []Layout_Field, alignments: []int,
+	allocator: Allocator) -> (Layout_Suggestion, memory.Allocator_Error) {
+	if size < 0 || alignment <= 0 || (alignment & (alignment - 1)) != 0 || size % alignment != 0 ||
+	len(fields) != len(alignments) {
+		return {}, .Invalid_Argument
+	}
+
+	end, bytes, largest_alignment := 0, 0, 1
+
+	for field, index in fields {
+		field_alignment := alignments[index]
+		if field_alignment <= 0 || (field_alignment & (field_alignment - 1)) != 0 ||
+		field_alignment > alignment || field.size < 0 || field.size % field_alignment != 0 ||
+		field.offset < 0 || field.offset > size || field.size > size - field.offset {
+			return {}, .Invalid_Argument
+		}
+		if memory.align_forward(end, field_alignment) != field.offset do return {}
+		end    = field.offset + field.size
+		bytes += field.size
+		largest_alignment = max(largest_alignment, field_alignment)
+	}
+
+	if largest_alignment != alignment || memory.align_forward(end, alignment) != size do return {}
+
+	// Each size is a multiple of its own alignment, so this order has no internal padding.
+	proposed := memory.align_forward(bytes, alignment)
+	if proposed == size do return { ordinary = true, .size }
+	order, error := memory.make_slice_non_zeroed(Layout_Placement, len(fields), allocator)
+	if error != .None do return {}, error
+
+	for field_alignment, index in alignments do order[index] = { field = index, alignment = field_alignment }
+
+	slice.sort_by(order, proc(left, right: Layout_Placement) -> bool {
+			if left.alignment != right.alignment do return left.alignment > right.alignment
+			return left.field < right.field
+		})
+	offset := 0
+
+	for placement, index in order {
+		order[index].offset = offset
+		offset += fields[placement.field].size
+	}
+
+	return {ordinary = true, size = proposed, savings = size - proposed, .order}
+}
+
+// Returns fields and padding in byte order. Field indices refer to the input slice.
+// Overlapping fields are retained. Empty fields do not occupy bytes.
+layout_ranges :: proc(size: int, fields: []Layout_Field, allocator: Allocator) -> ([]Layout_Range, memory.Allocator_Error) {
+	if size < 0 do return nil, .Invalid_Argument
+	order, error := memory.make_slice_non_zeroed(Layout_Range, len(fields), allocator)
+	if error != .None do return nil, error
+	defer memory.free_slice(order, allocator)
+
+	for field, index in fields {
+		if field.size < 0 || field.offset < 0 || field.offset > size || field.size > size - field.offset {
+			return nil, .Invalid_Argument
+		}
+		order[index] = {kind = .Field, field = index, offset = field.offset, size = field.size}
+	}
+
+	slice.sort_by(order, layout_range_less)
+	count := fill_layout_ranges(size, order, nil)
+	ranges, alloc_error := memory.make_slice_non_zeroed(Layout_Range, count, allocator)
+	if alloc_error != .None do return nil, alloc_error
+	_ = fill_layout_ranges(size, order, ranges)
+	slice.sort_by(ranges, layout_range_less)
+	return ranges
+}
+
+@(private = "file")
+layout_range_less :: proc(left, right: Layout_Range) -> bool {
+	if left.offset != right.offset do return left.offset < right.offset
+	return left.field < right.field
+}
+
+@(private = "file")
+fill_layout_ranges :: proc(size: int, fields, output: []Layout_Range) -> int {
+	covered, count := 0, 0
+
+	for field in fields {
+		if field.size != 0 && field.offset > covered {
+			if output != nil do output[count] = { kind = .Gap, field = -1, offset = covered, size = field.offset - covered }
+			count += 1
+		}
+		if output != nil do output[count] = field
+		count += 1
+		if field.size != 0 do covered = max(covered, field.offset + field.size)
+	}
+
+	if covered < size {
+		if output != nil do output[count] = { kind = .Tail, field = -1, offset = covered, size = size - covered }
+		count += 1
+	}
+	return count
+}

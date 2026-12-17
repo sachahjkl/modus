@@ -5,7 +5,6 @@
 // from the value that holds its bits, then gives the writes of a word one mask.
 
 #import "std:memory"
-#import "std:strings"
 
 // The uses of each value, and of the values that the pass makes; and the words that a write masks: the values that a
 // constant mask reads whose result an `or` reads.
@@ -20,7 +19,8 @@ Field_Uses :: struct {
 // - a read of some bits of a word that a later write masks (a mask, a shift, a mask after a shift, a shift after a
 //   shift) passes under an `or` or a `xor` whose other operand holds none of them, and under a mask that keeps them
 //   all, so the word has the mask as its one use. A read of the last word stays: the word lives anyway, and a read of
-//   the value that its field came from kept that value live to the end of the loop of `bitfield_packet`;
+//   the value that its field came from can extend its lifetime. A read that cancels an insertion shift can still
+//   read its input directly;
 // - a mask over an `or` that only the mask reads, whose other operand keeps its bits under the mask, passes under the
 //   `or`: `(a | x) & c` is `(a & c) | x`. Two masks then meet and are one: `(((m & c1) | x1) & c2) | x2` is
 //   `((m & (c1 & c2)) | x1) | x2`.
@@ -30,18 +30,23 @@ opt_field_writes :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 	uses: Field_Uses
 	if !field_uses_make(function, &uses) do return false
 	changed := false
-	for b in u32(0) ..< function.block_count {
+
+	for b in u32(0)..<function.block_count {
 		list := &function.block_instructions[b]
-		for k in u32(0) ..< list.count {
+
+		for k in u32(0)..<list.count {
 			if field_read_narrow(function, &uses, list.items[k]) do changed = true
 		}
 	}
-	for b in u32(0) ..< function.block_count {
+
+	for b in u32(0)..<function.block_count {
 		list := &function.block_instructions[b]
+
 		for k := u32(0); k < list.count; k += 1 {
 			if field_masks_merge(function, &uses, list.items[k]) do changed = true
 		}
 	}
+
 	return changed
 }
 
@@ -51,14 +56,10 @@ opt_field_writes :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 // pass 0.33%; with this test first, the pass costs 0.012% (the least of 5 builds).
 @(private = "file")
 field_chain_exists :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
-	operation_bytes := transmute(string)(([^]u8)(function.ops)[:function.value_count])
-	at := 0
-	for at < len(operation_bytes) {
-		found := strings.index_byte(operation_bytes[at:], u8(Ir_Op.Bit_Or))
-		if found < 0 do return false
-		value := Value_Id(at + found)
-		at += found + 1
-		for slot in 0 ..< 2 {
+	for index := ir_next_operation(function, .Bit_Or); index < function.value_count; index = ir_next_operation(function, .Bit_Or, index + 1) {
+		value := Value_Id(index)
+
+		for slot in 0..<2 {
 			mask := ir_operand(function, Value_Id(function.operand_a[value] if slot == 0 else function.operand_b[value]))
 			if u32(mask) >= function.value_count || function.ops[mask] != .Bit_And do continue
 			word := ir_operand(function, Value_Id(function.operand_a[mask]))
@@ -71,6 +72,7 @@ field_chain_exists :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 			if u32(word) < function.value_count && function.ops[word] == .Bit_Or do return true
 		}
 	}
+
 	return false
 }
 
@@ -78,34 +80,37 @@ field_chain_exists :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 // so a reset would free them.
 @(private = "file")
 field_uses_make :: proc(function: ^Ir_Function, uses: ^Field_Uses) -> bool #no_bounds_check {
-	count := int(function.value_count) * 2 + 16
-	raw, ok := memory.arena_allocate_bytes(function.arena, count * 4, 4)
-	if !ok do return false
+	count      := int(function.value_count) * 2 + 16
+	raw        := memory.arena_allocate_bytes(function.arena, count * 4, 4) or_return
 	uses.counts = ([^]u32)(raw_data(raw))[:count]
-	raw_masked, masked_ok := memory.arena_allocate_bytes(function.arena, int(function.value_count), 1)
-	if !masked_ok do return false
+	raw_masked := memory.arena_allocate_bytes(function.arena, int(function.value_count), 1) or_return
 	uses.masked = ([^]bool)(raw_data(raw_masked))[:function.value_count]
 	operand_storage: [IR_MAX_OPERANDS]Value_Id = ---
 	operands := ir_operand_buffer(function, &operand_storage)
 	defer ir_operand_buffer_end(function)
-	for b in u32(0) ..< function.block_count {
+
+	for b in u32(0)..<function.block_count {
 		list := &function.block_instructions[b]
-		for k in u32(0) ..< list.count {
+
+		for k in u32(0)..<list.count {
 			v := list.items[k]
 			operand_count := ir_value_operands(function, v, operands)
-			for o in u32(0) ..< operand_count do uses.counts[operands[o]] += 1
+
+			for o in u32(0)..<operand_count do uses.counts[operands[o]] += 1
+
 			if function.ops[v] == .Bit_Or && operand_count == 2 {
-				for o in u32(0) ..< 2 {
+				for o in u32(0)..<2 {
 					mask := operands[o]
 					if function.ops[mask] != .Bit_And do continue
-					a := ir_operand(function, Value_Id(function.operand_a[mask]))
-					b := ir_operand(function, Value_Id(function.operand_b[mask]))
-					if ir_is_constant(function, b) && !ir_is_constant(function, a) do uses.masked[a] = true
-					if ir_is_constant(function, a) && !ir_is_constant(function, b) do uses.masked[b] = true
+					left  := ir_operand(function, Value_Id(function.operand_a[mask]))
+					right := ir_operand(function, Value_Id(function.operand_b[mask]))
+					if ir_is_constant(function, right) && !ir_is_constant(function, left) do uses.masked[left] = true
+					if ir_is_constant(function, left) && !ir_is_constant(function, right) do uses.masked[right] = true
 				}
 			}
 		}
 	}
+
 	return true
 }
 
@@ -117,11 +122,13 @@ field_uses_of :: proc(uses: ^Field_Uses, value: Value_Id) -> u32 #no_bounds_chec
 @(private = "file")
 field_uses_add :: proc(function: ^Ir_Function, uses: ^Field_Uses, value: Value_Id, delta: i32) #no_bounds_check {
 	if int(value) >= len(uses.counts) {
-		count := int(value) * 2 + 16
+		count   := int(value) * 2 + 16
 		raw, ok := memory.arena_allocate_bytes(function.arena, count * 4, 4)
 		if !ok do return
 		next := ([^]u32)(raw_data(raw))[:count]
-		for index in 0 ..< len(uses.counts) do next[index] = uses.counts[index]
+
+		for index in 0..<len(uses.counts) do next[index] = uses.counts[index]
+
 		uses.counts = next
 	}
 	uses.counts[value] = u32(i32(uses.counts[value]) + delta)
@@ -145,7 +152,8 @@ field_bits :: proc(function: ^Ir_Function, value: Value_Id) -> u64 {
 @(private = "file")
 field_skip :: proc(function: ^Ir_Function, value_in: Value_Id, demanded: u64) -> Value_Id #no_bounds_check {
 	value := ir_operand(function, value_in)
-	kind := function.types[value]
+	kind  := function.types[value]
+
 	for {
 		op := function.ops[value]
 		if op != .Bit_Or && op != .Bit_Xor && op != .Bit_And do break
@@ -170,6 +178,7 @@ field_skip :: proc(function: ^Ir_Function, value_in: Value_Id, demanded: u64) ->
 			break
 		}
 	}
+
 	return value
 }
 
@@ -177,7 +186,7 @@ field_skip :: proc(function: ^Ir_Function, value_in: Value_Id, demanded: u64) ->
 @(private = "file")
 field_operand_narrow :: proc(function: ^Ir_Function, uses: ^Field_Uses, user: Value_Id, slot: u32, demanded: u64) -> bool #no_bounds_check {
 	field := &function.operand_a[user] if slot == 0 else &function.operand_b[user]
-	old := ir_operand(function, Value_Id(field^))
+	old   := ir_operand(function, Value_Id(field^))
 	if !field_kind(function.types[old]) || int(old) >= len(uses.masked) || !uses.masked[old] do return false
 	next := field_skip(function, old, demanded)
 	if next == old do return false
@@ -197,18 +206,42 @@ field_shift_count :: proc(function: ^Ir_Function, shift: Value_Id) -> (count: u6
 	return count, true
 }
 
+// Finds the input of an insertion that puts the lowest demanded bit at `offset`.
+@(private = "file")
+field_insertion_source :: proc(function: ^Ir_Function, word: Value_Id, demanded: u64, offset: u64) -> Value_Id #no_bounds_check {
+	if demanded == 0 do return NO_VALUE
+	insertion := field_skip(function, word, demanded)
+	if function.ops[insertion] != .Shift_Left do return NO_VALUE
+	count, valid := field_shift_count(function, insertion)
+	if !valid || count != offset do return NO_VALUE
+	source := ir_operand(function, Value_Id(function.operand_a[insertion]))
+	if function.types[source] != function.types[word] do return NO_VALUE
+	return source
+}
+
+@(private = "file")
+field_shift_cancel :: proc(function: ^Ir_Function, uses: ^Field_Uses, shift: Value_Id, demanded: u64, offset: u64) -> bool #no_bounds_check {
+	word   := ir_operand(function, Value_Id(function.operand_a[shift]))
+	source := field_insertion_source(function, word, demanded, offset)
+	if source == NO_VALUE do return false
+	field_uses_add(function, uses, word, -1)
+	field_uses_add(function, uses, source, i32(field_uses_of(uses, shift)))
+	ir_replace_with(function, shift, source)
+	return true
+}
+
 // Narrows the operand of a read of some bits: a mask, a shift, a mask after a shift or a shift after a shift that only
 // it reads (`field_skip`).
 @(private = "file")
 field_read_narrow :: proc(function: ^Ir_Function, uses: ^Field_Uses, value: Value_Id) -> bool #no_bounds_check {
 	kind := function.types[value]
 	if !field_kind(kind) do return false
-	width := ir_type_bits(kind)
+	width      := ir_type_bits(kind)
 	width_mask := ir_width_mask(width)
 	#partial switch function.ops[value] {
 	case .Bit_And:
-		a := ir_operand(function, Value_Id(function.operand_a[value]))
-		b := ir_operand(function, Value_Id(function.operand_b[value]))
+		a    := ir_operand(function, Value_Id(function.operand_a[value]))
+		b    := ir_operand(function, Value_Id(function.operand_b[value]))
 		slot := u32(0)
 		if ir_is_constant(function, a) {
 			a, b = b, a
@@ -220,7 +253,11 @@ field_read_narrow :: proc(function: ^Ir_Function, uses: ^Field_Uses, value: Valu
 		if function.ops[a] == .Shift_Right && field_uses_of(uses, a) == 1 && function.types[a] == kind {
 			if count, ok := field_shift_count(function, a); ok {
 				before := (demanded << count) & width_mask
-				if (function.flags[a] & FLAG_SIGNED) != 0 && demanded >> (u64(width) - count) != 0 do before |= u64(1) << (width - 1)
+				if demanded >> (u64(width) - count) == 0 {
+					if field_shift_cancel(function, uses, a, before, count) do return true
+				} else if (function.flags[a] & FLAG_SIGNED) != 0 {
+					before |= u64(1) << (width - 1)
+				}
 				return field_operand_narrow(function, uses, a, 0, before)
 			}
 		}
@@ -233,10 +270,37 @@ field_read_narrow :: proc(function: ^Ir_Function, uses: ^Field_Uses, value: Valu
 		if function.ops[x] == .Shift_Left && field_uses_of(uses, x) == 1 && function.types[x] == kind {
 			if left, left_ok := field_shift_count(function, x); left_ok && count >= left {
 				before := (width_mask >> left) & ~((u64(1) << (count - left)) - 1)
+				offset := count - left
+				word   := ir_operand(function, Value_Id(function.operand_a[x]))
+				source := field_insertion_source(function, word, before, offset)
+				if source != NO_VALUE {
+					field_uses_add(function, uses, word, -1)
+					field_uses_add(function, uses, source, 1)
+					function.operand_a[x] = u32(source)
+					function.operand_b[x] = function.operand_b[value]
+					return true
+				}
 				return field_operand_narrow(function, uses, x, 0, before)
 			}
 		}
-		return field_operand_narrow(function, uses, value, 0, (width_mask << count) & width_mask)
+		before := (width_mask << count) & width_mask
+		if (function.flags[value] & FLAG_SIGNED) == 0 {
+			word   := ir_operand(function, Value_Id(function.operand_a[value]))
+			source := field_insertion_source(function, word, before, count)
+			if source != NO_VALUE {
+				// The insertion discards these bits. The extraction cannot recover them.
+				mask := ir_constant_new(function, kind, ir_canonical(kind, i64(width_mask >> count)))
+				function.ops[value]       = .Bit_And
+				function.operand_a[value] = u32(source)
+				function.operand_b[value] = u32(mask)
+				function.operand_c[value] = u32(NO_VALUE)
+				function.flags[value]     = 0
+				field_uses_add(function, uses, word, -1)
+				field_uses_add(function, uses, source, 1)
+				return true
+			}
+		}
+		return field_operand_narrow(function, uses, value, 0, before)
 	case .Shift_Left:
 		count, ok := field_shift_count(function, value)
 		if !ok do return false
@@ -257,17 +321,18 @@ field_masks_merge :: proc(function: ^Ir_Function, uses: ^Field_Uses, value: Valu
 	kind := function.types[value]
 	if !field_kind(kind) do return false
 	width_mask := ir_width_mask(ir_type_bits(kind))
-	top := ir_operand(function, Value_Id(function.operand_a[value]))
-	constant := ir_operand(function, Value_Id(function.operand_b[value]))
+	top        := ir_operand(function, Value_Id(function.operand_a[value]))
+	constant   := ir_operand(function, Value_Id(function.operand_b[value]))
 	if ir_is_constant(function, top) do top, constant = constant, top
 	if !ir_is_constant(function, constant) || ir_is_constant(function, top) || field_uses_of(uses, top) != 1 do return false
 	mask := u64(function.constants[constant]) & width_mask
 	// The masks under `value` that join it, top first; the lowest `or` and the operand that holds its word.
 	masks: Value_List
-	lowest_or := NO_VALUE
-	lowest_slot := u32(0)
+	lowest_or     := NO_VALUE
+	lowest_slot   := u32(0)
 	last_was_mask := false
 	word := top
+
 	for function.types[word] == kind && field_uses_of(uses, word) == 1 {
 		op := function.ops[word]
 		if op == .Convert {
@@ -283,7 +348,7 @@ field_masks_merge :: proc(function: ^Ir_Function, uses: ^Field_Uses, value: Valu
 			continue
 		}
 		if op != .Bit_And && op != .Bit_Or do break
-		left := ir_operand(function, Value_Id(function.operand_a[word]))
+		left  := ir_operand(function, Value_Id(function.operand_a[word]))
 		right := ir_operand(function, Value_Id(function.operand_b[word]))
 		if op == .Bit_And {
 			if ir_is_constant(function, left) do left, right = right, left
@@ -306,11 +371,12 @@ field_masks_merge :: proc(function: ^Ir_Function, uses: ^Field_Uses, value: Valu
 		} else {
 			break
 		}
-		lowest_or = word
-		lowest_slot = slot
+		lowest_or     = word
+		lowest_slot   = slot
 		last_was_mask = false
 		word = next
 	}
+
 	if masks.count == 0 do return false
 	merged := ir_constant_new(function, kind, ir_canonical(kind, i64(mask)))
 	bottom := masks.items[masks.count - 1]
@@ -323,8 +389,10 @@ field_masks_merge :: proc(function: ^Ir_Function, uses: ^Field_Uses, value: Valu
 		// The walk ended under an `or`: a new mask goes just before it.
 		position := u32(0)
 		or_block := function.blocks[lowest_or]
-		or_list := &function.block_instructions[or_block]
+		or_list  := &function.block_instructions[or_block]
+
 		for position < or_list.count && or_list.items[position] != lowest_or do position += 1
+
 		fresh := ir_value_new(function, .Bit_And, kind, or_block)
 		function.operand_a[fresh] = u32(word)
 		function.operand_b[fresh] = u32(merged)
@@ -333,13 +401,15 @@ field_masks_merge :: proc(function: ^Ir_Function, uses: ^Field_Uses, value: Valu
 		if lowest_slot == 0 do function.operand_a[lowest_or] = u32(fresh)
 		else do function.operand_b[lowest_or] = u32(fresh)
 	}
+
 	// Each other mask gives way to the `or` that it read, and `value` to the top `or`, which takes its uses.
-	for i in u32(0) ..< masks.count {
+	for i in u32(0)..<masks.count {
 		mask_value := masks.items[i]
-		read := ir_operand(function, Value_Id(function.operand_a[mask_value]))
+		read       := ir_operand(function, Value_Id(function.operand_a[mask_value]))
 		if ir_is_constant(function, read) do read = ir_operand(function, Value_Id(function.operand_b[mask_value]))
 		ir_replace_with(function, mask_value, read)
 	}
+
 	field_uses_add(function, uses, top, i32(field_uses_of(uses, value)) - 1)
 	ir_replace_with(function, value, top)
 	return true

@@ -1,0 +1,60 @@
+#module checker
+
+#import "std:lang/parser"
+
+quality_self_copy :: proc(batch: ^Batch) {
+	program := semantic_program(batch.view)
+	file    := semantic_source_file(batch.view)
+
+	for index in batch.nodes {
+		if semantic_symbol(batch.view, index) != BUILTIN_SYMBOL_BASE + BUILTIN_COPY ||
+		semantic_type(batch.view, index) != TYPE_INT do continue
+		call := &file.ast.nodes[index]
+		if call.a == parser.NO_NODE || call.b == parser.NO_NODE do continue
+		callee := &file.ast.nodes[call.a]
+		if callee.kind != .Expr_Ident || semantic_token_text(batch.view, callee.token) != "copy" do continue
+		// The call symbol also encodes the built-in operation when a constant names it.
+		if lookup_module_symbol_in_file(program, file.module_index, semantic_file(batch.view), "copy") != 0 do continue
+		destination := &file.ast.nodes[call.b]
+		if destination.kind != .Expr_Ident || destination.b != parser.NO_NODE || destination.next == parser.NO_NODE do continue
+		source_index := destination.next
+		source       := &file.ast.nodes[source_index]
+		if source.kind != .Expr_Ident || source.b != parser.NO_NODE || source.next != parser.NO_NODE do continue
+		if semantic_symbol(batch.view, call.b) != semantic_symbol(batch.view, source_index) do continue
+		local := quality_local(batch, call.b)
+		if local == nil || local.is_ref || local.is_soa_ref || local.static_symbol != 0 do continue
+		slice_type := semantic_type(batch.view, call.b)
+		if slice_type == TYPE_INVALID || slice_type != semantic_type(batch.view, source_index) ||
+		program.types[type_unwrap_distinct(program, slice_type)].kind != .Slice do continue
+		quality_report_token(batch, callee.token, "copy reads and writes the same local slice")
+	}
+}
+
+quality_public_procedure_name :: proc(batch: ^Batch) {
+	for index in batch.nodes {
+		symbol := quality_declared_procedure(batch, index)
+		if symbol == nil || symbol.is_private || symbol.is_private_file || symbol.is_export || symbol.is_init ||
+		symbol.is_test || symbol_has_link_name(symbol) || symbol.name == "_" do continue
+		declaration := semantic_node(batch.view, index)
+		if declaration.c == parser.NO_NODE || quality_snake_case(symbol.name) do continue
+		quality_report_token(batch, declaration.token, "the public procedure name must use snake_case")
+	}
+}
+
+@(private = "file")
+quality_snake_case :: proc(name: string) -> bool {
+	if len(name) == 0 || name[0] < 'a' || name[0] > 'z' do return false
+	separator := false
+
+	for character in transmute([]u8) name[1:] {
+		if character == '_' {
+			if separator do return false
+			separator = true
+		} else {
+			if (character < 'a' || character > 'z') && (character < '0' || character > '9') do return false
+			separator = false
+		}
+	}
+
+	return !separator
+}

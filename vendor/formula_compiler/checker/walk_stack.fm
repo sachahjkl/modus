@@ -7,7 +7,7 @@
 // system"): its first entries in `buffer`, in the native frame of the walk, then in pages of the system: a worker of any
 // phase takes them with no lock, and so does `stage1`, which `fm2` builds with no allocator in the context. The walk
 // gives the pages back with `collections.stack_release` when it ends.
-walk_stack_make :: proc(buffer: []$Entry) -> collections.Stack(Entry) {
+walk_stack_make :: proc(buffer: [] $Entry) -> collections.Stack(Entry) {
 	return collections.stack_make(buffer, os.page_allocator())
 }
 

@@ -1,0 +1,216 @@
+#module checker
+
+compiler :: #import "api"
+#import "std:collections"
+#import "std:memory"
+
+workspace_type_data :: proc(state: ^Workspace_State, handle: i64, type_id: Type_Id) -> compiler.Type_Ref {
+	if state == nil || state.sub == nil || !type_id_valid(state.sub, type_id) do return {}
+	program := state.sub
+	layout  := &program.types[type_id]
+	return compiler.Type_Ref {
+		workspace  = compiler.Workspace(handle),
+		generation = state.generation,
+		index      = int(type_id),
+		kind       = layout.kind,
+		name       = program_type_name(program, type_id),
+		size       = int(layout.size) if layout.layout_done else 0,
+		alignment  = int(layout.align) if layout.layout_done else 0,
+	}
+}
+
+// Borrow the same checked field table as the build program's fields builtin.
+workspace_struct_fields :: proc(state: ^Workspace_State, reference: compiler.Type_Ref) -> []Field_Info {
+	if state == nil || state.sub == nil || reference.generation != state.generation do return nil
+	if reference.index <= 0 || reference.index >= int(state.sub.type_count) do return nil
+	layout := &state.sub.types[Type_Id(reference.index)]
+	if layout.kind != .Struct || !layout.layout_done do return nil
+	return state.sub.fields[layout.first_field:layout.first_field + layout.field_count]
+}
+
+workspace_declaration_data :: proc(state: ^Workspace_State, handle: i64, index: int) -> compiler.Declaration {
+	if state == nil || state.sub == nil || index < 0 || index >= len(state.decl_syms) do return {}
+	program      := state.sub
+	symbol_index := state.decl_syms[index]
+	symbol       := &program.symbols[symbol_index]
+	kind         := compiler.Declaration_Kind.Constant
+	#partial switch symbol.kind {
+	case .Global: kind = .Variable
+	case .Proc, .Proc_Group: kind = .Procedure
+	case .Type: kind = .Type
+	}
+
+	file := ""
+	if u32(symbol.file_index) < program.file_count do file = program.files[symbol.file_index].path
+	return {
+		workspace  = compiler.Workspace(handle),
+		generation = state.generation,
+		// A later wave can rebuild decl_syms and move this symbol to another position.
+		index  = int(symbol_index),
+		name   = symbol.name,
+		module = program.modules[symbol.module_index].name,
+		.kind,
+		type = workspace_type_data(state, handle, symbol.type_id),
+		span = {.file, start = int(symbol.span_start), end = int(symbol.span_end)},
+	}
+}
+
+@(private = "file")
+workspace_snapshot_slice :: proc(state: ^Workspace_State, $Element: typeid, count: int) -> ([]Element, bool) {
+	if count == 0 do return nil, true
+	data, allocated := memory.arena_allocate_slice_uninitialized(&state.arena, Element, count)
+	if !allocated {
+		state.failed = true
+		program_error(state.sub, NO_FILE, 0, "cannot allocate the workspace result", "E5004")
+	}
+	return data, allocated
+}
+
+@(private = "file")
+workspace_snapshot_diagnostics :: proc(state: ^Workspace_State) -> ([]compiler.Diagnostic, bool) {
+	program     := state.sub
+	diagnostics := workspace_snapshot_slice(state, compiler.Diagnostic, int(program.diagnostic_count)) or_return
+
+	for source, index in program.diagnostics[:len(diagnostics)] {
+		notes := workspace_snapshot_slice(state, compiler.Diagnostic_Note, len(source.notes)) or_return
+
+		for note, note_index in source.notes {
+			notes[note_index] = {
+				kind        = compiler.Note_Kind(u8(note.kind)),
+				message     = note.message,
+				replacement = note.replace,
+				exact_edit  = note.exact_edit,
+				file        = note.declared_path,
+				line        = note.declared_line,
+			}
+		}
+
+		diagnostics[index] = {
+			severity = compiler.Severity(u8(source.severity)),
+			rule_id  = source.rule_id,
+			message  = source.message,
+			span     = {file = source.path, start = source.offset, end = source.offset + source.length},
+			line     = source.line,
+			column   = source.column,
+			.notes,
+		}
+	}
+
+	return diagnostics, true
+}
+
+@(private = "file")
+workspace_snapshot_imports :: proc(state: ^Workspace_State) -> ([]compiler.Module_Import, bool) {
+	program  := state.sub
+	bindings := program.imports[:program.import_count]
+	imports  := workspace_snapshot_slice(state, compiler.Module_Import, len(bindings)) or_return
+	count    := 0
+
+	for binding in bindings {
+		if u32(binding.file_index) >= program.file_count || u32(binding.target_module) >= program.module_count do continue
+		source := program.files[binding.file_index].module_index
+		target := binding.target_module
+		if u32(source) >= program.module_count do continue
+		imports[count] = {
+			source_module = program.modules[source].output_path,
+			target_module = program.modules[target].output_path,
+			source_index  = int(source),
+			target_index  = int(target),
+		}
+		count += 1
+	}
+
+	return imports[:count], true
+}
+
+// The result borrows the workspace arena until the next reset.
+workspace_snapshot :: proc(state: ^Workspace_State, handle: i64) -> compiler.Build_Result {
+	result: compiler.Build_Result
+	result.output.startup_place     = -1
+	result.output.arguments_place   = -1
+	result.output.environment_place = -1
+	if state != nil && state.sub != nil {
+		result.ok = workspace_snapshot_data(state, handle, &result) && !state.failed
+	}
+	return result
+}
+
+@(private = "file")
+workspace_snapshot_data :: proc(state: ^Workspace_State, handle: i64, result: ^compiler.Build_Result) -> bool {
+	program := state.sub
+	output  := &state.output
+	result.output = {
+		available         = state.has_output,
+		code_size         = int(output.code_size),
+		rodata_start      = int(output.rodata_start),
+		rodata_size       = int(output.rodata_size),
+		data_start        = int(output.data_start),
+		context_place     = int(output.context_place),
+		startup_place     = int(output.startup_place) if state.has_output else -1,
+		arguments_place   = int(output.initialize_arguments_place) if state.has_output else -1,
+		environment_place = int(output.environment_place) if state.has_output else -1,
+	}
+
+	procedures     := workspace_snapshot_slice(state, compiler.Procedure, len(state.procedure_names)) or_return
+	imports        := workspace_snapshot_slice(state, compiler.Foreign_Import, len(output.foreign_syms)) or_return
+	declarations   := workspace_snapshot_slice(state, compiler.Declaration, len(state.decl_syms)) or_return
+	inputs         := workspace_snapshot_slice(state, compiler.Input, int(state.recorded_count)) or_return
+	records        := collections.array_to_slice(&state.mod_records)
+	modifications  := workspace_snapshot_slice(state, compiler.Modification, len(records)) or_return
+	diagnostics    := workspace_snapshot_diagnostics(state) or_return
+	module_imports := workspace_snapshot_imports(state) or_return
+
+	for name, index in state.procedure_names {
+		symbol := &program.symbols[output.proc_syms[index]]
+		file   := ""
+		if u32(symbol.file_index) < program.file_count do file = program.files[symbol.file_index].path
+		procedures[index] = {
+			name        = symbol.name,
+			module      = module_output_name(program, symbol.module_index),
+			symbol      = int(output.proc_syms[index]),
+			span        = {.file, start = int(symbol.span_start), end = int(symbol.span_end)},
+			output_name = name,
+			start       = int(symbol.code_offset),
+			size        = int(symbol.code_size),
+			is_foreign  = symbol.is_foreign,
+		}
+	}
+
+	for symbol_index, index in output.foreign_syms {
+		symbol := &program.symbols[symbol_index]
+		slot   := -1
+		if program.weak_slots && symbol_is_weak_import(program, symbol_index) {
+			slot = int(output.data_start) + int(symbol.global_offset)
+		}
+		imports[index] = {
+			name    = symbol_link_name(symbol),
+			library = symbol_library(symbol),
+			place   = int(symbol.code_offset),
+			.slot,
+		}
+	}
+
+	for index in 0..<len(declarations) do declarations[index] = workspace_declaration_data(state, handle, index)
+
+	for index in 0..<len(inputs) do inputs[index] = { path = state.recorded_paths[index], hash = state.recorded_hashes[index] }
+
+	for source, index in records {
+		modifications[index] = {
+			module      = source.module,
+			name        = source.name,
+			phase       = .Parsed if source.parsed else .Typechecked,
+			kind        = compiler.Modification_Kind(u8(source.kind)),
+			before_hash = source.before_hash,
+			after_hash  = source.after_hash,
+		}
+	}
+
+	result.diagnostics   = diagnostics
+	result.declarations  = declarations
+	result.inputs        = inputs
+	result.modifications = modifications
+	result.procedures    = procedures
+	result.foreign_imports = imports
+	result.imports         = module_imports
+	return true
+}

@@ -1,0 +1,212 @@
+#module ui
+
+#import "std:collections"
+#import "std:os"
+#import "std:render"
+
+// Convert a 0xRRGGBB value to straight sRGB.
+rgb :: proc(value: u32) -> Color {
+	return {f32((value >> 16) & 255) / 255, f32((value >> 8) & 255) / 255, f32(value & 255) / 255, 1}
+}
+
+// Default colors in straight sRGB. Set state.theme before the first pass to override them.
+dark_theme :: proc() -> Theme {
+	return {
+		background = rgb(0x303030),
+		surface    = rgb(0x404040),
+		hover      = rgb(0x505050),
+		pressed    = rgb(0x222222),
+		border     = rgb(0x666666),
+		accent     = rgb(0x4c7899),
+		text       = rgb(0xffffff),
+		muted      = rgb(0xbbbbbb),
+		selection  = rgb(0x285577),
+		on_accent  = rgb(0xffffff),
+		inactive_border = rgb(0x333333),
+		inactive_text   = rgb(0x888888),
+		modal_border    = rgb(0x83b4d8),
+	}
+}
+
+@(private)
+contains :: proc(bounds: Rect, x, y: int) -> bool {
+	return x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom
+}
+
+@(private)
+focus_index :: proc(state: ^Context, id: int) -> int {
+	if id <= 0 do return -1
+
+	for index in 0..<state.order.count {
+		if state.order.data[index] == id do return index
+	}
+
+	return -1
+}
+
+@(private)
+close_popup :: proc(state: ^Context) {
+	state.popup         = 0
+	state.popup_pressed = 0
+	state.popup_first   = 0
+	state.popup_visible = false
+}
+
+// Release the reusable storage of a caller-owned context.
+destroy :: proc(state: ^Context) {
+	scaled_glyphs_destroy(&state.scaled_glyphs)
+	collections.array_destroy(&state.order)
+	collections.array_destroy(&state.title_controls)
+	collections.array_destroy(&state.clips)
+	state^ = {}
+}
+
+// Start one pass. Pass nil for input only and an empty event for painting.
+begin :: proc(state: ^Context, renderer: ^render.Renderer, event: Event = {}) {
+	if !state.initialized {
+		if state.allocator.procedure == nil do state.allocator = os.heap_allocator()
+		state.order.allocator = state.allocator
+		state.title_controls.allocator = state.allocator
+		state.clips.allocator = state.allocator
+		if (state.theme == Theme {}) do state.theme = dark_theme()
+		state.initialized = true
+	}
+	state.error         = .None
+	state.event         = event
+	state.renderer      = renderer
+	state.consumed      = false
+	state.clipboard     = {}
+	state.cursor        = .Arrow
+	state.popup_visible = false
+	switch state.event.kind {
+	case .Move, .Press, .Release, .Wheel, .Context_Menu:
+		state.x = event.x
+		state.y = event.y
+		if event.kind == .Press && state.popup == 0 {
+			state.focus  = 0
+			state.active = 0
+		}
+	case .Blur:
+		state.active = 0
+		close_popup(state)
+	case .Key_Down:
+		if event.key == .Tab && (event.modifiers == {} || event.modifiers == { .Shift }) {
+			close_popup(state)
+			state.active = 0
+			if state.order.count > 0 {
+				index := focus_index(state, state.focus)
+				if .Shift in event.modifiers {
+					index = state.order.count - 1 if index <= 0 else index - 1
+				} else {
+					index = (index + 1) % state.order.count
+				}
+				state.focus = state.order.data[index]
+			}
+			state.consumed = true
+		} else if event.key == .Escape && (state.popup != 0 || state.active != 0) {
+			close_popup(state)
+			state.active   = 0
+			state.consumed = true
+		}
+	case:
+	}
+	collections.array_clear(&state.order)
+	state.focus_seen  = false
+	state.active_seen = false
+	collections.array_clear(&state.clips)
+	if renderer != nil {
+		state.title_drag = {}
+		collections.array_clear(&state.title_controls)
+		state.viewport_width  = renderer.width
+		state.viewport_height = renderer.height
+		if state.scale_120 > 0 && state.scale_120 != 120 {
+			state.viewport_width  = (renderer.width * 120 + state.scale_120 / 2) / state.scale_120
+			state.viewport_height = (renderer.height * 120 + state.scale_120 / 2) / state.scale_120
+		}
+		render.clear(renderer, state.theme.background)
+	}
+}
+
+// Release capture and discard controls that disappeared during the pass.
+end :: proc(state: ^Context) {
+	if state.event.kind == .Release || !state.active_seen do state.active = 0
+	if !state.focus_seen do state.focus = 0
+	if state.popup != 0 && !state.popup_visible do close_popup(state)
+	if state.popup != 0 {
+		panel := state.popup_bounds
+		exclude_title_control(state, panel)
+		items       := Rect {panel.left + 1, panel.top + 1, panel.right - 1, panel.bottom - 1}
+		state.cursor = .Hand if contains(items, state.x, state.y) else .Arrow
+	}
+	if state.event.kind == .Blur do state.cursor = .Arrow
+	state.renderer = nil
+}
+
+@(private)
+available :: proc(state: ^Context) -> bool {
+	return !state.consumed && state.popup == 0
+}
+
+@(private)
+exclude_title_control :: proc(state: ^Context, bounds: Rect) {
+	if !state.title_bar || state.renderer == nil || state.error != .None do return
+	drag := state.title_drag
+	if bounds.top >= drag.bottom || bounds.bottom <= drag.top || bounds.left >= drag.right || bounds.right <= drag.left do return
+	state.error = collections.array_append(&state.title_controls, pixel_rect(state, bounds))
+}
+
+@(private)
+register_control :: proc(state: ^Context, id: int, bounds: Rect, disabled: bool, cursor: Cursor = .Hand) -> bool {
+	if id <= 0 do return false
+	visible := clipped(state, bounds)
+	exclude_title_control(state, visible)
+	if disabled || visible.left >= visible.right || visible.top >= visible.bottom {
+		if disabled && state.active == 0 && state.popup == 0 && hovered(state, bounds) do state.cursor = .Forbidden
+		if state.focus == id do state.focus = 0
+		if state.active == id do state.active = 0
+		return false
+	}
+	if state.error != .None do return false
+	state.error = collections.array_append(&state.order, id)
+	if state.error != .None {
+		state.consumed = true
+		return false
+	}
+	over := hovered(state, bounds)
+	if over && available(state) && state.event.kind == .Press && state.active == 0 {
+		state.focus  = id
+		state.active = id
+	}
+	if state.focus == id do state.focus_seen = true
+	if state.active == id do state.active_seen = true
+	if state.popup == 0 && state.event.kind != .Blur {
+		if state.active == 0 || state.event.kind == .Release {
+			if over do state.cursor = cursor
+		} else if state.active == id {
+			state.cursor = cursor
+		}
+	}
+	return over
+}
+
+// Consume one exact key chord. Call after the focused editor to give editing priority.
+shortcut :: proc(state: ^Context, key: Key, modifiers: Modifiers = {}) -> bool {
+	event := state.event
+	if !available(state) || event.kind != .Key_Down || event.key != key || event.repeated do return false
+	if event.modifiers != modifiers do return false
+	state.consumed = true
+	return true
+}
+
+// Advances a rectangle down a column. Use the same rectangle for input and paint passes.
+Column :: struct {
+	bounds: Rect,
+	gap:    int,
+}
+
+row :: proc(column: ^Column, height: int = 26) -> Rect {
+	bounds       := column.bounds
+	bounds.bottom = min(bounds.bottom, bounds.top + max(0, height))
+	column.bounds.top = min(column.bounds.bottom, bounds.bottom + column.gap)
+	return bounds
+}

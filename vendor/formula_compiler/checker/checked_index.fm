@@ -1,0 +1,82 @@
+#module checker
+
+#import "std:lang/parser"
+
+// Prove that the index cannot call the assertion hook, independently of optimization.
+checked_index :: proc(p: ^Program, caller: u32, place: Effect_Place) -> bool {
+	if caller == 0 || caller >= p.symbol_count || u32(place.file) >= p.file_count do return false
+	symbol := &p.symbols[caller]
+	if symbol.kind != .Proc || !symbol.checked || symbol.file_index != place.file do return false
+	view  := semantic_view(p, place.file)
+	index := semantic_node(view, place.node)
+	if index.kind != .Expr_Index || semantic_node_kind(view, index.b) != .Expr_Int do return false
+	base := semantic_node(view, index.a)
+	if base.kind != .Expr_Ident || base.b != parser.NO_NODE do return false
+	binding      := semantic_symbol(view, index.a)
+	local, found := semantic_local(view, binding)
+	if !found || local.is_ref || local.is_soa_ref || local.static_symbol != 0 do return false
+	procedure := &symbol.kind_data.procedure
+	slot      := binding - LOCAL_SYMBOL_BASE
+	if slot < procedure.first_local || slot - procedure.first_local >= procedure.local_count do return false
+	container := semantic_type_info(view, local.type_id)
+	if container.kind != .Slice || container.is_soa || semantic_type(view, index.a) != local.type_id do return false
+
+	body := semantic_node(view, semantic_node(view, symbol.decl_node).c)
+	if body.kind != .Stmt_Block do return false
+	remaining := 64
+	statement := body.a
+	if !p.locals[slot].is_param {
+		// Before its declaration no earlier statement can have taken this local's address.
+		for statement != parser.NO_NODE {
+			if !effect_spend_work(&remaining) do return false
+			declaration := semantic_node(view, statement)
+			if declaration.kind == .Stmt_Var_Decl && semantic_symbol(view, declaration.a) == binding {
+				if declaration.flags != 0 || semantic_node_next(view, declaration.a) != parser.NO_NODE do return false
+				statement = declaration.next
+				break
+			}
+			statement = declaration.next
+		}
+	}
+	guard := semantic_node(view, statement)
+	if quality_guard_return(view, guard) == parser.NO_NODE do return false
+	result := semantic_node(view, guard.next)
+	if result.kind != .Stmt_Return do return false
+	condition := semantic_node(view, guard.a)
+	if condition.kind != .Expr_Binary || semantic_node_kind(view, condition.b) != .Expr_Int do return false
+	operator := semantic_token_kind(view, condition.token)
+	if operator != .Less && operator != .Less_Equal do return false
+	length := semantic_node(view, condition.a)
+	if length.kind != .Expr_Call || semantic_symbol(view, condition.a) != BUILTIN_SYMBOL_BASE + BUILTIN_LEN do return false
+	argument := semantic_node(view, length.b)
+	if argument.kind != .Expr_Ident || argument.b != parser.NO_NODE || argument.next != parser.NO_NODE ||
+	semantic_symbol(view, length.b) != binding do return false
+
+	// Prove membership before parsing a possibly long literal shared by many queries.
+	contains := false
+	if !checked_index_result(view, result.a, place.node, &contains, &remaining) || !contains do return false
+	minimum, known := eval_const_int(p, place.file, condition.b)
+	if !known || minimum < 0 do return false
+	value, valid := eval_const_int(p, place.file, index.b)
+	return valid && value >= 0 && (value < minimum || (value == minimum && operator == .Less_Equal))
+}
+
+// A conversion is a call in the syntax tree. A runtime call can change the descriptor.
+@(private = "file")
+checked_index_result :: proc(view: Semantic_View, expression, target: u32, contains: ^bool, remaining: ^int) -> bool {
+	if !effect_spend_work(remaining) do return false
+	node := semantic_node(view, expression)
+	switch node.kind {
+	case .Expr_Int, .Expr_Ident:
+		return node.b == parser.NO_NODE
+	case .Expr_Index, .Expr_Binary:
+		if expression == target do contains^ = true
+		return checked_index_result(view, node.a, target, contains, remaining) &&
+		checked_index_result(view, node.b, target, contains, remaining)
+	case .Expr_Call:
+		if !node_sym_is_type(semantic_symbol(view, expression)) || semantic_node_next(view, node.b) != parser.NO_NODE do return false
+		return checked_index_result(view, node.b, target, contains, remaining)
+	case:
+		return false
+	}
+}

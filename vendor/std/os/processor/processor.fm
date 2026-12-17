@@ -5,6 +5,27 @@
 // of its own, so a program that does not import it does not check this code.
 
 #import "base:intrinsics"
+#import "base:target"
+#import "std:strings"
+
+// Returns the processor brand in caller storage, or an empty string when unavailable.
+brand :: proc "contextless" (buffer: ^[48]u8) -> string {
+	#if target.ARCH == .amd64 {
+		highest, _, _, _ := intrinsics.x86_cpuid(0x80000000, 0)
+		if highest < 0x80000004 do return ""
+
+		for index in 0..<3 {
+			eax, ebx, ecx, edx := intrinsics.x86_cpuid(0x80000002 + u32(index), 0)
+			block := transmute([16]u8)([4]u32 {eax, ebx, ecx, edx})
+			_      = copy(buffer[index * 16:], block[:])
+		}
+
+		text, _, _ := strings.cut_byte(transmute(string) buffer[:], 0)
+		return strings.trim_space(text)
+	} else {
+		return ""
+	}
+}
 
 // The most processors that a `Set` holds: 8,192. Linux holds at most 8,192 on x86-64 (NR_CPUS_RANGE_END and the
 // default of MAXSMP in `arch/x86/Kconfig`). Windows Server 2025 holds at most 2,048 logical processors (Microsoft
@@ -24,6 +45,7 @@ Set :: struct {
 }
 
 // What kept a procedure of this module from its whole answer.
+@(error)
 Error :: enum u8 {
 	None,
 	// The machine has a processor that a `Set` cannot hold: its index is `PROCESSOR_MOST` or above. The answer holds
@@ -55,7 +77,9 @@ set_contains :: proc "contextless" (set: Set, processor: int) -> bool {
 // The count of processors in `set`.
 set_count :: proc "contextless" (set: Set) -> int {
 	count := 0
+
 	for word in set.words do count += int(intrinsics.count_ones(word))
+
 	return count
 }
 

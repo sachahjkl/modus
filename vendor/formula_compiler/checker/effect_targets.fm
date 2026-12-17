@@ -1,0 +1,397 @@
+#module checker
+
+#import "std:collections"
+#import "std:lang/parser"
+#import "std:memory"
+
+Effect_Target :: struct {
+	symbol:      u32,
+	indirect:    bool,
+	contextless: bool,
+	constant_projection: bool,
+	binding_site:        Effect_Place,
+}
+
+Effect_Local :: struct {
+	initializer: Effect_Place,
+	unproven:    bool,
+	// Replacement keeps a stronger proof than effect analysis needs.
+	single_initializer, non_call_use: bool,
+	forwarded: ^Replacement_Forward,
+}
+
+Effect_Bindings :: struct {
+	first:  u32,
+	locals: []Effect_Local,
+}
+
+Effect_Binding_Node :: struct {
+	place: Effect_Place,
+	read:  bool,
+	direct_call, shared: bool,
+	argument_of:         u32,
+}
+
+@(private = "file")
+effect_callable_type :: proc(p: ^Program, declared: Type_Id) -> Type_Id {
+	type_id := type_unwrap_distinct(p, declared)
+	if !type_id_valid(p, type_id) do return TYPE_INVALID
+	kind := p.types[type_id].kind
+	return type_id if kind == .Proc || kind == .Closure else TYPE_INVALID
+}
+
+@(private)
+effect_local_index :: proc(bindings: Effect_Bindings, symbol: u32) -> (int, bool) {
+	first := LOCAL_SYMBOL_BASE + bindings.first
+	if symbol < first || symbol - first >= u32(len(bindings.locals)) do return 0, false
+	return int(symbol - first), true
+}
+
+@(private)
+effect_reference_symbol :: proc(p: ^Program, binding: u32) -> u32 {
+	symbol := binding
+	if symbol > COMPTIME_SYMBOL_BASE && symbol - COMPTIME_SYMBOL_BASE < p.comptime_value_count {
+		symbol = value_procedure(p, p.comptime_values[symbol - COMPTIME_SYMBOL_BASE])
+	}
+	if symbol == 0 || symbol >= p.symbol_count do return 0
+	symbol = resolve_symbol_alias(p, symbol)
+	if p.symbols[symbol].kind == .Const do symbol = constant_procedure(p, symbol)
+	if symbol == 0 || symbol >= p.symbol_count do return 0
+	target := &p.symbols[symbol]
+	if target.kind != .Proc || target.removed || target.is_polymorphic do return 0
+	return symbol
+}
+
+// Return an effect edge without changing the binding that supplies arguments and defaults.
+// A zero symbol with indirect set means that the target is unknown.
+effect_call_target :: proc(p: ^Program, place: Effect_Place, bindings: Effect_Bindings = {}) -> Effect_Target {
+	file := &p.files[place.file]
+	if int(place.node) >= len(file.node_symbols) do return {}
+	call := file.ast.nodes[place.node]
+	if call.kind != .Expr_Call do return {}
+	binding := file.node_symbols[place.node]
+	if binding >= EXPAND_SYMBOL_BASE && binding < USING_FIELD_SYMBOL_BASE do return {}
+	if node_sym_is_type(binding) || call.a == parser.NO_NODE do return {}
+	if symbol := effect_reference_symbol(p, binding); symbol != 0 do return { .symbol }
+
+	return effect_value_target(p, {place.file, call.a}, bindings)
+}
+
+@(private)
+effect_value_target :: proc(p: ^Program, place: Effect_Place, bindings: Effect_Bindings) -> Effect_Target {
+	signature := effect_callable_type(p, p.files[place.file].node_types[place.node])
+	if signature == TYPE_INVALID do return {}
+	result     := Effect_Target {indirect = true, contextless = !abi_has_context(p, p.types[signature].abi_id)}
+	expression := place
+
+	// A fixed limit bounds chains of copies. Stop without using the initializer if a use can change its storage.
+	for _ in 0..<64 {
+		source := &p.files[expression.file]
+		node   := source.ast.nodes[expression.node]
+		symbol := source.node_symbols[expression.node]
+		if type_id := effect_callable_type(p, source.node_types[expression.node]); type_id != TYPE_INVALID {
+			result.contextless |= !abi_has_context(p, p.types[type_id].abi_id)
+		}
+		#partial switch node.kind {
+		case .Expr_Ident, .Expr_Selector, .Expr_Proc_Lit, .Expr_Bake_Arguments, .Expr_Run:
+			// A record selector holds a field index, which can equal an unrelated procedure ID.
+			if node.kind == .Expr_Selector && (node.a == parser.NO_NODE || source.node_types[node.a] != TYPE_INVALID) {
+				result.symbol = effect_projected_target(p, expression)
+				result.constant_projection = result.symbol != 0
+				return result
+			}
+			if target := effect_reference_symbol(p, symbol); target != 0 {
+				result.symbol = target
+				return result
+			}
+			index, found := effect_local_index(bindings, symbol)
+			if !found || bindings.locals[index].unproven || bindings.locals[index].initializer.node == parser.NO_NODE do return result
+			expression = bindings.locals[index].initializer
+			result.binding_site = expression
+		case .Expr_Index:
+			result.symbol = effect_projected_target(p, expression)
+			result.constant_projection = result.symbol != 0
+			return result
+		case .Expr_Cast, .Expr_Call:
+			if node.kind == .Expr_Call && (!node_sym_is_type(symbol) || node.b == parser.NO_NODE) do return result
+			operand := effect_callable_type(p, source.node_types[node.b])
+			if operand == TYPE_INVALID do return result
+			converted := source.node_types[expression.node]
+			if !types_assignable(p, converted, source.node_types[node.b]) {
+				// A checked static adapter forwards to the same concrete target.
+				destination := &p.types[type_unwrap_distinct(p, converted)]
+				if destination.kind == .Closure && destination.calling_convention == .Formula &&
+				p.types[operand].kind == .Proc && p.types[operand].calling_convention == .Contextless {
+					target := expr_const_proc_symbol(p, expression.file, node.b)
+					if target != 0 && find_closure_thunk(p, converted, target) != 0 do result.symbol = target
+				}
+				return result
+			}
+			expression.node = node.b
+		case:
+			return result
+		}
+	}
+
+	return result
+}
+
+@(private = "file")
+effect_projected_target :: proc(p: ^Program, place: Effect_Place) -> u32 {
+	value, found := effect_projected_constant(p, place, 64)
+	if !found do return 0
+	if value.type_id != TYPE_INVALID {
+		if p.types[type_unwrap_distinct(p, value.type_id)].kind != .Proc do return 0
+		return value_procedure(p, value)
+	}
+
+	// A literal can be written directly to read-only data without an interpreter object.
+	file, node, _, zero, resolved := resolve_const_aggregate_node(p, place.file, place.node)
+	if !resolved || zero do return 0
+	source     := &p.files[file]
+	expression := source.ast.nodes[node]
+	#partial switch expression.kind {
+	case .Expr_Ident, .Expr_Proc_Lit:
+	case .Expr_Selector:
+		if expression.a == parser.NO_NODE || source.node_types[expression.a] != TYPE_INVALID do return 0
+	case:
+		return 0
+	}
+	return effect_reference_symbol(p, source.node_symbols[node])
+}
+
+// Follow only checked field and index operations on immutable aggregate data.
+// In particular, do not evaluate a runtime index or follow a pointer.
+// An invalid value with a true result means the declaration keeps a literal.
+@(private = "file")
+effect_projected_constant :: proc(p: ^Program, place: Effect_Place, remaining: int) -> (Comptime_Value, bool) {
+	if remaining == 0 || place.node == parser.NO_NODE do return {}, false
+	file   := &p.files[place.file]
+	node   := file.ast.nodes[place.node]
+	symbol := file.node_symbols[place.node]
+	module_member := node.kind == .Expr_Selector && node.a != parser.NO_NODE && file.node_types[node.a] == TYPE_INVALID
+	if node.kind == .Expr_Ident || module_member {
+		if symbol == 0 || symbol >= p.symbol_count do return {}, false
+		constant := &p.symbols[resolve_symbol_alias(p, symbol)]
+		if constant.kind != .Const || !constant.const_settled || !constant.const_is_array do return {}, false
+		value := constant.kind_data.constant.comptime_id
+		if value == 0 do return {}, true
+		if value >= p.comptime_value_count do return {}, false
+		return p.comptime_values[value], true
+	}
+	if node.kind != .Expr_Selector && node.kind != .Expr_Index do return {}, false
+	base, found := effect_projected_constant(p, {place.file, node.a}, remaining - 1)
+	if !found do return {}, false
+	base_type := type_unwrap_distinct(p, file.node_types[node.a])
+	if base.type_id != TYPE_INVALID && type_unwrap_distinct(p, base.type_id) != base_type do return {}, false
+	kind := &p.types[base_type]
+	if kind.is_volatile do return {}, false
+	if node.kind == .Expr_Selector {
+		if kind.kind != .Struct || symbol < kind.first_field || symbol - kind.first_field >= kind.field_count do return {}, false
+		if base.type_id == TYPE_INVALID do return {}, true
+		return constant_object_field(p, base, symbol - kind.first_field)
+	}
+	if kind.kind != .Array || kind.index_enum != 0 || file.ast.nodes[node.b].kind != .Expr_Int do return {}, false
+	if base.type_id == TYPE_INVALID do return {}, true
+	index, known := eval_const_int(p, place.file, node.b)
+	if !known || index < 0 do return {}, false
+	return constant_object_index(p, base, u64(index))
+}
+
+// The generated nodes have the same owner as the directive that inserts them.
+@(private)
+effect_generated_nodes :: proc(p: ^Program, binding: u32) -> Effect_Place {
+	if binding == 0 || binding - 1 >= p.file_count do return {}
+	file := File_Id(binding - 1)
+	return {file, p.files[file].ast.nodes[p.files[file].ast.root].a}
+}
+
+// A negative balance distinguishes refused work from an exactly exhausted budget.
+effect_spend_work :: proc "contextless" (remaining: ^int, count := 1) -> bool {
+	if remaining == nil do return true
+	if remaining^ < count {
+		remaining^ = -1
+		return false
+	}
+	remaining^ -= count
+	return true
+}
+
+// Build local evidence for one checked body. The caller owns the returned slice.
+// Charge the local table before scanning or allocating it.
+effect_bindings :: proc(p: ^Program, caller: u32, allocator: Allocator, remaining: ^int = nil, track_value_uses: bool = false, include_parameters: bool = false, track_forwarding: bool = false) -> (bindings: Effect_Bindings, failure: memory.Allocator_Error) {
+	if caller == 0 || caller >= p.symbol_count do return
+	symbol := &p.symbols[caller]
+	if symbol.kind != .Proc || !symbol.checked || symbol.removed || symbol.decl_node == parser.NO_NODE || u32(symbol.file_index) >= p.file_count do return
+	if p.files[symbol.file_index].ast.nodes[symbol.decl_node].c == parser.NO_NODE do return
+	procedure := &symbol.kind_data.procedure
+	if procedure.local_count == 0 || !effect_spend_work(remaining, int(procedure.local_count)) do return
+	first := procedure.first_local
+	has_candidates := false
+
+	for local in p.locals[first:first + procedure.local_count] {
+		if (include_parameters || track_value_uses || !local.is_param) && !local.is_ref && local.static_symbol == 0 && effect_callable_type(p, local.type_id) != TYPE_INVALID {
+			has_candidates = true
+			break
+		}
+	}
+
+	if !has_candidates do return
+	locals, allocation := memory.make_slice(Effect_Local, int(procedure.local_count), allocator)
+	if allocation != .None do return {}, allocation
+	bindings = {first, locals}
+	complete, walk_failure := effect_binding_walk(p, symbol, bindings, allocator, remaining, track_value_uses, track_forwarding,
+		track_copies = track_forwarding && include_parameters)
+	if !complete {
+		memory.free(locals, allocator)
+		return {}, walk_failure
+	}
+	return
+}
+
+@(private = "file")
+effect_binding_walk :: proc(p: ^Program, symbol: ^Symbol_Info, bindings: Effect_Bindings, allocator: Allocator, remaining: ^int,
+	track_value_uses, track_forwarding, track_copies: bool) -> (bool, memory.Allocator_Error) {
+	body    := p.files[symbol.file_index].ast.nodes[symbol.decl_node].c
+	pending := collections.stack_make([]Effect_Binding_Node {}, allocator)
+	defer collections.stack_release(&pending)
+	if !collections.stack_push(&pending, Effect_Binding_Node { place = { symbol.file_index, body } }) do return false, .Out_Of_Memory
+
+	for pending.count != 0 {
+		if !effect_spend_work(remaining) do return false
+		pending.count -= 1
+		item       := pending.items[pending.count]
+		file       := &p.files[item.place.file]
+		node       := file.ast.nodes[item.place.node]
+		binding    := file.node_symbols[item.place.node]
+		safe_child := parser.NO_NODE
+		call_child := parser.NO_NODE
+
+		// A use that can expose or write procedure storage forfeits the proof.
+		// This includes writes in generated blocks and captures by reference.
+		#partial switch node.kind {
+		case .Expr_Ident:
+			boxed := int(item.place.node) < len(file.any_temp_locals) && file.any_temp_locals[item.place.node] == ANY_TEMP_DIRECT_LVALUE
+			if index, found := effect_local_index(bindings, binding); found {
+				if item.argument_of != parser.NO_NODE && !boxed && effect_callable_type(p, file.node_types[item.place.node]) != TYPE_INVALID {
+					item.direct_call = replacement_forward(p, item.place, item.argument_of, &bindings.locals[index], allocator, remaining)
+				}
+				bindings.locals[index].unproven     |= !item.read || boxed
+				bindings.locals[index].non_call_use |= track_value_uses && (!item.direct_call || boxed)
+			}
+			continue
+		case .Expr_Proc_Lit:
+			if binding != 0 && binding < p.symbol_count && p.symbols[binding].kind == .Proc {
+				closure := p.symbols[binding].kind_data.procedure.closure_info_id
+				if closure != 0 {
+					info := &p.closures[closure - 1]
+
+					for capture in p.closure_captures[info.first_capture:info.first_capture + info.capture_count] {
+						if !effect_spend_work(remaining) do return false
+						if index, found := effect_local_index(bindings, LOCAL_SYMBOL_BASE + capture.outer_local_id); found {
+							bindings.locals[index].unproven     |= capture.is_by_ref
+							bindings.locals[index].non_call_use |= track_value_uses
+						}
+					}
+				}
+			}
+			continue
+		case .Decl_Proc, .Stmt_Const_Decl, .Type_Proc, .Expr_Run, .Expr_Code, .Expr_Bake_Arguments:
+			continue
+		case .Stmt_When:
+			branch := node.b if binding == 1 else node.c
+			if binding != 0 && branch != parser.NO_NODE &&
+			!collections.stack_push(&pending, Effect_Binding_Node {place = {item.place.file, branch}, shared = item.shared}) do return false, .Out_Of_Memory
+			continue
+		case .Stmt_Insert, .Stmt_Comptime_For, .Expr_Insert:
+			generated := effect_generated_nodes(p, binding)
+			if binding == 0 do return false
+
+			for child := generated.node; child != parser.NO_NODE; child = p.files[generated.file].ast.nodes[child].next {
+				if remaining != nil && int(pending.count) >= remaining^ {
+					remaining^ = -1
+					return false
+				}
+				if !collections.stack_push(&pending, Effect_Binding_Node { place = { generated.file, child }, shared = true }) do return false, .Out_Of_Memory
+			}
+
+			continue
+		case .Stmt_Var_Decl:
+			if node.a == parser.NO_NODE || node.c == parser.NO_NODE do break
+			// One expression can supply multiple results. Their individual targets are unknown.
+			if file.ast.nodes[node.a].next != parser.NO_NODE && file.ast.nodes[node.c].next == parser.NO_NODE do break
+			name := node.a
+
+			for value := node.c; name != parser.NO_NODE && value != parser.NO_NODE; value = file.ast.nodes[value].next {
+				if !effect_spend_work(remaining) do return false
+				if index, found := effect_local_index(bindings, file.node_symbols[name]); found {
+					local := &p.locals[bindings.first + u32(index)]
+					if !local.is_ref && !local.is_param && local.static_symbol == 0 && effect_callable_type(p, local.type_id) != TYPE_INVALID {
+						bindings.locals[index].initializer        = {item.place.file, value}
+						bindings.locals[index].single_initializer = track_value_uses && !item.shared &&
+						file.ast.nodes[node.a].next == parser.NO_NODE && file.ast.nodes[node.c].next == parser.NO_NODE
+						if track_copies && bindings.locals[index].single_initializer && file.ast.nodes[value].kind == .Expr_Ident {
+							if source, copied := effect_local_index(bindings, file.node_symbols[value]); copied {
+								// The strict proof follows every use of the copy in the same frame.
+								edges, failure := memory.make_slice(Replacement_Forward, 1, allocator)
+								if failure != .None do return false, failure
+								edges[0] = {slot = u32(index), next = bindings.locals[source].forwarded}
+								bindings.locals[source].forwarded = &edges[0]
+								call_child = value
+							}
+						}
+					}
+				}
+				name = file.ast.nodes[name].next
+			}
+		case .Expr_Binary:
+			operator := file.ast.tokens[node.token].kind
+			if operator == .Equal_Equal || operator == .Bang_Equal {
+				if file.ast.nodes[node.a].kind == .Expr_Nil do safe_child = node.b
+				if file.ast.nodes[node.b].kind == .Expr_Nil do safe_child = node.a
+			}
+		case .Expr_Call:
+			if binding == BUILTIN_SYMBOL_BASE + BUILTIN_TYPEID_OF do continue
+			if binding >= EXPAND_SYMBOL_BASE && binding - EXPAND_SYMBOL_BASE < p.expand_instance_count {
+				instance := &p.expand_instances[binding - EXPAND_SYMBOL_BASE]
+				if !collections.stack_push(&pending, Effect_Binding_Node { place = { instance.body_file, instance.body_node }, shared = true }) do return false, .Out_Of_Memory
+			} else if !node_sym_is_type(binding) && effect_callable_type(p, file.node_types[node.a]) != TYPE_INVALID {
+				safe_child = node.a
+				if track_value_uses && !item.shared do call_child = node.a
+			}
+		}
+
+		mask     := parser.node_child_mask(node.kind)
+		children := [4]u32 {node.a, node.b, node.c, node.d}
+
+		for child_list, index in children {
+			if mask & (parser.AST_CHILD_A << u32(index)) == 0 do continue
+			initializer := node.kind == .Stmt_Var_Decl && index == 2
+			// A procedure argument passes the value. Taking its address still forfeits the proof.
+			expanded := binding >= EXPAND_SYMBOL_BASE && binding - EXPAND_SYMBOL_BASE < p.expand_instance_count
+			value_use := track_value_uses && ((node.kind == .Expr_Call && index == 1 && !expanded) ||
+				(node.kind == .Expr_Ternary && index != 0 && item.read) ||
+				(node.kind == .Field_Init && item.read) || (node.kind == .Stmt_Assign && index == 1) ||
+				(node.kind == .Expr_Cast && index == 1 && item.read) ||
+				node.kind == .Stmt_Return)
+
+			for child := child_list; child != parser.NO_NODE; child = file.ast.nodes[child].next {
+				if remaining != nil && int(pending.count) >= remaining^ {
+					remaining^ = -1
+					return false
+				}
+				argument_of := parser.NO_NODE
+				if track_forwarding && !item.shared {
+					if node.kind == .Expr_Call && index == 1 && !expanded do argument_of = item.place.node
+					if node.kind == .Field_Init && index == 0 do argument_of = item.argument_of
+				}
+				if !collections.stack_push(&pending, Effect_Binding_Node {
+						place = {item.place.file, child}, read = initializer || value_use || child == safe_child,
+						direct_call = child == call_child, shared = item.shared, .argument_of,
+					}) do return false, .Out_Of_Memory
+			}
+		}
+	}
+
+	return true
+}

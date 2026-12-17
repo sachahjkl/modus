@@ -1,0 +1,196 @@
+#module tiles
+
+#import "std:memory"
+#import "std:os"
+#import "std:render"
+#import "std:render/device"
+#import "std:sync"
+#import "std:threads"
+
+// Select parallel software replay. The budget includes the caller and must be positive.
+// The number of tiles and available logical processors limit the worker count.
+// Keep the renderer on one submitting thread. Release it with render.destroy.
+driver :: proc(workers: int = 4) -> render.Driver {
+	return render.Driver {backend = .Software, workers = workers, open = open, submit = submit, close = close}
+}
+
+@(private)
+TILE_WIDTH :: 128
+@(private)
+TILE_HEIGHT :: 32
+
+@(private)
+Pool :: struct {
+	allocator: Allocator,
+	workers:   []Worker,
+	width, height, columns, count: int,
+	next:     Atomic(int),
+	frame:    device.Frame,
+	output:   []u8,
+	stride:   int,
+	stopping: bool,
+}
+
+@(private)
+Worker :: struct {
+	pool:   ^Pool,
+	thread: threads.Thread,
+	start, complete: sync.Sema,
+	success:         bool,
+	pixels: [TILE_WIDTH * TILE_HEIGHT][4]f32,
+}
+
+@(private)
+open :: proc(width, height, workers: int, allocator: Allocator) -> rawptr {
+	if workers <= 0 do return nil
+	columns  := (width - 1) / TILE_WIDTH + 1
+	count    := columns * ((height - 1) / TILE_HEIGHT + 1)
+	pool     := memory.new(Pool, allocator) or { return nil }
+	capacity := min(count, workers)
+	if capacity > 1 do capacity = min(capacity, os.processor_count())
+	storage := memory.make_slice(Worker, capacity, allocator) or {
+		memory.free_ptr(pool, allocator)
+		return nil
+	}
+	pool^ = Pool {allocator = allocator, workers = storage, width = width, height = height, columns = columns, count = count}
+
+	for index in 0..<len(storage) {
+		worker     := &storage[index]
+		worker.pool = pool
+		if index == 0 do continue
+		thread, ok := threads.thread_spawn(run, worker)
+		if !ok {
+			stop(pool, index)
+			return nil
+		}
+		worker.thread = thread
+	}
+
+	return pool
+}
+
+@(private)
+close :: proc(handle: rawptr) {
+	pool := (^Pool)(handle)
+	stop(pool, len(pool.workers))
+}
+
+@(private)
+stop :: proc(pool: ^Pool, started: int) {
+	pool.stopping = true
+
+	for index in 1..<started do sync.sema_post(&pool.workers[index].start)
+
+	for index in 1..<started {
+		if !threads.thread_join(&pool.workers[index].thread) do panic("Could not join a render worker")
+	}
+
+	allocator := pool.allocator
+	memory.free_slice(pool.workers, allocator)
+	memory.free_ptr(pool, allocator)
+}
+
+@(private)
+run :: proc "contextless" (data: rawptr) {
+	worker := (^Worker)(data)
+	push_context () {
+		for {
+			sync.sema_wait(&worker.start)
+			if worker.pool.stopping do return
+			worker.success = draw(worker)
+			sync.sema_post(&worker.complete)
+		}
+	}
+}
+
+@(private)
+submit :: proc(handle: rawptr, frame: device.Frame, output: []u8, stride: int) -> bool {
+	if len(output) == 0 do return false
+	pool       := (^Pool)(handle)
+	pool.frame  = frame
+	pool.output = output
+	pool.stride = stride
+	pool.next.store(0, .Relaxed)
+
+	for index in 1..<len(pool.workers) do sync.sema_post(&pool.workers[index].start)
+
+	success := draw(&pool.workers[0])
+
+	for index in 1..<len(pool.workers) {
+		worker := &pool.workers[index]
+		sync.sema_wait(&worker.complete)
+		success = success && worker.success
+	}
+
+	pool.frame  = {}
+	pool.output = nil
+	return success
+}
+
+@(private)
+draw :: proc(worker: ^Worker) -> bool {
+	pool := worker.pool
+
+	for {
+		index := pool.next.add(1, .Relaxed)
+		if index >= pool.count do return true
+		left   := index % pool.columns * TILE_WIDTH
+		top    := index / pool.columns * TILE_HEIGHT
+		width  := min(TILE_WIDTH, pool.width - left)
+		height := min(TILE_HEIGHT, pool.height - top)
+		tile   := render.Renderer {width = width, height = height, pixels = worker.pixels[:width * height]}
+		replay(&tile, pool.frame, left, top)
+		offset := top * pool.stride + left * 4
+		if !render.write_bgra8(&tile, pool.output[offset:], pool.stride) do return false
+	}
+}
+
+@(private)
+coordinate :: proc "contextless" (item: []u32, index: int) -> int {
+	return int(u64(item[index]) | (u64(item[index + 1]) << 32))
+}
+
+@(private)
+color :: proc "contextless" (words: []u32) -> [4]f32 {
+	return {transmute(f32) words[0], transmute(f32) words[1], transmute(f32) words[2], transmute(f32) words[3]}
+}
+
+@(private)
+replay :: proc(tile: ^render.Renderer, frame: device.Frame, left, top: int) {
+	render.clear_premultiplied(tile, frame.clear)
+
+	for index in 0..<frame.count {
+		start := 4 + index * 24
+		item  := frame.words[start:start + 24]
+		area := render.Rect {
+			max(0, int(item[0]) - left), max(0, int(item[1]) - top),
+			min(tile.width, int(item[2]) - left), min(tile.height, int(item[3]) - top),
+		}
+		if area.left >= area.right || area.top >= area.bottom do continue
+		kind := device.Kind(item[16])
+		switch kind {
+		case .Solid:
+			render.fill_premultiplied(tile, area, color(item[8:]))
+		case .Mask:
+			width  := int(item[18])
+			height := int(item[19])
+			x      := coordinate(item, 12) - left
+			y      := coordinate(item, 14) - top
+			mask   := ([^]u8)(&frame.words[item[17]])[:width * height]
+			render.mask_premultiplied(tile, {x, y, x + width, y + height}, area, mask, color(item[8:]))
+		case .Image:
+			width  := int(item[18])
+			height := int(item[19])
+			bounds := render.Rect {coordinate(item, 8), coordinate(item, 10), coordinate(item, 12), coordinate(item, 14)}
+			pixels := ([^]u8)(&frame.words[item[17]])[:width * height * 4]
+			image  := render.Image {pixels, width, height, width * 4, render.Alpha(item[20])}
+			render.blit_tile(tile, bounds, area, image, width * 4, left, top)
+		case .Horizontal, .Vertical:
+			vertical := kind == .Vertical
+			axis     := 5 if vertical else 4
+			first    := transmute(f32) item[axis]
+			extent   := transmute(f32) item[axis + 2] - first
+			render.gradient_premultiplied(tile, area, first, extent, color(item[8:]), color(item[12:]), vertical, top if vertical else left)
+		}
+	}
+}

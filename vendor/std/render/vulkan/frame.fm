@@ -1,0 +1,94 @@
+#module vulkan
+
+#import "std:render/device"
+#import "base:intrinsics"
+vk :: #import "bindings"
+
+@(private)
+submit :: proc(handle: rawptr, frame: device.Frame, output: []u8, stride_bytes: int) -> bool {
+	stride := stride_bytes
+	if handle == nil || frame.count < 0 || frame.count > 0xffffffff / 6 do return false
+	r       := (^Renderer)(handle)
+	row     := int(r.extent.width) * 4
+	height  := int(r.extent.height)
+	present := len(output) == 0
+	if !present {
+		if stride == 0 do stride = row
+		if stride < row || len(output) < row || (len(output) - row) / stride < height - 1 do return false
+		if !prepare_target(r) do return false
+	}
+	if frame.count != 0 && !upload(r, frame.words) do return false
+	target := r.target
+	if present && !acquire(r, &target) do return false
+	if !draw(r, frame, target, present) {
+		r.api.DeviceWaitIdle(r.logical)
+		if present do detach(r)
+		return false
+	}
+	if present do return show(r)
+
+	for y in 0..<height {
+		intrinsics.mem_copy(&output[y * stride], r.readback.mapped[y * row:], row)
+	}
+
+	return true
+}
+
+@(private)
+wait :: proc(r: ^Renderer) -> bool {
+	return r.api.WaitForFences(r.logical, 1, &r.fence, true, ~u64(0)) == .SUCCESS &&
+	r.api.ResetFences(r.logical, 1, &r.fence) == .SUCCESS
+}
+
+@(private)
+draw :: proc(r: ^Renderer, frame: device.Frame, target: Target, present: bool) -> bool {
+	begin := vk.CommandBufferBeginInfo {sType = .COMMAND_BUFFER_BEGIN_INFO, flags = {.ONE_TIME_SUBMIT}}
+	if r.api.ResetCommandPool(r.logical, r.pool, {}) != .SUCCESS ||
+	r.api.BeginCommandBuffer(r.command, &begin) != .SUCCESS do return false
+
+	// Each frame starts with a clear. No previous image contents need to survive.
+	barrier := vk.ImageMemoryBarrier {
+		sType = .IMAGE_MEMORY_BARRIER, image = target.image,
+		srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED, dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+		oldLayout = .UNDEFINED, newLayout = .COLOR_ATTACHMENT_OPTIMAL, dstAccessMask = {.COLOR_ATTACHMENT_WRITE},
+	}
+	r.api.CmdPipelineBarrier(r.command, {.TOP_OF_PIPE}, {.COLOR_ATTACHMENT_OUTPUT}, {}, 0, nil, 0, nil, 1, &barrier)
+	color := vk.RenderingAttachmentInfo {
+		sType = .RENDERING_ATTACHMENT_INFO, imageView = target.view, imageLayout = .COLOR_ATTACHMENT_OPTIMAL,
+		loadOp = .CLEAR, storeOp = .STORE,
+	}
+	color.clearValue.color.float32 = frame.clear
+	rendering := vk.RenderingInfo {
+		sType = .RENDERING_INFO, renderArea = {extent = r.extent}, layerCount = 1,
+		colorAttachmentCount = 1, pColorAttachments = &color,
+	}
+	r.api.CmdBeginRendering(r.command, &rendering)
+	if frame.count > 0 {
+		r.api.CmdBindPipeline(r.command, .GRAPHICS, r.pipeline)
+		r.api.CmdBindDescriptorSets(r.command, .GRAPHICS, r.layout, 0, 1, &r.set, 0, nil)
+		r.api.CmdDraw(r.command, u32(frame.count * 6), 1, 0, 0)
+	}
+	r.api.CmdEndRendering(r.command)
+	barrier.oldLayout     = .COLOR_ATTACHMENT_OPTIMAL
+	barrier.srcAccessMask = {.COLOR_ATTACHMENT_WRITE}
+	if present {
+		barrier.newLayout     = .PRESENT_SRC_KHR
+		barrier.dstAccessMask = {}
+		r.api.CmdPipelineBarrier(r.command, {.COLOR_ATTACHMENT_OUTPUT}, {.BOTTOM_OF_PIPE}, {}, 0, nil, 0, nil, 1, &barrier)
+	} else {
+		barrier.newLayout     = .TRANSFER_SRC_OPTIMAL
+		barrier.dstAccessMask = {.TRANSFER_READ}
+		r.api.CmdPipelineBarrier(r.command, {.COLOR_ATTACHMENT_OUTPUT}, {.TRANSFER}, {}, 0, nil, 0, nil, 1, &barrier)
+		copy_region := vk.BufferImageCopy {
+			imageSubresource = {aspectMask = {.COLOR}, layerCount = 1},
+			imageExtent      = {r.extent.width, r.extent.height, 1},
+		}
+		r.api.CmdCopyImageToBuffer(r.command, target.image, .TRANSFER_SRC_OPTIMAL, r.readback.handle, 1, &copy_region)
+		host := vk.MemoryBarrier {sType = .MEMORY_BARRIER, srcAccessMask = {.TRANSFER_WRITE}, dstAccessMask = {.HOST_READ}}
+		r.api.CmdPipelineBarrier(r.command, {.TRANSFER}, {.HOST}, {}, 1, &host, 0, nil, 0, nil)
+	}
+	if r.api.EndCommandBuffer(r.command) != .SUCCESS do return false
+	info := vk.SubmitInfo {sType = .SUBMIT_INFO, commandBufferCount = 1, pCommandBuffers = &r.command}
+	return r.api.QueueSubmit(r.queue, 1, &info, r.fence) == .SUCCESS && wait(r)
+}

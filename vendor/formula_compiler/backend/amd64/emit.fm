@@ -8,7 +8,7 @@ encoder :: #import "std:arch/amd64"
 #import "../../backend"
 
 STACK_PROBE_UNROLL_LIMIT :: 32768
-WIN64_TEB_TLS_OFF        :: u32(0x58)
+WIN64_TEB_TLS_OFF :: u32(0x58)
 
 // Loads the address of `target` into `dst_reg` relative to the instruction: each output places its parts at fixed
 // distances from one another.
@@ -50,6 +50,7 @@ emit_tls_tpoff32_addr :: proc(cg: ^backend.Codegen, dst_reg: u8, sym_id: u32) {
 //   pop scratch
 emit_win64_tls_addr :: proc(cg: ^backend.Codegen, dst_reg: u8, sym_id: u32) {
 	scratch_reg := encoder.RCX if dst_reg == encoder.RAX else encoder.RAX
+	backend.stack_scratch(cg, 8)
 	encoder.emit_push(&cg.code, scratch_reg)
 	// mov scratch_reg32, dword ptr [rip + disp32] (zero-extends into 64-bit scratch_reg)
 	encoder.emit_u8(&cg.code, encoder.OPCODE_MOV_R_RM)
@@ -103,6 +104,7 @@ emit_sub_rsp_probed :: proc(cg: ^backend.Codegen, bytes: u32) {
 	}
 	if bytes <= STACK_PROBE_UNROLL_LIMIT {
 		remaining := bytes
+
 		for remaining >= backend.PAGE_SIZE {
 			encoder.emit_sub_immediate(&cg.code, encoder.RSP, backend.PAGE_SIZE)
 			// test byte ptr [rsp], 0
@@ -112,6 +114,7 @@ emit_sub_rsp_probed :: proc(cg: ^backend.Codegen, bytes: u32) {
 			encoder.emit_u8(&cg.code, 0x00)
 			remaining -= backend.PAGE_SIZE
 		}
+
 		if remaining > 0 {
 			encoder.emit_sub_immediate(&cg.code, encoder.RSP, i32(remaining))
 			// test byte ptr [rsp], 0

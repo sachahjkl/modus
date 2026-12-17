@@ -1,0 +1,158 @@
+#module ui
+
+#import "std:collections"
+#import "std:media/font"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:text/utf8"
+
+// Keep the cache read-only while painting or measuring text.
+Glyph_Cache :: collections.Map(u32, Glyph)
+
+glyph_cache_destroy :: proc(cache: ^Glyph_Cache) {
+	source: string
+
+	for entry in cache.entries {
+		if entry.state != .Occupied do continue
+		source = entry.value.source.data
+		memory.free_slice(entry.value.coverage, cache.allocator)
+	}
+
+	memory.free_slice(transmute([]u8) source, cache.allocator)
+	collections.map_destroy(cache)
+	cache^ = Glyph_Cache {}
+}
+
+@(private)
+lookup_glyph :: proc(cluster: string, face: ^Typeface, cache: ^Glyph_Cache) -> Glyph {
+	table := face
+	if table == nil do table = &sans
+	slot := cluster_slot(cluster)
+	if slot == 0 && cache != nil {
+		point, size := utf8.decode_rune(cluster)
+		if size == len(cluster) {
+			glyph, found := collections.map_get(cache, point)
+			if found {
+				if table == &mono do glyph.advance = CELL_WIDTH
+				return glyph
+			}
+		}
+	}
+	glyph := table.glyphs[slot]
+	if table == &mono do glyph.advance = CELL_WIDTH
+	return glyph
+}
+
+// Rebuild from a TrueType face. An error leaves the prepared prefix usable.
+// Call glyph_cache_destroy even after an error.
+glyph_cache_prepare :: proc(cache: ^Glyph_Cache, data, text: string, allocator: Allocator = context.allocator, typeface: ^Typeface = nil) -> font.Font_Error {
+	glyph_cache_destroy(cache)
+	cache.allocator = allocator
+	face, error    := font.font_parse(transmute([]u8) data)
+	if error != .None do return error
+	table  := typeface if typeface != nil else &sans
+	height := raster_height(&face, f32(table.x_height))
+	// All entries share one copy. An empty cache owns no font data.
+	source: Glyph_Source
+	defer if cache.count == 0 do memory.free_slice(transmute([]u8) source.data, allocator)
+	iterator := utf8.decode_grapheme_iterator_make(text)
+
+	for iterator.byte_pos < len(text) {
+		cluster, _, _ := utf8.decode_grapheme_iterate(&iterator)
+		point, size   := utf8.decode_rune(cluster)
+		if size != len(cluster) || point < 256 || glyph_slot(rune(point)) != 0 do continue
+		if collections.map_has(cache, point) do continue
+		identifier := font.glyph_index(&face, point)
+		if identifier == 0 do continue
+		bitmap, problem := font.rasterize_glyph(&face, identifier, height, allocator)
+		if problem != .None do return problem
+		if cache.count == 0 {
+			owned, allocation := strings.clone(data, allocator)
+			if allocation != .None {
+				memory.free_slice(bitmap.pixels, allocator)
+				return .Out_Of_Memory
+			}
+			source = {owned, collections.hash_string(data), table.x_height, table.baseline}
+		}
+		glyph       := glyph_from_bitmap(bitmap, table.baseline, identifier)
+		glyph.source = source
+		if collections.map_set(cache, point, glyph) != .None {
+			memory.free_slice(bitmap.pixels, allocator)
+			return .Out_Of_Memory
+		}
+	}
+
+	return .None
+}
+
+@(private)
+Scaled_Key :: struct {
+	font_hash:  u64,
+	x_height:   int,
+	identifier: u16,
+	symbol:     bool,
+}
+
+@(private)
+Scaled_Glyphs :: struct {
+	scale_120: int,
+	masks:     collections.Map(Scaled_Key, Glyph),
+}
+
+@(private)
+scaled_glyphs_destroy :: proc(cache: ^Scaled_Glyphs) {
+	for entry in cache.masks.entries {
+		if entry.state == .Occupied do memory.free_slice(entry.value.coverage, cache.masks.allocator)
+	}
+
+	collections.map_destroy(&cache.masks)
+	cache^ = {}
+}
+
+@(private)
+sync_mask_scale :: proc(state: ^Context) {
+	if state.scaled_glyphs.scale_120 == state.scale_120 do return
+	scaled_glyphs_destroy(&state.scaled_glyphs)
+	state.scaled_glyphs.scale_120 = state.scale_120
+}
+
+@(private)
+scaled_masks :: proc(state: ^Context) -> ^collections.Map(Scaled_Key, Glyph) {
+	masks := &state.scaled_glyphs.masks
+	if masks.allocator.procedure == nil {
+		masks.allocator = state.allocator
+		if masks.allocator.procedure == nil do masks.allocator = os.heap_allocator()
+	}
+	return masks
+}
+
+@(private)
+cache_mask :: proc(state: ^Context, key: Scaled_Key, glyph: Glyph) -> Glyph {
+	masks      := &state.scaled_glyphs.masks
+	allocation := collections.map_set(masks, key, glyph)
+	if allocation != .None {
+		memory.free_slice(glyph.coverage, masks.allocator)
+		state.error = allocation
+		return {}
+	}
+	return glyph
+}
+
+@(private)
+scaled_glyph :: proc(state: ^Context, source: Glyph_Source, identifier: u16) -> Glyph {
+	masks := scaled_masks(state)
+	key   := Scaled_Key {source.hash, source.x_height, identifier, false}
+	glyph, found := collections.map_get(masks, key)
+	if found do return glyph
+	face, error := font.font_parse(transmute([]u8) source.data)
+	if error != .None do return {}
+	height := raster_height(&face, f32(source.x_height) * f32(state.scale_120) / 120)
+	bitmap, problem := font.rasterize_glyph(&face, identifier, height, masks.allocator)
+	if problem != .None {
+		if problem == .Out_Of_Memory do state.error = .Out_Of_Memory
+		return {}
+	}
+	// The same mask can sit on different baselines.
+	return cache_mask(state, key, glyph_from_bitmap(bitmap, 0, identifier))
+}

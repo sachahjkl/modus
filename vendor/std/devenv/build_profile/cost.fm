@@ -1,0 +1,194 @@
+#module build_profile
+
+#import "std:sort"
+
+Cost_Flag :: enum u8 {
+	Assembly,
+	Retried,
+}
+
+// A procedure index of -1 has no navigation target. Scope indices are local to the report.
+Cost_Interval :: struct {
+	start, end, latest_end: i64,
+	procedure: i32,
+	slot:      u8,
+	kind:      Timing_Kind,
+	scope:     u8,
+	flags:     bit_set[Cost_Flag; u8],
+}
+
+Cost_Rank :: struct {
+	procedure:   int,
+	nanoseconds: i64,
+	attempts:    int,
+	retried:     int,
+}
+
+// Sort work by lane and time before slicing it into lanes.
+cost_order_intervals :: proc(intervals: []Cost_Interval) {
+	sort.sort_slice(intervals, proc(left, right: Cost_Interval) -> bool {
+			if left.slot != right.slot do return left.slot < right.slot
+			if left.start != right.start do return left.start < right.start
+			if left.end != right.end do return left.end > right.end
+			if left.kind != right.kind && (left.kind == .Sequential || right.kind == .Sequential) do return left.kind == .Sequential
+			return left.procedure < right.procedure
+		})
+	latest_end: i64
+	slot: u8
+
+	for index in 0..<len(intervals) {
+		interval := &intervals[index]
+		if index == 0 || interval.slot != slot {
+			slot       = interval.slot
+			latest_end = interval.end
+		}
+		latest_end = max(latest_end, interval.end)
+		interval.latest_end = latest_end
+	}
+}
+
+// Partition one sorted lane into disjoint intervals. The innermost scope owns
+// each instant. Gaps outside every scope remain unobserved. Provide up to
+// 2 * len(lane) + 1 output slots and one stack entry per nesting level.
+cost_partition :: proc(lane: []Cost_Interval, duration: i64, output: []Cost_Interval, stack: []int) -> ([]Cost_Interval, bool) {
+	if duration <= 0 || len(lane) == 0 do return nil, false
+	count, next, depth := 0, 0, 0
+	cursor: i64
+
+	for cursor < duration {
+		for depth > 0 && lane[stack[depth - 1]].end == cursor do depth -= 1
+
+		for next < len(lane) && lane[next].start == cursor {
+			item := &lane[next]
+			if item.end <= cursor || item.end > duration || depth == len(stack) do return nil, false
+			if depth > 0 && item.end > lane[stack[depth - 1]].end do return nil, false
+			stack[depth] = next
+			depth       += 1
+			next        += 1
+		}
+
+		segment := Cost_Interval {start = cursor, end = duration, procedure = -1, slot = lane[0].slot, kind = .Unobserved}
+		if depth > 0 do segment = lane[stack[depth - 1]]
+		segment.start = cursor
+		if next < len(lane) do segment.end = min(segment.end, lane[next].start)
+		if segment.end <= cursor || count >= len(output) do return nil, false
+		segment.latest_end = segment.end
+		output[count]      = segment
+		count += 1
+		cursor = segment.end
+	}
+
+	return output[:count], next == len(lane)
+}
+
+// Finds the first interval on an indexed lane that intersects [start, end).
+cost_interval_at :: proc(lane: []Cost_Interval, start, end: i64) -> int {
+	if end <= start do return -1
+	index := sort.upper_bound(lane, Cost_Interval { latest_end = start }, proc(left, right: Cost_Interval) -> bool {
+			return left.latest_end < right.latest_end
+		})
+	if index == len(lane) || lane[index].start >= end do return -1
+	return index
+}
+
+// Convert a horizontal position to time on a bounded viewport.
+cost_time_at :: proc(start, span: i64, position, width: int) -> i64 {
+	if width <= 0 do return start
+	return start + i64(i128(span) * i128(min(max(position, 0), width)) / i128(width))
+}
+
+// Keep the anchor at the same relative position when the viewport changes scale.
+cost_zoom_start :: proc(start, previous_span, span, duration, anchor: i64) -> i64 {
+	if previous_span <= 0 do return 0
+	offset   := min(max(anchor - start, 0), previous_span)
+	relative := i64(i128(offset) * i128(span) / i128(previous_span))
+	return min(max(0, anchor - relative), max(0, duration - span))
+}
+
+// Accumulate another recorded attempt for the same procedure.
+cost_add_attempt :: proc(rank: ^Cost_Rank, interval: Cost_Interval) {
+	if interval.kind != .Generate || interval.end <= interval.start do return
+	rank.procedure    = int(interval.procedure)
+	rank.nanoseconds += interval.end - interval.start
+	rank.attempts    += 1
+	if .Retried in interval.flags do rank.retried += 1
+}
+
+// Compact the measured procedure rows and rank them by total work across attempts.
+cost_rank :: proc(rows: []Cost_Rank) -> []Cost_Rank {
+	count: int
+
+	for row in rows {
+		if row.nanoseconds <= 0 do continue
+		rows[count] = row
+		count      += 1
+	}
+
+	ranked := rows[:count]
+	sort.sort_slice(ranked, proc(left, right: Cost_Rank) -> bool {
+			if left.nanoseconds != right.nanoseconds do return left.nanoseconds > right.nanoseconds
+			return left.procedure < right.procedure
+		})
+	return ranked
+}
+
+Cost_Edge :: struct { time: i64, change: int }
+
+// Merge generation intervals on one lane. The caller provides two edge slots per interval.
+cost_generation_edges :: proc(lane: []Cost_Interval, edges: []Cost_Edge) -> (int, i64) {
+	count: int
+	start, end, work: i64
+
+	for interval in lane {
+		if interval.kind != .Generate || interval.end <= interval.start do continue
+		if end > start && interval.start > end {
+			edges[count]     = {start, 1}
+			edges[count + 1] = {end, -1}
+			count += 2
+			work  += end - start
+			end    = start
+		}
+		if end == start {
+			start, end = interval.start, interval.end
+		} else {
+			end = max(end, interval.end)
+		}
+	}
+
+	if end > start {
+		edges[count]     = {start, 1}
+		edges[count + 1] = {end, -1}
+		count += 2
+		work  += end - start
+	}
+	return count, work
+}
+
+Cost_Coverage :: struct {
+	active, overlapping: i64,
+	peak: int,
+}
+
+// Sum wall time with at least one active lane and wall time with simultaneous lanes.
+cost_coverage :: proc(edges: []Cost_Edge) -> Cost_Coverage {
+	sort.sort_slice(edges, proc(left, right: Cost_Edge) -> bool { return left.time < right.time })
+	coverage: Cost_Coverage
+	previous: i64
+	lanes, index: int
+
+	for index < len(edges) {
+		time := edges[index].time
+		if lanes > 0 do coverage.active += time - previous
+		if lanes > 1 do coverage.overlapping += time - previous
+
+		for index < len(edges) && edges[index].time == time {
+			lanes += edges[index].change
+			index += 1
+		}
+
+		coverage.peak = max(coverage.peak, lanes)
+		previous      = time
+	}
+
+	return coverage
+}

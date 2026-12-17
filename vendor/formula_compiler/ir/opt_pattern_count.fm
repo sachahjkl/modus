@@ -1,0 +1,306 @@
+#module ir
+
+#import "../backend"
+
+PATTERN_LANES :: 16
+PATTERN_BYTES_MIN :: 2
+PATTERN_BYTES_MAX :: 6
+
+@(private = "file")
+Pattern_Count :: struct {
+	header, entry, latch: Block_Id,
+	entry_edge: u32,
+	index, count, limit, base: Value_Id,
+	pattern: [PATTERN_BYTES_MAX]Value_Id,
+	length:  int,
+}
+
+@(private = "file")
+pattern_operand :: proc(function: ^Ir_Function, raw: u32) -> Value_Id {
+	return ir_operand(function, Value_Id(raw))
+}
+
+@(private = "file")
+pattern_add_one :: proc(function: ^Ir_Function, result, input: Value_Id) -> bool #no_bounds_check {
+	if function.ops[result] != .Add || function.types[result] != .Integer_64 do return false
+	left  := pattern_operand(function, function.operand_a[result])
+	right := pattern_operand(function, function.operand_b[result])
+	if right == input do left, right = right, left
+	return left == input && ir_is_constant(function, right) && function.constants[right] == 1
+}
+
+@(private = "file")
+pattern_initial_base :: proc(function: ^Ir_Function, load, index: Value_Id) -> Value_Id #no_bounds_check {
+	if function.constants[load] != 0 do return NO_VALUE
+	left  := pattern_operand(function, function.operand_a[load])
+	right := pattern_operand(function, function.operand_c[load])
+	if right == NO_VALUE {
+		if function.ops[left] != .Add || function.types[left] != .Integer_64 do return NO_VALUE
+		left, right = pattern_operand(function, function.operand_a[left]), pattern_operand(function, function.operand_b[left])
+	}
+	if left == index do return right
+	if right == index do return left
+	return NO_VALUE
+}
+
+@(private = "file")
+Pattern_Address :: struct {
+	offset:      i64,
+	index, base: bool,
+}
+
+@(private = "file")
+pattern_address_terms :: proc(function: ^Ir_Function, loop: ^Pattern_Count, value: Value_Id, terms: ^Pattern_Address, depth: int) -> bool #no_bounds_check {
+	if value == loop.index {
+		if terms.index do return false
+		terms.index = true
+		return true
+	}
+	if value == loop.base {
+		if terms.base do return false
+		terms.base = true
+		return true
+	}
+	if ir_is_constant(function, value) {
+		offset := function.constants[value]
+		if offset < -32 || offset > 32 do return false
+		terms.offset += offset
+		return true
+	}
+	if depth == 0 || value == NO_VALUE || function.ops[value] != .Add || function.types[value] != .Integer_64 do return false
+	return pattern_address_terms(function, loop, pattern_operand(function, function.operand_a[value]), terms, depth - 1) &&
+	pattern_address_terms(function, loop, pattern_operand(function, function.operand_b[value]), terms, depth - 1)
+}
+
+@(private = "file")
+pattern_address_matches :: proc(function: ^Ir_Function, loop: ^Pattern_Count, load: Value_Id) -> bool #no_bounds_check {
+	if function.constants[load] < -32 || function.constants[load] > 32 do return false
+	terms := Pattern_Address {offset = function.constants[load]}
+	base  := pattern_operand(function, function.operand_a[load])
+	index := pattern_operand(function, function.operand_c[load])
+	if !pattern_address_terms(function, loop, base, &terms, 3) do return false
+	if index != NO_VALUE && !pattern_address_terms(function, loop, index, &terms, 3) do return false
+	return terms.index && terms.base && terms.offset == i64(loop.length)
+}
+
+@(private = "file")
+pattern_equal_difference :: proc(function: ^Ir_Function, loop: ^Pattern_Count, difference, constant: Value_Id) -> bool #no_bounds_check {
+	if function.ops[difference] != .Subtract || function.types[difference] != .Integer_64 do return false
+	left, right: Pattern_Address
+	if !pattern_address_terms(function, loop, pattern_operand(function, function.operand_a[difference]), &left, 2) ||
+	!pattern_address_terms(function, loop, pattern_operand(function, function.operand_b[difference]), &right, 2) do return false
+	return left.index && right.index && !left.base && !right.base &&
+	left.offset - right.offset == function.constants[constant]
+}
+
+@(private = "file")
+pattern_match_chain :: proc(function: ^Ir_Function, loop: ^Pattern_Count, first: Block_Id) -> bool #no_bounds_check {
+	block, previous := first, loop.header
+	failures        := u32(0)
+
+	for _ in 0..<PATTERN_BYTES_MAX + 3 {
+		predecessors := function.block_predecessors[block]
+		list         := function.block_instructions[block]
+		if predecessors.count != 1 || predecessors.items[0] != previous || list.count > 16 do return false
+		end := ir_terminator(function, block)
+		if end == NO_VALUE do return false
+		if function.ops[end] == .Jump {
+			if loop.length < PATTERN_BYTES_MIN || Block_Id(function.operand_a[end]) != loop.latch ||
+			function.block_predecessors[loop.latch].count != failures + 1 do return false
+			one := NO_VALUE
+
+			for position in u32(0)..<list.count - 1 {
+				value := list.items[position]
+				if function.ops[value] == .Nop do continue
+				if one != NO_VALUE || !pattern_add_one(function, value, loop.count) do return false
+				one = value
+			}
+
+			if one == NO_VALUE do return false
+			arguments := function.operand_c[loop.count]
+			latch_predecessors := function.block_predecessors[loop.latch]
+			count_phi := pattern_operand(function, function.extra.items[arguments + 2 - loop.entry_edge])
+			if function.ops[count_phi] != .Phi || function.blocks[count_phi] != loop.latch ||
+			function.extra.items[function.operand_c[count_phi]] != latch_predecessors.count do return false
+
+			for edge in u32(0)..<latch_predecessors.count {
+				expected := one if latch_predecessors.items[edge] == block else loop.count
+				if pattern_operand(function, function.extra.items[function.operand_c[count_phi] + 1 + edge]) != expected do return false
+			}
+
+			for position in u32(0)..<function.block_instructions[loop.latch].count - 1 {
+				value := function.block_instructions[loop.latch].items[position]
+				if value != count_phi && !pattern_add_one(function, value, loop.index) && function.ops[value] != .Nop do return false
+			}
+
+			return true
+		}
+		if function.ops[end] != .Branch || Block_Id(function.operand_c[end]) != loop.latch do return false
+		condition := pattern_operand(function, function.operand_a[end])
+		if function.ops[condition] != .Equal || function.blocks[condition] != block do return false
+		operand  := pattern_operand(function, function.operand_a[condition])
+		constant := pattern_operand(function, function.operand_b[condition])
+		if ir_is_constant(function, operand) do operand, constant = constant, operand
+		if !ir_is_constant(function, constant) do return false
+		if function.ops[operand] == .Load {
+			if loop.length == PATTERN_BYTES_MAX || function.blocks[operand] != block ||
+			function.flags[operand] != 0 || function.types[operand] != .Unsigned_8 ||
+			function.types[constant] != .Unsigned_8 do return false
+			if loop.length == 0 {
+				loop.base = pattern_initial_base(function, operand, loop.index)
+				if loop.base == NO_VALUE || loop.base == loop.index || loop.base == loop.count do return false
+			} else if !pattern_address_matches(function, loop, operand) do return false
+			loop.pattern[loop.length] = constant
+			loop.length += 1
+		} else {
+			// A slice converted to a string can retain this redundant length comparison.
+			if loop.length == 0 || !pattern_equal_difference(function, loop, operand, constant) do return false
+		}
+
+		for position in u32(0)..<list.count - 1 {
+			value := list.items[position]
+			if value == operand || value == condition || function.ops[value] == .Nop do continue
+			if function.types[value] != .Integer_64 || (function.ops[value] != .Add && function.ops[value] != .Subtract) do return false
+		}
+
+		failures += 1
+		previous  = block
+		block     = Block_Id(function.operand_b[end])
+	}
+
+	return false
+}
+
+@(private = "file")
+pattern_count_match :: proc(function: ^Ir_Function, header: Block_Id) -> (Pattern_Count, bool) #no_bounds_check {
+	loop         := Pattern_Count {.header, base = NO_VALUE}
+	predecessors := function.block_predecessors[header]
+	list         := function.block_instructions[header]
+	if predecessors.count != 2 || list.count > 12 do return loop, false
+	branch := ir_terminator(function, header)
+	if branch == NO_VALUE || function.ops[branch] != .Branch do return loop, false
+	guard := pattern_operand(function, function.operand_a[branch])
+	if function.ops[guard] != .Less_Equal || function.flags[guard] != FLAG_SIGNED ||
+	function.blocks[guard] != header do return loop, false
+	loop.index = pattern_operand(function, function.operand_a[guard])
+	loop.limit = pattern_operand(function, function.operand_b[guard])
+	if function.ops[loop.index] != .Phi || function.blocks[loop.index] != header ||
+	function.types[loop.index] != .Integer_64 || function.types[loop.limit] != .Integer_64 do return loop, false
+	loop.count = NO_VALUE
+
+	for position in u32(0)..<list.count - 1 {
+		value := list.items[position]
+		if value == loop.index || value == guard || function.ops[value] == .Nop do continue
+		if loop.count != NO_VALUE || function.ops[value] != .Phi || function.types[value] != .Integer_64 do return loop, false
+		loop.count = value
+	}
+
+	if loop.count == NO_VALUE || loop.limit == loop.index || loop.limit == loop.count do return loop, false
+	if function.extra.items[function.operand_c[loop.index]] != 2 ||
+	function.extra.items[function.operand_c[loop.count]] != 2 do return loop, false
+	index_args := function.operand_c[loop.index]
+	first      := pattern_operand(function, function.extra.items[index_args + 1])
+	second     := pattern_operand(function, function.extra.items[index_args + 2])
+	if !ir_is_constant(function, first) {
+		first, second   = second, first
+		loop.entry_edge = 1
+	}
+	if !ir_is_constant(function, first) || function.constants[first] != 0 ||
+	!pattern_add_one(function, second, loop.index) do return loop, false
+	loop.entry = predecessors.items[loop.entry_edge]
+	loop.latch = predecessors.items[1 - loop.entry_edge]
+	if function.blocks[second] != loop.latch do return loop, false
+	incoming := [2]Block_Id {loop.entry, loop.latch}
+
+	for block in incoming {
+		jump := ir_terminator(function, block)
+		if jump == NO_VALUE || function.ops[jump] != .Jump || Block_Id(function.operand_a[jump]) != header do return loop, false
+	}
+
+	matched := pattern_match_chain(function, &loop, Block_Id(function.operand_b[branch]))
+	return loop, matched
+}
+
+@(private = "file")
+pattern_count_rewrite :: proc(function: ^Ir_Function, loop: ^Pattern_Count) #no_bounds_check {
+	// The last start is inclusive. Reserve the lookahead bytes before rounding to a full chunk.
+	zero      := ir_constant_new(function, .Integer_64, 0)
+	margin    := ir_constant_new(function, .Integer_64, i64(loop.length - 2))
+	alignment := ir_constant_new(function, .Integer_64, -PATTERN_LANES)
+	room      := vec_preheader_value(function, loop.entry, .Subtract, .Integer_64, loop.limit, margin, NO_VALUE, 0)
+	aligned   := vec_preheader_value(function, loop.entry, .Bit_And, .Integer_64, room, alignment, NO_VALUE, 0)
+	inside    := vec_preheader_value(function, loop.entry, .Greater, .Unsigned_8, loop.limit, margin, NO_VALUE, FLAG_SIGNED)
+	last      := vec_preheader_value(function, loop.entry, .Select, .Integer_64, inside, aligned, zero, 0)
+
+	pattern: [PATTERN_BYTES_MAX]Value_Id
+
+	for position in 0..<loop.length {
+		pattern[position] = vec_preheader_value(function, loop.entry, .Vector_Broadcast, .Vector_128,
+			loop.pattern[position], NO_VALUE, Value_Id(Ir_Type.Unsigned_8), 0)
+	}
+
+	header := ir_block_add(function)
+	body   := ir_block_add(function)
+	function.operand_a[ir_terminator(function, loop.entry)] = u32(header)
+	block_list_push(function.arena, &function.block_predecessors[header], loop.entry)
+	block_list_push(function.arena, &function.block_predecessors[header], body)
+	block_list_push(function.arena, &function.block_predecessors[body], header)
+
+	index_inputs := ir_list_add(function, 2)
+	count_inputs := ir_list_add(function, 2)
+	index        := vec_block_emit(function, header, .Phi, .Integer_64, u32(NO_VALUE), u32(NO_VALUE), index_inputs, 0)
+	count        := vec_block_emit(function, header, .Phi, .Integer_64, u32(NO_VALUE), u32(NO_VALUE), count_inputs, 0)
+	more         := vec_block_emit(function, header, .Not_Equal, .Unsigned_8, u32(index), u32(last), u32(NO_VALUE), 0)
+	_ = vec_block_emit(function, header, .Branch, .Void, u32(more), u32(body), u32(loop.header), 0)
+
+	matches := NO_VALUE
+
+	for position in 0..<loop.length {
+		window := vec_block_emit(function, body, .Vector_Load, .Vector_128, u32(loop.base), u32(NO_VALUE), u32(index), 0)
+		function.constants[window] = i64(position)
+		equal := vec_block_emit(function, body, .Vector_Value, .Vector_128, u32(window), u32(pattern[position]),
+			u32(Ir_Type.Unsigned_8), u8(Vector_Op.Equal))
+		if matches == NO_VALUE do matches = equal
+		else do matches = vec_block_emit(function, body, .Vector_Value, .Vector_128, u32(matches), u32(equal),
+			u32(Ir_Type.Unsigned_8), u8(Vector_Op.Bit_And))
+	}
+
+	mask       := vec_block_emit(function, body, .Vector_Mask, .Unsigned_16, u32(matches), u32(NO_VALUE), u32(Ir_Type.Unsigned_8), 0)
+	population := vec_block_emit(function, body, .Count_Ones, .Unsigned_16, u32(mask), u32(NO_VALUE), PATTERN_LANES, 0)
+	widened    := vec_block_emit(function, body, .Convert, .Integer_64, u32(population), u32(NO_VALUE), u32(NO_VALUE), 0)
+	next_count := vec_block_emit(function, body, .Add, .Integer_64, u32(count), u32(widened), u32(NO_VALUE), 0)
+	step       := ir_constant_new(function, .Integer_64, PATTERN_LANES)
+	next_index := vec_block_emit(function, body, .Add, .Integer_64, u32(index), u32(step), u32(NO_VALUE), 0)
+	_ = vec_block_emit(function, body, .Jump, .Void, u32(header), u32(NO_VALUE), u32(NO_VALUE), 0)
+
+	scalar_count := function.operand_c[loop.count] + 1 + loop.entry_edge
+	function.extra.items[index_inputs + 1] = u32(zero)
+	function.extra.items[index_inputs + 2] = u32(next_index)
+	function.extra.items[count_inputs + 1] = function.extra.items[scalar_count]
+	function.extra.items[count_inputs + 2] = u32(next_count)
+	function.extra.items[scalar_count]     = u32(count)
+	function.extra.items[function.operand_c[loop.index] + 1 + loop.entry_edge] = u32(index)
+	function.block_predecessors[loop.header].items[loop.entry_edge] = header
+	function.vectorized_loops += 1
+	function.vector_bytes      = max(function.vector_bytes, PATTERN_LANES)
+}
+
+opt_pattern_counts :: proc(function: ^Ir_Function, machine: ^backend.Machine) #no_bounds_check {
+	if !backend.machine_vector_native(machine, .Equal, .Unsigned_8, .Vector_128) ||
+	!backend.machine_vector_native(machine, .Bit_And, .Unsigned_8, .Vector_128) do return
+
+	original_blocks := function.block_count
+	cfg: Ir_Cfg
+
+	for raw in u32(0)..<original_blocks {
+		loop := pattern_count_match(function, Block_Id(raw)) or_continue
+		// Inserting the vector loop preserves dominance between original blocks.
+		if cfg.block_count == 0 {
+			computed, ok := ir_cfg_compute(function, function.arena)
+			if !ok do return
+			cfg = computed
+		}
+		if !ir_cfg_dominates(&cfg, function.blocks[loop.base], loop.entry) do continue
+		pattern_count_rewrite(function, &loop)
+	}
+}

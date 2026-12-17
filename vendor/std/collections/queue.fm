@@ -5,17 +5,17 @@
 // Growable circular ring queue backed by an `Allocator`.
 // Zero-initialized value is valid and lazily adopts `context.allocator`.
 // Capacity is always zero or a power of two so index wrapping uses a bitmask.
-Queue :: struct($Element: typeid) {
+Queue :: struct ($Element: typeid) {
 	data:      [^]Element, // contiguous circular element storage
-	capacity:  int,        // allocated element capacity (0 or power of two)
-	head:      int,        // index of the front element
-	count:     int,        // number of live elements
-	allocator: Allocator,  // allocator used for growth and destruction
+	capacity:  int, // allocated element capacity (0 or power of two)
+	head:      int, // index of the front element
+	count:     int, // number of live elements
+	allocator: Allocator, // allocator used for growth and destruction
 }
 
 // Creates a `Queue` backed by allocator, optionally reserving capacity elements.
 queue_make :: proc($Element: typeid, capacity: int = 0, allocator: Allocator = context.allocator, location := #caller_location) -> Queue(Element) {
-	result := Queue(Element){allocator = allocator}
+	result := Queue(Element) {allocator = allocator}
 	if capacity > 0 {
 		_ = queue_reserve(&result, capacity, location)
 	}
@@ -41,6 +41,7 @@ queue_reserve :: proc(queue: ^Queue($Element), minimum_capacity: int, location :
 
 	new_capacity := queue.capacity
 	if new_capacity < 8 do new_capacity = 8
+
 	for new_capacity < minimum_capacity {
 		if new_capacity > max_elements / 2 do return .Out_Of_Memory
 		new_capacity *= 2
@@ -48,7 +49,7 @@ queue_reserve :: proc(queue: ^Queue($Element), minimum_capacity: int, location :
 
 	if element_size == 0 {
 		queue.capacity = new_capacity
-		queue.head = 0
+		queue.head     = 0
 		return .None
 	}
 
@@ -60,16 +61,17 @@ queue_reserve :: proc(queue: ^Queue($Element), minimum_capacity: int, location :
 
 	if queue.data != nil && queue.capacity > 0 && queue.count > 0 {
 		old_mask := queue.capacity - 1
-		for index in 0 ..< queue.count {
+
+		for index in 0..<queue.count {
 			buffer[index] = queue.data[(queue.head + index) & old_mask]
 		}
 	}
 	if queue.data != nil && queue.capacity > 0 {
 		memory.free(queue.data[:queue.capacity], queue.allocator, location)
 	}
-	queue.data = raw_data(buffer)
+	queue.data     = raw_data(buffer)
 	queue.capacity = new_capacity
-	queue.head = 0
+	queue.head     = 0
 	return .None
 }
 
@@ -175,11 +177,12 @@ queue_clear :: proc "contextless" (queue: ^Queue($Element)) {
 	if queue.data != nil && queue.capacity > 0 && size_of(Element) > 0 {
 		zero: Element
 		mask := queue.capacity - 1
-		for index in 0 ..< queue.count {
+
+		for index in 0..<queue.count {
 			queue.data[(queue.head + index) & mask] = zero
 		}
 	}
-	queue.head = 0
+	queue.head  = 0
 	queue.count = 0
 }
 
@@ -189,8 +192,8 @@ queue_destroy :: proc(queue: ^Queue($Element), location := #caller_location) {
 	if queue.data != nil && queue.capacity > 0 && size_of(Element) > 0 {
 		memory.free(queue.data[:queue.capacity], queue.allocator, location)
 	}
-	queue.data = nil
+	queue.data     = nil
 	queue.capacity = 0
-	queue.head = 0
-	queue.count = 0
+	queue.head     = 0
+	queue.count    = 0
 }

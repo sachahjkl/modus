@@ -1,0 +1,155 @@
+#module checker
+
+#import "std:collections"
+#import "std:memory"
+
+Replacement_Forward :: struct {
+	callee, slot: u32,
+	next:         ^Replacement_Forward,
+}
+
+Replacement_Proof :: struct {
+	callee:  u32,
+	locals:  Effect_Bindings,
+	visited: []u32,
+	next:    ^Replacement_Proof,
+}
+
+replacement_same_parameters :: proc(left, right: []u32) -> bool {
+	if len(left) != len(right) do return false
+
+	for target, index in left {
+		if target != right[index] do return false
+	}
+
+	return true
+}
+
+// Only ordinary direct calls have a private call site and a known parameter layout.
+replacement_wrapper :: proc(p: ^Program, place: Effect_Place) -> u32 {
+	file := &p.files[place.file]
+	call := file.ast.nodes[place.node]
+	if !replacement_named_callee(file, call.a) do return 0
+	target := effect_call_target(p, place)
+	if target.symbol == 0 || target.indirect do return 0
+	symbol := &p.symbols[target.symbol]
+	if symbol.is_foreign || symbol.is_expand || !replacement_cloneable(p, target.symbol) do return 0
+	return target.symbol
+}
+
+replacement_forward :: proc(p: ^Program, argument: Effect_Place, call: u32, local: ^Effect_Local, allocator: Allocator, remaining: ^int) -> bool {
+	place  := Effect_Place {argument.file, call}
+	callee := replacement_wrapper(p, place)
+	if callee == 0 do return false
+	signature := &p.types[p.symbols[callee].type_id]
+
+	for slot in u32(0)..<signature.field_count {
+		if !effect_spend_work(remaining) do return false
+		if p.types[type_unwrap_distinct(p, p.fields[signature.first_field + slot].type_id)].kind != .Proc do continue
+		value, found := callback_argument(p, place, callee, slot, remaining)
+		if !found || value.node != argument.node do continue
+		edges, failure := memory.make_slice(Replacement_Forward, 1, allocator)
+		if failure != .None {
+			p.table_full = true
+			return false
+		}
+		edges[0]        = {.callee, .slot, next = local.forwarded}
+		local.forwarded = &edges[0]
+		return true
+	}
+
+	return false
+}
+
+replacement_proof :: proc(check: ^Replacement_Check, callee: u32) -> ^Replacement_Proof {
+	for entry := check.proofs; entry != nil; entry = entry.next {
+		if entry.callee == callee do return entry
+	}
+
+	p := check.program
+	check_single_proc_body(p, callee)
+	if p.error_count != 0 || p.table_full do return nil
+	locals, failure      := effect_bindings(p, callee, check.allocator, track_value_uses = true, track_forwarding = true)
+	entries, entry_error := memory.make_slice(Replacement_Proof, 1, check.allocator)
+	visited, visit_error := memory.make_slice(u32, len(locals.locals), check.allocator)
+	if failure != .None || entry_error != .None || visit_error != .None {
+		p.table_full = true
+		return nil
+	}
+	entries[0]   = {.callee, .locals, .visited, next = check.proofs}
+	check.proofs = &entries[0]
+	return check.proofs
+}
+
+// Visit each (procedure, parameter) once per query. A cycle is safe only if
+// every other use reachable from the cycle is also synchronous.
+replacement_synchronous :: proc(check: ^Replacement_Check, first: ^Replacement_Forward) -> bool {
+	if first == nil do return true
+	check.visit += 1
+	pending     := collections.stack_make([]^Replacement_Forward {}, check.allocator)
+	defer collections.stack_release(&pending)
+	edge := first
+
+	for {
+		for edge != nil {
+			proof := replacement_proof(check, edge.callee)
+			if proof == nil || int(edge.slot) >= len(proof.locals.locals) do return false
+			slot := edge.slot
+			edge  = edge.next
+			if proof.visited[slot] == check.visit do continue
+			proof.visited[slot] = check.visit
+			parameter := &check.program.locals[proof.locals.first + slot]
+			local     := &proof.locals.locals[slot]
+			if !parameter.is_param || parameter.param_index != slot || parameter.is_ref || local.unproven || local.non_call_use do return false
+			if local.forwarded != nil && !collections.stack_push(&pending, local.forwarded) {
+				check.program.table_full = true
+				return false
+			}
+		}
+
+		if pending.count == 0 do return true
+		pending.count -= 1
+		edge = pending.items[pending.count]
+	}
+}
+
+replacement_parameter :: proc(p: ^Program, instance: ^Replacement_Instance, locals: Effect_Bindings, reference: u32, hidden: u32) -> u32 {
+	index, found := effect_local_index(locals, reference)
+	if !found do return 0
+	local := &p.locals[locals.first + u32(index)]
+	if !local.is_param || local.param_index < hidden || int(local.param_index - hidden) >= len(instance.parameters) do return 0
+	return instance.parameters[local.param_index - hidden]
+}
+
+replacement_parameters :: proc(check: ^Replacement_Check, place: Effect_Place, instance: ^Replacement_Instance, locals: Effect_Bindings, hidden: u32) -> (parameters, arguments: []u32) {
+	p      := check.program
+	callee := replacement_wrapper(p, place)
+	if callee == 0 do return
+	file      := &p.files[place.file]
+	signature := &p.types[p.symbols[callee].type_id]
+
+	for slot in u32(0)..<signature.field_count {
+		if p.types[type_unwrap_distinct(p, p.fields[signature.first_field + slot].type_id)].kind != .Proc do continue
+		value   := callback_argument(p, place, callee, slot, nil) or_continue
+		literal := file.ast.nodes[value.node].kind == .Expr_Proc_Lit
+		if !literal && !replacement_named_callee(file, value.node) do continue
+		target := replacement_parameter(p, instance, locals, file.node_symbols[value.node], hidden)
+		if target == 0 do target = effect_value_target(p, value, locals).symbol
+		if target == 0 || p.symbols[target].kind_data.procedure.closure_info_id != 0 do continue
+		edge := Replacement_Forward {.callee, .slot}
+		if !replacement_synchronous(check, &edge) do continue
+		if len(parameters) == 0 {
+			values, failure := memory.make_slice(u32, int(signature.field_count) * 2, check.allocator)
+			if failure != .None {
+				p.table_full = true
+				return
+			}
+			parameters = values[:signature.field_count]
+			arguments  = values[signature.field_count:]
+		}
+		parameters[slot] = target
+		arguments[slot]  = value.node
+	}
+
+	return
+}

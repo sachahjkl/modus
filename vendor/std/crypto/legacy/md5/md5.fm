@@ -1,6 +1,7 @@
 #module md5
 
 byte_codec :: #import "std:bytes"
+#import "std:crypto/legacy"
 #import "std:collections"
 
 // Legacy RFC 1321 MD5 cryptographic digest quarantined under
@@ -19,20 +20,20 @@ BLOCK_SIZE :: 64
 Digest :: [16]u8
 
 @(private)
-INITIAL_HASH :: [4]u32{
+INITIAL_HASH :: [4]u32 {
 	0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476,
 }
 
 @(private)
-SHIFTS :: [64]u32{
+SHIFTS :: [64]u32 {
 	7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
-	5,  9, 14, 20, 5,  9, 14, 20, 5,  9, 14, 20, 5,  9, 14, 20,
+	5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
 	4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
 	6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
 }
 
 @(private)
-ROUND_CONSTANTS :: [64]u32{
+ROUND_CONSTANTS :: [64]u32 {
 	0xD76AA478, 0xE8C7B756, 0x242070DB, 0xC1BDCEEE,
 	0xF57C0FAF, 0x4787C62A, 0xA8304613, 0xFD469501,
 	0x698098D8, 0x8B44F7AF, 0xFFFF5BB1, 0x895CD7BE,
@@ -53,9 +54,9 @@ ROUND_CONSTANTS :: [64]u32{
 
 // Streaming MD5 hasher state.
 State :: struct {
-	hash:          [4]u32,
-	total_bytes:   u64,
-	buffer: collections.Small_String(BLOCK_SIZE),
+	hash:        [4]u32,
+	total_bytes: u64,
+	buffer:      collections.Small_String(BLOCK_SIZE),
 }
 
 @(private)
@@ -69,7 +70,8 @@ compress :: proc "contextless" (state: ^State, block: []u8) {
 	defer {
 		#secure words = {}
 	}
-	for index in 0 ..< 16 {
+
+	for index in 0..<16 {
 		words[index] = byte_codec.unchecked_get_u32_le(block[index * 4:])
 	}
 
@@ -78,9 +80,10 @@ compress :: proc "contextless" (state: ^State, block: []u8) {
 	c := state.hash[2]
 	d := state.hash[3]
 
-	shifts := SHIFTS
+	shifts    := SHIFTS
 	constants := ROUND_CONSTANTS
-	for index in 0 ..< 64 {
+
+	for index in 0..<64 {
 		f: u32
 		word_index: int
 		if index < 16 {
@@ -97,10 +100,10 @@ compress :: proc "contextless" (state: ^State, block: []u8) {
 			word_index = (7 * index) & 15
 		}
 		temp := d
-		d = c
-		c = b
-		b = b + rotate_left_32(a + f + constants[index] + words[word_index], shifts[index])
-		a = temp
+		d     = c
+		c     = b
+		b     = b + rotate_left_32(a + f + constants[index] + words[word_index], shifts[index])
+		a     = temp
 	}
 
 	state.hash[0] += a
@@ -111,74 +114,48 @@ compress :: proc "contextless" (state: ^State, block: []u8) {
 
 // Initializes a streaming `State` with RFC 1321 initial hash values.
 init :: proc "contextless" () -> State {
-	return State{hash = INITIAL_HASH}
+	return State {hash = INITIAL_HASH}
 }
 
 // Feeds data into a streaming `State`.
 update :: proc "contextless" (state: ^State, data: []u8) {
-	if state == nil || len(data) == 0 do return
-	state.total_bytes += u64(len(data))
-	cursor := 0
-
-	if state.buffer.length > 0 {
-		needed := BLOCK_SIZE - state.buffer.length
-		take := len(data)
-		if needed < take do take = needed
-		for index in 0 ..< take {
-			state.buffer.data[state.buffer.length + index] = data[index]
-		}
-		state.buffer.length += take
-		cursor += take
-		if state.buffer.length == BLOCK_SIZE {
-			compress(state, state.buffer.data[:])
-			state.buffer.length = 0
-		}
-	}
-
-	for cursor + BLOCK_SIZE <= len(data) {
-		compress(state, data[cursor : cursor + BLOCK_SIZE])
-		cursor += BLOCK_SIZE
-	}
-
-	remaining := len(data) - cursor
-	if remaining > 0 {
-		for index in 0 ..< remaining {
-			state.buffer.data[index] = data[cursor + index]
-		}
-		state.buffer.length = remaining
-	}
+	legacy.update(state, data, compress)
 }
 
 // Finalizes a streaming `State`, returns its 16-byte digest, and wipes state with `#secure`.
 final :: proc "contextless" (state: ^State) -> Digest {
-	if state == nil do return Digest{}
+	if state == nil do return Digest {}
 	defer {
 		#secure state^ = {}
 	}
 
-	total_bits := state.total_bytes << 3
+	total_bits    := state.total_bytes << 3
 	padding_index := state.buffer.length
 	state.buffer.data[padding_index] = 0x80
 	padding_index += 1
 
 	if padding_index > 56 {
-		for index in padding_index ..< BLOCK_SIZE {
+		for index in padding_index..<BLOCK_SIZE {
 			state.buffer.data[index] = 0
 		}
+
 		compress(state, state.buffer.data[:])
 		padding_index = 0
 	}
 
-	for index in padding_index ..< 56 {
+	for index in padding_index..<56 {
 		state.buffer.data[index] = 0
 	}
+
 	byte_codec.unchecked_put_u64_le(state.buffer.data[56:], total_bits)
 	compress(state, state.buffer.data[:])
 
 	digest: Digest
-	for index in 0 ..< 4 {
+
+	for index in 0..<4 {
 		byte_codec.unchecked_put_u32_le(digest[index * 4:], state.hash[index])
 	}
+
 	return digest
 }
 
@@ -191,8 +168,8 @@ hash_bytes :: proc "contextless" (data: []u8) -> Digest {
 
 // Computes the 16-byte MD5 digest of text and wipes all intermediate state.
 hash_string :: proc "contextless" (text: string) -> Digest {
-	return hash_bytes(transmute([]u8)text)
+	return hash_bytes(transmute([]u8) text)
 }
 
 // Computes the 16-byte MD5 digest of a `[]u8` or `string` and wipes all intermediate state.
-hash :: proc{hash_bytes, hash_string}
+hash :: proc { hash_bytes, hash_string }

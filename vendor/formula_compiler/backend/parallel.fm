@@ -12,54 +12,63 @@
 // thread counts, guaranteeing byte-for-byte identical binaries (`--threads 1 == N`).
 
 #import "std:memory"
+#import "std:collections"
 #import "std:os"
+#import "std:sort"
 #import "std:threads"
 #import "std:strings"
 #import "std:lang/parser"
 encoder :: #import "std:arch/amd64"
 #import "amd64"
 #import "arm64"
+#import "../buildcache"
 #import "../checker"
 #import "../ir"
 #import "../trace"
 
-PARALLEL_MAX_STMT_SCAN        :: 4096
 PARALLEL_WORKER_FIXED_HEADROOM :: 2 * 1024 * 1024
-PARALLEL_WORKER_CODE_HEADROOM  :: 16 * 1024 * 1024
-PARALLEL_WORKER_CODE_CAP       :: 262144
-PARALLEL_WORKER_PATCH_CAP      :: 4096
-PARALLEL_WORKER_RODATA_OP_CAP  :: 1024
-PARALLEL_WORKER_LOW_WATERMARK  :: 2 * 1024 * 1024
-PARALLEL_REMAP_INIT_CAP        :: 256
+PARALLEL_WORKER_CODE_HEADROOM :: 16 * 1024 * 1024
+PARALLEL_WORKER_CODE_CAP :: 1024 * 1024
+PARALLEL_WORKER_PATCH_CAP :: 16 * 1024
+PARALLEL_WORKER_RODATA_OP_CAP :: 4 * 1024
+PARALLEL_WORKER_LOW_WATERMARK :: 2 * 1024 * 1024
+PROCEDURE_ALIGNMENT :: 16
 
 Foreign_Stub_Kind :: enum u8 {
-	Ud2            = 0, // 2-byte `ud2` (standalone ELF64 / PE32+ / Modus)
+	Ud2 = 0, // 2-byte `ud2` (standalone ELF64 / PE32+ / Modus)
 	Jmp_Rel32_Int3 = 1, // 6-byte `jmp rel32; int3` (ELF64 .o / COFF .obj / Workspace)
 }
 
 Proc_Emit_Task :: struct {
-	sym_id:               u32,
-	work_weight:          u32,
-	worker_index:         u32,
-	code_start:           u32,
-	code_len:             u32,
-	first_patch:          u32,
-	patch_count:          u32,
-	first_rodata_op:      u32,
-	rodata_op_count:      u32,
+	sym_id:       u32,
+	worker_index: u32,
+	code_start:   u32,
+	code_len:     u32,
+	first_patch:  u32,
+	patch_count:  u32,
+	first_rodata_op:    u32,
+	rodata_op_count:    u32,
+	first_source_place: int,
+	source_place_count: int,
 	// The worker could not finish the procedure (its arena ran low, or its code overflowed the buffer): the main thread
 	// generates it again at its place in symbol order, through the same path. Not a refusal of the IR path, which no
 	// thread can undo.
 	retry_on_main_thread: bool,
-	refusal:              ir.Lower_Failure,
-	legalization:         Legalization_Refusal,
-	allocation:           Allocation_Fault,
+	report: ^Procedure_Report,
+}
+
+Procedure_Report :: struct {
+	refusal:      ir.Lower_Failure,
+	legalization: Legalization_Refusal,
+	allocation:   Allocation_Fault,
+	explanation:  Procedure_Explanation,
 }
 
 Codegen_Worker_State :: struct {
-	main_cg:      ^Codegen,
-	tasks:        []Proc_Emit_Task,
-	dispatch:     []u32,
+	main_cg: ^Codegen,
+	tasks:   []Proc_Emit_Task,
+	procedure_results: []buildcache.Procedure_Result,
+	dispatch:     []u64,
 	next_index:   ^Atomic(u32),
 	worker_id:    u32,
 	worker_arena: memory.Arena,
@@ -69,7 +78,7 @@ Codegen_Worker_State :: struct {
 }
 
 align_proc_entry :: proc(buf: ^encoder.Byte_Buffer) {
-	for (buf.length & 15) != 0 {
+	for (buf.length & (PROCEDURE_ALIGNMENT - 1)) != 0 {
 		encoder.emit_u8(buf, encoder.OPCODE_INT3)
 	}
 }
@@ -77,9 +86,9 @@ align_proc_entry :: proc(buf: ^encoder.Byte_Buffer) {
 cg_release_ssa_arena :: proc(cg: ^Codegen) {
 	if cg == nil do return
 	os.arena_release(cg.ssa_arena)
-	cg.ssa_arena = memory.Arena{}
+	cg.ssa_arena = memory.Arena {}
 	os.arena_release(cg.inline_cache.arena)
-	cg.inline_cache = ir.Inline_Cache{}
+	cg.inline_cache = ir.Inline_Cache {}
 }
 
 // Address space of the arena of the prepared callees of one worker: the pages are taken as the inliner uses them.
@@ -89,7 +98,7 @@ INLINE_CACHE_ARENA_SIZE :: 4 * 1024 * 1024 * 1024
 // of the code generation of the module. Without the address space for it, the inliner prepares each callee for each
 // caller, with the same result.
 codegen_inline_cache :: proc(cg: ^Codegen) -> ^ir.Inline_Cache {
-	cache := &cg.inline_cache
+	cache        := &cg.inline_cache
 	symbol_count := cg.program.symbol_count
 	if len(cache.refused) == 0 && symbol_count > 0 {
 		if raw, ok := memory.arena_allocate_bytes(cg.arena, int(symbol_count + 1), 1); ok {
@@ -102,89 +111,16 @@ codegen_inline_cache :: proc(cg: ^Codegen) -> ^ir.Inline_Cache {
 	return cache
 }
 
-// Fast O(1) exact AST-size weight for LPT (Longest Processing Time first) scheduling:
-// `parse_block` allocates `decl.c` before parsing the body and `Decl_Proc` allocates
-// `sym.decl_node` right after, so `sym.decl_node - decl.c` is the exact body node count.
+// A clone can reorder nodes but retains the size estimate of its original body.
 estimate_proc_work :: proc(p: ^checker.Program, sym_id: u32) -> u32 {
-	sym := p.symbols[sym_id]
-	if sym.decl_node == parser.NO_NODE do return 16
-	f := &p.files[sym.file_index]
-	decl := f.ast.nodes[sym.decl_node]
-	weight := sym.local_count * 4
-	if decl.c != parser.NO_NODE && int(decl.c) < len(f.ast.nodes) {
-		if sym.decl_node > decl.c {
-			weight += sym.decl_node - decl.c
-		} else {
-			body := f.ast.nodes[decl.c]
-			if body.kind == .Stmt_Block {
-				s := body.a
-				last_s := decl.c
-				stmt_count := u32(0)
-				for s != parser.NO_NODE && stmt_count < PARALLEL_MAX_STMT_SCAN {
-					if s > last_s do last_s = s
-					stmt_count += 1
-					s = f.ast.nodes[s].next
-				}
-				weight += stmt_count * 8
-				if last_s > decl.c {
-					weight += last_s - decl.c
-				}
-			}
-		}
-	}
+	if sym_id >= p.small_body_roots.start && sym_id < p.small_body_roots.end do return 1
+	symbol := &p.symbols[sym_id]
+	if symbol.decl_node == parser.NO_NODE do return 16
+	nodes  := p.files[symbol.file_index].ast.nodes
+	body   := nodes[symbol.decl_node].c
+	weight := symbol.kind_data.procedure.local_count * 4
+	if body != parser.NO_NODE && nodes[body].kind == .Stmt_Block do weight += nodes[body].b
 	return weight
-}
-
-// Sorts `dispatch` indices in descending order of `tasks[idx].work_weight` (heapsort, O(N log N)).
-sort_dispatch_lpt :: proc(tasks: []Proc_Emit_Task, dispatch: []u32) {
-	n := len(dispatch)
-	if n < 2 do return
-
-	// Build min-heap (smallest weight at root) so popping leaves descending order.
-	for start := n / 2 - 1; start >= 0; start -= 1 {
-		root := start
-		for {
-			left := root * 2 + 1
-			if left >= n do break
-			smallest := root
-			if tasks[dispatch[left]].work_weight < tasks[dispatch[smallest]].work_weight {
-				smallest = left
-			}
-			right := left + 1
-			if right < n && tasks[dispatch[right]].work_weight < tasks[dispatch[smallest]].work_weight {
-				smallest = right
-			}
-			if smallest == root do break
-			tmp := dispatch[root]
-			dispatch[root] = dispatch[smallest]
-			dispatch[smallest] = tmp
-			root = smallest
-		}
-	}
-
-	for end := n - 1; end > 0; end -= 1 {
-		tmp := dispatch[0]
-		dispatch[0] = dispatch[end]
-		dispatch[end] = tmp
-		root := 0
-		for {
-			left := root * 2 + 1
-			if left >= end do break
-			smallest := root
-			if tasks[dispatch[left]].work_weight < tasks[dispatch[smallest]].work_weight {
-				smallest = left
-			}
-			right := left + 1
-			if right < end && tasks[dispatch[right]].work_weight < tasks[dispatch[smallest]].work_weight {
-				smallest = right
-			}
-			if smallest == root do break
-			sw := dispatch[root]
-			dispatch[root] = dispatch[smallest]
-			dispatch[smallest] = sw
-			root = smallest
-		}
-	}
 }
 
 codegen_worker_init :: proc(w: ^Codegen_Worker_State) -> bool {
@@ -193,95 +129,85 @@ codegen_worker_init :: proc(w: ^Codegen_Worker_State) -> bool {
 
 	// Sized to the fixed tables of the worker (its cache of inlining has one byte for each symbol) plus 16 MiB of code
 	// and patches. `--worker-code-bytes` gives less, so that a test reaches the retry on the main thread.
-	fixed_bytes := size_of(Codegen) + int(program.symbol_count + 1) + PARALLEL_WORKER_FIXED_HEADROOM
-	code_bytes := PARALLEL_WORKER_CODE_HEADROOM if program.worker_code_bytes == 0 else int(program.worker_code_bytes)
-	arena_size := memory.align_forward(fixed_bytes + code_bytes, PAGE_SIZE)
-	worker_arena, wok := checker.scratch_reserve(program, arena_size)
-	if !wok do return false
+	fixed_bytes   := size_of(Codegen) + int(program.symbol_count + 1) + PARALLEL_WORKER_FIXED_HEADROOM
+	code_bytes    := PARALLEL_WORKER_CODE_HEADROOM if program.worker_code_bytes == 0 else int(program.worker_code_bytes)
+	arena_size    := memory.align_forward(fixed_bytes + code_bytes, PAGE_SIZE)
+	worker_arena  := checker.scratch_reserve(program, arena_size) or_return
 	w.worker_arena = worker_arena
 
 	ssa_arena, ssa_ok := checker.scratch_reserve(program, amd64.SSA_ARENA_SIZE)
 	if !ssa_ok {
 		os.arena_release(w.worker_arena)
-		w.worker_arena = memory.Arena{}
+		w.worker_arena = memory.Arena {}
 		return false
 	}
 	w.ssa_arena = ssa_arena
 
 	a := &w.worker_arena
-	cg_raw, ok0 := memory.arena_allocate_bytes(a, size_of(Codegen), align_of(Codegen))
-	code_buf, ok1 := encoder.buffer_make(PARALLEL_WORKER_CODE_CAP, memory.arena_allocator(a))
-	p_bytes, ok2 := memory.arena_allocate_bytes_uninitialized(a, PARALLEL_WORKER_PATCH_CAP * size_of(Patch), align_of(Patch))
-	ro_bytes, ok3 := memory.arena_allocate_bytes_uninitialized(a, PARALLEL_WORKER_RODATA_OP_CAP * size_of(Rodata_Op), align_of(Rodata_Op))
+	cg_raw, ok0      := memory.arena_allocate_bytes(a, size_of(Codegen), align_of(Codegen))
+	initial_capacity := min(PARALLEL_WORKER_CODE_CAP, code_bytes)
+	code_buf, ok1    := encoder.buffer_make(u32(initial_capacity), memory.arena_allocator(a))
+	p_bytes, ok2     := memory.arena_allocate_bytes_uninitialized(a, PARALLEL_WORKER_PATCH_CAP * size_of(Patch), align_of(Patch))
+	ro_bytes, ok3    := memory.arena_allocate_bytes_uninitialized(a, PARALLEL_WORKER_RODATA_OP_CAP * size_of(Rodata_Op), align_of(Rodata_Op))
 	if !ok0 || !ok1 || !ok2 || !ok3 {
 		codegen_worker_free(w)
 		return false
 	}
 
-	ssa_ic_slice: []u8
-	if main_cg.release {
-		if sic_bytes, ok_sic := memory.arena_allocate_bytes(a, int(program.symbol_count + 1), 1); ok_sic {
-			ssa_ic_slice = sic_bytes[:program.symbol_count + 1]
-			if len(main_cg.inline_cache.refused) >= int(program.symbol_count + 1) {
-				_ = memory.bytes_copy(ssa_ic_slice, main_cg.inline_cache.refused[:program.symbol_count + 1])
-			}
-		}
-	}
-
 	wcg := (^Codegen)(raw_data(cg_raw))
-	wcg^ = Codegen{
-		arena               = a,
-		program             = program,
-		target              = main_cg.target,
-		release             = main_cg.release,
-		no_simd             = main_cg.no_simd,
-		machine             = main_cg.machine,
-		code                = code_buf,
-		data_size           = main_cg.data_size,
-		tbss_size           = main_cg.tbss_size,
-		thread_local_block  = main_cg.thread_local_block,
-		patches             = ([^]Patch)(raw_data(p_bytes))[:PARALLEL_WORKER_PATCH_CAP],
-		reachable           = main_cg.reachable,
-		has_ctx_runtime     = main_cg.has_ctx_runtime,
-		ctx_def_data_off    = main_cg.ctx_def_data_off,
-		rtti_table_sym      = main_cg.rtti_table_sym,
-		rtti_table_ro_off   = main_cg.rtti_table_ro_off,
-		rtti_table_count    = main_cg.rtti_table_count,
-		defer_rodata        = true,
-		rodata_ops          = ([^]Rodata_Op)(raw_data(ro_bytes))[:PARALLEL_WORKER_RODATA_OP_CAP],
-		line_offsets_data   = main_cg.line_offsets_data,
-		file_line_start     = main_cg.file_line_start,
-		file_line_count     = main_cg.file_line_count,
-		file_lines_ready    = main_cg.file_lines_ready,
-		inline_cache        = ir.Inline_Cache{refused = ssa_ic_slice, base = main_cg.inline_cache.base, deep = main_cg.inline_cache.deep, symbol_count = main_cg.inline_cache.symbol_count},
+	wcg^ = Codegen {
+		arena = a,
+		.program,
+		stack_frames    = main_cg.stack_frames,
+		procedure_cache = main_cg.procedure_cache,
+		target      = main_cg.target,
+		fixed_image = main_cg.fixed_image,
+		release     = main_cg.release,
+		no_simd     = main_cg.no_simd,
+		machine     = main_cg.machine,
+		code        = code_buf,
+		data_size   = main_cg.data_size,
+		tbss_size   = main_cg.tbss_size,
+		thread_local_block = main_cg.thread_local_block,
+		patches         = ([^]Patch)(raw_data(p_bytes))[:PARALLEL_WORKER_PATCH_CAP],
+		reachable       = main_cg.reachable,
+		has_ctx_runtime = main_cg.has_ctx_runtime,
+		ctx_def_data_off = main_cg.ctx_def_data_off,
+		defer_rodata     = true,
+		rodata_ops       = ([^]Rodata_Op)(raw_data(ro_bytes))[:PARALLEL_WORKER_RODATA_OP_CAP],
+		inline_cache     = ir.Inline_Cache {base = main_cg.inline_cache.base, deep = main_cg.inline_cache.deep, symbol_count = main_cg.inline_cache.symbol_count},
 	}
 	wcg.ssa_arena = w.ssa_arena
-	w.ssa_arena = memory.Arena{}
+	if main_cg.source_places.allocator.procedure != nil {
+		wcg.source_places.allocator = memory.arena_allocator(a)
+	}
+	w.ssa_arena = memory.Arena {}
 	w.worker_cg = wcg
-	w.init_ok = true
+	w.init_ok   = true
 	return true
 }
 
 codegen_worker_free :: proc(w: ^Codegen_Worker_State) {
-	// The Codegen of the worker lives in the worker arena: release its arena first.
+	// Release the scratch and inline arenas while the worker's Codegen is still valid.
 	cg_release_ssa_arena(w.worker_cg)
 	os.arena_release(w.ssa_arena)
 	os.arena_release(w.worker_arena)
-	w.ssa_arena = memory.Arena{}
-	w.worker_arena = memory.Arena{}
-	w.worker_cg = nil
-	w.init_ok = false
+	w.ssa_arena    = memory.Arena {}
+	w.worker_arena = memory.Arena {}
+	w.worker_cg    = nil
+	w.init_ok      = false
 }
 
 codegen_worker_run :: proc(w: ^Codegen_Worker_State) {
 	if !w.init_ok || w.worker_cg == nil do return
-	wcg := w.worker_cg
+	wcg   := w.worker_cg
 	total := len(w.dispatch)
+
 	for {
 		didx := int(w.next_index.add(1, .Relaxed))
 		if didx >= total do break
-		task_idx := w.dispatch[didx]
-		task := &w.tasks[task_idx]
+		task_idx := u32(w.dispatch[didx])
+		task     := &w.tasks[task_idx]
 
 		// A worker arena with less than 2 MiB left gives the procedure to the main thread.
 		if memory.arena_remaining(&w.worker_arena) < PARALLEL_WORKER_LOW_WATERMARK {
@@ -290,37 +216,49 @@ codegen_worker_run :: proc(w: ^Codegen_Worker_State) {
 		}
 
 		align_proc_entry(&wcg.code)
-		code_start := wcg.code.length
+		code_start  := wcg.code.length
 		first_patch := wcg.patch_count
-		first_ro := wcg.rodata_op_count
+		first_ro    := wcg.rodata_op_count
+		first_source_place := wcg.source_places.count
 
+		if w.procedure_results != nil do wcg.procedure_result = &w.procedure_results[task_idx]
 		emit_procedure_traced(wcg, task.sym_id, w.worker_id)
+		if !wcg.failed && !wcg.code.overflowed &&
+		(wcg.refusal.refused || wcg.legalization.refused || wcg.allocation.rule != .None || wcg.explanation.requested || wcg.explanation.required) {
+			report, allocated := memory.arena_allocate(&w.worker_arena, Procedure_Report)
+			if allocated {
+				report^     = Procedure_Report {wcg.refusal, wcg.legalization, wcg.allocation, wcg.explanation}
+				task.report = report
+			} else {
+				wcg.failed = true
+			}
+		}
 		if wcg.failed || wcg.code.overflowed {
-			wcg.code.length = code_start
-			wcg.code.overflowed = false
-			wcg.patch_count = first_patch
-			wcg.rodata_op_count = first_ro
-			wcg.bounds_stub_count = 0
+			wcg.code.length         = code_start
+			wcg.code.overflowed     = false
+			wcg.patch_count         = first_patch
+			wcg.rodata_op_count     = first_ro
+			wcg.source_places.count = first_source_place
+			wcg.bounds_stub_count   = 0
 			wcg.failed = false
 			task.retry_on_main_thread = true
 			continue
 		}
 
-		task.worker_index = w.worker_id
-		task.code_start = code_start
-		task.code_len = wcg.code.length - code_start
-		task.first_patch = first_patch
-		task.patch_count = wcg.patch_count - first_patch
+		task.worker_index    = w.worker_id
+		task.code_start      = code_start
+		task.code_len        = wcg.code.length - code_start
+		task.first_patch     = first_patch
+		task.patch_count     = wcg.patch_count - first_patch
 		task.first_rodata_op = first_ro
 		task.rodata_op_count = wcg.rodata_op_count - first_ro
-		task.refusal = wcg.refusal
-		task.legalization = wcg.legalization
-		task.allocation = wcg.allocation
+		task.first_source_place = first_source_place
+		task.source_place_count = wcg.source_places.count - first_source_place
 	}
 }
 
 codegen_worker_entry :: proc "contextless" (raw: rawptr) {
-	push_context() {
+	push_context () {
 		w := (^Codegen_Worker_State)(raw)
 		if codegen_worker_init(w) {
 			codegen_worker_run(w)
@@ -345,20 +283,23 @@ emit_foreign_stub :: proc(cg: ^Codegen, sym: ^checker.Symbol_Info, stub_kind: Fo
 	sym.code_size = cg.code.length - sym.code_offset
 }
 
-replay_rodata_op :: proc(cg: ^Codegen, op: Rodata_Op) -> u32 {
+replay_rodata_op :: proc(cg: ^Codegen, op: ^Rodata_Op) -> u32 {
 	switch op.kind {
 	case .String:
-		return rodata_add_string(cg, op.text)
+		return rodata_add_string(cg, op.payload.text)
+	case .Loaded_File:
+		return rodata_add_loaded_file(cg, op.index.loaded_file)
 	case .Comptime_Value:
-		return rodata_emit_comptime_value_aligned(cg, op.tid, op.cv)
+		return rodata_emit_comptime_value_aligned(cg, op.index.type_id, op.payload.value^)
 	case .Enum_Table:
-		return rodata_emit_enum_table(cg, op.tid)
+		return rodata_emit_enum_table(cg, op.index.type_id)
 	case .File_Path:
-		return cg_rodata_file_path(cg, op.file_index)
-	case .Jump_Tables:
-		return rodata_add_jump_tables(cg, op.text, op.symbol)
+		return cg_rodata_file_path(cg, op.index.file)
+	case .Jump_Tables, .Jump_Pointers:
+		return rodata_add_jump_tables(cg, op.payload.text, op.index.procedure, op.kind == .Jump_Pointers)
 	case .Check_Place:
-		return rodata_check_place(cg, op.file_index, op.line, op.column, op.symbol)
+		place := &op.payload.check_place
+		return rodata_check_place(cg, op.index.file, place.line, place.column, place.procedure)
 	}
 	return 0
 }
@@ -367,9 +308,10 @@ replay_rodata_op :: proc(cg: ^Codegen, op: Rodata_Op) -> u32 {
 // leaves no code and records its reason in `cg.refusal`, `cg.legalization` or `cg.allocation`, which the caller reports
 // in symbol order.
 emit_procedure :: proc(cg: ^Codegen, sym_id: u32) {
-	cg.refusal = {}
+	cg.refusal      = {}
 	cg.legalization = {}
-	cg.allocation = {}
+	cg.allocation   = {}
+	cg.explanation  = {}
 	p := cg.program
 	if p.progress != nil do p.progress.procedures_generated.add(1, .Relaxed)
 	sym := &p.symbols[sym_id]
@@ -377,9 +319,9 @@ emit_procedure :: proc(cg: ^Codegen, sym_id: u32) {
 		amd64.emit_asm_procedure(cg, sym_id)
 		return
 	}
-	sym.code_offset = cg.code.length
-	cg.proc_symbol = sym_id
-	cg.is_entry_main = cg.target != .Modus && (sym_id == p.entry_symbol || (p.entry_symbol == 0 && sym.module_index == 0 && sym.name == "entry" && p.types[sym.type_id].field_count == 0))
+	sym.code_offset      = cg.code.length
+	cg.proc_symbol       = sym_id
+	cg.is_entry_main     = procedure_is_entry(p, sym_id, cg.target)
 	cg.bounds_stub_count = 0
 	switch cg.machine.architecture {
 	case .amd64:
@@ -390,7 +332,7 @@ emit_procedure :: proc(cg: ^Codegen, sym_id: u32) {
 		_ = arm64.reach_procedure(cg, sym_id)
 	case .wasm64p32:
 		// WASM has a backend of the AST (src/md/infrastructure/backends.md, "The stub").
-		cg.legalization = Legalization_Refusal{refused = true, value = ir.NO_VALUE}
+		cg.legalization = Legalization_Refusal {refused = true, value = ir.NO_VALUE}
 	}
 }
 
@@ -402,22 +344,70 @@ emit_procedure_traced :: proc(cg: ^Codegen, sym_id: u32, worker: u32) {
 		emit_procedure(cg, sym_id)
 		return
 	}
-	cg.phase_lower_ns = 0
-	cg.phase_optimize_ns = 0
-	cg.phase_allocate_ns = 0
+	cg.phase_lower_ns       = 0
+	cg.phase_optimize_ns    = 0
+	cg.phase_allocate_ns    = 0
+	cg.phase_lower_start_ns = 0
+	cg.phase_select_end_ns  = 0
 	start := os.monotonic_nanoseconds()
 	emit_procedure(cg, sym_id)
 	path := checker.Procedure_Path.Assembly if cg.program.symbols[sym_id].is_asm else checker.Procedure_Path.IR
 	if int(sym_id) < len(spans) {
-		spans[sym_id] = checker.Procedure_Span{
-			start_ns    = start,
-			end_ns      = os.monotonic_nanoseconds(),
-			lower_ns    = cg.phase_lower_ns,
-			optimize_ns = cg.phase_optimize_ns,
-			allocate_ns = cg.phase_allocate_ns,
-			worker      = worker,
-			path        = path,
+		spans[sym_id] = checker.Procedure_Span {
+			start_ns       = start,
+			end_ns         = os.monotonic_nanoseconds(),
+			lower_ns       = cg.phase_lower_ns,
+			optimize_ns    = cg.phase_optimize_ns,
+			allocate_ns    = cg.phase_allocate_ns,
+			lower_start_ns = cg.phase_lower_start_ns,
+			select_end_ns  = cg.phase_select_end_ns,
+			.worker,
+			.path,
 		}
+	}
+}
+
+@(private = "file")
+profile_procedure_part :: proc(profile: ^checker.Native_Profile, part: trace.Part, start, end: i64, thread: u32) {
+	if end <= start do return
+	fields := trace.Procedure_Part {.part}
+	trace.complete(profile.log, .Procedure_Part, trace.Tick(start), trace.Tick(end - start), &fields, thread)
+}
+
+@(private = "file")
+profile_procedure_span :: proc(program: ^checker.Program, symbol: int, span: checker.Procedure_Span, retried: bool = false) {
+	if span.end_ns <= span.start_ns do return
+	profile := program.native_profile
+	thread  := span.worker + 1
+	fields := trace.Procedure {
+		name = program.symbols[symbol].name, symbol = u32(symbol), assembly = span.path == .Assembly, .retried,
+	}
+	trace.complete(profile.log, .Procedure, trace.Tick(span.start_ns), trace.Tick(span.end_ns - span.start_ns), &fields, thread)
+	if span.lower_start_ns == 0 do return
+	lowered   := span.lower_start_ns + span.lower_ns
+	optimized := lowered + span.optimize_ns
+	allocated := optimized + span.allocate_ns
+	profile_procedure_part(profile, .Lower, span.lower_start_ns, lowered, thread)
+	profile_procedure_part(profile, .Optimize, lowered, optimized, thread)
+	profile_procedure_part(profile, .Allocate, optimized, allocated, thread)
+	profile_procedure_part(profile, .Select, allocated, span.select_end_ns, thread)
+}
+
+@(private = "file")
+profile_codegen_memory :: proc(profile: ^checker.Native_Profile, workers: []Codegen_Worker_State) {
+	if profile.memory_count + 2 > len(profile.memory_samples) do return
+	code    := &profile.memory_samples[profile.memory_count]
+	scratch := &profile.memory_samples[profile.memory_count + 1]
+	profile.memory_count += 2
+	code.name    = "Codegen worker storage before merge"
+	scratch.name = "Scratch and inline caches before merge"
+
+	for index in 0..<len(workers) {
+		worker := &workers[index]
+		if worker.worker_cg == nil do continue
+		checker.profile_add_arena(&code.workers, &worker.worker_arena)
+		checker.profile_add_arena(&scratch.workers, &worker.worker_cg.ssa_arena)
+		checker.profile_add_arena(&scratch.workers, &worker.worker_cg.inline_cache.arena)
 	}
 }
 
@@ -432,8 +422,9 @@ emit_procedures_serial :: proc(
 	foreign_count_out: ^int,
 	include_foreign_in_proc_syms: bool,
 ) -> bool {
-	program := cg.program
+	program  := cg.program
 	compiled := true
+
 	for sid := u32(1); sid < program.symbol_count; sid += 1 {
 		s := &program.symbols[sid]
 		// Each image holds the stubs of the foreign procedures that it reaches, as their imports: an image that held one
@@ -444,6 +435,7 @@ emit_procedures_serial :: proc(
 			align_proc_entry(&cg.code)
 			emit_procedure_traced(cg, sid, 0)
 			if !procedure_refusal_report(cg, sid, cg.refusal, cg.legalization, cg.allocation) do compiled = false
+			if !explanation_report(program, sid, cg.explanation) do compiled = false
 			if proc_count_out != nil && len(proc_syms_out) > proc_count_out^ {
 				proc_syms_out[proc_count_out^] = sid
 				proc_count_out^ += 1
@@ -460,7 +452,8 @@ emit_procedures_serial :: proc(
 			}
 		}
 	}
-	return compiled
+
+	return compiled && verify_stack_budgets(cg, reachable)
 }
 
 // The record of the refusal of procedure `sym_id` by the IR path: by its lowering, which names a construct or a local,
@@ -472,48 +465,48 @@ emit_procedures_serial :: proc(
 // another construct.
 @(private = "file")
 construct_name :: proc(p: ^checker.Program, file_index: checker.File_Id, node: u32) -> string {
-	f := &p.files[file_index]
-	n := f.ast.nodes[node]
+	f      := &p.files[file_index]
+	n      := f.ast.nodes[node]
 	target := n.a if n.kind == .Expr_Call else node
 	if target == parser.NO_NODE do return ""
 	t := f.ast.nodes[target]
 	if t.kind == .Expr_Ident do return checker.node_tok_text(p, file_index, t.token)
 	if t.kind != .Expr_Selector || t.a == parser.NO_NODE || f.ast.nodes[t.a].kind != .Expr_Ident do return ""
-	text, joined := strings.concatenate([]string{checker.node_tok_text(p, file_index, f.ast.nodes[t.a].token), ".", checker.node_tok_text(p, file_index, t.token)}, memory.arena_allocator(p.arena))
+	text, joined := strings.concatenate([]string {checker.node_tok_text(p, file_index, f.ast.nodes[t.a].token), ".", checker.node_tok_text(p, file_index, t.token)}, memory.arena_allocator(p.arena))
 	return text if joined == .None else ""
 }
 
 refusal_record :: proc(p: ^checker.Program, sym_id: u32, lowering: ir.Lower_Failure, legalization: Legalization_Refusal, allocation: Allocation_Fault, machine: ^Machine) -> trace.Internal_Error {
-	sym := &p.symbols[sym_id]
-	record := trace.Internal_Error{procedure = sym.name, path = p.files[sym.file_index].path}
+	sym        := &p.symbols[sym_id]
+	record     := trace.Internal_Error {procedure = sym.name, path = p.files[sym.file_index].path}
 	file_index := sym.file_index
-	token := u32(0)
-	placed := false
+	token      := u32(0)
+	placed     := false
 	if allocation.rule != .None {
 		// The verifier names values of the IR and registers: its place is the declaration of the procedure.
 		record.compiler_file = allocation.compiler.file
 		record.compiler_line = int(max(allocation.compiler.line, 0))
-		text := strings.builder_make(0, memory.arena_allocator(p.arena))
+		text  := strings.builder_make(0, memory.arena_allocator(p.arena))
 		fault := allocation
 		allocation_fault_text(&text, &fault)
 		record.allocation = strings.to_string(&text)
 	} else if legalization.refused {
-		record.compiler_file = legalization.compiler.file
-		record.compiler_line = int(max(legalization.compiler.line, 0))
-		record.machine = machine_name(machine)
+		record.compiler_file  = legalization.compiler.file
+		record.compiler_line  = int(max(legalization.compiler.line, 0))
+		record.machine        = machine_name(machine)
 		record.machine_choice = machine.choice
 		if legalization.value != ir.NO_VALUE {
-			operation := strings.builder_make(0, memory.arena_allocator(p.arena))
+			operation      := strings.builder_make(0, memory.arena_allocator(p.arena))
 			operation_type := strings.builder_make(0, memory.arena_allocator(p.arena))
-			refusal := legalization
+			refusal        := legalization
 			legalization_operation_text(&operation, &refusal)
 			legalization_operation_type(&operation_type, &refusal)
-			record.operation = strings.to_string(&operation)
+			record.operation      = strings.to_string(&operation)
 			record.operation_type = strings.to_string(&operation_type)
 			if legalization.placed {
 				file_index = legalization.place.file
-				token = legalization.place.token
-				placed = true
+				token      = legalization.place.token
+				placed     = true
 			}
 		}
 	} else {
@@ -521,10 +514,10 @@ refusal_record :: proc(p: ^checker.Program, sym_id: u32, lowering: ir.Lower_Fail
 		record.compiler_line = int(max(lowering.place.line, 0))
 		if lowering.node != parser.NO_NODE {
 			file_index = lowering.file_index
-			node := p.files[file_index].ast.nodes[lowering.node]
-			token = node.token
-			placed = true
-			record.construct = parser.node_kind_name(node.kind)
+			node      := p.files[file_index].ast.nodes[lowering.node]
+			token      = node.token
+			placed     = true
+			record.construct      = parser.node_kind_name(node.kind)
 			record.construct_name = construct_name(p, file_index, lowering.node)
 			// `Action(seven)`: the checker gives a call that converts the symbol of its type, as the lowering reads it.
 			record.conversion = node.kind == .Expr_Call && int(lowering.node) < len(p.files[file_index].node_symbols) && checker.node_sym_is_type(p.files[file_index].node_symbols[lowering.node])
@@ -537,28 +530,32 @@ refusal_record :: proc(p: ^checker.Program, sym_id: u32, lowering: ir.Lower_Fail
 	}
 	if !placed && sym.decl_node != parser.NO_NODE {
 		file_index = sym.file_index
-		token = p.files[file_index].ast.nodes[sym.decl_node].token
-		placed = true
+		token      = p.files[file_index].ast.nodes[sym.decl_node].token
+		placed     = true
 	}
 	if placed && int(token) < len(p.files[file_index].ast.tokens) {
-		file := &p.files[file_index]
-		start := file.ast.tokens[token].start
+		file     := &p.files[file_index]
+		start    := file.ast.tokens[token].start
 		location := checker.file_location_of(p, file_index, start)
 		// The line of the source from its first character, for the box of a terminal.
 		excerpt_start := int(start) - int(location.column - 1)
+
 		for excerpt_start < int(start) && (file.ast.source[excerpt_start] == '\t' || file.ast.source[excerpt_start] == ' ') {
 			excerpt_start += 1
 		}
+
 		excerpt_end := excerpt_start
+
 		for excerpt_end < len(file.ast.source) && excerpt_end - excerpt_start < 80 && file.ast.source[excerpt_end] != '\n' {
 			excerpt_end += 1
 		}
-		record.path = file.path
-		record.line = location.line
-		record.column = location.column
-		record.offset = int(start)
-		record.length = int(file.ast.tokens[token].length)
-		record.source = file.ast.source
+
+		record.path    = file.path
+		record.line    = location.line
+		record.column  = location.column
+		record.offset  = int(start)
+		record.length  = int(file.ast.tokens[token].length)
+		record.source  = file.ast.source
 		record.excerpt = file.ast.source[excerpt_start:excerpt_end]
 	}
 	return record
@@ -570,7 +567,62 @@ procedure_refusal_report :: proc(cg: ^Codegen, sym_id: u32, lowering: ir.Lower_F
 	if !lowering.refused && !legalization.refused && allocation.rule == .None do return true
 	checker.refusal_add(cg.program, refusal_record(cg.program, sym_id, lowering, legalization, allocation, cg.machine))
 	return false
-}// Emits every reachable Formula procedure and foreign stub in canonical ascending symbol-ID order.
+}
+
+// Tasks already follow the merge order. A result stays valid for collection only if it fits the output plan.
+@(private = "file")
+prepare_procedure_merge :: proc(cg: ^Codegen, tasks: []Proc_Emit_Task, results: []buildcache.Procedure_Result) -> (output: buildcache.Procedure_Write_Buffer, remap_count: int) {
+	cache := cg.procedure_cache
+	plan: buildcache.Procedure_Write_Plan
+
+	code_capacity := memory.align_forward(int(cg.code.length), PROCEDURE_ALIGNMENT)
+
+	for index in 0..<len(tasks) {
+		task := &tasks[index]
+		code_capacity += memory.align_forward(int(task.code_len), PROCEDURE_ALIGNMENT)
+		remap_count    = max(remap_count, int(task.rodata_op_count))
+		if results == nil do continue
+		result := &results[index]
+		report := task.report
+		if !result.valid || task.retry_on_main_thread || task.patch_count != u32(result.patch_count) || task.rodata_op_count != 0 ||
+		(report != nil && (report.refusal.refused || report.legalization.refused || report.allocation.rule != .None)) {
+			result.valid = false
+			continue
+		}
+		if result.reused do cache.reused += 1
+		result.valid = buildcache.procedure_cache_plan_entry(&plan, task.code_len, task.patch_count, result.reused)
+	}
+
+	// Reservation is optional. On failure keep the current buffer for ordinary incremental growth.
+	if !cg.code.overflowed && code_capacity > int(cg.code.capacity) && code_capacity <= int(CODEGEN_INVALID_U32) / 2 {
+		code := cg.code
+		if encoder.buffer_reserve(&code, u32(code_capacity) - code.length, code.location) do cg.code = code
+	}
+	if results != nil do output = buildcache.procedure_cache_begin(cache, cg.arena, plan)
+	return output, remap_count
+}
+
+@(private = "file")
+procedure_cache_publish :: proc(cache: ^buildcache.Procedure_Cache, output: ^buildcache.Procedure_Write_Buffer, tasks: []Proc_Emit_Task, workers: []Codegen_Worker_State) {
+	if output.count != len(output.records) do return
+	buildcache.procedure_cache_order(output)
+
+	for record, index in output.records {
+		task    := &tasks[u32(record.offset)]
+		worker  := workers[task.worker_index].worker_cg
+		code    := worker.code.data[task.code_start:task.code_start + task.code_len]
+		patches := buildcache.procedure_cache_write_code(output, index, code)
+
+		for slot in 0..<len(patches) {
+			patch := &worker.patches[task.first_patch + u32(slot)]
+			patches[slot].offset = u16le(patch.code_offset - task.code_start)
+		}
+	}
+
+	buildcache.procedure_cache_finish(cache, output^)
+}
+
+// Emits every reachable Formula procedure and foreign stub in canonical ascending symbol-ID order.
 // When `program.thread_count >= 2` and enough procedures are eligible, runs parallel per-procedure
 // compilation across compact per-worker arenas and merges deterministically into `cg`.
 // Returns false when the IR path refused a procedure.
@@ -585,14 +637,28 @@ emit_all_procedures :: proc(
 	include_foreign_in_proc_syms: bool = false,
 ) -> bool {
 	defer cg_release_ssa_arena(cg)
-	cg_init_line_tables(cg, reachable)
+	cg_init_file_paths(cg)
 	program := cg.program
+	profile := program.native_profile
+	if profile != nil && program.procedure_spans == nil {
+		program.procedure_spans, _ = memory.arena_allocate_slice(profile.arena, checker.Procedure_Span, int(program.symbol_count))
+	}
+	defer if profile != nil {
+		for span, symbol in program.procedure_spans do profile_procedure_span(program, symbol, span)
+
+		program.procedure_spans = nil
+	}
+	if program.stack_budgets != nil {
+		frames, failure := memory.make_slice(Stack_Frame, int(program.symbol_count), memory.arena_allocator(cg.arena))
+		if !codegen_allocated(program, failure == .None, int(program.symbol_count) * size_of(Stack_Frame), " bytes for stack budgets") do return false
+		cg.stack_frames = frames
+	}
 	// The lowering asks the constant evaluator about each expression that may be constant (`lower_chain_constant`), with
 	// no body in force, so a name that only a body binds, as `T` in `size_of(T)` of an instance, is unknown to it: an
 	// error of such a guess is no error of the program. Both paths keep none, so the diagnostics of a build do not depend
 	// on its threads; with one thread they once named `T` before the error of the build
 	// (`tests/windows_imports_by_dll.fm`).
-	saved_in_codegen := program.in_codegen
+	saved_in_codegen  := program.in_codegen
 	program.in_codegen = true
 	defer program.in_codegen = saved_in_codegen
 	saved_ir_type_cache := program.ir_type_cache
@@ -606,13 +672,16 @@ emit_all_procedures :: proc(
 		return emit_procedures_serial(cg, reachable, foreign_stub_kind, proc_syms_out, proc_count_out, foreign_syms_out, foreign_count_out, include_foreign_in_proc_syms)
 	}
 
-	// Collect all parallelizable procedures (excluding `is_entry_main` and inline `#asm`, which emit serially during merge).
+	// Inline assembly still emits serially during the ordered merge.
 	parallel_count := 0
+
 	for sid := u32(1); sid < program.symbol_count; sid += 1 {
 		if !reachable[sid] do continue
-		s := program.symbols[sid]
+		s := &program.symbols[sid]
 		if s.alias_target != 0 || s.kind != .Proc || !s.checked || s.is_asm do continue
-		if cg.target != .Modus && sid == program.entry_symbol do continue
+		if cg.procedure_cache != nil && checker.contract_flags(program, sid) & parser.CONTRACT_EXPLAIN != 0 {
+			cg.procedure_cache = nil
+		}
 		parallel_count += 1
 	}
 
@@ -622,31 +691,30 @@ emit_all_procedures :: proc(
 	}
 
 	task_raw, tok1 := memory.arena_allocate_bytes(cg.arena, parallel_count * size_of(Proc_Emit_Task), align_of(Proc_Emit_Task))
-	disp_raw, tok2 := memory.arena_allocate_bytes_uninitialized(cg.arena, parallel_count * size_of(u32), align_of(u32))
-	map_raw, tok3 := memory.arena_allocate_bytes(cg.arena, int(program.symbol_count + 1) * size_of(i32), align_of(i32))
-	if !codegen_allocated(program, tok1 && tok2 && tok3, parallel_count * (size_of(Proc_Emit_Task) + size_of(u32)) + int(program.symbol_count + 1) * size_of(i32), " bytes to the tasks of the workers") do return false
-	tasks := ([^]Proc_Emit_Task)(raw_data(task_raw))[:parallel_count]
-	dispatch := ([^]u32)(raw_data(disp_raw))[:parallel_count]
-	sym_to_task := ([^]i32)(raw_data(map_raw))[:program.symbol_count + 1]
-	for i in 0 ..< int(program.symbol_count + 1) do sym_to_task[i] = -1
+	disp_raw, tok2 := memory.arena_allocate_bytes_uninitialized(cg.arena, parallel_count * size_of(u64), align_of(u64))
+	if !codegen_allocated(program, tok1 && tok2, parallel_count * (size_of(Proc_Emit_Task) + size_of(u64)), " bytes to the tasks of the workers") do return false
+	tasks    := ([^]Proc_Emit_Task)(raw_data(task_raw))[:parallel_count]
+	dispatch := ([^]u64)(raw_data(disp_raw))[:parallel_count]
+	procedure_results: []buildcache.Procedure_Result
+	if cg.procedure_cache != nil && cg.stack_frames == nil && program.procedure_spans == nil {
+		procedure_results, _ = memory.arena_allocate_slice(cg.arena, buildcache.Procedure_Result, parallel_count)
+	}
 
 	tidx := 0
+
 	for sid := u32(1); sid < program.symbol_count; sid += 1 {
 		if !reachable[sid] do continue
-		s := program.symbols[sid]
+		s := &program.symbols[sid]
 		if s.alias_target != 0 || s.kind != .Proc || !s.checked || s.is_asm do continue
-		if cg.target != .Modus && sid == program.entry_symbol do continue
-		tasks[tidx] = Proc_Emit_Task{
-			sym_id      = sid,
-			work_weight = estimate_proc_work(program, sid),
-		}
-		dispatch[tidx] = u32(tidx)
-		sym_to_task[sid] = i32(tidx)
+		tasks[tidx].sym_id = sid
+		// The body estimate excludes startup code for globals and module initializers.
+		weight        := ~u32(0) if sid == program.entry_symbol else estimate_proc_work(program, sid)
+		dispatch[tidx] = (u64(~weight) << 32) | u64(tidx)
 		tidx += 1
 	}
 
 	// Schedule largest procedures first (LPT) so long SSA procedures start immediately on dedicated cores.
-	sort_dispatch_lpt(tasks, dispatch)
+	sort.american_flag_sort(dispatch)
 
 	active_workers := max_workers
 	if active_workers > parallel_count do active_workers = parallel_count
@@ -654,43 +722,22 @@ emit_all_procedures :: proc(
 	next_idx: Atomic(u32)
 	next_idx.store(0, .Release)
 
-	// Pre-populate static SSA inline rejections once on `cg` so every worker starts warm.
-	if cg.release && len(cg.inline_cache.refused) == 0 && program.symbol_count > 0 {
-		if sic_raw, sic_ok := memory.arena_allocate_bytes(cg.arena, int(program.symbol_count + 1), 1); sic_ok {
-			sic := sic_raw[:program.symbol_count + 1]
-			for sid := u32(1); sid < program.symbol_count; sid += 1 {
-				cs := &program.symbols[sid]
-				if cs.kind != .Proc || !cs.checked || cs.is_foreign || cs.is_polymorphic || cs.is_asm || cs.is_expand || cs.is_init || cs.has_push_context {
-					sic[sid] = 1
-					continue
-				}
-				if cs.decl_node == parser.NO_NODE {
-					if cs.closure_info_id == 0 do sic[sid] = 1
-					continue
-				}
-				cdecl := program.files[cs.file_index].ast.nodes[cs.decl_node]
-				if cdecl.c == parser.NO_NODE || (cdecl.flags & parser.NODE_FLAG_FORCE_NO_INLINE) != 0 {
-					sic[sid] = 1
-				}
-			}
-			cg.inline_cache.refused = sic
-		}
-	}
 	// The tables of the forms that the inliner prepares: the workers share them (`ir.Inline_Cache`).
 	if cg.release && cg.inline_cache.base == nil {
 		_ = ir.inline_cache_tables_make(&cg.inline_cache, cg.arena, program.symbol_count)
 	}
 
-	workers[0] = Codegen_Worker_State{
-		main_cg    = cg,
-		tasks      = tasks,
-		dispatch   = dispatch,
+	workers[0] = Codegen_Worker_State {
+		main_cg = cg,
+		.tasks,
+		.procedure_results,
+		.dispatch,
 		next_index = &next_idx,
 		worker_id  = 0,
 	}
 	worker0_ok := codegen_worker_init(&workers[0])
 	defer {
-		for wi in 0 ..< active_workers {
+		for wi in 0..<active_workers {
 			codegen_worker_free(&workers[wi])
 		}
 	}
@@ -700,37 +747,57 @@ emit_all_procedures :: proc(
 		return emit_procedures_serial(cg, reachable, foreign_stub_kind, proc_syms_out, proc_count_out, foreign_syms_out, foreign_count_out, include_foreign_in_proc_syms)
 	}
 
+	cg_init_line_tables(program, reachable)
+	program.lines_shared = true
 	// Launch `active_workers - 1` worker threads (each initializes its own arena in parallel)
 	// and participate on the main thread as worker 0.
 	handles: [checker.MAX_COMPILER_THREADS]threads.Thread
 	spawned := 0
 
-	for wi in 1 ..< active_workers {
-		workers[wi] = Codegen_Worker_State{
-			main_cg    = cg,
-			tasks      = tasks,
-			dispatch   = dispatch,
+	for wi in 1..<active_workers {
+		workers[wi] = Codegen_Worker_State {
+			main_cg = cg,
+			.tasks,
+			.procedure_results,
+			.dispatch,
 			next_index = &next_idx,
 			worker_id  = u32(wi),
 		}
-		th, tok := threads.thread_spawn(codegen_worker_entry, rawptr(&workers[wi]))
+		th, tok := checker.profile_spawn(profile, spawned, wi, codegen_worker_entry, rawptr(&workers[wi]))
 		if tok {
 			handles[spawned] = th
-			spawned += 1
+			spawned         += 1
 		}
 	}
+
 	codegen_worker_run(&workers[0])
-	for si in 0 ..< spawned {
-		_ = threads.thread_join(&handles[si])
+	checker.profile_join(profile, .Generate, handles[:spawned])
+
+	program.lines_shared = false
+
+	// Serial emission can still use the shared inline forms. Only the SSA scratch is dead.
+	if profile != nil do profile_codegen_memory(profile, workers[:active_workers])
+
+	for index in 0..<active_workers {
+		worker := workers[index].worker_cg
+		if worker == nil do continue
+		os.arena_release(worker.ssa_arena)
+		worker.ssa_arena = {}
 	}
 
+	procedure_output, remap_count := prepare_procedure_merge(cg, tasks, procedure_results)
+	save_procedure_cache := procedure_output.data != nil
 	// Deterministic merge in strict ascending symbol-ID order.
-	remap_cap := PARALLEL_REMAP_INIT_CAP
-	remap_raw, rok := memory.arena_allocate_bytes_uninitialized(cg.arena, remap_cap * size_of(u32), align_of(u32))
-	if !codegen_allocated(program, rok, remap_cap * size_of(u32), " bytes to the merge of the read-only data") do return false
-	remap := ([^]u32)(raw_data(remap_raw))[:remap_cap]
+	remap: []u32
+	if remap_count > 0 {
+		remap_raw, allocated := memory.arena_allocate_bytes_uninitialized(cg.arena, remap_count * size_of(u32), align_of(u32))
+		if !codegen_allocated(program, allocated, remap_count * size_of(u32), " bytes to the merge of the read-only data") do return false
+		remap = ([^]u32)(raw_data(remap_raw))[:remap_count]
+	}
 
-	compiled := true
+	compiled   := true
+	task_index := 0
+
 	for sid := u32(1); sid < program.symbol_count; sid += 1 {
 		s := &program.symbols[sid]
 		// Each image holds the stubs of the foreign procedures that it reaches, as their imports: an image that held one
@@ -738,47 +805,67 @@ emit_all_procedures :: proc(
 		// `include_foreign_in_proc_syms` only lists the stubs with the procedures, for the names of a disassembly.
 		if !reachable[sid] || s.alias_target != 0 do continue
 		if s.kind == .Proc && s.checked {
-			mapped := sym_to_task[sid]
-			if mapped < 0 || tasks[mapped].retry_on_main_thread {
+			task: ^Proc_Emit_Task
+			if !s.is_asm {
+				task        = &tasks[task_index]
+				task_index += 1
+			}
+			if task == nil || task.retry_on_main_thread {
+				if profile != nil && int(sid) < len(program.procedure_spans) {
+					profile_procedure_span(program, int(sid), program.procedure_spans[sid], retried = true)
+				}
 				align_proc_entry(&cg.code)
 				emit_procedure_traced(cg, sid, 0)
 				if !procedure_refusal_report(cg, sid, cg.refusal, cg.legalization, cg.allocation) do compiled = false
+				if !explanation_report(program, sid, cg.explanation) do compiled = false
 			} else {
-				task := &tasks[mapped]
 				wcg := workers[task.worker_index].worker_cg
+				if sid == program.entry_symbol do cg.data_size = wcg.data_size
 				align_proc_entry(&cg.code)
 				merged_start := cg.code.length
 				s.code_offset = merged_start
-				s.code_size = task.code_len
+				s.code_size   = task.code_len
+
+				if task.source_place_count > 0 {
+					first  := task.first_source_place
+					places := wcg.source_places.data[first:first + task.source_place_count]
+					delta  := int(merged_start) - int(task.code_start)
+
+					for index in 0..<len(places) do places[index].code_offset += delta
+
+					allocated := collections.append_slice(&cg.source_places, places) == .None
+					if !codegen_allocated(program, allocated, len(places) * size_of(checker.Workspace_Source_Place), " bytes to the source map") do return false
+				}
 
 				if task.code_len > 0 {
-					encoder.buffer_append_bytes(&cg.code, wcg.code.data[task.code_start : task.code_start + task.code_len])
+					code := wcg.code.data[task.code_start:task.code_start + task.code_len]
+					encoder.buffer_append_bytes(&cg.code, code)
+					index := task_index - 1
+					if save_procedure_cache && procedure_results[index].valid && !cg.code.overflowed {
+						buildcache.procedure_cache_collect(&procedure_output, procedure_results[index].key, u32(index), task.code_len, task.patch_count)
+					}
 				}
 
-				if int(task.rodata_op_count) > remap_cap {
-					new_cap := remap_cap
-					for new_cap < int(task.rodata_op_count) do new_cap *= 2
-					nraw, nok := memory.arena_allocate_bytes_uninitialized(cg.arena, new_cap * size_of(u32), align_of(u32))
-					if !codegen_allocated(program, nok, new_cap * size_of(u32), " bytes to the merge of the read-only data") do return false
-					remap = ([^]u32)(raw_data(nraw))[:new_cap]
-					remap_cap = new_cap
-				}
-				for ri in u32(0) ..< task.rodata_op_count {
-					remap[ri] = replay_rodata_op(cg, wcg.rodata_ops[task.first_rodata_op + ri])
+				for ri in u32(0)..<task.rodata_op_count {
+					remap[ri] = replay_rodata_op(cg, &wcg.rodata_ops[task.first_rodata_op + ri])
 				}
 
-				for pi in u32(0) ..< task.patch_count {
-					pt := wcg.patches[task.first_patch + pi]
-					pt_off := merged_start + (pt.code_offset - task.code_start)
+				for pi in u32(0)..<task.patch_count {
+					pt        := wcg.patches[task.first_patch + pi]
+					pt_off    := merged_start + (pt.code_offset - task.code_start)
 					pt_target := pt.target
 					// A worker defers its read-only data, so each of its patches is in the code.
 					if pt.target_kind == .Rodata && (pt_target & RODATA_LOCAL_BIT) != 0 {
 						local_idx := (pt_target &~ RODATA_LOCAL_BIT) - task.first_rodata_op
-						pt_target = remap[local_idx]
+						pt_target  = remap[local_idx]
 					}
 					add_patch(cg, pt.form, pt.target_kind, pt_off, pt_target)
 				}
-				if !procedure_refusal_report(cg, sid, task.refusal, task.legalization, task.allocation) do compiled = false
+
+				if report := task.report; report != nil {
+					if !procedure_refusal_report(cg, sid, report.refusal, report.legalization, report.allocation) do compiled = false
+					if !explanation_report(program, sid, report.explanation) do compiled = false
+				}
 			}
 			if proc_count_out != nil && len(proc_syms_out) > proc_count_out^ {
 				proc_syms_out[proc_count_out^] = sid
@@ -796,5 +883,9 @@ emit_all_procedures :: proc(
 			}
 		}
 	}
-	return compiled
+
+	if compiled && save_procedure_cache && !cg.code.overflowed {
+		procedure_cache_publish(cg.procedure_cache, &procedure_output, tasks, workers[:active_workers])
+	}
+	return compiled && verify_stack_budgets(cg, reachable)
 }

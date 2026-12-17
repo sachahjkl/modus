@@ -5,8 +5,8 @@
 // the keys take the flag role, the strings the color of warnings, the numbers the number role and the brackets the
 // muted role; a pipe gets no escape sequence.
 
+#import "std:command_line"
 #import "std:encoding/json"
-#import "std:io"
 #import "std:os"
 #import "std:strings"
 #import "std:term/style"
@@ -59,7 +59,7 @@ json_field_bool :: proc(line: ^Json_Line, key: string, value: bool) {
 json_field_milliseconds :: proc(line: ^Json_Line, key: string, nanoseconds: i64) {
 	json_key(line, key)
 	tenths := (max(nanoseconds, 0) + 50_000) / 100_000
-	_, _ = strings.builder_write_i64(line.builder, tenths / 10)
+	_, _    = strings.builder_write_i64(line.builder, tenths / 10)
 	if tenths % 10 != 0 {
 		_ = strings.builder_write_byte(line.builder, '.')
 		_ = strings.builder_write_byte(line.builder, u8('0' + tenths % 10))
@@ -101,14 +101,15 @@ json_place :: proc(line: ^Json_Line, path: string, number: int, column: int, len
 @(private)
 json_notes :: proc(line: ^Json_Line, diagnostic: ^trace.Diagnostic, kind: trace.Note_Kind) {
 	opened := false
-	for index in 0 ..< len(diagnostic.notes) {
+
+	for index in 0..<len(diagnostic.notes) {
 		note := &diagnostic.notes[index]
 		if note.kind != kind do continue
 		if !opened do json_open(line, trace.note_kind_name(kind), "[")
 		opened = true
 		json_open(line, "", "{")
 		json_field_string(line, "message", note.message)
-		if len(note.replace) > 0 do json_field_string(line, "replace", note.replace)
+		if len(note.replace) > 0 || note.exact_edit do json_field_string(line, "replace", note.replace)
 		if note.declared_line > 0 {
 			json_open(line, "declared", "{")
 			if len(note.declared_path) > 0 do json_field_string(line, "file", note.declared_path)
@@ -117,6 +118,7 @@ json_notes :: proc(line: ^Json_Line, diagnostic: ^trace.Diagnostic, kind: trace.
 		}
 		json_close(line, "}")
 	}
+
 	if opened do json_close(line, "]")
 }
 
@@ -126,7 +128,7 @@ json_notes :: proc(line: ^Json_Line, diagnostic: ^trace.Diagnostic, kind: trace.
 json_receive :: proc(display: ^Display, record: ^trace.Record) {
 	builder := strings.builder_make(0, os.heap_allocator())
 	defer strings.destroy(&builder)
-	line := Json_Line{builder = &builder, first = true}
+	line := Json_Line {builder = &builder, first = true}
 	json_raw(&line, "{")
 	duration := i64(record.duration)
 	if record.phase == .Begin {
@@ -134,6 +136,43 @@ json_receive :: proc(display: ^Display, record: ^trace.Record) {
 		return
 	}
 	#partial switch trace.Kind(record.kind) {
+	case .Explanation:
+		json_explanation(&line, (^trace.Explanation)(record.fields))
+	case .Upgrade:
+		if !json_upgrade(&line, (^trace.Upgrade)(record.fields)) do return
+	case .Lookup:
+		json_lookup(&line, (^trace.Lookup)(record.fields))
+	case .Command_Result:
+		result := (^trace.Command_Result)(record.fields)
+		json_field_string(&line, "event", "command_result")
+		json_field_string(&line, "action", result.action)
+		json_field_string(&line, "subject", result.subject)
+		if result.detail != "" do json_field_string(&line, "detail", result.detail)
+	case .Command_Error:
+		failure := (^trace.Command_Error)(record.fields)
+		message := command_message(failure^)
+		json_field_string(&line, "event", "command_error")
+		json_field_string(&line, "message", command_line.line_markdown(message.lines[0], context.temp_allocator))
+		if failure.subject != "" do json_field_string(&line, "subject", failure.subject)
+		if failure.cause != "" do json_field_string(&line, "cause", failure.cause)
+
+		for index in 1..<message.count {
+			part := message.lines[index]
+			key  := "note" if part.label == .Note else "help"
+			json_field_string(&line, key, command_line.line_markdown(part, context.temp_allocator))
+		}
+	case .Rule:
+		rule := (^trace.Rule)(record.fields)
+		json_field_string(&line, "event", "rule")
+		json_field_string(&line, "id", rule.id)
+		json_field_string(&line, "severity", rule.severity)
+		json_field_string(&line, "name", rule.name)
+	case .Error_Entry:
+		entry := (^trace.Error_Entry)(record.fields)
+		json_field_string(&line, "event", "error_entry")
+		json_field_string(&line, "id", entry.id)
+		json_field_string(&line, "title", entry.title)
+		if entry.action != "" do json_field_string(&line, "action", entry.action)
 	case .Reduction:
 		value := (^trace.Reduction_Result)(record.fields)
 		if !value.succeeded do return
@@ -167,6 +206,10 @@ json_receive :: proc(display: ^Display, record: ^trace.Record) {
 		json_field_string(&line, "event", "diagnostic")
 		json_field_string(&line, "severity", trace.severity_name(value.severity))
 		json_field_string(&line, "message", value.message)
+		if value.rule_id != "" {
+			json_field_string(&line, "rule_id", value.rule_id)
+			json_field_int(&line, "offset", i64(value.offset))
+		}
 		if len(value.path) > 0 do json_place(&line, value.path, value.line, value.column, value.length)
 		json_notes(&line, value, .Help)
 		json_notes(&line, value, .Note)
@@ -190,6 +233,10 @@ json_receive :: proc(display: ^Display, record: ^trace.Record) {
 		json_field_int(&line, "line", i64(value.compiler_line))
 		json_close(&line, "}")
 		json_field_string(&line, "report", value.command)
+	case .Procedure_Cache:
+		value := (^trace.Procedure_Cache)(record.fields)
+		json_field_string(&line, "event", "procedure_cache")
+		json_field_int(&line, "reused", i64(value.reused))
 	case .Build:
 		if display.measuring {
 			display.measuring = false
@@ -218,6 +265,7 @@ json_receive :: proc(display: ^Display, record: ^trace.Record) {
 		json_field_milliseconds(&line, "ms", value.nanoseconds)
 		if len(value.reasons) > 0 do json_field_string(&line, "reasons", value.reasons)
 		json_open(&line, "modes", "[")
+
 		for run, mode in value.runs {
 			if !run.ran do continue
 			json_open(&line, "", "{")
@@ -226,12 +274,23 @@ json_receive :: proc(display: ^Display, record: ^trace.Record) {
 			json_field_int(&line, "failed", i64(run.failed))
 			json_field_milliseconds(&line, "ms", run.nanoseconds)
 			if len(run.output) > 0 do json_field_string(&line, "output", run.output)
+			if len(run.reuse) > 0 do json_field_string(&line, "reuse", run.reuse)
+			if run.suite.requested {
+				if run.suite.incomplete do json_field_string(&line, "execution", "incomplete")
+				json_field_int(&line, "tests_executed", i64(run.suite.executed))
+				json_field_int(&line, "tests_reused", i64(run.suite.reused))
+				json_field_int(&line, "proof_ns", run.suite.proof_ns)
+				json_field_int(&line, "key_ns", run.suite.key_ns)
+				json_field_int(&line, "execution_ns", run.suite.execution_ns)
+			}
 			json_close(&line, "}")
 		}
+
 		json_close(&line, "]")
 	case .Test_Run:
 		value := (^trace.Test_Run_Result)(record.fields)
 		failed, passed, known := 0, 0, 0
+
 		for file in value.files {
 			switch file.status {
 			case .Failed:
@@ -242,6 +301,7 @@ json_receive :: proc(display: ^Display, record: ^trace.Record) {
 				passed += 1
 			}
 		}
+
 		json_field_string(&line, "event", "test_result")
 		json_field_int(&line, "failed", i64(failed))
 		json_field_int(&line, "passed", i64(passed))
@@ -259,7 +319,7 @@ json_receive :: proc(display: ^Display, record: ^trace.Record) {
 json_measure :: proc(display: ^Display, value: Measure_Table) {
 	builder := strings.builder_make(0, os.heap_allocator())
 	defer strings.destroy(&builder)
-	line := Json_Line{builder = &builder, first = true}
+	line := Json_Line {builder = &builder, first = true}
 	json_raw(&line, "{")
 	json_field_string(&line, "event", "measure")
 	json_field_string(&line, "root", value.root)
@@ -268,6 +328,7 @@ json_measure :: proc(display: ^Display, value: Measure_Table) {
 	json_field_int(&line, "lines", i64(value.lines))
 	json_field_milliseconds(&line, "ms", value.nanoseconds)
 	json_open(&line, "phases", "[")
+
 	for row in value.rows {
 		json_open(&line, "", "{")
 		json_field_string(&line, "name", row.name)
@@ -275,14 +336,17 @@ json_measure :: proc(display: ^Display, value: Measure_Table) {
 		if row.part do json_field_bool(&line, "part", true)
 		json_close(&line, "}")
 	}
+
 	json_close(&line, "]")
 	json_open(&line, "slowest", "[")
+
 	for procedure in value.slowest {
 		json_open(&line, "", "{")
 		json_field_string(&line, "procedure", procedure.name)
 		json_field_milliseconds(&line, "ms", procedure.nanoseconds)
 		json_close(&line, "}")
 	}
+
 	json_close(&line, "]")
 	json_line_emit(display, &line)
 }
@@ -292,53 +356,52 @@ json_measure :: proc(display: ^Display, value: Measure_Table) {
 json_line_emit :: proc(display: ^Display, line: ^Json_Line) {
 	json_raw(line, "}\n")
 	text := strings.to_string(line.builder)
-	if display.capabilities.colors != .None {
+	if display.capabilities.terminal && display.capabilities.colors != .None {
 		colored := strings.builder_make(0, os.heap_allocator())
 		defer strings.destroy(&colored)
 		json_colors(display, text, &colored)
-		json_emit(display, strings.to_string(&colored))
+		output_emit(display, strings.to_string(&colored))
 		return
 	}
-	json_emit(display, text)
-}
-@(private)
-json_emit :: proc(display: ^Display, text: string) {
-	if io.Stream(display.writer).procedure != nil {
-		_, _ = io.write_string(display.writer, text)
-	} else {
-		_ = os.write_standard_output(text)
-	}
+	output_emit(display, text)
 }
 
 // Writes text, a line of JSON, with the colors of its parts.
 @(private)
 json_colors :: proc(display: ^Display, text: string, builder: ^strings.Builder) {
-	writer := strings.builder_to_writer(builder)
-	output := style.Output{writer = writer}
+	writer       := strings.builder_to_writer(builder)
+	output       := style.Output {.writer}
 	capabilities := display.capabilities
-	theme := display.theme
-	string_style := style.Style{foreground = theme.warning.foreground}
-	index := 0
+	theme        := display.theme
+	string_style := style.Style {foreground = theme.warning.foreground}
+	index        := 0
+
 	for index < len(text) {
 		character := text[index]
 		if character == '"' {
 			end := index + 1
+
 			for end < len(text) && text[end] != '"' {
 				if text[end] == '\\' do end += 1
 				end += 1
 			}
-			end = min(end + 1, len(text))
+
+			end     = min(end + 1, len(text))
 			is_key := end < len(text) && text[end] == ':'
 			style.output_span(&output, theme.flag if is_key else string_style, text[index:end], capabilities)
 			index = end
 		} else if character == '{' || character == '}' || character == '[' || character == ']' {
 			end := index + 1
+
 			for end < len(text) && (text[end] == '{' || text[end] == '}' || text[end] == '[' || text[end] == ']') do end += 1
+
 			style.output_span(&output, theme.muted, text[index:end], capabilities)
 			index = end
 		} else if (character >= '0' && character <= '9') || character == '-' || character == 't' || character == 'f' {
 			end := index + 1
+
 			for end < len(text) && text[end] != ',' && text[end] != '}' && text[end] != ']' && text[end] != '\n' do end += 1
+
 			style.output_span(&output, theme.number, text[index:end], capabilities)
 			index = end
 		} else {

@@ -1,0 +1,56 @@
+#module window
+
+#import "std:ui"
+
+caption_width :: 138
+
+@(private)
+CAPTION_HEIGHT :: 38
+
+@(private)
+caption_button_bounds :: proc(width, index: int) -> ui.Rect {
+	reserved := min(width, caption_width)
+	left     := width - reserved
+	return {left + reserved * index / 3, 0, left + reserved * (index + 1) / 3, CAPTION_HEIGHT}
+}
+
+// Call before drawing the toolbar. Controls inside the drag region
+// keep their normal pointer actions. Reserve the right edge for the buttons.
+caption :: proc(state: ^ui.Context, drag: ui.Rect) {
+	if !state.title_bar || state.renderer == nil do return
+	buttons         := caption_button_bounds(state.viewport_width, 0)
+	state.title_drag = {max(0, drag.left), max(0, drag.top), min(drag.right, buttons.left), min(drag.bottom, CAPTION_HEIGHT)}
+
+	for index in 0..<3 {
+		bounds := caption_button_bounds(state.viewport_width, index)
+		color  := state.theme.text
+		fill   := state.theme.surface
+		if state.x >= bounds.left && state.x < bounds.right && state.y >= bounds.top && state.y < bounds.bottom {
+			fill = state.theme.hover
+			if index == 2 {
+				fill  = ui.rgb(0xc42b1c)
+				color = ui.rgb(0xffffff)
+			}
+		}
+		ui.fill(state, bounds, fill)
+		if bounds.right - bounds.left < 12 do continue
+		x := (bounds.left + bounds.right) / 2
+		y := CAPTION_HEIGHT / 2
+		switch index {
+		case 0:
+			ui.fill(state, {x - 5, y, x + 5, y + 1}, color)
+		case 1:
+			if state.maximized {
+				ui.box(state, {x - 2, y - 6, x + 6, y + 2}, fill, color)
+				ui.box(state, {x - 5, y - 3, x + 3, y + 5}, fill, color)
+			} else {
+				ui.box(state, {x - 5, y - 5, x + 5, y + 5}, fill, color)
+			}
+		case 2:
+			for offset in -4..=4 {
+				ui.fill(state, {x + offset, y + offset, x + offset + 1, y + offset + 1}, color)
+				if offset != 0 do ui.fill(state, { x + offset, y - offset, x + offset + 1, y - offset + 1 }, color)
+			}
+		}
+	}
+}

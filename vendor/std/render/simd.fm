@@ -1,0 +1,244 @@
+#module render
+
+#import "base:compiler"
+#import "base:intrinsics"
+#import "std:simd"
+
+@(private)
+batch_isa :: proc "contextless" (count: int) -> simd.ISA {
+	#if compiler.HAS_SIMD {
+		if count < 4 do return .Scalar
+		isa := simd.host_isa()
+		if count >= 16 && isa == .AVX512 do return .AVX512
+		if count >= 8 && (isa == .AVX512 || isa == .AVX2) do return .AVX2
+		if isa == .AVX512 || isa == .AVX2 do return .SSE2
+		return isa
+	}
+	return .Scalar
+}
+
+@(private)
+solid_rows :: proc "contextless" (pixels: [][4]f32, stride, count, rows: int, source: [4]f32, $replace: bool) {
+	#if compiler.HAS_SIMD {
+		switch batch_isa(count) {
+		case .AVX512: solid_batches(64, pixels, stride, count, rows, source, replace); return
+		case .AVX2: solid_batches(32, pixels, stride, count, rows, source, replace); return
+		case .SSE2, .NEON: solid_batches(16, pixels, stride, count, rows, source, replace); return
+		case .Scalar:
+		}
+	}
+
+	for row in 0..<rows {
+		for column in 0..<count do solid_pixel(&pixels[row * stride + column], source, replace)
+	}
+}
+
+@(private, simd_bytes = 16)
+solid_pixel :: proc "contextless" (pixel: ^[4]f32, source: [4]f32, replace: bool) {
+	if replace {
+		pixel^ = source
+	} else {
+		inverse := 1.0 - source[3]
+
+		for channel in 0..<4 do pixel[channel] = source[channel] + pixel[channel] * inverse
+	}
+}
+
+@(private)
+mask_rows :: proc "contextless" (pixels: [][4]f32, stride, count, rows: int, mask: []u8, pitch: int, source: [4]f32) {
+	#if compiler.HAS_SIMD {
+		switch batch_isa(count) {
+		case .AVX512: mask_batches(64, pixels, stride, count, rows, mask, pitch, source); return
+		case .AVX2: mask_batches(32, pixels, stride, count, rows, mask, pitch, source); return
+		case .SSE2, .NEON: mask_batches(16, pixels, stride, count, rows, mask, pitch, source); return
+		case .Scalar:
+		}
+	}
+
+	for row in 0..<rows {
+		for column in 0..<count {
+			sample := mask[row * pitch + column]
+			if sample != 0 do mask_pixel(&pixels[row * stride + column], sample, source)
+		}
+	}
+}
+
+@(private, simd_bytes = 16)
+mask_pixel :: proc "contextless" (pixel: ^[4]f32, sample: u8, source: [4]f32) {
+	coverage := f32(sample) / 255.0
+	inverse  := 1.0 - source[3] * coverage
+
+	for channel in 0..<4 do pixel[channel] = source[channel] * coverage + pixel[channel] * inverse
+}
+
+@(private)
+encode_pixels :: proc "contextless" (pixels: [][4]f32, destination: [^]u8, cache: ^Bgra8_Cache, $packed_store: bool) {
+	#if compiler.HAS_SIMD {
+		switch batch_isa(len(pixels)) {
+		case .AVX512: encode_batches(64, pixels, destination, cache, packed_store); return
+		case .AVX2: encode_batches(32, pixels, destination, cache, packed_store); return
+		case .SSE2, .NEON: encode_batches(16, pixels, destination, cache, packed_store); return
+		case .Scalar:
+		}
+	}
+	write_bgra8_span(pixels, destination, cache, packed_store)
+}
+
+#if compiler.HAS_SIMD {
+
+	@(private, simd_bytes = width)
+	solid_batches :: proc "contextless" ($width: int, pixels: [][4]f32, stride, count, rows: int, source: [4]f32, $replace: bool) {
+		Vector :: #simd[width / 4]f32
+		repeated: [width / 16][4]f32
+
+		for index in 0..<len(repeated) do repeated[index] = source
+
+		color   := transmute(Vector) repeated
+		inverse := Vector(1.0 - source[3])
+
+		for row in 0..<rows {
+			column := 0
+
+			for; column <= count - width / 4; column += width / 4 {
+				target := ([^]Vector)(&pixels[row * stride + column])
+				#if replace {
+					intrinsics.unaligned_store(&target[0], color)
+					intrinsics.unaligned_store(&target[1], color)
+					intrinsics.unaligned_store(&target[2], color)
+					intrinsics.unaligned_store(&target[3], color)
+				} else {
+					intrinsics.unaligned_store(&target[0], color + intrinsics.unaligned_load(&target[0]) * inverse)
+					intrinsics.unaligned_store(&target[1], color + intrinsics.unaligned_load(&target[1]) * inverse)
+					intrinsics.unaligned_store(&target[2], color + intrinsics.unaligned_load(&target[2]) * inverse)
+					intrinsics.unaligned_store(&target[3], color + intrinsics.unaligned_load(&target[3]) * inverse)
+				}
+			}
+
+			for; column < count; column += 1 {
+				Quad :: #simd[4]f32
+				target := (^Quad)(&pixels[row * stride + column])
+				#if replace {
+					intrinsics.unaligned_store(target, transmute(Quad) source)
+				} else {
+					result := transmute(Quad) source + intrinsics.unaligned_load(target) * Quad(1.0 - source[3])
+					intrinsics.unaligned_store(target, result)
+				}
+			}
+		}
+	}
+
+	@(private, simd_bytes = width)
+	mask_batches :: proc "contextless" ($width: int, pixels: [][4]f32, stride, count, rows: int, mask: []u8, pitch: int, source: [4]f32) {
+		Vector :: #simd[width / 4]f32
+		repeated: [width / 16][4]f32
+
+		for index in 0..<len(repeated) do repeated[index] = source
+
+		color := transmute(Vector) repeated
+		alpha := Vector(source[3])
+
+		for row in 0..<rows {
+			column := 0
+
+			for; column <= count - width / 4; column += width / 4 {
+				for group in 0..<4 {
+					offset  := column + group * (width / 16)
+					samples := ([^]u8)(&mask[row * pitch + offset])
+					target  := (^Vector)(&pixels[row * stride + offset])
+					first   := f32(samples[0])
+					coverage: Vector
+					#if width == 16 {
+						if first == 0 do continue
+						coverage = Vector(first / 255.0)
+					} else {
+						has_zero := samples[0] == 0 || samples[1] == 0
+						#if width == 64 {
+							has_zero = has_zero || samples[2] == 0 || samples[3] == 0
+						}
+						if has_zero {
+							for lane in 0..<width / 16 {
+								if samples[lane] != 0 do mask_pixel(&pixels[row * stride + offset + lane], samples[lane], source)
+							}
+
+							continue
+						}
+						second := f32(samples[1])
+						#if width == 32 {
+							coverage = Vector {first, first, first, first, second, second, second, second}
+						} else {
+							third  := f32(samples[2])
+							fourth := f32(samples[3])
+							coverage = Vector {first, first, first, first, second, second, second, second,
+								third, third, third, third, fourth, fourth, fourth, fourth}
+						}
+						coverage = coverage / Vector(255.0)
+					}
+					inverse := Vector(1.0) - alpha * coverage
+					intrinsics.unaligned_store(target, color * coverage + intrinsics.unaligned_load(target) * inverse)
+				}
+			}
+
+			for; column < count; column += 1 {
+				sample := mask[row * pitch + column]
+				if sample != 0 do mask_pixel(&pixels[row * stride + column], sample, source)
+			}
+		}
+	}
+
+	@(private, simd_bytes = width)
+	encode_batches :: proc "contextless" ($width: int, pixels: [][4]f32, destination: [^]u8, cache: ^Bgra8_Cache, $packed_store: bool) {
+		Vector :: #simd[width / 4]u32
+		repeated: [width / 16][4]f32
+
+		for index in 0..<len(repeated) do repeated[index] = cache.pixel
+
+		previous := transmute(Vector) repeated
+		word     := Vector(cache.word)
+		column   := 0
+
+		for; column <= len(pixels) - width / 4; column += width / 4 {
+			block      := ([^]Vector)(&pixels[column])
+			difference := (intrinsics.unaligned_load(&block[0]) ~ previous) | (intrinsics.unaligned_load(&block[1]) ~ previous) |
+			(intrinsics.unaligned_load(&block[2]) ~ previous) | (intrinsics.unaligned_load(&block[3]) ~ previous)
+			// Compare four lanes after folding the wider vectors. Wide masks lower lane by lane.
+			Quad :: #simd[4]u32
+			parts  := transmute([width / 16]Quad) difference
+			folded := parts[0]
+			#if width == 32 do folded = folded | parts[1]
+			#if width == 64 do folded = folded | parts[1] | parts[2] | parts[3]
+			matches := intrinsics.simd_extract_msbs(intrinsics.simd_lanes_eq(folded, Quad(0)))
+			same    := transmute(u8) matches == 15
+			if same {
+				intrinsics.unaligned_store((^Vector)(&destination[column * 4]), word)
+			} else {
+				Channels :: #simd[width / 4]f32
+				packed: [width / 4]u32
+
+				for group in 0..<4 {
+					values  := transmute(Channels) intrinsics.unaligned_load(&block[group])
+					clamped := intrinsics.simd_clamp(values, Channels(0.0), Channels(1.0))
+					scaled  := clamped * Channels(255.0) + Channels(0.5)
+					lanes   := transmute([width / 16][4]f32) scaled
+
+					for lane in 0..<width / 16 {
+						pixel := lanes[lane]
+						packed[group * (width / 16) + lane] = u32(pixel[2]) | (u32(pixel[1]) << 8) |
+						(u32(pixel[0]) << 16) | (u32(pixel[3]) << 24)
+					}
+				}
+
+				intrinsics.unaligned_store((^Vector)(&destination[column * 4]), transmute(Vector) packed)
+				cache.pixel = pixels[column + width / 4 - 1]
+				cache.word  = packed[width / 4 - 1]
+
+				for index in 0..<len(repeated) do repeated[index] = cache.pixel
+
+				previous = transmute(Vector) repeated
+				word     = Vector(cache.word)
+			}
+		}
+
+		if column < len(pixels) do write_bgra8_span(pixels[column:], ([^]u8)(&destination[column * 4]), cache, packed_store)
+	}
+
+}

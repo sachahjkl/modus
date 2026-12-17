@@ -1,0 +1,255 @@
+#module editorconfig
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:text/glob"
+#import "std:text/strconv"
+
+@(private = "file")
+PATTERN_LIMIT :: 4096
+
+@(private = "file")
+EXPANSION_LIMIT :: 4096
+
+@(private = "file")
+Brace :: struct {
+	start, end:   int,
+	alternatives: bool,
+	lower, upper: i64,
+}
+
+@(private = "file")
+class_end :: proc "contextless" (pattern: string, start: int) -> int {
+	first := start + 1
+	if first < len(pattern) && pattern[first] == '!' do first += 1
+
+	for cursor := first; cursor < len(pattern); cursor += 1 {
+		if pattern[cursor] == '\\' {
+			cursor += 1
+		} else if pattern[cursor] == ']' && cursor > first {
+			return cursor
+		}
+	}
+
+	return -1
+}
+
+// Keep EditorConfig's treatment of malformed classes and classes containing a slash.
+@(private = "file")
+prepare_pattern :: proc "contextless" (pattern: string, buffer: []u8) -> (prepared: string, has_separator, literal_class_slash: bool) {
+	count         := 0
+	has_separator := false
+	literal_class_slash := false
+
+	for index := 0; index < len(pattern); index += 1 {
+		character := pattern[index]
+		if character == '[' {
+			end := class_end(pattern, index)
+			if end < 0 {
+				buffer[count] = '\\'
+				count        += 1
+			} else {
+				members := pattern[index + 1:end]
+				if strings.index_byte(members, '/') >= 0 {
+					for cursor in index..=end {
+						literal := pattern[cursor]
+						switch literal {
+						case '\\', '[', '{', '}', ',', '*', '?':
+							buffer[count] = '\\'
+							count        += 1
+						case:
+						}
+						buffer[count] = literal
+						count        += 1
+					}
+
+					index = end
+					literal_class_slash = true
+					continue
+				}
+				buffer[count] = '['
+				count        += 1
+				if members[0] == '^' {
+					buffer[count] = '\\'
+					count        += 1
+				}
+				copy(buffer[count:], transmute([]u8) pattern[index + 1:end + 1])
+				count += end - index
+				index  = end
+				continue
+			}
+		}
+		buffer[count] = character
+		count        += 1
+		if character == '\\' {
+			if index + 1 < len(pattern) {
+				index    += 1
+				character = pattern[index]
+			}
+			buffer[count] = character
+			count        += 1
+		}
+		if character == '/' do has_separator = true
+	}
+
+	return transmute(string) buffer[:count], has_separator, literal_class_slash
+}
+
+@(private = "file")
+skip_glob_atom :: proc "contextless" (pattern: string, cursor: int) -> int {
+	switch pattern[cursor] {
+	case '\\':
+		return cursor + 2
+	case '[':
+		end := class_end(pattern, cursor)
+		if end >= 0 do return end + 1
+	case:
+	}
+	return cursor + 1
+}
+
+@(private = "file")
+find_brace :: proc "contextless" (pattern: string) -> (brace: Brace, found: bool) {
+	for start := 0; start < len(pattern); start = skip_glob_atom(pattern, start) {
+		if pattern[start] != '{' do continue
+		depth        := 0
+		alternatives := false
+
+		for end := start + 1; end < len(pattern); end = skip_glob_atom(pattern, end) {
+			switch pattern[end] {
+			case '{':
+				depth += 1
+				continue
+			case ',':
+				if depth == 0 do alternatives = true
+				continue
+			case '}':
+				if depth > 0 {
+					depth -= 1
+					continue
+				}
+			case:
+				continue
+			}
+			if alternatives do return { start = start, end = end, alternatives = true }, true
+			body      := pattern[start + 1:end]
+			separator := strings.index_string(body, "..")
+			if separator >= 0 {
+				lower, lower_ok := strconv.parse_i64(body[:separator], 10)
+				upper, upper_ok := strconv.parse_i64(body[separator + 2:], 10)
+				if lower_ok && upper_ok do return { start = start, end = end, lower = lower, upper = upper }, true
+			}
+			break
+		}
+	}
+
+	return {}, false
+}
+
+@(private = "file")
+enqueue_expansion :: proc(pending: ^collections.Array(string), remaining: ^int, pattern: string, brace: Brace, replacement: string) -> bool {
+	if remaining^ == 0 do return false
+	remaining^    -= 1
+	allocator     := pending.allocator
+	parts         := string.[pattern[:brace.start], replacement, pattern[brace.end + 1:]]
+	expanded, err := strings.concatenate(parts[:], allocator)
+	if err != .None do return false
+	if collections.array_append(pending, expanded) != .None {
+		memory.free_string(expanded, allocator)
+		return false
+	}
+	return true
+}
+
+@(private = "file")
+expand_alternatives :: proc(pending: ^collections.Array(string), remaining: ^int, pattern: string, brace: Brace) {
+	depth := 0
+	start := brace.start + 1
+
+	for cursor := start; cursor <= brace.end; cursor = skip_glob_atom(pattern, cursor) {
+		if cursor == brace.end || (pattern[cursor] == ',' && depth == 0) {
+			if !enqueue_expansion(pending, remaining, pattern, brace, pattern[start:cursor]) do return
+			start = cursor + 1
+		} else if pattern[cursor] == '{' {
+			depth += 1
+		} else if pattern[cursor] == '}' {
+			depth -= 1
+		}
+	}
+}
+
+@(private = "file")
+expand_numbers :: proc(pending: ^collections.Array(string), remaining: ^int, pattern, path: string, brace: Brace) {
+	if brace.lower >= brace.upper do return
+
+	// A numeric expansion must be a substring of the path. Do not enumerate the interval.
+	for start in 0..<len(path) {
+		digits := start
+		if path[start] == '-' || path[start] == '+' do digits += 1
+		maximum := min(len(path), digits + 19)
+
+		for index in digits..<maximum {
+			if path[index] < '0' || path[index] > '9' do break
+			if index > digits && path[digits] == '0' do break
+			text       := path[start:index + 1]
+			number, ok := strconv.parse_i64(text, 10)
+			if !ok do break
+			if brace.lower <= number && number <= brace.upper {
+				if !enqueue_expansion(pending, remaining, pattern, brace, text) do return
+			}
+		}
+	}
+}
+
+@(private)
+matches :: proc(pattern, relative_path: string, allocator: Allocator) -> bool {
+	// A 1024-character section can use four UTF-8 bytes per character.
+	if len(pattern) == 0 || len(pattern) > PATTERN_LIMIT || len(relative_path) == 0 do return false
+	if pattern[len(pattern) - 1] == '/' do return false
+
+	anchored   := pattern[0] == '/'
+	expression := pattern[1:] if anchored else pattern
+	buffer: [PATTERN_LIMIT * 2 + 3]u8
+	prepared, has_separator, literal_class_slash := prepare_pattern(expression, buffer[3:])
+	path := relative_path
+	if !anchored && !has_separator {
+		if literal_class_slash {
+			copy(buffer[:3], transmute([]u8) "**/")
+			prepared = transmute(string) buffer[:len(prepared) + 3]
+		} else {
+			path = path[strings.last_index_byte(path, '/') + 1:]
+		}
+	}
+
+	options      := glob.Match_Options {path_separator = true, unicode = true}
+	brace, found := find_brace(prepared)
+	if !found do return glob.match_with_options(prepared, path, options)
+
+	pending := collections.array_make(string, 0, allocator)
+	defer collections.destroy(&pending)
+	defer {
+		for item in collections.to_slice(&pending) do memory.free_string(item, allocator)
+	}
+	remaining := EXPANSION_LIMIT
+	current   := prepared
+
+	for {
+		if !found {
+			if glob.match_with_options(current, path, options) {
+				memory.free_string(current, allocator)
+				return true
+			}
+		} else if brace.alternatives {
+			expand_alternatives(&pending, &remaining, current, brace)
+		} else {
+			expand_numbers(&pending, &remaining, current, path, brace)
+		}
+		if current != prepared do memory.free_string(current, allocator)
+
+		next, ok := collections.array_pop(&pending)
+		if !ok do return false
+		current      = next
+		brace, found = find_brace(current)
+	}
+}

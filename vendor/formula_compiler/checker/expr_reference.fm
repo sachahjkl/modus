@@ -1,0 +1,563 @@
+#module checker
+
+#import "std:lang/parser"
+
+resolve_untyped_string_type :: proc(p: ^Program, expected: Type_Id, is_load: bool) -> Type_Id {
+	if expected != TYPE_INVALID {
+		du := p.types[type_unwrap_distinct(p, expected)]
+		if du.kind == .String || du.kind == .Cstring || (du.kind == .Slice && du.element_type == TYPE_U8 && du.index_enum == TYPE_INVALID) {
+			return expected
+		}
+	}
+	if is_load do return type_slice(p, TYPE_U8)
+	return TYPE_STRING
+}
+
+named_constant_type :: proc(p: ^Program, declared: Type_Id, expected: Type_Id, is_load: bool, default_boolean: bool) -> (result: Type_Id, check_range: bool) {
+	switch declared {
+	case TYPE_UNTYPED_INT:
+		if expected != TYPE_INVALID {
+			if type_is_integer(p, expected) do return expected, true
+			if type_is_float(p, expected) do return expected, false
+		}
+	case TYPE_UNTYPED_FLOAT:
+		if expected != TYPE_INVALID && type_is_float(p, expected) do return expected, false
+	case TYPE_UNTYPED_STRING:
+		return resolve_untyped_string_type(p, expected, is_load), false
+	case TYPE_UNTYPED_BOOL:
+		if default_boolean do return TYPE_BOOL, false
+	}
+	return declared, false
+}
+
+check_module_constant_reference :: proc(bc: ^Body_Checker, node: u32, symbol: u32, expected: Type_Id, default_boolean: bool) -> Type_Id {
+	p        := bc.program
+	f        := &p.files[bc.file_index]
+	_         = eval_const_symbol(p, symbol)
+	constant := &p.symbols[symbol]
+	if constant.const_evaluated && constant.type_id == TYPE_VOID && u32(constant.kind_data.constant.value) >= BUILTIN_SYMBOL_BASE {
+		f.node_symbols[node] = u32(constant.kind_data.constant.value)
+		return TYPE_VOID
+	}
+	result, check_range := named_constant_type(p, constant.type_id, expected, constant.const_is_load, default_boolean)
+	if check_range do check_const_symbol_fits_int(p, bc.file_index, node, symbol, expected)
+	return result
+}
+
+check_local_constant_reference :: proc(bc: ^Body_Checker, node: u32, expected: Type_Id, index: int, caller_scope: bool) -> (Type_Id, bool) {
+	p        := bc.program
+	f        := &p.files[bc.file_index]
+	constant := bc.local_consts[index]
+	if caller_scope do rewrite_scope_reference(&f.ast.nodes[node])
+	if constant.proc_sym != 0 {
+		f.node_symbols[node] = constant.proc_sym
+		if specialized, handled := maybe_instantiate_poly_proc_value(bc, node, constant.proc_sym, expected, f.ast.nodes[node].token); handled {
+			if specialized == TYPE_INVALID do return TYPE_INVALID, false
+			return specialized, true
+		}
+		return constant.type_id, true
+	}
+
+	f.node_symbols[node]        = COMPTIME_SYMBOL_BASE + constant.comptime_id
+	constant_type, check_range := named_constant_type(p, constant.type_id, expected, constant.is_load, true)
+	if !caller_scope && check_range && constant.comptime_id < p.comptime_value_count && p.comptime_values[constant.comptime_id].kind == .Int {
+		value := p.comptime_values[constant.comptime_id]
+		check_const_fits_int_wide(p, bc.file_index, node, Constant_Int {value = value.int_val, high = value.int_hi, wide = true, ok = true}, expected)
+	}
+	return constant_type, true
+}
+
+// A qualified reference can spell a module member or name one through a caller scope.
+check_module_reference :: proc(bc: ^Body_Checker, node: u32, expected: Type_Id, symbol: u32, qualified: bool) -> (Type_Id, bool) {
+	p     := bc.program
+	f     := &p.files[bc.file_index]
+	token := f.ast.nodes[node].token
+	if !qualified {
+		if p.waiting_mode && p.symbols[symbol].kind == .Const && p.symbols[symbol].waited {
+			p.waiting_hit = true
+			return TYPE_INVALID, false
+		}
+		if bc.in_pure_proc && !bc.unevaluated_operand && p.symbols[symbol].kind == .Global {
+			program_error(p, bc.file_index, token, "#pure procedure cannot access mutable global", "E4083")
+		}
+	}
+
+	f.node_symbols[node] = symbol
+	if (p.symbols[symbol].marks & SYMBOL_MARK_WEAK_IMPORT) != 0 do import_reference(bc, node, symbol)
+	if specialized, handled := maybe_instantiate_poly_proc_value(bc, node, symbol, expected, token); handled {
+		if specialized == TYPE_INVALID do return TYPE_INVALID, false
+		return specialized, true
+	}
+	#partial switch p.symbols[symbol].kind {
+	case .Const:
+		return check_module_constant_reference(bc, node, symbol, expected, !qualified), true
+	case .Type:
+		type := resolve_type_symbol(p, symbol)
+		if qualified do ensure_type_layout(p, type)
+		f.node_symbols[node] = node_sym_encode_type(type)
+		return TYPE_TYPEID, true
+	}
+
+	if qualified && bc.in_pure_proc && !bc.unevaluated_operand && p.symbols[symbol].kind == .Global {
+		program_error(p, bc.file_index, token, "#pure procedure cannot access mutable global", "E4083")
+	}
+	result := p.symbols[symbol].type_id
+	if result == TYPE_INVALID && bc.unevaluated_operand do result = resolve_type_query_declaration(p, symbol)
+	return result, true
+}
+
+bind_local_reference :: proc(bc: ^Body_Checker, f: ^Source_File, node: u32, local: u32) #expand {
+	p := bc.program
+	if bc.in_pure_proc && !bc.unevaluated_operand && p.locals[local].static_symbol != 0 {
+		program_error(p, bc.file_index, f.ast.nodes[node].token, "#pure procedure cannot access mutable global", "E4083")
+	}
+	f.node_symbols[node] = LOCAL_SYMBOL_BASE + local
+}
+
+check_builtin_reference :: proc(bc: ^Body_Checker, node: u32, name: string, builtin: u32) -> (Type_Id, bool) {
+	if !check_builtin_name(bc, node, name) do return TYPE_INVALID, false
+	bc.program.files[bc.file_index].node_symbols[node] = BUILTIN_SYMBOL_BASE + builtin
+	return TYPE_VOID, true
+}
+
+// The second result controls the common finish even when the type is invalid.
+check_ident_reference :: proc(bc: ^Body_Checker, f: ^Source_File, node: u32, expected: Type_Id) -> (Type_Id, bool) {
+	p     := bc.program
+	n     := &f.ast.nodes[node]
+	token := f.ast.tokens[n.token]
+	name  := f.ast.source[token.start:token.start + token.length]
+	if name == "_" {
+		// `_` names no variable: it only takes the value that an assignment discards.
+		if !bc.assignment_target {
+			program_error(p, bc.file_index, n.token, "`_` gives no value: it only takes the value that an assignment discards", "E4079")
+			return TYPE_INVALID, false
+		}
+		return expected, true
+	}
+
+	// A second search on a local miss cost 3% of `check` on 2026-12-10.
+	binding_index := body_find_local_binding(bc, name)
+	if n.b != 0 && binding_index < 0 {
+		program_error(p, bc.file_index, n.b, "numeric it selector requires an implicit zip loop", "E4080")
+		return TYPE_INVALID, false
+	}
+	if binding_index >= 0 {
+		binding := &body_bindings(bc)[binding_index]
+		if binding.is_scope_param {
+			program_error(p, bc.file_index, n.token, "Scope is a compile-time-only type and can only be used in #expand parameters", "E5008")
+			return TYPE_INVALID, false
+		}
+		if binding.marks != 0 do body_binding_use(bc, binding)
+		local     := binding.local_id
+		zip_count := p.locals[local].zip_count
+		if n.b != 0 || zip_count != 0 {
+			if zip_count == 0 {
+				program_error(p, bc.file_index, n.b, "numeric it selector requires an implicit zip loop", "E4080")
+				return TYPE_INVALID, false
+			}
+			if n.b == 0 {
+				program_error(p, bc.file_index, n.token, "implicit zip element requires a selector such as it.0", "E4081")
+				return TYPE_INVALID, false
+			}
+			selector := node_tok_text(p, bc.file_index, n.b)
+			if len(selector) != 1 || selector[0] < '0' || selector[0] - '0' >= zip_count {
+				program_error(p, bc.file_index, n.b, "implicit zip selector is out of range", "E4082")
+				return TYPE_INVALID, false
+			}
+			local += u32(selector[0] - '0')
+		}
+		bind_local_reference(bc, f, node, local)
+		bc.untyped_answer_node = node
+		bc.untyped_answer_file = bc.file_index
+		bc.untyped_answer      = .No
+		return p.locals[local].type_id, true
+	}
+
+	for index := int(bc.using_count) - 1; index >= 0; index -= 1 {
+		if !body_scope_is_ancestor(bc, bc.using_scopes[index], bc.current_scope) do continue
+		local := bc.using_locals[index]
+		type  := p.locals[local].type_id
+		if p.types[type].kind == .Pointer do type = p.types[type].element_type
+		if p.types[type].kind == .Struct {
+			dereferences: [MAX_USING_DEREF_DEPTH]u32
+			dereference_count         := u32(0)
+			field_type, offset, found := lookup_struct_field_path(p, type, name, true, dereferences, &dereference_count)
+			if found {
+				field := register_using_field(p, name, field_type, offset, dereferences, dereference_count)
+				f.ast.nodes[node].a  = local + 1
+				f.node_symbols[node] = node_sym_encode_using_field(field)
+				return field_type, true
+			}
+		}
+	}
+
+	if index, found := body_lookup_local_const(bc, name); found {
+		return check_local_constant_reference(bc, node, expected, index, false)
+	}
+
+	symbol := lookup_module_symbol_in_file(p, bc.module_index, bc.file_index, name)
+	if symbol == 0 && (name == "type_info" || name == "field_note") && p.prelude_module != 0 {
+		symbol = lookup_module_symbol(p, p.prelude_module, name)
+	}
+	if symbol != 0 do return check_module_reference(bc, node, expected, symbol, false)
+
+	if builtin := builtin_lookup(name); builtin != 0 do return check_builtin_reference(bc, node, name, builtin)
+
+	// A polymorphic value parameter can also be used as an expression.
+	if value_type, value, found := lookup_poly_val_binding(p, name); found {
+		if p.parallel_mode {
+			p.parallel_abort = true
+			return TYPE_INVALID, false
+		}
+		if int(p.comptime_value_count) < len(p.comptime_values) {
+			constant := comptime_value_add(p)
+			p.comptime_values[constant] = poly_value_constant(p, value_type, value)
+			f.node_symbols[node]        = COMPTIME_SYMBOL_BASE + constant
+		}
+		return value_type, true
+	}
+
+	type := primitive_type_lookup(name)
+	if type == TYPE_INVALID do type = prelude_type_lookup(p, name)
+	if type == TYPE_INVALID && p.poly_binding_count > 0 {
+		bound_type, found := lookup_poly_binding(p, name)
+		if found do type = bound_type
+	}
+	if type != TYPE_INVALID {
+		f.node_symbols[node] = node_sym_encode_type(type)
+		return TYPE_TYPEID, true
+	}
+	if p.waiting_mode {
+		p.waiting_hit = true
+		return TYPE_INVALID, false
+	}
+	program_error_named(p, bc.file_index, n.token, "", name, " is not declared", "E6008")
+	suggest_name(bc, name)
+	return TYPE_INVALID, false
+}
+
+rewrite_scope_reference :: proc(n: ^parser.Ast_Node) {
+	// Lowering, WASM and `#run` must all see a direct reference in the cloned expansion.
+	n.kind   = .Expr_Ident
+	n.a      = parser.NO_NODE
+	n.flags &= ~parser.NODE_FLAG_LOCAL_SCOPE
+}
+
+check_scope_reference :: proc(bc: ^Body_Checker, node: u32, expected: Type_Id, target_scope: Scope_Id, member: string) -> (Type_Id, bool) {
+	p := bc.program
+	f := &p.files[bc.file_index]
+	n := &f.ast.nodes[node]
+	local_only := (n.flags & parser.NODE_FLAG_LOCAL_SCOPE) != 0
+	if index, found := body_lookup_local_in_scope(bc, target_scope, member, local_only); found {
+		if body_bindings(bc)[index].is_scope_param {
+			program_error(p, bc.file_index, n.token, "Scope is a compile-time-only type and can only be used in #expand parameters", "E5008")
+			return TYPE_INVALID, false
+		}
+		local := body_bindings(bc)[index].local_id
+		rewrite_scope_reference(n)
+		f.node_symbols[node] = LOCAL_SYMBOL_BASE + local
+		result := p.locals[local].type_id
+		if binding := &body_bindings(bc)[index]; binding.marks != 0 do body_binding_use(bc, binding)
+		return result, true
+	}
+	if index, found := body_lookup_local_const_in_scope(bc, target_scope, member, local_only); found {
+		return check_local_constant_reference(bc, node, expected, index, true)
+	}
+	if local_only {
+		program_error_named(p, bc.file_index, n.token, "", member, " is not declared directly in this scope", "E4087")
+		return TYPE_INVALID, false
+	}
+
+	target_file   := body_lex_scopes(bc)[target_scope].file_index
+	target_module := body_lex_scopes(bc)[target_scope].module_index
+	symbol        := lookup_module_symbol_in_file(p, target_module, target_file, member)
+	if symbol == 0 {
+		program_error_named(p, bc.file_index, n.token, "", member, " is not declared", "E6008")
+		suggest_file_name(p, target_module, target_file, member)
+		return TYPE_INVALID, false
+	}
+	rewrite_scope_reference(n)
+	return check_module_reference(bc, node, expected, symbol, true)
+}
+
+check_import_reference :: proc(bc: ^Body_Checker, node: u32, expected: Type_Id, target_module: Module_Id, base_name: string, member: string) -> (Type_Id, bool) {
+	p     := bc.program
+	token := p.files[bc.file_index].ast.nodes[node].token
+	if p.modules[target_module].is_intrinsics {
+		builtin := intrinsic_lookup(member)
+		if builtin == 0 {
+			program_error_named(p, bc.file_index, token, "`base:intrinsics` has no intrinsic ", member, "", "E4088")
+			return TYPE_INVALID, false
+		}
+		return check_builtin_reference(bc, node, member, builtin)
+	}
+	if p.modules[target_module].path == "base:compiler" {
+		if builtin := compiler_builtin_lookup(member); builtin != 0 do return check_builtin_reference(bc, node, member, builtin)
+	}
+
+	symbol := lookup_module_symbol(p, target_module, member)
+	if symbol == 0 {
+		program_error_named_two(p, bc.file_index, token, "the module ", base_name, " has no declaration ", member, "", "E4089")
+		suggest_module_member(p, target_module, bc.file_index, member)
+		return TYPE_INVALID, false
+	}
+	if target_module != bc.module_index && (p.symbols[symbol].is_private || p.symbols[symbol].is_private_file) {
+		program_error_named(p, bc.file_index, token, "", member, " is private to its source module", "E4090")
+		return TYPE_INVALID, false
+	}
+	return check_module_reference(bc, node, expected, symbol, true)
+}
+
+check_named_enum_member :: proc(bc: ^Body_Checker, token: u32, type: Type_Id, member: string) -> (Type_Id, bool) {
+	p := bc.program
+	if _, found := lookup_enum_member(p, type, member); !found {
+		program_error_lacks(p, bc.file_index, token, type, "member", member, "E4086")
+		return TYPE_INVALID, false
+	}
+	return type, true
+}
+
+check_selector_reference :: proc(bc: ^Body_Checker, f: ^Source_File, node: u32, expected: Type_Id) -> (Type_Id, bool) {
+	p      := bc.program
+	n      := &f.ast.nodes[node]
+	token  := f.ast.tokens[n.token]
+	member := f.ast.source[token.start:token.start + token.length]
+	if n.a == parser.NO_NODE {
+		enum_type, found := implicit_enum_member(p, expected, member)
+		if enum_type == TYPE_INVALID {
+			program_error(p, bc.file_index, n.token, "cannot infer enum type for dot shorthand", "E4085")
+			return TYPE_INVALID, false
+		}
+		if !found {
+			program_error_lacks(p, bc.file_index, n.token, enum_type, "member", member, "E4086")
+			return TYPE_INVALID, false
+		}
+		return enum_type, true
+	}
+
+	local_base_index := -1
+	base_node        := &f.ast.nodes[n.a]
+	if base_node.kind == .Expr_Ident {
+		base_token := f.ast.tokens[base_node.token]
+		base_name  := f.ast.source[base_token.start:base_token.start + base_token.length]
+		if bc.comptime_for_count > 0 {
+			if index, found := body_lookup_comptime_for(bc, base_name); found {
+				result := check_comptime_for_selector(bc, node, index, member)
+				if result == TYPE_INVALID do return TYPE_INVALID, false
+				return result, true
+			}
+		}
+
+		local_base_index = body_find_local_binding(bc, base_name)
+		if local_base_index >= 0 {
+			binding := &body_bindings(bc)[local_base_index]
+			if binding.is_scope_param do return check_scope_reference(bc, node, expected, binding.bound_scope_id, member)
+		} else {
+			if target_module, found := lookup_import(p, bc.file_index, base_name); found {
+				return check_import_reference(bc, node, expected, target_module, base_name, member)
+			}
+			if bound_type, found := lookup_poly_binding(p, base_name); found {
+				ensure_type_layout(p, bound_type)
+				if p.types[bound_type].kind == .Enum do return check_named_enum_member(bc, n.token, bound_type, member)
+			}
+
+			symbol := lookup_module_symbol_in_file(p, bc.module_index, bc.file_index, base_name)
+			type   := TYPE_INVALID
+			if symbol != 0 && p.symbols[symbol].kind == .Type {
+				type = resolve_type_symbol(p, symbol)
+			} else if symbol == 0 {
+				// A primitive enumeration: `Atomic_Memory_Order.Release`.
+				type = primitive_type_lookup(base_name)
+			}
+			if type != TYPE_INVALID {
+				ensure_type_layout(p, type)
+				if p.types[type].kind == .Enum do return check_named_enum_member(bc, n.token, type, member)
+			}
+		}
+	}
+	if base_node.kind == .Expr_Selector && base_node.a != parser.NO_NODE {
+		// Qualified enum `mod.EnumType.Member`.
+		module_node := &f.ast.nodes[base_node.a]
+		if module_node.kind == .Expr_Ident {
+			if target_module, found := lookup_import(p, bc.file_index, node_tok_text(p, bc.file_index, module_node.token)); found {
+				symbol := lookup_module_symbol(p, target_module, node_tok_text(p, bc.file_index, base_node.token))
+				if symbol != 0 && p.symbols[symbol].kind == .Type {
+					type := resolve_type_symbol(p, symbol)
+					ensure_type_layout(p, type)
+					if p.types[type].kind == .Enum do return check_named_enum_member(bc, n.token, type, member)
+				}
+			}
+		}
+	}
+
+	if (n.flags & parser.NODE_FLAG_LOCAL_SCOPE) != 0 {
+		program_error(p, bc.file_index, n.token, "#local selector can only be used on a Scope", "E4091")
+		return TYPE_INVALID, false
+	}
+
+	result := TYPE_INVALID
+	bt: Type_Id
+	if local_base_index >= 0 {
+		binding := &body_bindings(bc)[local_base_index]
+		if binding.marks != 0 do body_binding_use(bc, binding)
+		local := binding.local_id
+		bind_local_reference(bc, f, n.a, local)
+		bt = p.locals[local].type_id
+		f.node_types[n.a] = bt
+	} else {
+		bt = check_expr(bc, n.a, TYPE_INVALID)
+	}
+	if bt == TYPE_INVALID do return TYPE_INVALID, false
+	if bt == TYPE_TYPEID && member == "kind" && node_sym_is_type(f.node_symbols[n.a]) {
+		ttid    := node_sym_type_id(f.node_symbols[n.a])
+		tk_enum := comptime_get_type_kind_enum(p)
+		tk      := p.types[type_unwrap_distinct(p, ttid)].kind
+		cid     := comptime_commit_simple(p, Comptime_Value {kind = .Int, type_id = tk_enum, int_val = i64(u32(tk))})
+		f.node_symbols[node] = COMPTIME_SYMBOL_BASE + cid
+		result = tk_enum
+	} else {
+		if p.types[bt].kind == .Pointer || p.types[bt].kind == .Rel_Pointer {
+			bt = p.types[bt].element_type
+		}
+		ensure_type_layout(p, bt)
+		if p.types[bt].kind == .Distinct do bt = selector_record_base(p, bt)
+		if p.types[bt].kind == .Atomic {
+			abi := u32(0)
+			if member == "load" do abi = BUILTIN_ATOMIC_LOAD
+			else if member == "store" do abi = BUILTIN_ATOMIC_STORE
+			else if member == "add" do abi = BUILTIN_ATOMIC_ADD
+			else if member == "sub" do abi = BUILTIN_ATOMIC_SUB
+			else if member == "and" do abi = BUILTIN_ATOMIC_AND
+			else if member == "or" do abi = BUILTIN_ATOMIC_OR
+			else if member == "xor" do abi = BUILTIN_ATOMIC_XOR
+			else if member == "exchange" do abi = BUILTIN_ATOMIC_EXCHANGE
+			else if member == "compare_exchange" do abi = BUILTIN_ATOMIC_CAS
+			if abi == 0 {
+				program_error_named(p, bc.file_index, n.token, "`Atomic` has no method ", member, "", "E4092")
+				return TYPE_INVALID, false
+			}
+			f.node_symbols[node] = BUILTIN_SYMBOL_BASE + abi
+			result = bt
+		} else if p.types[type_unwrap_distinct(p, bt)].kind == .Bit_Field {
+			ubt        := type_unwrap_distinct(p, bt)
+			fid, found := lookup_bit_field_member(p, ubt, member)
+			if !found {
+				program_error_lacks(p, bc.file_index, n.token, bt, "member", member, "E4086")
+				return TYPE_INVALID, false
+			}
+			f.node_symbols[node] = fid
+			result = p.fields[fid].type_id
+		} else if p.types[bt].kind == .Bit_Set && (member == "first" || member == "last") {
+			result = p.types[bt].element_type
+		} else if p.types[bt].is_soa {
+			soa_t := p.types[bt]
+			st    := p.types[soa_t.element_type]
+			found := false
+
+			for k in u32(0)..<st.field_count {
+				sf := p.fields[st.first_field + k]
+				if sf.name == member {
+					found = true
+					if p.parallel_mode {
+						p.parallel_abort = true
+						return TYPE_INVALID, false
+					}
+					col_t   := type_array(p, sf.type_id, soa_t.array_length) if soa_t.kind == .Array else type_pointer(p, sf.type_id, true)
+					col_off := p.fields[soa_t.first_field + k].offset if soa_t.kind == .Array else (k * 8)
+					syn_fid := field_add(p)
+					p.fields[syn_fid]    = Field_Info {name = member, type_id = col_t, offset = col_off}
+					f.node_symbols[node] = syn_fid
+					result = col_t
+					break
+				}
+			}
+
+			if !found {
+				program_error_lacks(p, bc.file_index, n.token, bt, "column", member, "E4093")
+				return TYPE_INVALID, false
+			}
+		} else if p.types[bt].kind == .Slice && f.node_types[n.a] == bt && p.types[bt].index_enum == 0 {
+			row := type_unwrap_distinct(p, p.types[bt].element_type)
+			if p.types[row].kind != .Struct {
+				program_error_lacks(p, bc.file_index, n.token, bt, "column", member, "E4093")
+				return TYPE_INVALID, false
+			}
+			field, found := lookup_struct_field(p, row, member)
+			if !found {
+				program_error_lacks(p, bc.file_index, n.token, row, "field", member, "E4094")
+				return TYPE_INVALID, false
+			}
+			f.node_symbols[node] = field
+			result = type_column(p, p.fields[field].type_id, p.types[row].size)
+		} else if (p.types[bt].kind == .Array || p.types[bt].kind == .Simd) && (member == "x" || member == "y" || member == "z" || member == "w" || member == "r" || member == "g" || member == "b" || member == "a") {
+			sw_idx := u32(0)
+			if member == "y" || member == "g" do sw_idx = 1
+			else if member == "z" || member == "b" do sw_idx = 2
+			else if member == "w" || member == "a" do sw_idx = 3
+			if sw_idx >= p.types[bt].array_length {
+				program_error(p, bc.file_index, n.token, "array swizzle index exceeds array length", "E4095")
+				return TYPE_INVALID, false
+			}
+			elem_t := p.types[bt].element_type
+			ensure_type_layout(p, elem_t)
+			if p.parallel_mode {
+				p.parallel_abort = true
+				return TYPE_INVALID, false
+			}
+			syn_fid := field_add(p)
+			p.fields[syn_fid]    = Field_Info {name = member, type_id = elem_t, offset = sw_idx * p.types[elem_t].size}
+			f.node_symbols[node] = syn_fid
+			result = elem_t
+		} else if p.types[bt].kind != .Struct && p.types[bt].kind != .Any {
+			program_error(p, bc.file_index, n.token, "field selector requires a struct or pointer to struct", "E4096")
+			return TYPE_INVALID, false
+		} else {
+			fid, found := lookup_struct_field(p, bt, member)
+			if found {
+				base_cid := u32(0)
+				bsym     := f.node_symbols[n.a]
+				// The symbol of a selector base is a field, unless the base is `module.NAME`.
+				base_ast := f.ast.nodes[n.a]
+				base_holds_symbol := base_ast.kind == .Expr_Ident || (base_ast.kind == .Expr_Selector && base_ast.a != parser.NO_NODE && f.ast.nodes[base_ast.a].kind == .Expr_Ident && f.node_types[base_ast.a] == TYPE_INVALID)
+				if node_sym_is_comptime(bsym) {
+					base_cid = bsym - COMPTIME_SYMBOL_BASE
+				} else if base_holds_symbol && bsym > 0 && bsym < COMPTIME_SYMBOL_BASE && p.symbols[bsym].kind == .Const && p.symbols[bsym].kind_data.constant.comptime_id != 0 {
+					base_cid = p.symbols[bsym].kind_data.constant.comptime_id
+				}
+				// Only fold fields of inline `#run` expressions (`node_sym_is_comptime(bsym)`), which never run
+				// in `parallel_mode`. Fields of module constants (`C.field`) keep `fid` so 1-thread and
+				// multi-thread builds emit identical IR.
+				if node_sym_is_comptime(bsym) && base_cid != 0 && base_cid < p.comptime_value_count && p.comptime_values[base_cid].kind == .Object {
+					rel := fid - p.types[bt].first_field
+					if fv, fok := constant_object_field(p, p.comptime_values[base_cid], rel); fok {
+						fcid := comptime_commit_value(p, nil, fv)
+						if fcid != 0 {
+							run_value_record(p, bc.proc_symbol, p.fields[fid].type_id, fcid)
+							f.node_symbols[node] = COMPTIME_SYMBOL_BASE + fcid
+						} else {
+							f.node_symbols[node] = fid
+						}
+					} else {
+						f.node_symbols[node] = fid
+					}
+				} else {
+					f.node_symbols[node] = fid
+				}
+				result = p.fields[fid].type_id
+			} else {
+				derefs: [MAX_USING_DEREF_DEPTH]u32
+				dcount := u32(0)
+				dft, dfoff, dfound := lookup_struct_field_path(p, bt, member, true, derefs, &dcount)
+				if !dfound {
+					program_error_lacks(p, bc.file_index, n.token, bt, "field", member, "E4094")
+					suggest_field(p, bt, member, bc.file_index)
+					return TYPE_INVALID, false
+				}
+				syn_fid := register_using_field(p, member, dft, dfoff, derefs, dcount)
+				f.node_symbols[node] = syn_fid
+				result = dft
+			}
+		}
+	}
+	return result, true
+}

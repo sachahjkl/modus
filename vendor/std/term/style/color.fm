@@ -16,7 +16,7 @@
 
 // The six levels of each channel in the 6x6x6 cube of the 256-color palette.
 @(private = "file")
-CUBE_LEVELS :: [6]int{0, 95, 135, 175, 215, 255}
+CUBE_LEVELS :: [6]int {0, 95, 135, 175, 215, 255}
 
 // Below this OKLCH chroma a color reads as a grey.
 @(private = "file")
@@ -28,13 +28,13 @@ BRIGHT_LIGHTNESS :: f32(0.62)
 
 @(private = "file")
 oklab_of :: proc "contextless" (value: u32) -> color.Oklab {
-	return color.oklab_from_srgb8(color.Srgb8{r = u8(value >> 16), g = u8(value >> 8), b = u8(value), a = 255})
+	return color.oklab_from_srgb8(color.Srgb8 {r = u8(value >> 16), g = u8(value >> 8), b = u8(value), a = 255})
 }
 
 @(private = "file")
 oklab_distance :: proc "contextless" (first: color.Oklab, second: color.Oklab) -> f32 {
-	lightness := first.lightness - second.lightness
-	green_red := first.green_red - second.green_red
+	lightness   := first.lightness - second.lightness
+	green_red   := first.green_red - second.green_red
 	blue_yellow := first.blue_yellow - second.blue_yellow
 	return lightness * lightness + green_red * green_red + blue_yellow * blue_yellow
 }
@@ -42,26 +42,28 @@ oklab_distance :: proc "contextless" (first: color.Oklab, second: color.Oklab) -
 @(private = "file")
 cube_level_index :: proc "contextless" (channel: int) -> int {
 	levels := CUBE_LEVELS
-	best := 0
-	for index in 1 ..< len(levels) {
+	best   := 0
+
+	for index in 1..<len(levels) {
 		if abs(levels[index] - channel) < abs(levels[best] - channel) do best = index
 	}
+
 	return best
 }
 
 // Returns the index (16..255) of the 256-color palette for the color 0xRRGGBB.
 palette_256_index :: proc "contextless" (value: u32) -> int {
-	levels := CUBE_LEVELS
-	red := int((value >> 16) & 0xFF)
-	green := int((value >> 8) & 0xFF)
-	blue := int(value & 0xFF)
-	red_index := cube_level_index(red)
+	levels      := CUBE_LEVELS
+	red         := int((value >> 16) & 0xFF)
+	green       := int((value >> 8) & 0xFF)
+	blue        := int(value & 0xFF)
+	red_index   := cube_level_index(red)
 	green_index := cube_level_index(green)
-	blue_index := cube_level_index(blue)
-	cube := u32(levels[red_index] << 16 | levels[green_index] << 8 | levels[blue_index])
+	blue_index  := cube_level_index(blue)
+	cube        := u32(levels[red_index] << 16 | levels[green_index] << 8 | levels[blue_index])
 
 	// The grey ramp holds 8, 18, ..., 238.
-	average := (red + green + blue) / 3
+	average    := (red + green + blue) / 3
 	grey_index := 23
 	if average < 8 {
 		grey_index = 0
@@ -70,7 +72,7 @@ palette_256_index :: proc "contextless" (value: u32) -> int {
 		if grey_index > 23 do grey_index = 23
 	}
 	grey_level := u32(8 + 10 * grey_index)
-	grey := grey_level << 16 | grey_level << 8 | grey_level
+	grey       := grey_level << 16 | grey_level << 8 | grey_level
 
 	target := oklab_of(value)
 	if oklab_distance(target, oklab_of(grey)) < oklab_distance(target, oklab_of(cube)) do return 232 + grey_index
@@ -80,11 +82,13 @@ palette_256_index :: proc "contextless" (value: u32) -> int {
 // The OKLCH hue, in turns, of the bright primaries of the 16-color palette, in the order of their indices 1..6.
 @(private = "file")
 primary_hues_make :: proc() -> [6]f64 {
-	primaries := [6]u32{0xFF0000, 0x00FF00, 0xFFFF00, 0x0000FF, 0xFF00FF, 0x00FFFF}
+	primaries := [6]u32 {0xFF0000, 0x00FF00, 0xFFFF00, 0x0000FF, 0xFF00FF, 0x00FFFF}
 	hues: [6]f64
+
 	for primary, index in primaries {
 		hues[index] = f64(color.oklch_from_oklab(oklab_of(primary)).hue)
 	}
+
 	return hues
 }
 
@@ -104,6 +108,7 @@ palette_16_index :: proc "contextless" (value: u32) -> int {
 	hues := PRIMARY_HUES
 	best := 0
 	best_distance := 1.0
+
 	for hue, index in hues {
 		distance := abs(f64(math.shortest_turn_delta(lch.hue, math.Turns(hue))))
 		if distance < best_distance {
@@ -111,6 +116,7 @@ palette_16_index :: proc "contextless" (value: u32) -> int {
 			best_distance = distance
 		}
 	}
+
 	if lab.lightness >= BRIGHT_LIGHTNESS do return 9 + best
 	return 1 + best
 }

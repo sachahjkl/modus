@@ -1,0 +1,202 @@
+#module build_profile
+
+#import "std:memory"
+#import "std:slice"
+
+Call_Kind :: enum u8 { Direct, Tail_Jump, Address }
+
+Call_Edge :: struct {
+	source, target: int,
+	kind: Call_Kind,
+}
+
+Call_Link :: struct {
+	procedure: int,
+	kind:      Call_Kind,
+	sites:     int,
+}
+
+Call_Index :: struct {
+	starts: []int,
+	links:  []Call_Link,
+}
+
+Call_Graph :: struct {
+	outgoing, incoming: Call_Index,
+}
+
+call_links :: proc(index: ^Call_Index, procedure: int) -> []Call_Link {
+	if procedure < 0 || procedure >= len(index.starts) - 1 do return nil
+	return index.links[index.starts[procedure]:index.starts[procedure + 1]]
+}
+
+// Uses observations as scratch storage. Each link keeps its kind and its site count.
+call_graph :: proc(count: int, observations: []Call_Edge, allocator: Allocator) -> (Call_Graph, memory.Allocator_Error) {
+	if count < 0 || count == max(int) do return {}, .Invalid_Argument
+
+	for edge in observations {
+		if edge.source < 0 || edge.source >= count || edge.target < 0 || edge.target >= count do return {}, .Invalid_Argument
+	}
+
+	outgoing, error := call_index(count, observations, false, allocator)
+	if error != .None do return {}, error
+	incoming, incoming_error := call_index(count, observations, true, allocator)
+	if incoming_error != .None {
+		call_index_destroy(outgoing, allocator)
+		return {}, incoming_error
+	}
+	return {.outgoing, .incoming}
+}
+
+call_graph_destroy :: proc(graph: ^Call_Graph, allocator: Allocator) {
+	call_index_destroy(graph.outgoing, allocator)
+	call_index_destroy(graph.incoming, allocator)
+	graph^ = {}
+}
+
+@(private = "file")
+call_index_destroy :: proc(index: Call_Index, allocator: Allocator) {
+	memory.free_slice(index.starts, allocator)
+	memory.free_slice(index.links, allocator)
+}
+
+@(private = "file")
+call_index :: proc(count: int, observations: []Call_Edge, reverse: bool, allocator: Allocator) -> (Call_Index, memory.Allocator_Error) {
+	if reverse {
+		for &edge in observations do edge.source, edge.target = edge.target, edge.source
+	}
+	slice.sort_by(observations, proc(left, right: Call_Edge) -> bool {
+			if left.source != right.source do return left.source < right.source
+			if left.kind != right.kind do return u8(left.kind) < u8(right.kind)
+			return left.target < right.target
+		})
+	unique := 0
+
+	for edge, index in observations {
+		if index == 0 || edge != observations[index - 1] do unique += 1
+	}
+
+	starts, error := memory.make_slice(int, count + 1, allocator)
+	if error != .None do return {}, error
+	links, link_error := memory.make_slice_non_zeroed(Call_Link, unique, allocator)
+	if link_error != .None {
+		memory.free_slice(starts, allocator)
+		return {}, link_error
+	}
+
+	used := 0
+
+	for edge, index in observations {
+		if index > 0 && edge == observations[index - 1] {
+			links[used - 1].sites += 1
+		} else {
+			links[used] = {edge.target, edge.kind, 1}
+			starts[edge.source + 1] += 1
+			used += 1
+		}
+	}
+
+	for node in 1..<len(starts) do starts[node] += starts[node - 1]
+
+	return {.starts, .links}
+}
+
+Call_Path_Node :: struct {
+	length: int, // Includes the root. Zero means no observed path.
+	kind:   Call_Kind, // Edge from the previous row. Undefined for the root.
+}
+
+Call_Paths :: struct {
+	nodes: []Call_Path_Node,
+	@(private) ancestors: []int,
+}
+
+// Builds a shortest observed path from any explicit root. Equal paths follow root and link order.
+// The ancestor index skips directly to a visible row without walking the full path.
+call_paths :: proc(index: ^Call_Index, roots: []int, queue: []int, allocator: Allocator) -> (Call_Paths, memory.Allocator_Error) {
+	count := len(index.starts) - 1
+	if count < 0 || len(queue) < count do return {}, .Invalid_Argument
+
+	for root in roots {
+		if root < 0 || root >= count do return {}, .Invalid_Argument
+	}
+
+	nodes, error := memory.make_slice(Call_Path_Node, count, allocator)
+	if error != .None do return {}, error
+	parents, parent_error := memory.make_slice_non_zeroed(int, count, allocator)
+	if parent_error != .None {
+		memory.free_slice(nodes, allocator)
+		return {}, parent_error
+	}
+	defer memory.free_slice(parents, allocator)
+
+	used, longest := 0, 0
+
+	for root in roots {
+		if nodes[root].length != 0 do continue
+		nodes[root].length = 1
+		parents[root]      = root
+		queue[used]        = root
+		used   += 1
+		longest = 1
+	}
+
+	for next := 0; next < used; next += 1 {
+		source := queue[next]
+
+		for link in call_links(index, source) {
+			if nodes[link.procedure].length != 0 do continue
+			longest = nodes[source].length + 1
+			nodes[link.procedure]   = {longest, link.kind}
+			parents[link.procedure] = source
+			queue[used] = link.procedure
+			used       += 1
+		}
+	}
+
+	levels := 0
+
+	for difference := longest - 1; difference > 0; difference /= 2 do levels += 1
+
+	if levels == 0 do return { .nodes }
+	if count > max(int) / levels {
+		memory.free_slice(nodes, allocator)
+		return {}, .Out_Of_Memory
+	}
+	ancestors, ancestor_error := memory.make_slice_non_zeroed(int, count * levels, allocator)
+	if ancestor_error != .None {
+		memory.free_slice(nodes, allocator)
+		return {}, ancestor_error
+	}
+
+	for node in queue[:used] do ancestors[node] = parents[node]
+
+	for level in 1..<levels {
+		previous := (level - 1) * count
+		current  := level * count
+
+		for node in queue[:used] do ancestors[current + node] = ancestors[previous + ancestors[previous + node]]
+	}
+
+	return {.nodes, .ancestors}
+}
+
+call_paths_destroy :: proc(paths: ^Call_Paths, allocator: Allocator) {
+	memory.free_slice(paths.nodes, allocator)
+	memory.free_slice(paths.ancestors, allocator)
+	paths^ = {}
+}
+
+call_path_procedure :: proc(paths: ^Call_Paths, target, row: int) -> int {
+	count := len(paths.nodes)
+	if target < 0 || target >= count || row < 0 || row >= paths.nodes[target].length do return -1
+	ancestor := target
+	level    := 0
+
+	for difference := paths.nodes[target].length - 1 - row; difference > 0; difference /= 2 {
+		if difference & 1 != 0 do ancestor = paths.ancestors[level * count + ancestor]
+		level += 1
+	}
+
+	return ancestor
+}

@@ -17,77 +17,77 @@
 	}
 
 	@(private = "file")
-	fiber_swap_context_sysv :: #asm "sysv" (from: ^Fiber_Frame, to: ^Fiber_Frame) [
-		from = %rax,
-		to   = %rcx,
+	fiber_swap_context_sysv :: #asm "sysv" (from: ^Fiber_Frame, to: ^Fiber_Frame)[
+		from = % rax,
+		to = % rcx,
 		#volatile,
-		#clobber %rdx,
-		#clobber %rbx,
-		#clobber %r12,
-		#clobber %r13,
-		#clobber %r14,
-		#clobber %r15,
-		#clobber %rdi,
-		#clobber %rsi,
+		#clobber % rdx,
+		#clobber % rbx,
+		#clobber % r12,
+		#clobber % r13,
+		#clobber % r14,
+		#clobber % r15,
+		#clobber % rdi,
+		#clobber % rsi,
 		#clobber memory,
-		#clobber %flags,
+		#clobber % flags,
 	] {
-		mov [%rax + 0],  %rsp
-		mov [%rax + 8],  %rbp
-		mov %rdx, [%rbp + 8]
-		mov [%rax + 16], %rdx
-		lea %rdx, [%rbp + 16]
-		mov [%rax + 24], %rdx
-		mov %rdx, [%rbp + 0]
-		mov [%rax + 32], %rdx
-		mov [%rax + 40], %rbx
-		mov [%rax + 48], %r12
-		mov [%rax + 56], %r13
-		mov [%rax + 64], %r14
-		mov [%rax + 72], %r15
-		mov [%rax + 80], %rdi
-		mov [%rax + 88], %rsi
+		mov[% rax + 0], % rsp
+		mov[% rax + 8], % rbp
+		mov % rdx, [% rbp + 8]
+		mov[% rax + 16], % rdx
+		lea % rdx, [% rbp + 16]
+		mov[% rax + 24], % rdx
+		mov % rdx, [% rbp + 0]
+		mov[% rax + 32], % rdx
+		mov[% rax + 40], % rbx
+		mov[% rax + 48], % r12
+		mov[% rax + 56], % r13
+		mov[% rax + 64], % r14
+		mov[% rax + 72], % r15
+		mov[% rax + 80], % rdi
+		mov[% rax + 88], % rsi
 
-		mov %rsp, [%rcx + 0]
-		mov %rbp, [%rcx + 8]
+		mov % rsp, [% rcx + 0]
+		mov % rbp, [% rcx + 8]
 	}
 } else {
 	// Low-level amd64 context switch saving caller registers into `from` and resuming `to`.
 	// `#asm`'s prologue/epilogue saves and restores callee-saved registers on each fiber's stack,
 	// while `from` also records a flat register snapshot for Linux signal hardware fault recovery.
 	@(private)
-	fiber_swap_context :: #asm(from: ^Fiber_Frame, to: ^Fiber_Frame) [
-		from = %rax,
-		to   = %rcx,
+	fiber_swap_context :: #asm(from: ^Fiber_Frame, to: ^Fiber_Frame)[
+		from = % rax,
+		to = % rcx,
 		#volatile,
-		#clobber %rdx,
-		#clobber %rbx,
-		#clobber %r12,
-		#clobber %r13,
-		#clobber %r14,
-		#clobber %r15,
-		#clobber %rdi,
-		#clobber %rsi,
+		#clobber % rdx,
+		#clobber % rbx,
+		#clobber % r12,
+		#clobber % r13,
+		#clobber % r14,
+		#clobber % r15,
+		#clobber % rdi,
+		#clobber % rsi,
 		#clobber memory,
-		#clobber %flags,
+		#clobber % flags,
 	] {
-		mov [%rax + 0],  %rsp
-		mov [%rax + 8],  %rbp
-		mov %rdx, [%rbp + 8]
-		mov [%rax + 16], %rdx
-		lea %rdx, [%rbp + 16]
-		mov [%rax + 24], %rdx
-		mov %rdx, [%rbp + 0]
-		mov [%rax + 32], %rdx
-		mov [%rax + 40], %rbx
-		mov [%rax + 48], %r12
-		mov [%rax + 56], %r13
-		mov [%rax + 64], %r14
-		mov [%rax + 72], %r15
-		mov [%rax + 80], %rdi
-		mov [%rax + 88], %rsi
+		mov[% rax + 0], % rsp
+		mov[% rax + 8], % rbp
+		mov % rdx, [% rbp + 8]
+		mov[% rax + 16], % rdx
+		lea % rdx, [% rbp + 16]
+		mov[% rax + 24], % rdx
+		mov % rdx, [% rbp + 0]
+		mov[% rax + 32], % rdx
+		mov[% rax + 40], % rbx
+		mov[% rax + 48], % r12
+		mov[% rax + 56], % r13
+		mov[% rax + 64], % r14
+		mov[% rax + 72], % r15
+		mov[% rax + 80], % rdi
+		mov[% rax + 88], % rsi
 
-		mov %rsp, [%rcx + 0]
-		mov %rbp, [%rcx + 8]
+		mov % rsp, [% rcx + 0]
+		mov % rbp, [% rcx + 8]
 	}
 }

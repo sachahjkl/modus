@@ -12,10 +12,10 @@ Interner :: struct {
 
 // Creates an empty `Interner` backed by allocator.
 interner_make :: proc(allocator: Allocator = context.allocator) -> Interner {
-	return Interner{
+	return Interner {
 		allocator = allocator,
-		strings   = Array(string){allocator = allocator},
-		indices   = Map(string, u32){allocator = allocator},
+		strings   = Array(string) {allocator = allocator},
+		indices   = Map(string, u32) {allocator = allocator},
 	}
 }
 
@@ -35,7 +35,7 @@ intern :: proc(interner: ^Interner, text: string, location := #caller_location) 
 	}
 
 	existing_index, found := map_get(&interner.indices, text)
-	if found do return interner.strings.data[int(existing_index)], .None
+	if found do return interner.strings.data[int(existing_index)]
 
 	cloned := ""
 	if len(text) > 0 {
@@ -44,8 +44,8 @@ intern :: proc(interner: ^Interner, text: string, location := #caller_location) 
 			bytes, alloc_err = memory.allocate_bytes(len(text), 1, interner.allocator, location)
 		}
 		if alloc_err != .None do return "", alloc_err
-		_ = memory.bytes_copy(bytes, transmute([]u8)text)
-		cloned = transmute(string)bytes
+		_      = memory.bytes_copy(bytes, transmute([]u8) text)
+		cloned = transmute(string) bytes
 	}
 
 	next_index := u32(interner.strings.count)
@@ -58,7 +58,7 @@ intern :: proc(interner: ^Interner, text: string, location := #caller_location) 
 		if len(cloned) > 0 do memory.free(cloned, interner.allocator, location)
 		return "", set_err
 	}
-	return cloned, .None
+	return cloned
 }
 
 // Looks up an already-interned string without inserting or allocating.
@@ -84,11 +84,13 @@ interner_len :: proc "contextless" (interner: ^Interner) -> int {
 // Releases all cloned strings in interner while keeping table and array capacities.
 interner_clear :: proc(interner: ^Interner, location := #caller_location) {
 	if interner == nil do return
+
 	for text in array_to_slice(&interner.strings) {
 		if len(text) > 0 {
 			memory.free(text, interner.allocator, location)
 		}
 	}
+
 	map_clear(&interner.indices)
 	array_clear(&interner.strings)
 }
@@ -96,11 +98,13 @@ interner_clear :: proc(interner: ^Interner, location := #caller_location) {
 // Releases all cloned strings and internal storage of interner through its Allocator.
 interner_destroy :: proc(interner: ^Interner, location := #caller_location) {
 	if interner == nil do return
+
 	for text in array_to_slice(&interner.strings) {
 		if len(text) > 0 {
 			memory.free(text, interner.allocator, location)
 		}
 	}
+
 	map_destroy(&interner.indices, location)
 	array_destroy(&interner.strings, location)
 }

@@ -9,6 +9,8 @@ Status: **Implemented on 2026-12-09.** Part of step 2 of [one_ir.md](one_ir.md):
 
 ## Decisions
 
+- **Unary plus preserves its operand.** Evaluate a memory-backed operand before writing the destination. A literal can read the previous value of that destination. Skip a chain of plus signs together so it consumes no extra stack per sign.
+
 - **An intrinsic with several results writes them to memory.** `Intrinsic` gives one value in rax. `cpuid` (four `u32`), the 128-by-64 `div` (quotient and remainder), `rdrand` and `rdseed` (value and carry) and `xgetbv` (two `u32`) take the address of the tuple as their last argument (`Cpuid`, `Divide_Wide`, `Random`, `Random_Seed`, `Read_Extended_Control`); the selector stores each register at the offset of the tuple, and the lowering checks those offsets (`tuple_has_offsets`). The tuple slot escapes into the intrinsic, so the passes keep it in memory and reload it after the intrinsic. *Refused:* an operation that names "register r of intrinsic v" — the allocator would need a value with no instruction of its own; and one intrinsic for each result — `cpuid` and `div` would run four or two times.
 - **`rep movsb` (`Repeat_Move_Bytes`) has no result.** It leaves rdi and rsi past the copied bytes and rcx at 0, so the lowering computes the tuple `(to + count, from + count, 0)`. The copy goes upward one byte after the other, so a destination one byte past its source repeats the first byte; a `Move_Memory` would copy as `memmove`. The allocator treats the intrinsic as a call that destroys rsi and rdi, so a procedure that preserves them saves them in its prologue ([../features/calling_conventions.md](../features/calling_conventions.md), "Selection in the IR").
 - **`cpuid` writes rbx**, which every ABI keeps across a call; the selector keeps it in r10, free as the allocator treats the intrinsic as a call.
@@ -35,8 +37,6 @@ Status: **Implemented on 2026-12-09.** Part of step 2 of [one_ir.md](one_ir.md):
 - **A call of a `base:compiler` procedure in compiled code did nothing** in the AST backend, and gave garbage (`tests/compiler_procedures_trap.fm`).
 
 ## Subtleties
-
-- **A field index can equal a constant symbol index.** The checker uses the same node slot for both tables. For a wide set, only an identifier or a module-qualified name can refer to a named constant. A selector on a typed value loads both words from the field, even when its index names a constant in the symbol table.
 
 - **The lane forms of vectors and the element-wise operators of arrays share one procedure** (`lower_elementwise_into`): the operands go to slots in the type of the result, a scalar fills each element, and each element follows the scalar rule of its type (`lower_arithmetic`).
 - **An operation that the lowering emits takes operands that are already emitted.** A release pass can hide an operand emitted after its user; debug selects the IR as lowered and fails.

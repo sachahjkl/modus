@@ -1,0 +1,179 @@
+#module ui
+
+#import "std:math"
+
+@(private)
+caption :: proc(state: ^Context, bounds: Rect, text: string, color: Color, centered: bool = false) {
+	if state.renderer == nil do return
+	x := bounds.left
+	if centered do x += max(0, (bounds.right - bounds.left - text_width(text, state.face, state.glyph_cache)) / 2)
+	paint_text(state, bounds, x, (bounds.top + bounds.bottom - line_height(state.face)) / 2, text, color)
+}
+
+label :: proc(state: ^Context, bounds: Rect, text: string) {
+	caption(state, bounds, text, state.theme.text)
+}
+
+// Draw a compact title across the panel.
+title :: proc(state: ^Context, bounds: Rect, text: string, focused: bool = true) {
+	theme := state.theme
+	edge  := theme.accent if focused else theme.inactive_border
+	box(state, bounds, theme.selection if focused else theme.pressed, edge)
+	inside := Rect {bounds.left + 5, bounds.top + 1, bounds.right - 1, bounds.bottom - 1}
+	caption(state, inside, text, theme.on_accent if focused else theme.inactive_text)
+}
+
+// Select one tab with the pointer, arrows, Home or End. Tab enters the strip once.
+tabs :: proc(state: ^Context, id: int, bounds: Rect, items: []string, selected: ^int) -> bool {
+	width := bounds.right - bounds.left
+	if len(items) == 0 || width < len(items) do return false
+	over     := register_control(state, id, bounds, false)
+	previous := selected^
+	if activate(state, id, over) && state.event.kind == .Release {
+		// Invert the rounded-down edge of the next tab.
+		selected^ = int((i128(state.x - bounds.left + 1) * i128(len(items)) - 1) / i128(width))
+	} else if state.focus == id && available(state) && state.event.kind == .Key_Down {
+		switch state.event.key {
+		case .Left: selected^ = (selected^ + len(items) - 1) % len(items)
+		case .Right: selected^ = (selected^ + 1) % len(items)
+		case .Home: selected^ = 0
+		case .End: selected^ = len(items) - 1
+		case:
+		}
+		if selected^ != previous do state.consumed = true
+	}
+
+	for text, index in items {
+		first := bounds.left + index * width / len(items)
+		last  := bounds.left + (index + 1) * width / len(items)
+		area  := Rect {first, bounds.top + 1, last - 1, bounds.bottom - 1}
+		color := state.theme.pressed
+		edge  := state.theme.inactive_border
+		if selected^ == index {
+			color = state.theme.selection
+			edge  = state.theme.accent
+			if state.focus == id do edge = state.theme.muted
+		} else if over && contains(area, state.x, state.y) {
+			color = state.theme.hover
+			edge  = state.theme.border
+		}
+		box(state, area, color, edge)
+		caption(state, area, text, state.theme.text if selected^ == index else state.theme.muted, true)
+	}
+
+	return previous != selected^
+}
+
+@(private)
+activate :: proc(state: ^Context, id: int, over: bool) -> bool {
+	if !available(state) || state.focus != id || id <= 0 do return false
+	if state.event.kind == .Release && state.active == id {
+		state.consumed = true
+		return over
+	}
+	return shortcut(state, .Enter) || shortcut(state, .Space)
+}
+
+@(private)
+frame_control :: proc(state: ^Context, id: int, bounds: Rect, over, disabled: bool) {
+	theme := state.theme
+	color := theme.surface
+	if over do color = theme.hover
+	if state.focus == id && !disabled do color = theme.selection
+	if state.active == id && over do color = theme.pressed
+	border := theme.accent if state.focus == id && !disabled else theme.border
+	box(state, bounds, color, border)
+}
+
+button :: proc(state: ^Context, id: int, bounds: Rect, text: string, disabled: bool = false) -> bool {
+	over := register_control(state, id, bounds, disabled)
+	frame_control(state, id, bounds, over, disabled)
+	caption(state, bounds, text, state.theme.muted if disabled else state.theme.text, true)
+	return !disabled && activate(state, id, over)
+}
+
+@(private)
+choice :: proc(state: ^Context, id: int, bounds: Rect, text: string, selected, exclusive, disabled: bool) -> bool {
+	over   := register_control(state, id, bounds, disabled)
+	middle := (bounds.top + bounds.bottom) / 2
+	left   := bounds.left
+	theme  := state.theme
+	ink    := theme.muted if disabled else theme.text
+	if bounds.right - left >= 18 && bounds.bottom - bounds.top >= 18 {
+		mark := Rect {left, middle - 8, left + 16, middle + 8}
+		frame_control(state, id, mark, over, disabled)
+		if selected {
+			color := theme.muted if disabled else theme.accent
+			if exclusive {
+				fill(state, {left + 4, middle - 4, left + 12, middle + 4}, color)
+			} else {
+				for step in 0..<10 {
+					offset := step if step < 4 else 6 - step
+					fill(state, {left + 3 + step, middle - 1 + offset, left + 5 + step, middle + 2 + offset}, color)
+				}
+			}
+		}
+	}
+	caption(state, {left + 22, bounds.top, bounds.right, bounds.bottom}, text, ink)
+	return !disabled && activate(state, id, over)
+}
+
+checkbox :: proc(state: ^Context, id: int, bounds: Rect, text: string, checked: ^bool, disabled: bool = false) -> bool {
+	if !choice(state, id, bounds, text, checked^, false, disabled) do return false
+	checked^ = !checked^
+	return true
+}
+
+radio :: proc(state: ^Context, id: int, bounds: Rect, text: string, selected: ^int, option: int, disabled: bool = false) -> bool {
+	if !choice(state, id, bounds, text, selected^ == option, true, disabled) || selected^ == option do return false
+	selected^ = option
+	return true
+}
+
+// Values use a normalized range from zero to one.
+progress :: proc(state: ^Context, bounds: Rect, fraction: f32) {
+	fill(state, bounds, state.theme.surface)
+	width  := bounds.right - bounds.left
+	extent := int(f32(width) * math.clamp(fraction, 0, 1) + 0.5)
+	fill(state, {bounds.left, bounds.top, bounds.left + extent, bounds.bottom}, state.theme.accent)
+}
+
+// Drag the thumb or use arrows, Home and End. Shift increases the step tenfold.
+slider :: proc(state: ^Context, id: int, bounds: Rect, fraction: ^f32, step: f32 = 0.01, disabled: bool = false) -> bool {
+	left  := bounds.left + 5
+	width := bounds.right - left - 5
+	if width <= 0 || bounds.bottom - bounds.top < 18 do return false
+	over     := register_control(state, id, bounds, disabled, .Resize_X)
+	previous := fraction^
+	event    := state.event
+	if !disabled && available(state) {
+		if state.active == id && (event.kind == .Move || event.kind == .Press || event.kind == .Release) {
+			fraction^      = math.clamp(f32(state.x - left) / f32(width), 0, 1)
+			state.consumed = true
+		} else if state.focus == id && event.kind == .Key_Down && (event.modifiers == {} || event.modifiers == { .Shift }) {
+			amount := step * 10 if .Shift in event.modifiers else step
+			switch event.key {
+			case .Left, .Down: fraction^ -= amount
+			case .Right, .Up: fraction^ += amount
+			case .Home: fraction^ = 0
+			case .End: fraction^ = 1
+			case: amount = 0
+			}
+			if amount != 0 {
+				fraction^      = math.clamp(fraction^, 0, 1)
+				state.consumed = true
+			}
+		} else if over && event.kind == .Wheel {
+			fraction^      = math.clamp(fraction^ + f32(event.wheel) * step, 0, 1)
+			state.consumed = true
+		}
+	}
+	middle := (bounds.top + bounds.bottom) / 2
+	progress(state, {left, middle - 2, left + width, middle + 2}, fraction^)
+	center := left + int(math.clamp(fraction^, 0, 1) * f32(width) + 0.5)
+	color  := state.theme.text
+	if over || state.focus == id do color = state.theme.accent
+	if disabled do color = state.theme.muted
+	fill(state, {center - 5, middle - 9, center + 5, middle + 9}, color)
+	return fraction^ != previous
+}

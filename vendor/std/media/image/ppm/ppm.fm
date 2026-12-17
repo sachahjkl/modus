@@ -33,18 +33,19 @@
 @(private)
 write_decimal_uint :: proc "contextless" (destination: []u8, position: ^int, value: int) {
 	digits: [20]u8
-	count := 0
+	count     := 0
 	remaining := value
 	if remaining == 0 {
 		digits[0] = '0'
-		count = 1
+		count     = 1
 	} else {
 		for remaining > 0 {
 			digits[count] = u8('0' + (remaining % 10))
-			count += 1
-			remaining /= 10
+			count        += 1
+			remaining    /= 10
 		}
 	}
+
 	for index := count - 1; index >= 0; index -= 1 {
 		destination[position^] = digits[index]
 		position^ += 1
@@ -71,17 +72,20 @@ ppm_read_uint :: proc "contextless" (data: []u8, cursor: ^int) -> (value: int, o
 			break
 		}
 	}
+
 	if cursor^ >= len(data) do return 0, false
-	start := cursor^
+	start       := cursor^
 	accumulator := 0
+
 	for cursor^ < len(data) {
 		current := data[cursor^]
 		if current < '0' || current > '9' do break
 		digit := int(current - '0')
 		if accumulator > (image.MAX_IMAGE_DIMENSION * 16 - digit) / 10 do return 0, false
 		accumulator = accumulator * 10 + digit
-		cursor^ += 1
+		cursor^    += 1
 	}
+
 	if cursor^ == start do return 0, false
 	return accumulator, true
 }
@@ -94,24 +98,24 @@ encode :: proc(img: image.Image, allocator: Allocator = context.allocator, locat
 	}
 
 	header_buffer: [64]u8
-	header_length := 0
+	header_length   := 0
 	header_buffer[0] = 'P'
 	header_buffer[1] = '6'
 	header_buffer[2] = '\n'
-	header_length = 3
+	header_length    = 3
 	write_decimal_uint(header_buffer[:], &header_length, img.width)
 	header_buffer[header_length] = ' '
 	header_length += 1
 	write_decimal_uint(header_buffer[:], &header_length, img.height)
-	header_buffer[header_length] = '\n'
+	header_buffer[header_length]     = '\n'
 	header_buffer[header_length + 1] = '2'
 	header_buffer[header_length + 2] = '5'
 	header_buffer[header_length + 3] = '5'
 	header_buffer[header_length + 4] = '\n'
 	header_length += 5
 
-	pixel_count := img.width * img.height
-	total_size := header_length + pixel_count * 3
+	pixel_count       := img.width * img.height
+	total_size        := header_length + pixel_count * 3
 	output, alloc_err := memory.allocate_bytes_non_zeroed(total_size, 1, allocator, location)
 	if alloc_err == .Mode_Not_Implemented {
 		output, alloc_err = memory.allocate_bytes(total_size, 1, allocator, location)
@@ -123,46 +127,49 @@ encode :: proc(img: image.Image, allocator: Allocator = context.allocator, locat
 
 	_ = memory.bytes_copy(output[:header_length], header_buffer[:header_length])
 	write_offset := header_length
-	for pixel_index in 0 ..< pixel_count {
+
+	for pixel_index in 0..<pixel_count {
 		src := pixel_index * 4
-		output[write_offset] = img.pixels[src]
+		output[write_offset]     = img.pixels[src]
 		output[write_offset + 1] = img.pixels[src + 1]
 		output[write_offset + 2] = img.pixels[src + 2]
 		write_offset += 3
 	}
-	return output, .None
+
+	return output
 }
 
 // Decodes a binary P6 PPM image (maxval 255) into an RGBA8 `image.Image` (alpha = 255).
 decode :: proc(data: []u8, allocator: Allocator = context.allocator, location := #caller_location) -> (img: image.Image, error: image.Image_Error) {
-	if allocator.procedure == nil do return image.Image{}, .Invalid_Argument
-	if len(data) < 2 do return image.Image{}, .Truncated_Input
-	if data[0] != 'P' || data[1] != '6' do return image.Image{}, .Invalid_Signature
+	if allocator.procedure == nil do return image.Image {}, .Invalid_Argument
+	if len(data) < 2 do return image.Image {}, .Truncated_Input
+	if data[0] != 'P' || data[1] != '6' do return image.Image {}, .Invalid_Signature
 
-	cursor := 2
-	width := ppm_read_uint(data, &cursor) or { return image.Image{}, .Invalid_Header }
-	height := ppm_read_uint(data, &cursor) or { return image.Image{}, .Invalid_Header }
-	max_value := ppm_read_uint(data, &cursor) or { return image.Image{}, .Invalid_Header }
-	if max_value != 255 do return image.Image{}, .Unsupported_Format
-	if cursor >= len(data) || !is_ppm_whitespace(data[cursor]) do return image.Image{}, .Invalid_Header
+	cursor    := 2
+	width     := ppm_read_uint(data, &cursor) or { return image.Image {}, .Invalid_Header }
+	height    := ppm_read_uint(data, &cursor) or { return image.Image {}, .Invalid_Header }
+	max_value := ppm_read_uint(data, &cursor) or { return image.Image {}, .Invalid_Header }
+	if max_value != 255 do return image.Image {}, .Unsupported_Format
+	if cursor >= len(data) || !is_ppm_whitespace(data[cursor]) do return image.Image {}, .Invalid_Header
 	cursor += 1 // single whitespace byte separating header from raster data
 
 	if _, valid := image.image_byte_size(width, height); !valid {
-		return image.Image{}, .Invalid_Dimensions
+		return image.Image {}, .Invalid_Dimensions
 	}
-	pixel_count := width * height
+	pixel_count    := width * height
 	required_bytes := pixel_count * 3
-	if required_bytes > len(data) - cursor do return image.Image{}, .Truncated_Input
+	if required_bytes > len(data) - cursor do return image.Image {}, .Truncated_Input
 
-	result := image.image_make(width, height, allocator, location) or alloc_error { return image.Image{}, alloc_error }
+	result := image.image_make(width, height, allocator, location) or alloc_error { return image.Image {}, alloc_error }
 
-	for pixel_index in 0 ..< pixel_count {
+	for pixel_index in 0..<pixel_count {
 		src := cursor + pixel_index * 3
 		dst := pixel_index * 4
-		result.pixels[dst] = data[src]
+		result.pixels[dst]     = data[src]
 		result.pixels[dst + 1] = data[src + 1]
 		result.pixels[dst + 2] = data[src + 2]
 		result.pixels[dst + 3] = 255
 	}
-	return result, .None
+
+	return result
 }

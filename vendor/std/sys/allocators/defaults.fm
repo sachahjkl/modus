@@ -1,0 +1,11 @@
+#+build linux, windows
+#module allocators
+
+// The hosted runtime supplies a heap and a scratch arena for each thread.
+#context_default allocator = Allocator {
+	procedure = transmute(rawptr) heap_allocator_proc,
+}
+
+#context_default temp_allocator = Allocator {
+	procedure = transmute(rawptr) temp_allocator_proc,
+}

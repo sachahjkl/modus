@@ -28,7 +28,7 @@
 // `http.Client_Options.tls_backend`. For repeated requests, prefer `context_init`
 // with `backend_with_context`.
 backend :: proc "contextless" () -> tls.External_Backend {
-	return tls.External_Backend{
+	return tls.External_Backend {
 		connect = openssl_connect_dispatch,
 		read    = openssl_read,
 		write   = openssl_write,
@@ -40,7 +40,7 @@ backend :: proc "contextless" () -> tls.External_Backend {
 // SSL_CTX of `ctx` across connections (zero per-connection `dlopen` or CA re-parsing).
 // `ctx` must outlive every connection created through this backend.
 backend_with_context :: proc "contextless" (ctx: ^Context) -> tls.External_Backend {
-	return tls.External_Backend{
+	return tls.External_Backend {
 		user_data = rawptr(ctx),
 		connect   = openssl_connect_dispatch,
 		read      = openssl_read,
@@ -56,7 +56,7 @@ backend_with_context :: proc "contextless" (ctx: ^Context) -> tls.External_Backe
 context_init :: proc(
 	verify_peer: bool = true,
 	trust_store: ^tls.Trust_Store = nil,
-	alpn:        string = "http/1.1",
+	alpn: string = "http/1.1",
 ) -> (ctx: Context, err: tls.Tls_Error) {
 	return openssl_context_init(verify_peer, trust_store, alpn)
 }
@@ -69,10 +69,10 @@ context_destroy :: proc(ctx: ^Context) {
 // Performs a client TLS handshake over `tcp` reusing a pre-initialized `Context`.
 @(require_results)
 connect_with_context :: proc(
-	ctx:             ^Context,
-	stream:          ^tls.Tls_Stream,
-	tcp:             socket.Tcp_Stream,
-	server_name:     string,
+	ctx: ^Context,
+	stream: ^tls.Tls_Stream,
+	tcp: socket.Tcp_Stream,
+	server_name: string,
 	verify_hostname: bool = true,
 ) -> tls.Tls_Error {
 	return openssl_connect_with_context(ctx, stream, tcp, server_name, verify_hostname)
@@ -83,13 +83,13 @@ connect_with_context :: proc(
 // transparently on the OpenSSL session.
 @(require_results)
 connect :: proc(
-	stream:          ^tls.Tls_Stream,
-	tcp:             socket.Tcp_Stream,
-	server_name:     string,
-	alpn:            string = "",
-	verify_peer:     bool = true,
+	stream: ^tls.Tls_Stream,
+	tcp: socket.Tcp_Stream,
+	server_name: string,
+	alpn: string = "",
+	verify_peer: bool = true,
 	verify_hostname: bool = true,
-	trust_store:     ^tls.Trust_Store = nil,
+	trust_store: ^tls.Trust_Store = nil,
 ) -> tls.Tls_Error {
 	return openssl_connect_dispatch(nil, stream, tcp, server_name, alpn, verify_peer, verify_hostname, trust_store)
 }

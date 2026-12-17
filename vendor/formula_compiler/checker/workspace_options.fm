@@ -1,0 +1,47 @@
+#module checker
+
+#import "std:memory"
+#import "std:strings"
+
+// The collections live in the parent arena because each compile clears the workspace arena.
+workspace_apply_options :: proc(program: ^Program, workspace: ^Workspace_State, file: File_Id, options: Comptime_Value) -> string {
+	system, has_system := constant_object_field(program, options, 0)
+	mode, has_mode     := constant_object_field(program, options, 1)
+	collections, has_collections := constant_object_field(program, options, 2)
+	if !has_system || !has_mode || !has_collections do return "workspace_create cannot read Workspace_Options"
+	if system.int_val < 0 || system.int_val >= len(WORKSPACE_SYSTEMS) {
+		return "workspace_create requires a valid Workspace_System"
+	}
+	if mode.int_val < 0 || mode.int_val > 1 {
+		return "workspace_create requires a valid Workspace_Mode"
+	}
+	workspace.system      = WORKSPACE_SYSTEMS[system.int_val]
+	workspace.modify_mode = mode.int_val == 1
+
+	count, has_count := constant_object_length(program, collections)
+	if !has_count || count > 0xFFFF_FFFF do return "workspace_create cannot read the collections slice"
+	if count == 0 do return ""
+
+	entries, allocated := memory.arena_allocate_slice_uninitialized(program.arena, Collection_Entry, int(count))
+	if !allocated do return "workspace_create cannot allocate its collection entries"
+
+	for index in 0..<count {
+		entry, has_entry   := constant_object_index(program, collections, index)
+		name, has_name     := constant_object_field(program, entry, 0)
+		folder, has_folder := constant_object_field(program, entry, 1)
+		if !has_entry || !has_name || !has_folder do return "workspace_create cannot read a Collection"
+		if len(name.str_val) == 0 || strings.index_byte(name.str_val, ':') >= 0 || strings.index_byte(name.str_val, 0) >= 0 {
+			return "workspace_create requires a nonempty collection name without a colon or NUL"
+		}
+		if len(folder.str_val) == 0 || strings.index_byte(folder.str_val, 0) >= 0 {
+			return "workspace_create requires a nonempty collection folder without NUL"
+		}
+		path := workspace_resolve_path(program.arena, program, file, folder.str_val)
+		entries[index] = Collection_Entry {name = name.str_val, .path}
+	}
+
+	// Applying the entries in source order keeps the last override for each name.
+	workspace.collections      = entries
+	workspace.collection_count = u32(count)
+	return ""
+}

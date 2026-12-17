@@ -1,0 +1,579 @@
+#module checker
+
+#import "std:collections"
+#import "std:lang/parser"
+#import "std:memory"
+
+// Field writes permit cleanup but do not prove that the record owns an allocation.
+RESOURCE_PARTIAL :: u8(8)
+RESOURCE_LIVE :: u8(1)
+RESOURCE_RESERVED :: u8(2)
+RESOURCE_RELEASED :: u8(4)
+RESOURCE_CONSUMED :: u8(16)
+RESOURCE_INPUT :: u8(32)
+RESOURCE_EMPTY :: u8(64)
+
+Resource_Local :: struct {
+	symbol: u32,
+	name:   u32,
+	owner:  u32,
+	state:  u8,
+	cleanup_depth:  u32,
+	with_owner:     bool,
+	acquisition:    u32,
+	success_symbol: u32,
+	temporary:      u32,
+}
+
+Resource_Expression :: struct {
+	node: u32,
+	check_retained: bool,
+}
+
+Resource_Walk :: struct {
+	p:     ^Program,
+	file:  File_Id,
+	depth: u32,
+	defer_depth:   u32,
+	loop_base:     u32,
+	loop_count:    u32,
+	loop_post:     u32,
+	records:       []u32,
+	locals:        collections.Stack(Resource_Local),
+	branches:      collections.Stack(Resource_Local),
+	expressions:   collections.Stack(Resource_Expression),
+	block_origins: collections.Map(u32, u32),
+}
+
+check_resource_contracts :: proc(p: ^Program) {
+	allocator := memory.arena_allocator(p.arena)
+	w         := Resource_Walk {.p}
+
+	for sid := u32(1); sid < p.symbol_count; sid += 1 {
+		s := &p.symbols[sid]
+		if s.kind != .Type || contract_flags(p, sid) & (parser.CONTRACT_UNIQUE | parser.CONTRACT_RETAINED) == 0 do continue
+		if len(w.records) == 0 {
+			records, failure := memory.make_slice(u32, int(p.type_count), allocator)
+			if failure != .None {
+				p.table_full = true
+				return
+			}
+			w.records = records
+		}
+		w.records[s.type_id] = sid
+	}
+
+	w.locals        = collections.stack_make([]Resource_Local {}, allocator)
+	w.branches      = collections.stack_make([]Resource_Local {}, allocator)
+	w.expressions   = collections.stack_make([]Resource_Expression {}, allocator)
+	w.block_origins = collections.map_make(u32, u32, allocator = allocator)
+
+	for sid := u32(1); sid < p.symbol_count; sid += 1 {
+		s := &p.symbols[sid]
+		if s.kind != .Proc || !s.checked || s.is_polymorphic || s.is_expand || s.is_foreign || s.is_asm || s.alias_target != 0 do continue
+		if s.removed || s.decl_node == 0 || u32(s.file_index) >= p.file_count do continue
+		w.file       = s.file_index
+		declaration := p.files[w.file].ast.nodes[s.decl_node]
+		if declaration.kind != .Decl_Proc || declaration.c == 0 do continue
+		w.locals.count = 0
+		if w.block_origins.count != 0 do collections.map_clear(&w.block_origins)
+		if contract_flags(p, sid) & parser.CONTRACT_CONSUME != 0 do resource_inputs(&w, sid)
+		if len(w.records) == 0 do continue
+		_ = resource_statement(&w, declaration.c)
+	}
+}
+
+resource_record :: proc(w: ^Resource_Walk, type_id: Type_Id, flag: u32) -> u32 {
+	if len(w.records) == 0 do return 0
+	kind := type_id
+	if flag == parser.CONTRACT_RETAINED && w.p.types[kind].kind == .Pointer do kind = w.p.types[kind].element_type
+	sid := w.records[kind]
+	if sid != 0 && contract_flags(w.p, sid) & flag != 0 do return sid
+	return 0
+}
+
+resource_local :: proc(w: ^Resource_Walk, node: u32) -> ^Resource_Local {
+	f := &w.p.files[w.file]
+	if f.ast.nodes[node].kind != .Expr_Ident do return nil
+	symbol := f.node_symbols[node]
+
+	for i := w.locals.count; i > 0; i -= 1 {
+		if w.locals.items[i - 1].symbol == symbol do return &w.locals.items[i - 1]
+	}
+
+	return nil
+}
+
+resource_callee :: proc(w: ^Resource_Walk, node: u32) -> u32 {
+	f    := &w.p.files[w.file]
+	call := f.ast.nodes[node]
+	if call.kind != .Expr_Call do return 0
+	sid := f.node_symbols[node]
+	if sid >= w.p.symbol_count do return 0
+	return sid
+}
+
+resource_origin :: proc(w: ^Resource_Walk, root: u32) -> u32 {
+	node := root
+	f    := &w.p.files[w.file]
+
+	for node != 0 {
+		n := f.ast.nodes[node]
+		switch n.kind {
+		case .Field_Init, .Expr_Slice: node = n.a
+		case .Expr_Cast, .Expr_Transmute: node = n.b
+		case .Expr_Block:
+			origin, _ := collections.map_get(&w.block_origins, node)
+			return origin
+		case .Expr_Ternary:
+			origin := resource_origin(w, n.b)
+			if origin != 0 do return origin
+			node = n.c
+		case .Expr_Call:
+			sid := resource_callee(w, node)
+			if sid != 0 && contract_flags(w.p, sid) & parser.CONTRACT_TEMPORARY != 0 do return sid
+			return 0
+		case:
+			local := resource_local(w, node)
+			if local != nil do return local.temporary
+			return 0
+		}
+	}
+
+	return 0
+}
+
+resource_store :: proc(w: ^Resource_Walk, node: u32, retained: bool) {
+	if node == 0 do return
+	f     := &w.p.files[w.file]
+	value := node
+	if f.ast.nodes[value].kind == .Field_Init do value = f.ast.nodes[value].a
+	if retained {
+		origin := resource_origin(w, value)
+		if origin != 0 do contract_error(w.p, w.file, value, "a retained field cannot keep a temporary value", origin, "E5501")
+	}
+	#partial switch f.ast.nodes[value].kind {
+	case .Expr_Ternary:
+		// The retained origin above covers both arms. Check each arm for copies too.
+		resource_store(w, f.ast.nodes[value].b, false)
+		resource_store(w, f.ast.nodes[value].c, false)
+	case .Expr_Ident, .Expr_Deref, .Expr_Selector, .Expr_Index:
+		owner := resource_record(w, f.node_types[value], parser.CONTRACT_UNIQUE)
+		if owner != 0 do contract_error(w.p, w.file, value, "cannot copy a unique value; borrow its address", owner, "E5502")
+	}
+}
+
+// Use a work list because compound literals and binary expressions can be arbitrarily deep.
+resource_expression :: proc(w: ^Resource_Walk, root: u32) {
+	if root == 0 do return
+	f    := &w.p.files[w.file]
+	base := w.expressions.count
+	_     = collections.stack_push(&w.expressions, Resource_Expression {node = root})
+
+	for w.expressions.count > base {
+		w.expressions.count -= 1
+		item := w.expressions.items[w.expressions.count]
+		node := item.node
+		if item.check_retained {
+			resource_store(w, node, true)
+			continue
+		}
+		n := f.ast.nodes[node]
+		#partial switch n.kind {
+		case .Expr_Proc_Lit, .Expr_Run: continue
+		case .Expr_Block:
+			_ = resource_list(w, f.ast.nodes[n.a].a, n.b, node)
+			continue
+		case .Expr_Ternary:
+			if f.ast.nodes[n.b].kind == .Expr_Block || f.ast.nodes[n.c].kind == .Expr_Block {
+				_ = resource_branches(w, node)
+				continue
+			}
+		case .Expr_Call, .Expr_Compound:
+			if n.kind == .Expr_Compound && n.c != 0 && n.b != 0 && f.ast.nodes[n.b].kind == .Expr_Yield_Block {
+				if f.ast.nodes[n.c].kind != .Switch_Range do resource_expression(w, n.c)
+				length := w.p.types[type_unwrap_distinct(w.p, f.node_types[node])].array_length
+				if length == 1 {
+					block := f.ast.nodes[n.b]
+					_      = resource_list(w, f.ast.nodes[block.a].a, block.b)
+				} else if length > 1 {
+					_ = resource_branches(w, n.b)
+				}
+				continue
+			}
+			retained := n.kind == .Expr_Compound && resource_record(w, f.node_types[node], parser.CONTRACT_RETAINED) != 0
+			callee   := resource_callee(w, node)
+			flags    := contract_flags(w.p, callee)
+			acquire  := flags & parser.CONTRACT_ACQUIRE != 0
+
+			for argument := n.b; argument != 0; argument = f.ast.nodes[argument].next {
+				if flags & parser.CONTRACT_CONSUME != 0 && resource_consume(w, node, argument, node == root) do continue
+				if acquire {
+					local := resource_address(w, argument)
+					if local != nil {
+						if local.state & (RESOURCE_LIVE | RESOURCE_RESERVED) != 0 {
+							contract_error(w.p, w.file, node, "cannot overwrite a live unique value", local.owner, "E5503")
+							continue
+						}
+						local.state       = RESOURCE_LIVE
+						local.acquisition = node
+						local.success_symbol = 0
+						continue
+					}
+				}
+				if retained {
+					// A temporary can originate inside a block in this field.
+					_ = collections.stack_push(&w.expressions, Resource_Expression {argument, true})
+				} else {
+					resource_store(w, argument, false)
+				}
+				_ = collections.stack_push(&w.expressions, Resource_Expression {node = argument})
+			}
+
+			if n.kind == .Expr_Compound && n.c != parser.NO_NODE && f.ast.nodes[n.c].kind != .Switch_Range {
+				_ = collections.stack_push(&w.expressions, Resource_Expression {node = n.c})
+			}
+			continue
+		case .Expr_Or_Return: resource_exit(w, 0, node)
+		case .Expr_Binary:
+			operator := f.ast.tokens[n.token].kind
+			if operator == .Equal_Equal || operator == .Bang_Equal {
+				field := f.ast.nodes[n.a] if f.ast.nodes[n.b].kind == .Expr_Nil else f.ast.nodes[n.b]
+				if (f.ast.nodes[n.a].kind == .Expr_Nil || f.ast.nodes[n.b].kind == .Expr_Nil) && field.kind == .Expr_Selector {
+					local := resource_local(w, field.a)
+					if local != nil && local.state & RESOURCE_CONSUMED == 0 do continue
+				}
+			}
+		case .Expr_Ident:
+			local := resource_local(w, node)
+			if local != nil && local.state & RESOURCE_CONSUMED != 0 {
+				contract_error(w.p, w.file, node, "cannot use a consumed unique value", local.owner, "E5504")
+			} else if local != nil && local.state & RESOURCE_RELEASED != 0 {
+				contract_error(w.p, w.file, node, "cannot use a released unique value", local.owner, "E5505")
+			}
+		}
+		mask := parser.node_child_mask(n.kind)
+		if mask & parser.AST_CHILD_A != 0 && n.a != 0 do _ = collections.stack_push(&w.expressions, Resource_Expression { node = n.a })
+		if mask & parser.AST_CHILD_B != 0 && n.b != 0 do _ = collections.stack_push(&w.expressions, Resource_Expression { node = n.b })
+		if mask & parser.AST_CHILD_C != 0 && n.c != 0 do _ = collections.stack_push(&w.expressions, Resource_Expression { node = n.c })
+	}
+}
+
+resource_address :: proc(w: ^Resource_Walk, argument: u32) -> ^Resource_Local {
+	f     := &w.p.files[w.file]
+	value := f.ast.nodes[argument]
+	if value.kind == .Field_Init do value = f.ast.nodes[value.a]
+	if value.kind != .Expr_Unary || (f.ast.tokens[value.token].kind != .Ampersand && value.flags & parser.NODE_FLAG_WITH == 0) do return nil
+	local := resource_local(w, value.a)
+	if local == nil || local.owner == 0 do return nil
+	return local
+}
+
+resource_release :: proc(w: ^Resource_Walk, node: u32) {
+	f   := &w.p.files[w.file]
+	sid := resource_callee(w, node)
+	if sid == 0 || contract_flags(w.p, sid) & parser.CONTRACT_RELEASE == 0 do return
+
+	for argument := f.ast.nodes[node].b; argument != 0; argument = f.ast.nodes[argument].next {
+		local := resource_address(w, argument)
+		// The argument expression already reports a read after release.
+		if local == nil || local.state & (RESOURCE_RELEASED | RESOURCE_CONSUMED) != 0 do continue
+		// The lexical walk also sees releases through aliases and error-only defers.
+		if local.with_owner do continue
+		local.with_owner = f.ast.nodes[node].flags & parser.NODE_FLAG_WITH != 0
+		if local.state & RESOURCE_RESERVED != 0 || local.state == 0 {
+			contract_error(w.p, w.file, node, "cannot release a unique value twice", local.owner, "E5506")
+			continue
+		}
+		local.state         = RESOURCE_RESERVED if w.defer_depth != 0 else RESOURCE_RELEASED
+		local.cleanup_depth = w.defer_depth
+		local.acquisition   = 0
+		local.success_symbol = 0
+	}
+}
+
+resource_exit :: proc(w: ^Resource_Walk, first, exit: u32) {
+	for index := first; index < w.locals.count; index += 1 {
+		local := w.locals.items[index]
+		if local.state & RESOURCE_LIVE == 0 do continue
+		at := exit if exit != 0 else local.name
+		contract_error(w.p, w.file, at, "unique value leaves scope without release", local.owner, "E5507")
+	}
+}
+
+resource_binding :: proc(w: ^Resource_Walk, target, value: u32, declaration: bool) {
+	f        := &w.p.files[w.file]
+	left     := f.ast.nodes[target]
+	retained := left.kind == .Expr_Selector && resource_record(w, f.node_types[left.a], parser.CONTRACT_RETAINED) != 0
+	resource_expression(w, value)
+	resource_store(w, value, retained)
+	if !declaration && left.kind == .Expr_Selector {
+		owner := resource_local(w, left.a)
+		if owner != nil && owner.state & RESOURCE_CONSUMED != 0 {
+			contract_error(w.p, w.file, target, "cannot write a consumed unique value", owner.owner, "E5504")
+		}
+		if owner != nil && owner.owner != 0 && (owner.state == 0 || owner.state == RESOURCE_RELEASED) {
+			owner.state = RESOURCE_PARTIAL
+		}
+	}
+	if (declaration || left.kind == .Expr_Ident) && f.node_symbols[target] >= LOCAL_SYMBOL_BASE {
+		result := f.node_symbols[target]
+
+		for index in 0..<w.locals.count {
+			owner := &w.locals.items[index]
+			if owner.success_symbol == result do owner.success_symbol = 0
+			if value != 0 && owner.acquisition == value do owner.success_symbol = result
+		}
+	}
+	if declaration {
+		symbol := f.node_symbols[target]
+		if symbol < LOCAL_SYMBOL_BASE {
+			resource_discard(w, value)
+			return
+		}
+		kind  := w.p.locals[symbol - LOCAL_SYMBOL_BASE].type_id
+		owner := resource_record(w, kind, parser.CONTRACT_UNIQUE)
+		if owner == 0 && w.p.types[kind].kind != .String do return
+		local := Resource_Local {.symbol, name = target, .owner, temporary = resource_origin(w, value)}
+		if owner != 0 && value != 0 do local.state = RESOURCE_LIVE
+		_ = collections.stack_push(&w.locals, local)
+	} else {
+		local := resource_local(w, target)
+		if local == nil {
+			resource_discard(w, value)
+			return
+		}
+		local.temporary = resource_origin(w, value)
+		if local.owner == 0 do return
+		if local.state & (RESOURCE_LIVE | RESOURCE_RESERVED) != 0 {
+			contract_error(w.p, w.file, target, "cannot overwrite a live unique value", local.owner, "E5503")
+		}
+		local.state       = RESOURCE_LIVE
+		local.acquisition = 0
+		local.success_symbol = 0
+	}
+}
+
+resource_list :: proc(w: ^Resource_Walk, first: u32, result: u32 = 0, block: u32 = 0) -> bool {
+	start   := w.locals.count
+	w.depth += 1
+	defer w.depth -= 1
+	defer w.locals.count = start
+
+	for node := first; node != 0; node = w.p.files[w.file].ast.nodes[node].next {
+		if !resource_statement(w, node) do return false
+	}
+
+	if result != 0 {
+		resource_expression(w, result)
+		resource_store(w, result, false)
+		if block != 0 {
+			origin := resource_origin(w, result)
+			if origin != 0 && collections.map_set(&w.block_origins, block, origin) != .None do w.p.table_full = true
+		}
+	}
+	resource_exit(w, start, 0)
+
+	for i in 0..<start {
+		local := &w.locals.items[i]
+		if local.state == RESOURCE_RESERVED && local.cleanup_depth == w.depth do local.state = RESOURCE_RELEASED
+	}
+
+	return true
+}
+
+// The saved state feeds the next clause or the implicit else. Only a failed acquisition clears ownership.
+resource_condition :: proc(w: ^Resource_Walk, condition, base, count: u32) {
+	f       := &w.p.files[w.file]
+	test    := condition
+	negated := false
+
+	for f.ast.nodes[test].kind == .Expr_Unary && f.ast.tokens[f.ast.nodes[test].token].kind == .Bang {
+		test    = f.ast.nodes[test].a
+		negated = !negated
+	}
+
+	for index in 0..<count {
+		local := &w.locals.items[index]
+		other := &w.branches.items[base + 2 * index]
+		other^ = local^
+		if local.acquisition == 0 do continue
+		if local.acquisition != test && (f.ast.nodes[test].kind != .Expr_Ident || local.success_symbol == 0 || f.node_symbols[test] != local.success_symbol) do continue
+		failed      := local if negated else other
+		failed.state = 0
+		failed.acquisition    = 0
+		failed.success_symbol = 0
+	}
+}
+
+resource_arm :: proc(w: ^Resource_Walk, node: u32) -> bool {
+	f   := &w.p.files[w.file]
+	arm := f.ast.nodes[node]
+	if arm.kind == .Expr_Block do return resource_list(w, f.ast.nodes[arm.a].a, arm.b, node)
+	resource_expression(w, node)
+	return true
+}
+
+// Save the incoming locals and a separate accumulator for branches that reach the join.
+resource_branches :: proc(w: ^Resource_Walk, root: u32) -> bool {
+	f     := &w.p.files[w.file]
+	n     := f.ast.nodes[root]
+	count := w.locals.count
+	base  := w.branches.count
+	defer w.branches.count = base
+
+	for i in 0..<count {
+		if !collections.stack_push(&w.branches, w.locals.items[i]) || !collections.stack_push(&w.branches, Resource_Local {}) {
+			w.p.table_full = true
+			return false
+		}
+	}
+
+	reachable   := false
+	has_default := false
+	branch      := n.b if n.kind == .Stmt_Switch else root
+
+	for {
+		done  := branch == 0
+		falls := true
+		if !done {
+			clause := f.ast.nodes[branch]
+			switch clause.kind {
+			case .Expr_Ternary:
+				resource_expression(w, clause.a)
+				resource_condition(w, clause.a, base, count)
+				falls  = resource_arm(w, clause.b)
+				branch = clause.c
+			case .Stmt_If, .If_Clause:
+				resource_expression(w, clause.a)
+				resource_condition(w, clause.a, base, count)
+				falls  = resource_statement(w, clause.b)
+				branch = clause.c if branch == root else clause.next
+			case .Switch_Case:
+				if clause.a == 0 do has_default = true
+				falls  = resource_list(w, clause.b)
+				branch = clause.next
+				done   = has_default && branch == 0
+			case .Stmt_For, .Stmt_For_Range, .Stmt_For_In, .Stmt_For_Zip, .Expr_Yield_Block:
+				falls  = resource_loop(w, branch, base, count)
+				done   = clause.kind == .Expr_Yield_Block
+				branch = 0
+			case:
+				if n.kind == .Expr_Ternary {
+					falls = resource_arm(w, branch)
+				} else {
+					falls = resource_statement(w, branch)
+				}
+				done = true
+			}
+		}
+
+		for i in 0..<count {
+			local := &w.locals.items[i]
+			if falls {
+				joined := &w.branches.items[base + 2 * i + 1]
+				if reachable && local.owner != 0 && (joined.state == 0) != (local.state == 0) do joined.state |= RESOURCE_EMPTY
+				joined.state |= local.state
+				if local.state & RESOURCE_RESERVED != 0 do joined.cleanup_depth = local.cleanup_depth
+				if !reachable {
+					joined.acquisition    = local.acquisition
+					joined.success_symbol = local.success_symbol
+				} else if joined.acquisition != local.acquisition || joined.success_symbol != local.success_symbol {
+					joined.acquisition    = 0
+					joined.success_symbol = 0
+				}
+				if local.temporary != 0 do joined.temporary = local.temporary
+			}
+			local^ = w.branches.items[base + 2 * i]
+		}
+
+		w.locals.count = count
+		reachable      = reachable || falls
+		if done do break
+	}
+
+	for i in 0..<count {
+		joined := w.branches.items[base + 2 * i + 1]
+		w.locals.items[i].state         = joined.state
+		w.locals.items[i].temporary     = joined.temporary
+		w.locals.items[i].cleanup_depth = joined.cleanup_depth
+		w.locals.items[i].acquisition   = joined.acquisition
+		w.locals.items[i].success_symbol = joined.success_symbol
+	}
+
+	return reachable
+}
+
+resource_statement :: proc(w: ^Resource_Walk, node: u32) -> bool {
+	if node == 0 do return true
+	f := &w.p.files[w.file]
+	n := f.ast.nodes[node]
+	#partial switch n.kind {
+	case .Stmt_Block:
+		if n.flags & parser.NODE_FLAG_WITH != 0 do with_scope(w, n.a)
+		return resource_list(w, n.a)
+	case .Stmt_Var_Decl, .Stmt_Assign:
+		declaration := n.kind == .Stmt_Var_Decl
+		value       := n.c if declaration else n.b
+
+		for target := n.a; target != 0; target = f.ast.nodes[target].next {
+			resource_binding(w, target, value, declaration)
+			if value != 0 do value = f.ast.nodes[value].next
+		}
+	case .Stmt_Expr:
+		resource_expression(w, n.a)
+		resource_discard(w, n.a)
+		resource_release(w, n.a)
+	case .Stmt_Defer:
+		if n.flags & parser.NODE_FLAG_DEFER_ON_ERROR == 0 {
+			previous     := w.defer_depth
+			w.defer_depth = w.depth
+			_ = resource_statement(w, n.a)
+			w.defer_depth = previous
+		}
+	case .Stmt_Return:
+		for value := n.a; value != 0; value = f.ast.nodes[value].next {
+			resource_expression(w, value)
+			local := resource_local(w, value)
+			if local != nil && local.owner != 0 && (local.state == RESOURCE_LIVE || local.state == RESOURCE_INPUT) {
+				local.state = RESOURCE_RELEASED
+			} else {
+				resource_store(w, value, false)
+			}
+		}
+
+		resource_exit(w, 0, node)
+		return false
+	case .Stmt_If, .Stmt_Switch:
+		start := w.locals.count
+		_      = resource_statement(w, n.d if n.kind == .Stmt_If else n.c)
+		if n.kind == .Stmt_Switch do resource_expression(w, n.a)
+		falls := resource_branches(w, node)
+		if falls do resource_exit(w, start, 0)
+		w.locals.count = start
+		return falls
+	case .Stmt_When:
+		if f.node_symbols[node] == 1 do return resource_statement(w, n.b)
+		if f.node_symbols[node] == 2 do return resource_statement(w, n.c)
+	case .Stmt_Labeled: return resource_statement(w, n.a)
+	case .Stmt_Continue:
+		resource_back_edge(w, node)
+		resource_exit(w, w.loop_count, node)
+		return false
+	case .Stmt_Push_Context: return resource_statement(w, n.b)
+	case .Stmt_For, .Stmt_For_Range, .Stmt_For_In, .Stmt_For_Zip:
+		start := w.locals.count
+		if n.kind == .Stmt_For {
+			_ = resource_statement(w, n.a)
+		} else {
+			if n.kind == .Stmt_For_Range do resource_expression(w, n.a)
+
+			for source := n.b; source != 0; source = f.ast.nodes[source].next do resource_expression(w, source)
+		}
+		falls := resource_branches(w, node)
+		if falls do resource_exit(w, start, 0)
+		w.locals.count = start
+		return falls
+	}
+	return true
+}

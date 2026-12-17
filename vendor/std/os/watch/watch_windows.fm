@@ -13,9 +13,9 @@ Platform_Watcher :: struct {
 	directory_handle: windows.HANDLE,
 	event_handle:     windows.HANDLE,
 	overlapped:       ^windows.OVERLAPPED,
-	buffer:           []u8,
-	allocator:        Allocator,
-	pending:          bool,
+	buffer:    []u8,
+	allocator: Allocator,
+	pending:   bool,
 }
 
 @(private)
@@ -23,14 +23,14 @@ arm_windows_watch :: proc(watcher: ^Watcher) -> bool {
 	if watcher.platform.overlapped == nil {
 		return false
 	}
-	watcher.platform.overlapped^ = windows.OVERLAPPED{
+	watcher.platform.overlapped^ = windows.OVERLAPPED {
 		hEvent = watcher.platform.event_handle,
 	}
 	_ = windows.ResetEvent(watcher.platform.event_handle)
 	notify_filter := windows.FILE_NOTIFY_CHANGE_FILE_NAME |
-		windows.FILE_NOTIFY_CHANGE_DIR_NAME |
-		windows.FILE_NOTIFY_CHANGE_SIZE |
-		windows.FILE_NOTIFY_CHANGE_LAST_WRITE
+	windows.FILE_NOTIFY_CHANGE_DIR_NAME |
+	windows.FILE_NOTIFY_CHANGE_SIZE |
+	windows.FILE_NOTIFY_CHANGE_LAST_WRITE
 	bytes_returned: windows.DWORD
 	ok := windows.ReadDirectoryChangesW(
 		watcher.platform.directory_handle,
@@ -56,18 +56,19 @@ arm_windows_watch :: proc(watcher: ^Watcher) -> bool {
 }
 
 @(private)
+@(contract = "blocking")
 platform_watcher_create :: proc(path: string, allocator: Allocator, location: Source_Place) -> (Watcher, Watch_Error) {
 	if len(path) == 0 {
-		return Watcher{}, .Open_Failed
+		return Watcher {}, .Open_Failed
 	}
 
 	path_utf16 := utf16.encode_alloc(path, allocator, location) or {
-		return Watcher{}, .Out_Of_Memory
+		return Watcher {}, .Out_Of_Memory
 	}
 	defer memory.free_slice(path_utf16, allocator, location)
 
 	share_mode := windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
-	flags := windows.FILE_FLAG_BACKUP_SEMANTICS | windows.FILE_FLAG_OVERLAPPED
+	flags      := windows.FILE_FLAG_BACKUP_SEMANTICS | windows.FILE_FLAG_OVERLAPPED
 	directory_handle := windows.CreateFileW(
 		windows.LPCWSTR(raw_data(path_utf16)),
 		windows.FILE_LIST_DIRECTORY,
@@ -78,48 +79,49 @@ platform_watcher_create :: proc(path: string, allocator: Allocator, location: So
 		nil,
 	)
 	if directory_handle == windows.INVALID_HANDLE_VALUE || directory_handle == nil {
-		return Watcher{}, .Open_Failed
+		return Watcher {}, .Open_Failed
 	}
 
 	event_handle := windows.CreateEventW(nil, true, false, nil)
 	if event_handle == nil {
 		_ = windows.CloseHandle(directory_handle)
-		return Watcher{}, .Watch_Failed
+		return Watcher {}, .Watch_Failed
 	}
 
 	buffer := memory.allocate_bytes(WINDOWS_WATCH_BUFFER_SIZE, 8, allocator, location) or {
 		_ = windows.CloseHandle(event_handle)
 		_ = windows.CloseHandle(directory_handle)
-		return Watcher{}, .Out_Of_Memory
+		return Watcher {}, .Out_Of_Memory
 	}
 
 	overlapped := memory.new(windows.OVERLAPPED, allocator, location) or {
 		memory.free_slice(buffer, allocator, location)
 		_ = windows.CloseHandle(event_handle)
 		_ = windows.CloseHandle(directory_handle)
-		return Watcher{}, .Out_Of_Memory
+		return Watcher {}, .Out_Of_Memory
 	}
 
-	watcher := Watcher{
-		platform = Platform_Watcher{
+	watcher := Watcher {
+		platform = Platform_Watcher {
 			directory_handle = directory_handle,
 			event_handle     = event_handle,
 			overlapped       = overlapped,
-			buffer           = buffer,
-			allocator        = allocator,
-			pending          = false,
+			buffer    = buffer,
+			allocator = allocator,
+			pending   = false,
 		},
 	}
 
 	if !arm_windows_watch(&watcher) {
 		platform_watcher_destroy(&watcher, location)
-		return Watcher{}, .Watch_Failed
+		return Watcher {}, .Watch_Failed
 	}
 
-	return watcher, .None
+	return watcher
 }
 
 @(private)
+@(contract = "blocking")
 platform_watcher_destroy :: proc(watcher: ^Watcher, location: Source_Place) {
 	if watcher.platform.directory_handle != nil && watcher.platform.directory_handle != windows.INVALID_HANDLE_VALUE {
 		if watcher.platform.pending {
@@ -163,16 +165,7 @@ classify_windows_action :: proc(action: u32) -> (Watch_Event_Kind, bool) {
 }
 
 @(private)
-free_windows_collected_events :: proc(list: ^collections.Array(Watch_Event), allocator: Allocator, location: Source_Place) {
-	for index in 0 ..< list.count {
-		if len(list.data[index].name) > 0 {
-			memory.free_string(list.data[index].name, allocator, location)
-		}
-	}
-	collections.destroy(list, location)
-}
-
-@(private)
+@(contract = "blocking")
 platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allocator: Allocator, location: Source_Place) -> ([]Watch_Event, Watch_Error) {
 	if watcher.platform.directory_handle == nil || watcher.platform.event_handle == nil {
 		return nil, .Read_Failed
@@ -195,7 +188,7 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 
 	wait_result := windows.WaitForSingleObject(watcher.platform.event_handle, timeout_dword)
 	if wait_result == windows.WAIT_TIMEOUT {
-		return nil, .None
+		return nil
 	}
 	if wait_result != windows.WAIT_OBJECT_0 {
 		return nil, .Read_Failed
@@ -208,9 +201,9 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 	}
 	watcher.platform.pending = false
 
-	collected := collections.array_make(Watch_Event, 8, allocator, location)
+	collected   := collections.array_make(Watch_Event, 8, allocator, location)
 	total_bytes := int(bytes_transferred)
-	offset := 0
+	offset      := 0
 	header_size :: size_of(windows.FILE_NOTIFY_INFORMATION)
 
 	for offset + header_size <= total_bytes {
@@ -223,22 +216,22 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 		kind, valid_kind := classify_windows_action(info.Action)
 		if valid_kind {
 			unit_count := name_byte_length / 2
-			units := ([^]u16)(&watcher.platform.buffer[offset + header_size])[:unit_count]
+			units      := ([^]u16)(&watcher.platform.buffer[offset + header_size])[:unit_count]
 			// Keep: a name that Windows gives opens again (src/md/features/utf16.md).
 			decoded_name := utf16.decode_alloc(units, .Keep, allocator, location) or {
-				free_windows_collected_events(&collected, allocator, location)
+				free_collected_events(&collected, allocator, location)
 				_ = arm_windows_watch(watcher)
 				return nil, .Out_Of_Memory
 			}
-			append_err := collections.append(&collected, Watch_Event{
-				kind = kind,
-				name = decoded_name,
-			}, location)
+			append_err := collections.append(&collected, Watch_Event {
+					kind = kind,
+					name = decoded_name,
+				}, location)
 			if append_err != .None {
 				if len(decoded_name) > 0 {
 					memory.free_string(decoded_name, allocator, location)
 				}
-				free_windows_collected_events(&collected, allocator, location)
+				free_collected_events(&collected, allocator, location)
 				_ = arm_windows_watch(watcher)
 				return nil, .Out_Of_Memory
 			}
@@ -252,18 +245,5 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 
 	_ = arm_windows_watch(watcher)
 
-	if collected.count == 0 {
-		collections.destroy(&collected, location)
-		return nil, .None
-	}
-
-	result := memory.make_slice(Watch_Event, collected.count, allocator, location) or {
-		free_windows_collected_events(&collected, allocator, location)
-		return nil, .Out_Of_Memory
-	}
-	for index in 0 ..< collected.count {
-		result[index] = collected.data[index]
-	}
-	collections.destroy(&collected, location)
-	return result, .None
+	return finish_collected_events(&collected, allocator, location)
 }

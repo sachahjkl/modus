@@ -24,7 +24,7 @@ mutex_lock :: proc "contextless" (mutex: ^Mutex) {
 	_, acquired := mutex.state.compare_exchange(0, 1, .Acquire, .Relaxed)
 	if acquired do return
 
-	for _ in 0 ..< 16 {
+	for _ in 0..<16 {
 		if mutex.state.load(.Relaxed) == 0 {
 			_, ok := mutex.state.compare_exchange(0, 1, .Acquire, .Relaxed)
 			if ok do return
@@ -66,9 +66,11 @@ cond_wait :: proc "contextless" (cond: ^Cond, mutex: ^Mutex) {
 	if cond == nil || mutex == nil do return
 	observed := cond.sequence.load(.Acquire)
 	mutex_unlock(mutex)
+
 	for cond.sequence.load(.Acquire) == observed {
 		futex_wait(&cond.sequence, observed)
 	}
+
 	mutex_lock(mutex)
 }
 
@@ -109,6 +111,7 @@ Sema :: struct {
 // Decrements sema, sleeping via `futex_wait` while its count is zero.
 sema_wait :: proc "contextless" (sema: ^Sema) {
 	if sema == nil do return
+
 	for {
 		current := sema.count.load(.Acquire)
 		if current > 0 {
@@ -124,6 +127,7 @@ sema_wait :: proc "contextless" (sema: ^Sema) {
 // Returns true if acquired, or false on timeout.
 sema_wait_with_timeout :: proc(sema: ^Sema, duration: temporal.Duration) -> bool {
 	if sema == nil do return false
+
 	for {
 		current := sema.count.load(.Acquire)
 		if current > 0 {
@@ -151,14 +155,17 @@ sema_post :: proc "contextless" (sema: ^Sema, count: int = 1) {
 
 // Waits while futex equals expected (direct Modus `Word_Wait` on Modus,
 // spin fallback on bare freestanding targets).
+@(contract = "blocking")
 futex_wait :: proc "contextless" (futex: ^Futex, expected: u32) {
 	if futex == nil do return
 	#if target.OS == .Modus {
 		for futex.load(.Acquire) == expected {
 			modus.word_wait((^u32)(futex), expected, modus.WAIT_FOREVER)
 		}
+
 		return
 	}
+
 	for futex.load(.Acquire) == expected {
 		intrinsics.cpu_relax()
 	}
@@ -175,7 +182,7 @@ futex_wait_with_timeout :: proc "contextless" (futex: ^Futex, expected: u32, dur
 		if ms == 0 {
 			ms = 1
 		}
-		now := modus.monotonic_milliseconds()
+		now      := modus.monotonic_milliseconds()
 		deadline := now + ms
 		if deadline < now {
 			deadline = modus.WAIT_FOREVER - 1
@@ -183,14 +190,23 @@ futex_wait_with_timeout :: proc "contextless" (futex: ^Futex, expected: u32, dur
 		if deadline == 0 {
 			deadline = 1
 		}
-		modus.word_wait((^u32)(futex), expected, deadline)
+		modus_wait_until(futex, expected, deadline)
 		return futex.load(.Acquire) != expected
 	}
-	for _ in 0 ..< 64 {
+
+	for _ in 0..<64 {
 		intrinsics.cpu_relax()
 		if futex.load(.Acquire) != expected do return true
 	}
+
 	return false
+}
+
+#if target.OS == .Modus {
+	@(private = "file", contract = "blocking")
+	modus_wait_until :: proc "contextless" (futex: ^Futex, expected: u32, deadline: u64) {
+		modus.word_wait((^u32)(futex), expected, deadline)
+	}
 }
 
 // Signals one waiter on futex (direct Modus `Word_Wake` on Modus).

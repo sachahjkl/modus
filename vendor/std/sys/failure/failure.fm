@@ -25,7 +25,7 @@ TEXT_CAPACITY :: 1024
 // A program's own handler can call it to write the same text, then do more.
 report :: proc "contextless" (message: string, place: Source_Place) #no_bounds_check {
 	text: Text = ---
-	text.used = 0
+	text.used  = 0
 	text_append(&text, place.file)
 	text_append(&text, ":")
 	text_append_number(&text, place.line)
@@ -54,7 +54,7 @@ Text :: struct {
 // took 4,384 bytes in release instead of 288.
 @(private = "file")
 text_append :: #force_no_inline proc "contextless" (text: ^Text, part: string) #no_bounds_check {
-	for index in 0 ..< len(part) {
+	for index in 0..<len(part) {
 		if text.used == TEXT_CAPACITY {
 			write_standard_error(text.bytes[:text.used])
 			text.used = 0
@@ -73,13 +73,15 @@ text_append_number :: #force_no_inline proc "contextless" (text: ^Text, value: i
 		remaining = -remaining
 	}
 	digits: [10]u8 = ---
-	count := 0
+	count         := 0
+
 	for {
 		digits[count] = u8('0' + remaining % 10)
-		count += 1
-		remaining /= 10
+		count        += 1
+		remaining    /= 10
 		if remaining == 0 do break
 	}
+
 	for count > 0 {
 		count -= 1
 		text_append(text, string(digits[count:count + 1]))

@@ -1,0 +1,109 @@
+#module checker
+
+#import "std:collections"
+#import "std:lang/parser"
+
+// The transition owns its inputs. It can dismantle them to build a different state,
+// forward them to another transition or return them for a retry.
+resource_inputs :: proc(w: ^Resource_Walk, procedure: u32) {
+	symbol    := &w.p.symbols[procedure]
+	signature := w.p.types[symbol.type_id]
+
+	for index in 0..<signature.field_count {
+		parameter := w.p.fields[signature.first_field + index]
+		owner     := resource_record(w, parameter.type_id, parser.CONTRACT_UNIQUE)
+		if owner == 0 do continue
+		input := Resource_Local {symbol = LOCAL_SYMBOL_BASE + symbol.kind_data.procedure.first_local + index, name = symbol.decl_node, .owner, state = RESOURCE_INPUT}
+		if !collections.stack_push(&w.locals, input) do w.p.table_full = true
+	}
+
+	if w.locals.count == 0 {
+		contract_error(w.p, w.file, symbol.decl_node, "a consuming procedure needs a unique parameter by value", procedure, "E5511")
+	}
+
+	// A multiple assignment attaches the call to its first binding.
+	for index := u32(1); index < signature.kind_data.procedure_returns.count; index += 1 {
+		result := w.p.fields[signature.kind_data.procedure_returns.first_field + index]
+		if resource_record(w, result.type_id, parser.CONTRACT_UNIQUE) != 0 {
+			contract_error(w.p, w.file, symbol.decl_node, "a consuming procedure must return its unique state first", procedure, "E5512")
+		}
+	}
+}
+
+resource_consume :: proc(w: ^Resource_Walk, call, argument: u32, direct: bool) -> bool {
+	file  := &w.p.files[w.file]
+	value := argument
+	if file.ast.nodes[value].kind == .Field_Init do value = file.ast.nodes[value].a
+	owner := resource_record(w, file.node_types[value], parser.CONTRACT_UNIQUE)
+	if owner == 0 do return false
+	local := resource_local(w, value)
+	if local == nil {
+		contract_error(w.p, w.file, value, "a consuming call needs a unique local, not a borrow or a copy", owner, "E5513")
+	} else if !direct || w.defer_depth != 0 {
+		contract_error(w.p, w.file, call, "a consuming call must be a direct, immediate operation", owner, "E5514")
+	} else if local.state != RESOURCE_LIVE && local.state != RESOURCE_INPUT {
+		contract_error(w.p, w.file, value, "cannot consume a unique value unless it is live on every path and has no deferred release", owner, "E5515")
+	} else {
+		local.state       = RESOURCE_CONSUMED
+		local.acquisition = 0
+		local.success_symbol = 0
+	}
+	return true
+}
+
+resource_discard :: proc(w: ^Resource_Walk, node: u32) {
+	if node == 0 do return
+	callee := resource_callee(w, node)
+	if contract_flags(w.p, callee) & parser.CONTRACT_CONSUME == 0 do return
+	signature := w.p.types[w.p.symbols[callee].type_id]
+	if signature.kind_data.procedure_returns.count == 0 do return
+	owner := resource_record(w, w.p.fields[signature.kind_data.procedure_returns.first_field].type_id, parser.CONTRACT_UNIQUE)
+	if owner != 0 do contract_error(w.p, w.file, node, "cannot discard a unique transition result", owner, "E5516")
+}
+
+// Only owners visible at loop entry can be consumed again by the next iteration.
+resource_back_edge :: proc(w: ^Resource_Walk, node: u32) {
+	if w.loop_post != 0 do _ = resource_statement(w, w.loop_post)
+
+	for index in 0..<w.loop_count {
+		previous := w.branches.items[w.loop_base + 2 * index]
+		local    := w.locals.items[index]
+		if previous.state & RESOURCE_CONSUMED == 0 && local.state & RESOURCE_CONSUMED != 0 {
+			contract_error(w.p, w.file, node, "the loop can consume the same unique value again", local.owner, "E5517")
+		}
+	}
+}
+
+resource_loop :: proc(w: ^Resource_Walk, node, base, count: u32) -> bool {
+	previous_base  := w.loop_base
+	previous_count := w.loop_count
+	previous_post  := w.loop_post
+	defer w.loop_base = previous_base
+	defer w.loop_count = previous_count
+	defer w.loop_post = previous_post
+	w.loop_base  = base
+	w.loop_count = count
+	loop        := w.p.files[w.file].ast.nodes[node]
+	w.loop_post  = loop.c if loop.kind == .Stmt_For else u32(0)
+	if loop.kind == .Stmt_For {
+		resource_expression(w, loop.b)
+
+		// Even a loop with zero iterations evaluates its condition.
+		for index in 0..<count {
+			local := w.locals.items[index]
+			entry := &w.branches.items[base + 2 * index]
+			if local.state == RESOURCE_CONSUMED && entry.state != RESOURCE_CONSUMED {
+				contract_error(w.p, w.file, loop.b, "a loop condition cannot consume a unique value", local.owner, "E5518")
+			}
+		}
+	}
+	falls: bool
+	if loop.kind == .Expr_Yield_Block {
+		prefix := w.p.files[w.file].ast.nodes[loop.a]
+		falls   = resource_list(w, prefix.a, loop.b)
+	} else {
+		falls = resource_statement(w, loop.d if loop.kind == .Stmt_For else loop.c)
+	}
+	if falls do resource_back_edge(w, node)
+	return falls
+}

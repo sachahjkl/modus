@@ -1,0 +1,104 @@
+#module threads
+
+// A shared cancellation signal. Only the group sets it.
+Task_Cancellation :: struct {
+	_requested: Atomic(bool),
+}
+
+// Check this signal between units of work. Return promptly when it is set.
+task_cancelled :: proc "contextless" (signal: ^Task_Cancellation) -> bool {
+	return signal._requested.load(.Acquire)
+}
+
+// Return zero for success or cooperative cancellation. Return a nonzero application code for failure.
+// Keep results in caller storage reached through `data`. Do not retain the signal.
+Task_Entry :: #type proc "contextless" (signal: ^Task_Cancellation, data: rawptr) -> int
+
+// A skipped task never started. A started task keeps its application code even if the join fails.
+Task_Status :: enum {
+	Skipped,
+	Invalid_Entry,
+	Spawn_Failed,
+	Succeeded,
+	Failed,
+	Join_Failed,
+}
+
+// Set `entry` and `data` before the call. Read `status` and `error_code` after the group returns.
+// The group borrows the entire slot and its payload until all workers finish.
+Task :: struct {
+	entry:      Task_Entry,
+	data:       rawptr,
+	status:     Task_Status,
+	error_code: int,
+	_thread:    Thread,
+	_signal:    ^Task_Cancellation,
+	_finished:  Atomic(bool),
+}
+
+@(private)
+task_worker :: proc "contextless" (data: rawptr) {
+	task := (^Task)(data)
+	code := task.entry(task._signal, task.data)
+	if code != 0 do task._signal._requested.store(true, .Release)
+	task.error_code = code
+	task._finished.store(true, .Release)
+}
+
+@(private)
+task_submit :: proc(tasks: []Task, signal: ^Task_Cancellation) -> int {
+	for index in 0..<len(tasks) {
+		if task_cancelled(signal) do return index
+		task := &tasks[index]
+		if task.entry == nil {
+			task.status = .Invalid_Entry
+			signal._requested.store(true, .Release)
+			return index
+		}
+		task._signal = signal
+		task._finished.store(false, .Relaxed)
+		worker, started := thread_spawn(task_worker, task)
+		if !started {
+			task._signal = nil
+			task.status  = .Spawn_Failed
+			signal._requested.store(true, .Release)
+			return index
+		}
+		task._thread = worker
+	}
+
+	return len(tasks)
+}
+
+// Run a bounded group with one OS thread per submitted slot. Return true only if all tasks succeed.
+// A failure requests cancellation. Submission stops when it observes the signal. A racing worker can still start.
+// Every submission path joins the started prefix. Inspect the slots in order for all errors, including submission failures.
+// A worker that ignores cancellation can block the group indefinitely.
+task_group_run :: proc(tasks: []Task) -> bool {
+	for index in 0..<len(tasks) {
+		tasks[index].status     = .Skipped
+		tasks[index].error_code = 0
+	}
+
+	signal: Task_Cancellation
+	submitted := task_submit(tasks, &signal)
+
+	for index in 0..<submitted {
+		task := &tasks[index]
+		if !thread_join(&task._thread) {
+			signal._requested.store(true, .Release)
+
+			// A failed OS wait does not prove that the callback released its borrowed storage.
+			for !task._finished.load(.Acquire) do yield()
+
+			task.status = .Join_Failed
+		} else if task.error_code != 0 {
+			task.status = .Failed
+		} else {
+			task.status = .Succeeded
+		}
+		task._signal = nil
+	}
+
+	return !task_cancelled(&signal)
+}

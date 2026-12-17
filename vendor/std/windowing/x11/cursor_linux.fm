@@ -1,0 +1,41 @@
+#module x11
+
+#import "std:sys/linux"
+
+// Create a cursor from a source and mask pair in the server's standard font.
+x11_create_cursor :: proc(connection: ^X11_Connection, cursor, font: u32, glyph: u16) -> bool {
+	descriptor := connection.socket_descriptor
+	open_font  := [20]u8 {45, 0, 5, 0, 0, 0, 0, 0, 6, 0, 0, 0, 'c', 'u', 'r', 's', 'o', 'r', 0, 0} // OpenFont
+	put_u32_le(open_font[:], 4, font)
+	if !linux.socket_write_all(descriptor, open_font[:]) do return false
+
+	create: [32]u8
+	create[0] = 94 // CreateGlyphCursor
+	put_u16_le(create[:], 2, 8)
+	put_u32_le(create[:], 4, cursor)
+	put_u32_le(create[:], 8, font)
+	put_u32_le(create[:], 12, font)
+	put_u16_le(create[:], 16, glyph)
+	put_u16_le(create[:], 18, glyph + 1)
+	put_u16_le(create[:], 26, 65535)
+	put_u16_le(create[:], 28, 65535)
+	put_u16_le(create[:], 30, 65535)
+	if !linux.socket_write_all(descriptor, create[:]) do return false
+
+	close_font: [8]u8
+	close_font[0] = 46 // CloseFont
+	put_u16_le(close_font[:], 2, 2)
+	put_u32_le(close_font[:], 4, font)
+	return linux.socket_write_all(descriptor, close_font[:])
+}
+
+// Use zero to inherit the parent window's cursor.
+x11_set_cursor :: proc(connection: ^X11_Connection, cursor: u32) -> bool {
+	change: [16]u8
+	change[0] = 2 // ChangeWindowAttributes
+	put_u16_le(change[:], 2, 4)
+	put_u32_le(change[:], 4, connection.window_id)
+	put_u32_le(change[:], 8, 1 << 14) // CWCursor
+	put_u32_le(change[:], 12, cursor)
+	return linux.socket_write_all(connection.socket_descriptor, change[:])
+}

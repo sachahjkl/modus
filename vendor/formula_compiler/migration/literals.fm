@@ -1,0 +1,274 @@
+#module migration
+
+#import "../checker"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+
+token_end :: proc(token: lexer.Token) -> int {
+	return int(token.start + token.length)
+}
+
+// Type inference must give the same result without an element hint. A scalar literal or a binding
+// with an independently known type supplies that evidence; a call or other contextual expression does not.
+@(private = "file")
+independent_element_type :: proc(view: checker.Semantic_View, node: u32) -> checker.Type_Id {
+	entry := checker.semantic_node(view, node)
+	#partial switch entry.kind {
+	case .Expr_String: return checker.TYPE_STRING
+	case .Expr_Int, .Expr_Char: return checker.TYPE_INT
+	case .Expr_Float: return checker.TYPE_F64
+	case .Expr_Bool: return checker.TYPE_BOOL
+	case .Expr_Ident:
+		binding         := checker.semantic_symbol(view, node)
+		local, is_local := checker.semantic_local(view, binding)
+		if is_local do return local.type_id
+		symbol := checker.semantic_symbol_info(view, binding)
+		if symbol.kind == .Global do return symbol.type_id
+		if symbol.kind == .Const && symbol.type_id == checker.TYPE_UNTYPED_STRING && !symbol.const_is_load do return checker.TYPE_STRING
+		if symbol.kind == .Const && !checker.semantic_is_untyped(view, symbol.type_id) do return symbol.type_id
+	}
+	return checker.TYPE_INVALID
+}
+
+@(private = "file")
+simplify_array :: proc(batch: ^checker.Batch, node: u32, destination: checker.Type_Id, annotated: bool, inferred_global: checker.Type_Id = checker.TYPE_INVALID) {
+	view := batch.view
+	if node == parser.NO_NODE do return
+	literal := checker.semantic_node(view, node)
+	if literal.kind != .Expr_Compound || literal.a == parser.NO_NODE || literal.c != parser.NO_NODE do return
+	array_type := checker.semantic_node(view, literal.a)
+	if array_type.kind != .Type_Array || array_type.b == parser.NO_NODE do return
+	element := checker.semantic_node(view, array_type.b)
+	if element.kind != .Type_Named || element.b != parser.NO_NODE do return
+
+	checked := checker.semantic_type(view, node)
+	if checked == checker.TYPE_INVALID do checked = inferred_global
+	if checked == checker.TYPE_INVALID || annotated && checked != destination do return
+	array := checker.semantic_type_info(view, checked)
+	if array.kind != .Array || array.index_enum != 0 || array.is_soa do return
+
+	// Without a destination, require independent type evidence for every element.
+	count := u32(0)
+
+	for current := literal.b; current != parser.NO_NODE; current = checker.semantic_node_next(view, current) {
+		entry := checker.semantic_node(view, current)
+		if entry.kind == .Field_Init || entry.kind == .Switch_Range do return
+		if !annotated && independent_element_type(view, current) != array.element_type do return
+		count += 1
+	}
+
+	if count != array.array_length || count == 0 && !annotated do return
+
+	open  := literal.token
+	close := checker.semantic_group_close(view, open)
+	if close <= open || int(close) + 1 >= int(checker.semantic_token_count(view)) do return
+	element_start := element.token if element.a == 0 else element.a - 1
+	if checker.semantic_token_kind(view, element.token) != .Identifier do return
+	first := element_start
+	if checker.semantic_token_kind(view, open) == .Left_Brace {
+		first = array_type.token
+		// Bounds that evaluate code can do work even when their value equals the element count.
+		if array_type.a == parser.NO_NODE || checker.semantic_node_kind(view, array_type.a) != .Expr_Int ||
+		checker.semantic_token_kind(view, first) != .Left_Bracket || element_start != first + 3 ||
+		checker.semantic_token_kind(view, first + 1) != .Integer || checker.semantic_token_kind(view, first + 2) != .Right_Bracket ||
+		element.token + 1 != open do return
+	} else if checker.semantic_token_kind(view, open) != .Left_Bracket || (array_type.flags & parser.NODE_FLAG_INFERRED_ARRAY) == 0 ||
+	element.token + 2 != open || checker.semantic_token_kind(view, open - 1) != .Dot {
+		return
+	}
+	// The brackets of a singleton can parse as the start of an array type. Accept only a clear terminator.
+	after := checker.semantic_token(view, close + 1)
+	#partial switch after.kind {
+	case .End_Of_File, .Comma, .Semicolon, .Right_Paren, .Right_Bracket, .Right_Brace:
+	case:
+		if !strings.contains_byte(checker.semantic_source(view)[token_end(checker.semantic_token(view, close)):int(after.start)], '\n') do return
+	}
+	if !expression_clear_gaps(view, first, open, horizontal = true) do return
+
+	start := int(checker.semantic_token(view, first).start)
+	body  := checker.semantic_source(view)[token_end(checker.semantic_token(view, open)):int(checker.semantic_token(view, close).start)]
+	replacement, failure := strings.concatenate({"[", body, "]"}, batch.scratch)
+	if failure != .None do return
+	checker.report(batch, start, token_end(checker.semantic_token(view, close)) - start, "the array literal gives its length explicitly", replacement)
+}
+
+@(private = "file")
+homonymous_field :: proc(view: checker.Semantic_View, entry: parser.Ast_Node) -> bool {
+	if entry.kind != .Field_Init || entry.a == parser.NO_NODE || (entry.flags & (parser.NODE_FLAG_FIELD_SHORTHAND | parser.NODE_FLAG_KEYED_INIT)) != 0 do return false
+	value := checker.semantic_node(view, entry.a)
+	if value.kind != .Expr_Ident || value.b != 0 || value.token != entry.token + 2 ||
+	checker.semantic_token_kind(view, entry.token + 1) != .Assign do return false
+	after := checker.semantic_token_kind(view, value.token + 1)
+	return (after == .Comma || after == .Right_Brace) &&
+	checker.semantic_token_text(view, entry.token) == checker.semantic_token_text(view, value.token)
+}
+
+@(private = "file")
+simplify_record :: proc(batch: ^checker.Batch, node: u32, checked: checker.Type_Id) {
+	view := batch.view
+	if checked == checker.TYPE_INVALID do return
+	record_type := checker.semantic_underlying_type(view, checked)
+	record      := checker.semantic_type_info(view, record_type)
+	if record.kind != .Struct do return
+	literal := checker.semantic_node(view, node)
+	if checker.semantic_token_kind(view, literal.token) != .Left_Brace do return
+
+	candidate := literal.b
+
+	for candidate != parser.NO_NODE && !homonymous_field(view, checker.semantic_node(view, candidate)) do candidate = checker.semantic_node_next(view, candidate)
+
+	if candidate == parser.NO_NODE do return
+
+	// Existing explicit initializers can collide. Adding a shorthand must not add a duplicate error.
+	small: [64]u8
+	counts := small[:]
+	allocated: []u8
+	allocator := batch.scratch
+	defer if len(allocated) != 0 do memory.free(allocated, allocator)
+	if record.field_count > u32(len(counts)) {
+		failure: memory.Allocator_Error
+		allocated, failure = memory.make_slice(u8, int(record.field_count), allocator)
+		if failure != .None do return
+		counts = allocated
+	}
+
+	for index in 0..<int(record.field_count) do counts[index] = 0
+
+	position := u32(0)
+
+	for current := literal.b; current != parser.NO_NODE; current = checker.semantic_node_next(view, current) {
+		entry := checker.semantic_node(view, current)
+
+		for position < record.field_count && checker.semantic_field(view, record.first_field + position).is_placed do position += 1
+
+		entry, valid := checker.semantic_record_entry(view, record_type, position, entry)
+		if !valid do return
+		field := record.first_field + position
+		if entry.kind == .Field_Init {
+			name := checker.semantic_token_text(view, entry.token)
+			found: bool
+			field, found = checker.semantic_record_field(view, record_type, name)
+			if !found do return
+		} else {
+			if position >= record.field_count do return
+			position += 1
+		}
+		index := field - record.first_field
+		if index >= record.field_count do return
+		if counts[index] < 2 do counts[index] += 1
+	}
+
+	position = 0
+
+	for current := literal.b; current != parser.NO_NODE; current = checker.semantic_node_next(view, current) {
+		entry := checker.semantic_node(view, current)
+
+		for position < record.field_count && checker.semantic_field(view, record.first_field + position).is_placed do position += 1
+
+		interpreted, _ := checker.semantic_record_entry(view, record_type, position, entry)
+		if interpreted.kind != .Field_Init {
+			position += 1
+			continue
+		}
+		if !homonymous_field(view, entry) do continue
+		name := checker.semantic_token_text(view, entry.token)
+		field, found, positional := checker.semantic_record_dot(view, record_type, position, name)
+		if !found || positional || counts[field - record.first_field] != 1 do continue
+		value_token := checker.semantic_node(view, entry.a).token
+		if !expression_clear_gaps(view, entry.token, value_token, horizontal = true) do continue
+		replacement, failure := strings.concatenate({".", name}, batch.scratch)
+		if failure != .None do return
+		start := int(checker.semantic_token(view, entry.token).start)
+		checker.report(batch, start, token_end(checker.semantic_token(view, value_token)) - start, "the field initializer repeats its name", replacement)
+	}
+}
+
+simplify_value_typeid :: proc(batch: ^checker.Batch, node: u32) {
+	view := batch.view
+	call := checker.semantic_node(view, node)
+	if checker.semantic_symbol(view, node) != checker.BUILTIN_SYMBOL_BASE + checker.BUILTIN_TYPEID_OF || call.b == parser.NO_NODE do return
+	wrapper := checker.semantic_node(view, call.b)
+	if wrapper.kind != .Type_Of || wrapper.next != parser.NO_NODE || wrapper.a == parser.NO_NODE do return
+	value   := checker.semantic_node(view, wrapper.a)
+	binding := checker.semantic_symbol(view, wrapper.a)
+	if value.kind >= .Type_Named && value.kind <= .Type_Of || checker.node_sym_is_type(binding) || checker.node_sym_is_using_field(binding) do return
+	if value.kind == .Expr_Ident {
+		if value.b != 0 do return
+		// The type query can bypass a local constant when a module variable or procedure has the same name.
+		name := checker.semantic_token_text(view, value.token)
+		module_symbol := checker.semantic_symbol_info(view, checker.semantic_module_symbol(view, name))
+		if module_symbol.kind == .Global || module_symbol.kind == .Proc do return
+	}
+	if value.kind == .Expr_Call {
+		callee := checker.semantic_node(view, value.a)
+		if callee.kind == .Expr_Ident && checker.semantic_token_text(view, callee.token) == "type_of" do return
+		if checker.semantic_names_parametric_type(view, wrapper.a) do return
+		if callee.kind == .Expr_Selector && callee.a != parser.NO_NODE && checker.semantic_node_kind(view, callee.a) == .Expr_Ident {
+			alias := checker.semantic_token_text(view, checker.semantic_node(view, callee.a).token)
+			if checker.semantic_imports_intrinsics(view, alias) do return
+		}
+	}
+
+	first := wrapper.token
+	open  := first + 1
+	if checker.semantic_token_kind(view, open) != .Left_Paren do return
+	close := checker.semantic_group_close(view, open)
+	if close <= open + 1 || int(close) >= int(checker.semantic_token_count(view)) do return
+	if !expression_clear_gaps(view, first, open + 1, horizontal = true) do return
+	if token_end(checker.semantic_token(view, close - 1)) != int(checker.semantic_token(view, close).start) do return
+	call_close := checker.semantic_group_close(view, call.token)
+	if call_close <= close do return
+	start := int(checker.semantic_token(view, checker.semantic_node(view, call.a).token).start)
+	end   := token_end(checker.semantic_token(view, call_close))
+	replacement, failure := strings.concatenate({
+			checker.semantic_source(view)[start:int(checker.semantic_token(view, first).start)],
+			checker.semantic_source(view)[checker.semantic_token(view, open + 1).start:checker.semantic_token(view, close).start],
+			checker.semantic_source(view)[token_end(checker.semantic_token(view, close)):end],
+		}, batch.scratch)
+	if failure != .None do return
+	checker.report(batch, start, end - start, "`typeid_of(type_of(...))` repeats the type query", replacement)
+}
+
+simplify_array_node :: proc(batch: ^checker.Batch, node: u32) {
+	view  := batch.view
+	entry := checker.semantic_node(view, node)
+	#partial switch entry.kind {
+	case .Stmt_Var_Decl:
+		if entry.a == parser.NO_NODE || checker.semantic_node_next(view, entry.a) != parser.NO_NODE do return
+		simplify_array(batch, entry.c, checker.semantic_type(view, entry.a), entry.b != parser.NO_NODE)
+	case .Stmt_Assign:
+		if entry.a == parser.NO_NODE || checker.semantic_node_next(view, entry.a) != parser.NO_NODE ||
+		checker.semantic_token_kind(view, entry.token) != .Assign do return
+		destination := checker.semantic_type(view, entry.a)
+		if destination == checker.TYPE_INVALID do return
+		simplify_array(batch, entry.b, destination, true)
+	case .Decl_Var, .Decl_Const:
+		destination := literal_declaration_type(batch, node)
+		if destination == checker.TYPE_INVALID do return
+		inferred := destination if entry.a == parser.NO_NODE else checker.TYPE_INVALID
+		simplify_array(batch, entry.b, destination, entry.a != parser.NO_NODE, inferred)
+	}
+}
+
+simplify_record_node :: proc(batch: ^checker.Batch, node: u32) {
+	view  := batch.view
+	entry := checker.semantic_node(view, node)
+	#partial switch entry.kind {
+	case .Decl_Var, .Decl_Const:
+		destination := literal_declaration_type(batch, node)
+		if destination == checker.TYPE_INVALID || checker.semantic_type(view, entry.b) != checker.TYPE_INVALID do return
+		if entry.a == parser.NO_NODE || checker.semantic_node(view, entry.b).a == parser.NO_NODE do simplify_record(batch, entry.b, destination)
+	case .Expr_Compound:
+		simplify_record(batch, node, checker.semantic_type(view, node))
+	}
+}
+
+@(private = "file")
+literal_declaration_type :: proc(batch: ^checker.Batch, node: u32) -> checker.Type_Id {
+	view  := batch.view
+	entry := checker.semantic_node(view, node)
+	if entry.b == parser.NO_NODE || checker.semantic_node_kind(view, entry.b) != .Expr_Compound do return checker.TYPE_INVALID
+	return checker.semantic_declaration(view, node).type_id
+}

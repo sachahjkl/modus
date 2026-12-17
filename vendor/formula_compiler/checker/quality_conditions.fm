@@ -1,0 +1,236 @@
+#module checker
+
+#import "std:collections"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:sort"
+#import "std:strings"
+
+QUALITY_COMPARE_DEPTH :: 32
+
+quality_identical_branches :: proc(batch: ^Batch) {
+	for index in batch.nodes {
+		node      := &quality_ast(batch.view).nodes[index]
+		alternate := node.c if node.kind == .Stmt_If else node.next
+		if alternate == parser.NO_NODE || semantic_node_kind(batch.view, alternate) == .If_Clause || semantic_type(batch.view, node.a) == TYPE_INVALID do continue
+		if quality_equal_node(batch, node.b, alternate, QUALITY_COMPARE_DEPTH) {
+			quality_report_token(batch, node.token, "the `if` and `else` branches have identical bodies")
+		}
+	}
+}
+
+@(private = "file")
+quality_equal_list :: proc(batch: ^Batch, left, right: u32, depth: int) -> bool {
+	for left != parser.NO_NODE && right != parser.NO_NODE {
+		if !quality_equal_node(batch, left, right, depth) do return false
+		left, right = semantic_node_next(batch.view, left), semantic_node_next(batch.view, right)
+	}
+
+	return left == right
+}
+
+// Exclude nodes whose meaning can depend on their source position or create new bindings.
+@(private = "file")
+quality_equal_node :: proc(batch: ^Batch, left, right: u32, depth: int) -> bool {
+	if left == parser.NO_NODE || right == parser.NO_NODE do return left == right
+	if depth == 0 do return false
+	nodes         := quality_ast(batch.view).nodes
+	first, second := &nodes[left], &nodes[right]
+	if first.kind != second.kind || first.flags != second.flags || parser.attribute_contracts(nodes, first.attribute_metadata) != parser.attribute_contracts(nodes, second.attribute_metadata) do return false
+	if semantic_type(batch.view, left) != semantic_type(batch.view, right) || semantic_symbol(batch.view, left) != semantic_symbol(batch.view, right) do return false
+	file    := semantic_file(batch.view)
+	program := semantic_program(batch.view)
+	if node_tok_text(program, file, first.token) != node_tok_text(program, file, second.token) do return false
+	next := depth - 1
+	#partial switch first.kind {
+	case .Expr_Ident:
+		return first.b == parser.NO_NODE && second.b == parser.NO_NODE && semantic_symbol(batch.view, left) != 0
+	case .Expr_Int, .Expr_Float, .Expr_Bool, .Expr_String, .Expr_Char, .Expr_Nil:
+		return semantic_type(batch.view, left) != TYPE_INVALID
+	case .Stmt_Block, .Stmt_Return:
+		return quality_equal_list(batch, first.a, second.a, next)
+	case .Stmt_Assign:
+		return quality_equal_list(batch, first.a, second.a, next) && quality_equal_list(batch, first.b, second.b, next)
+	case .Stmt_Expr, .Expr_Unary, .Expr_Branch_Hint:
+		return quality_equal_node(batch, first.a, second.a, next)
+	case .Expr_Binary, .Expr_Index:
+		return quality_equal_node(batch, first.a, second.a, next) && quality_equal_node(batch, first.b, second.b, next)
+	case .Expr_Call:
+		symbol := semantic_symbol(batch.view, left)
+		if symbol == 0 || symbol >= program.symbol_count do return false
+		callee := &program.symbols[symbol]
+		if callee.kind != .Proc || callee.is_expand || callee.is_polymorphic do return false
+		signature := &program.types[callee.type_id]
+		arguments := u32(0)
+
+		for argument := first.b; argument != parser.NO_NODE; argument = semantic_node_next(batch.view, argument) do arguments += 1
+
+		if arguments != signature.field_count do return false
+		return quality_equal_node(batch, first.a, second.a, next) && quality_equal_list(batch, first.b, second.b, next)
+	}
+	return false
+}
+
+quality_duplicate_condition :: proc(batch: ^Batch) {
+	conditions := collections.Array(Quality_Previous_Condition) {allocator = batch.scratch}
+	ast        := quality_ast(batch.view)
+
+	for index in batch.nodes {
+		alternate := ast.nodes[index].c
+		if alternate == parser.NO_NODE || semantic_node_kind(batch.view, alternate) != .If_Clause do continue
+		conditions.count = 0
+		epoch  := u32(0)
+		clause := index
+
+		for clause != parser.NO_NODE {
+			node := &ast.nodes[clause]
+			if clause != index && node.kind != .If_Clause do break
+			// A later initializer or an unknown condition can change a local evaluated earlier.
+			if node.d != parser.NO_NODE do epoch += 1
+			if first, last, stable := quality_stable_condition(batch, node.a, QUALITY_COMPARE_DEPTH); stable {
+				record := Quality_Previous_Condition {.epoch, node = node.a, .first, .last, .ast}
+				if collections.array_append(&conditions, record) != .None do return
+			} else {
+				epoch += 1
+			}
+			clause = node.c if clause == index else node.next
+		}
+
+		sorted := conditions.data[:conditions.count]
+		sort.intro_sort(sorted, proc(left, right: Quality_Previous_Condition) -> bool {
+				order := quality_condition_order(left, right)
+				return order < 0 || (order == 0 && left.first < right.first)
+			})
+
+		for position in 1..<len(sorted) {
+			previous, current := sorted[position - 1], sorted[position]
+			if quality_condition_order(previous, current) == 0 &&
+			quality_equal_node(batch, previous.node, current.node, QUALITY_COMPARE_DEPTH) {
+				first, last := semantic_token(batch.view, current.first), semantic_token(batch.view, current.last)
+				report(batch, int(first.start), int(last.start + last.length - first.start), "this `else if` repeats an earlier condition")
+			}
+		}
+	}
+}
+
+@(private = "file")
+Quality_Previous_Condition :: struct {
+	epoch: u32,
+	node:  u32,
+	first: u32,
+	last:  u32,
+	ast:   ^parser.Ast,
+}
+
+@(private = "file")
+quality_condition_order :: proc(left, right: Quality_Previous_Condition) -> int {
+	if left.epoch != right.epoch do return -1 if left.epoch < right.epoch else 1
+	ast := left.ast
+
+	for offset in u32(0)..=min(left.last - left.first, right.last - right.first) {
+		first, second := ast.tokens[left.first + offset], ast.tokens[right.first + offset]
+		order         := strings.compare(ast.source[first.start:first.start + first.length], ast.source[second.start:second.start + second.length])
+		if order != 0 do return order
+	}
+
+	return int(left.last - left.first) - int(right.last - right.first)
+}
+
+// Only operations that read ordinary locals and literals keep conditions valid across clauses.
+@(private = "file")
+quality_stable_condition :: proc(batch: ^Batch, index: u32, depth: int) -> (u32, u32, bool) {
+	if index == parser.NO_NODE || depth == 0 || semantic_type(batch.view, index) == TYPE_INVALID do return 0, 0, false
+	node     := &quality_ast(batch.view).nodes[index]
+	operator := semantic_token_kind(batch.view, node.token)
+	#partial switch node.kind {
+	case .Expr_Ident:
+		local  := quality_local(batch, index)
+		stable := local != nil && !local.is_ref && !local.is_soa_ref && local.static_symbol == 0 && node.b == parser.NO_NODE
+		return node.token, node.token, stable
+	case .Expr_Int, .Expr_Float, .Expr_Char, .Expr_Bool, .Expr_Nil:
+		return node.token, node.token, true
+	case .Expr_Unary:
+		if operator != .Bang do return 0, 0, false
+		_, last, stable := quality_stable_condition(batch, node.a, depth - 1)
+		return node.token, last, stable
+	case .Expr_Binary:
+		#partial switch operator {
+		case .Logical_And, .Logical_Or, .Equal_Equal, .Bang_Equal, .Less, .Less_Equal, .Greater, .Greater_Equal:
+			first, _, left_stable := quality_stable_condition(batch, node.a, depth - 1)
+			if !left_stable do return 0, 0, false
+			_, last, right_stable := quality_stable_condition(batch, node.b, depth - 1)
+			return first, last, right_stable
+		}
+	}
+	return 0, 0, false
+}
+
+quality_constant_condition :: proc(batch: ^Batch) {
+	ast := quality_ast(batch.view)
+
+	for index in batch.nodes {
+		condition := ast.nodes[index].a
+		if !type_is_boolean(semantic_program(batch.view), semantic_type(batch.view, condition)) do continue
+		if value, known := quality_constant_scalar(batch, condition, QUALITY_COMPARE_DEPTH); known {
+			message := "the `if` condition is always true" if value != 0 else "the `if` condition is always false"
+			quality_report_token(batch, semantic_node(batch.view, condition).token, message)
+		}
+	}
+}
+
+// Read settled scalar values only. Constant evaluation can change checker state or execute user code.
+@(private = "file")
+quality_constant_scalar :: proc(batch: ^Batch, index: u32, depth: int) -> (i64, bool) {
+	if index == parser.NO_NODE || depth == 0 || semantic_type(batch.view, index) == TYPE_INVALID do return 0, false
+	node      := &quality_ast(batch.view).nodes[index]
+	program   := semantic_program(batch.view)
+	type_info := &program.types[type_unwrap_distinct(program, semantic_type(batch.view, index))]
+	#partial switch type_info.kind {
+	case .Bool, .Untyped_Bool, .Untyped_Int:
+	case .Int:
+		if type_info.size > 8 || !type_info.is_signed do return 0, false
+	case: return 0, false
+	}
+	operator := semantic_token_kind(batch.view, node.token)
+	#partial switch node.kind {
+	case .Expr_Bool:
+		return 1 if operator == .Keyword_True else 0, true
+	case .Expr_Int:
+		value, valid := lexer.parse_integer_literal(node_tok_text(program, semantic_file(batch.view), node.token))
+		return i64(value), valid && value <= u64(I64_MAX)
+	case .Expr_Ident, .Expr_Selector:
+		symbol := semantic_symbol(batch.view, index)
+		if node_sym_is_comptime(symbol) {
+			value := &program.comptime_values[symbol - COMPTIME_SYMBOL_BASE]
+			return value.int_val, value.kind == .Int && value.int_hi == (~u64(0) if value.int_val < 0 else 0)
+		}
+		if node.kind == .Expr_Selector do return 0, false
+		if symbol == 0 || symbol >= program.symbol_count do return 0, false
+		value := &program.symbols[symbol]
+		if value.kind != .Const || !value.const_evaluated || value.const_wide do return 0, false
+		return value.kind_data.constant.value, true
+	case .Expr_Branch_Hint:
+		return quality_constant_scalar(batch, node.a, depth - 1)
+	case .Expr_Unary:
+		if operator != .Bang do return 0, false
+		value, known := quality_constant_scalar(batch, node.a, depth - 1)
+		return 1 if value == 0 else 0, known
+	case .Expr_Binary:
+		first, first_known := quality_constant_scalar(batch, node.a, depth - 1)
+		if !first_known do return 0, false
+		if operator == .Logical_And && first == 0 do return 0, true
+		if operator == .Logical_Or && first != 0 do return 1, true
+		second, second_known := quality_constant_scalar(batch, node.b, depth - 1)
+		if !second_known do return 0, false
+		#partial switch operator {
+		case .Logical_And, .Logical_Or: return 1 if second != 0 else 0, true
+		case .Equal_Equal: return 1 if first == second else 0, true
+		case .Bang_Equal: return 1 if first != second else 0, true
+		case .Less: return 1 if first < second else 0, true
+		case .Less_Equal: return 1 if first <= second else 0, true
+		case .Greater: return 1 if first > second else 0, true
+		case .Greater_Equal: return 1 if first >= second else 0, true
+		}
+	}
+	return 0, false
+}

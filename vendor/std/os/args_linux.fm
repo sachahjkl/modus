@@ -1,9 +1,22 @@
 #module os
 
-#import "std:collections"
+#import "std:io"
 #import "std:memory"
 #import "std:strings"
 #import "std:sys/linux"
+#import "std:temporal"
+
+// The seed compiler does not implement the cstring-to-string conversion.
+@(private)
+linux_startup_string :: proc "contextless" (value: cstring) -> string {
+	if value == nil do return ""
+	raw    := transmute([^]u8) value
+	length := 0
+
+	for raw[length] != 0 do length += 1
+
+	return transmute(string)(raw[:length])
+}
 
 @(private)
 platform_initialize_args :: proc "c" (argument_count: i32, argument_values: [^]cstring) {
@@ -11,79 +24,40 @@ platform_initialize_args :: proc "c" (argument_count: i32, argument_values: [^]c
 		args = nil
 		return
 	}
-	count := int(argument_count)
+	count      := int(argument_count)
 	byte_count := count * size_of(string)
-	mapped := linux.memory_map_raw(nil, uint(byte_count), linux.PROT_READ | linux.PROT_WRITE, linux.MAP_PRIVATE | linux.MAP_ANONYMOUS, -1, 0)
+	mapped     := linux.memory_map_raw(nil, uint(byte_count), linux.PROT_READ | linux.PROT_WRITE, linux.MAP_PRIVATE | linux.MAP_ANONYMOUS, -1, 0)
 	if mapped < 0 && mapped >= -4095 {
 		args = nil
 		return
 	}
 	entries := ([^]string)(uintptr(mapped))[:count]
-	for index in 0 ..< count {
-		raw_bytes := transmute([^]u8)argument_values[index]
-		if raw_bytes == nil {
-			entries[index] = ""
-			continue
-		}
-		length := 0
-		for raw_bytes[length] != 0 {
-			length += 1
-		}
-		entries[index] = transmute(string)(raw_bytes[:length])
+
+	for index in 0..<count {
+		entries[index] = linux_startup_string(argument_values[index])
 	}
+
 	args = entries
 }
 
 @(private)
 platform_command_line_arguments :: proc(allocator: Allocator, location: Source_Place) -> (arguments: []string, err: Error) {
-	raw, read_err := read_entire_file("/proc/self/cmdline", heap_allocator(), location)
-	if read_err != .None do return nil, read_err
-	defer memory.free(raw, heap_allocator(), location)
-	if len(raw) == 0 do return nil, .None
+	if len(args) == 0 do return nil
+	result, slice_error := memory.make_slice_non_zeroed(string, len(args), allocator, location)
+	if slice_error != .None do return nil, allocator_error_to_os_error(slice_error)
 
-	list := collections.array_make(string, 8, allocator, location)
-	defer collections.destroy(&list, location)
+	for argument, index in args {
+		cloned, clone_error := strings.clone(argument, allocator, location)
+		if clone_error != .None {
+			for item in result[:index] do memory.free(item, allocator, location)
 
-	start := 0
-	for index in 0 ..< len(raw) {
-		if raw[index] == 0 {
-			cloned, clone_err := strings.clone(transmute(string)(raw[start:index]), allocator, location)
-			if clone_err != .None {
-				for item in collections.to_slice(&list) do memory.free(item, allocator, location)
-				return nil, allocator_error_to_os_error(clone_err)
-			}
-			if app_err := collections.append(&list, cloned, location); app_err != .None {
-				memory.free(cloned, allocator, location)
-				for item in collections.to_slice(&list) do memory.free(item, allocator, location)
-				return nil, allocator_error_to_os_error(app_err)
-			}
-			start = index + 1
+			memory.free(result, allocator, location)
+			return nil, allocator_error_to_os_error(clone_error)
 		}
-	}
-	if start < len(raw) {
-		cloned, clone_err := strings.clone(transmute(string)(raw[start:]), allocator, location)
-		if clone_err != .None {
-			for item in collections.to_slice(&list) do memory.free(item, allocator, location)
-			return nil, allocator_error_to_os_error(clone_err)
-		}
-		if app_err := collections.append(&list, cloned, location); app_err != .None {
-			memory.free(cloned, allocator, location)
-			for item in collections.to_slice(&list) do memory.free(item, allocator, location)
-			return nil, allocator_error_to_os_error(app_err)
-		}
+		result[index] = cloned
 	}
 
-	items := collections.to_slice(&list)
-	if len(items) == 0 do return nil, .None
-	result, slice_err := memory.make_slice_non_zeroed(string, len(items), allocator, location)
-	if slice_err != .None {
-		for item in items do memory.free(item, allocator, location)
-		return nil, allocator_error_to_os_error(slice_err)
-	}
-	for index in 0 ..< len(items) {
-		result[index] = items[index]
-	}
-	return result, .None
+	return result
 }
 
 @(private)
@@ -109,27 +83,33 @@ platform_processor_count :: proc() -> int {
 	limit := int(bytes_written)
 	if limit > len(mask) do limit = len(mask)
 	count := 0
-	for index in 0 ..< limit {
+
+	for index in 0..<limit {
 		bits := mask[index]
+
 		for bits != 0 {
-			bits &= bits - 1
+			bits  &= bits - 1
 			count += 1
 		}
 	}
+
 	if count == 0 do return 1
 	return count
 }
 
 @(private)
+@(contract = "blocking")
 platform_write_standard_output :: proc(text: string) -> bool {
-	if len(text) == 0 do return true
-	return linux.write_standard_output(text) >= 0
+	output     := stdout
+	_, failure := io.write_string(file_to_writer(&output), text)
+	return failure == .None
 }
 
 @(private)
+@(contract = "blocking")
 platform_write_standard_error :: proc(text: string) -> bool {
 	if len(text) == 0 do return true
-	return linux.write_bytes(linux.STDERR, transmute([]u8)text) >= 0
+	return linux.write_bytes(linux.STDERR, transmute([]u8) text) >= 0
 }
 
 @(private)
@@ -144,6 +124,15 @@ platform_stream_is_terminal :: proc(stream: Standard_Stream) -> bool {
 @(private)
 platform_monotonic_nanoseconds :: proc "contextless" () -> i64 {
 	return linux.monotonic_nanoseconds()
+}
+
+@(private)
+platform_thread_cpu_nanoseconds :: proc "contextless" () -> i64 {
+	timestamp, err := linux.clock_gettime(.THREAD_CPUTIME_ID)
+	if err != .NONE do return -1
+	nanoseconds := i128(timestamp.time_sec) * i128(temporal.NANOSECONDS_PER_SECOND) + i128(timestamp.time_nsec)
+	if nanoseconds > i128(temporal.MAX_DURATION) do return -1
+	return i64(nanoseconds)
 }
 
 @(private)

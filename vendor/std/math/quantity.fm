@@ -1,0 +1,14 @@
+#module math
+
+// The seven SI exponents belong to the type. Only the magnitude in base units occupies storage.
+Quantity :: struct ($Length: int, $Mass: int, $Time: int, $Current: int, $Temperature: int, $Amount: int, $Intensity: int) {
+	value: f64,
+}
+
+metre :: Quantity(1, 0, 0, 0, 0, 0, 0) {1.0}
+kilogram :: Quantity(0, 1, 0, 0, 0, 0, 0) {1.0}
+second :: Quantity(0, 0, 1, 0, 0, 0, 0) {1.0}
+ampere :: Quantity(0, 0, 0, 1, 0, 0, 0) {1.0}
+kelvin :: Quantity(0, 0, 0, 0, 1, 0, 0) {1.0}
+mole :: Quantity(0, 0, 0, 0, 0, 1, 0) {1.0}
+candela :: Quantity(0, 0, 0, 0, 0, 0, 1) {1.0}

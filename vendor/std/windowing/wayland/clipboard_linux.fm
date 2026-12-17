@@ -1,0 +1,178 @@
+#module wayland
+
+#import "std:memory"
+#import "std:os"
+#import "std:sys/linux"
+#import "std:text/utf8"
+
+@(private)
+PLAIN_TEXT :: "text/plain;charset=utf-8"
+
+@(private)
+Clipboard :: struct {
+	manager, device, offer, pending, source: u32,
+	mime, pending_mime: string,
+	input, output:      i32,
+	target: ^Window,
+	incoming, outgoing:     []u8,
+	received, sent, length: int,
+}
+
+@(private)
+stop_transfer :: proc(descriptor: ^i32) {
+	if descriptor^ >= 0 do _ = linux.file_close(descriptor^)
+	descriptor^ = -1
+}
+
+@(private)
+nonblocking :: proc(descriptor: i32) -> bool {
+	flags := linux.descriptor_fcntl(descriptor, linux.F_GETFL, 0)
+	return flags >= 0 && linux.descriptor_fcntl(descriptor, linux.F_SETFL, u64(flags) | u64(linux.O_NONBLOCK)) >= 0
+}
+
+// Clipboard data is borrowed only during this call.
+copy_text :: proc(window: ^Window, text: string) -> bool {
+	connection := window.connection
+	clipboard  := &connection.clipboard
+	if clipboard.device == 0 || connection.serial == 0 || len(text) == 0 do return true
+	stream := &connection.stream
+	if len(text) > len(clipboard.outgoing) {
+		data, error := memory.resize_bytes_non_zeroed(clipboard.outgoing, len(text), 1, os.heap_allocator())
+		if error != .None do return false
+		clipboard.outgoing = data
+	}
+	stop_transfer(&clipboard.output)
+	if clipboard.source != 0 && !request(stream, clipboard.source, 1) do return false
+	clipboard.length = memory.bytes_copy(clipboard.outgoing, transmute([]u8) text)
+	clipboard.source = allocate_id(stream)
+	return request(stream, clipboard.manager, 0, {clipboard.source}) &&
+	request(stream, clipboard.source, 0, nil, -1, PLAIN_TEXT) &&
+	request(stream, clipboard.source, 0, nil, -1, "text/plain") &&
+	request(stream, clipboard.device, 1, {clipboard.source, connection.serial})
+}
+
+// The source can write synchronously. Only our end of the pipe is nonblocking.
+paste_text :: proc(window: ^Window) -> bool {
+	clipboard       := &window.connection.clipboard
+	clipboard.target = window
+	stop_transfer(&clipboard.input)
+	if clipboard.offer == 0 || len(clipboard.mime) == 0 do return true
+	reader, writer := linux.pipe_open(linux.O_CLOEXEC) or { return true }
+	defer _ = linux.file_close(writer)
+	clipboard.received = 0
+	clipboard.input    = reader
+	if !nonblocking(reader) {
+		stop_transfer(&clipboard.input)
+		return true
+	}
+	return request(&window.connection.stream, clipboard.offer, 1, nil, writer, clipboard.mime)
+}
+
+@(private)
+read_paste :: proc(clipboard: ^Clipboard, event: ^Event) {
+	if clipboard.received == len(clipboard.incoming) {
+		size := max(4096, clipboard.received * 2)
+		if size <= clipboard.received {
+			stop_transfer(&clipboard.input)
+			return
+		}
+		data, error := memory.resize_bytes_non_zeroed(clipboard.incoming, size, 1, os.heap_allocator())
+		if error != .None {
+			stop_transfer(&clipboard.input)
+			return
+		}
+		clipboard.incoming = data
+	}
+	count, error := linux.read(clipboard.input, clipboard.incoming[clipboard.received:])
+	if error == .EINTR || error == .EAGAIN do return
+	if error == .NONE && count > 0 {
+		clipboard.received += count
+		return
+	} else if error == .NONE && clipboard.received > 0 {
+		bytes := clipboard.incoming[:clipboard.received]
+		if utf8.is_valid(bytes, true) do event^ = Event { kind = .Paste, target = clipboard.target, text = transmute(string) bytes }
+	}
+	stop_transfer(&clipboard.input)
+}
+
+// A paste target can disappear between poll and write. Block SIGPIPE only
+// for this thread and consume the signal before restoring the mask.
+@(private)
+write_selection :: proc(clipboard: ^Clipboard) {
+	mask := linux.Sig_Set(1 << (uint(linux.Signal.SIGPIPE) - 1))
+	previous: linux.Sig_Set
+	if linux.rt_sigprocmask(.SIG_BLOCK, &mask, &previous) != .NONE {
+		stop_transfer(&clipboard.output)
+		return
+	}
+	defer _ = linux.rt_sigprocmask(.SIG_SETMASK, &previous, nil)
+	count, error := linux.write(clipboard.output, clipboard.outgoing[clipboard.sent:clipboard.length])
+	if error == .EINTR || error == .EAGAIN do return
+	if error == .EPIPE && u64(previous) & u64(mask) == 0 {
+		timeout: linux.Time_Spec
+
+		for linux.rt_sigtimedwait(&mask, &timeout) == int(linux.EINTR) {}
+	}
+	if error == .NONE {
+		clipboard.sent += count
+		if clipboard.sent < clipboard.length do return
+	}
+	stop_transfer(&clipboard.output)
+}
+
+@(private)
+clipboard_event :: proc(connection: ^Connection, object, opcode: u32, arguments: []u32) -> bool {
+	clipboard := &connection.clipboard
+	stream    := &connection.stream
+	switch object {
+	case clipboard.device:
+		if opcode == 0 {
+			if len(arguments) != 1 do return false
+			clipboard.pending      = arguments[0]
+			clipboard.pending_mime = ""
+		} else if opcode == 1 || opcode == 5 {
+			if len(arguments) == 0 do return false
+			offer := arguments[len(arguments) - 1]
+			if opcode == 1 {
+				// Reject drag offers without replacing the clipboard selection.
+				if offer != 0 && !request(stream, offer, 2) do return false
+			} else {
+				if clipboard.offer != 0 && !request(stream, clipboard.offer, 2) do return false
+				clipboard.offer = offer
+				clipboard.mime  = clipboard.pending_mime
+			}
+			clipboard.pending = 0
+		}
+	case clipboard.pending:
+		if opcode == 0 {
+			switch read_string(arguments) {
+			case PLAIN_TEXT: clipboard.pending_mime = PLAIN_TEXT
+			case "text/plain":
+				if len(clipboard.pending_mime) == 0 do clipboard.pending_mime = "text/plain"
+			}
+		}
+	case clipboard.source:
+		if opcode == 1 {
+			descriptor := take_descriptor(stream)
+			if descriptor < 0 do return false
+			mime := read_string(arguments)
+			if (mime != PLAIN_TEXT && mime != "text/plain") || !nonblocking(descriptor) {
+				_ = linux.file_close(descriptor)
+				return true
+			}
+			stop_transfer(&clipboard.output)
+			clipboard.output = descriptor
+			clipboard.sent   = 0
+		} else if opcode == 2 {
+			clipboard.source = 0
+			return request(stream, object, 1)
+		}
+	case:
+		// A send can cross the destruction of the previous data source.
+		if opcode == 1 && len(read_string(arguments)) != 0 && object < 0xff000000 {
+			descriptor := take_descriptor(stream)
+			if descriptor >= 0 do _ = linux.file_close(descriptor)
+		}
+	}
+	return true
+}

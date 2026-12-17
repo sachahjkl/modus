@@ -7,6 +7,7 @@
 #import "std:binary/pe"
 #import "std:memory"
 #import "std:strings"
+#import "../buildcache"
 #import "../checker"
 #import "../codegen"
 
@@ -17,7 +18,7 @@ identity_of_program :: proc(arena: ^memory.Arena, program: ^checker.Program) -> 
 	constant, constant_ok := identity_of_constant(arena, program, program.identity_symbol)
 	if !constant_ok {
 		s := program.symbols[program.identity_symbol]
-		checker.program_error(program, s.file_index, program.files[s.file_index].ast.nodes[s.decl_node].token, "the value of the constant marked `@(identity)` is not known at compile time")
+		checker.program_error(program, s.file_index, program.files[s.file_index].ast.nodes[s.decl_node].token, "the value of the constant marked `@(identity)` is not known at compile time", "E7056")
 		return {}, false
 	}
 	return constant, true
@@ -31,11 +32,13 @@ program_identity :: proc(arena: ^memory.Arena, constant: pe.Program_Identity, op
 	if len(options.icon) > 0 {
 		icon, icon_ok := memory.arena_allocate_slice(arena, []u8, len(options.icon))
 		if !icon_ok do return {}, "out of memory for the icon of the identity"
+
 		for path, index in options.icon {
 			bytes, read_ok := checker.sys_read_file(arena, path)
 			if !read_ok do return {}, identity_message(arena, "--icon cannot read ", path)
 			icon[index] = bytes
 		}
+
 		identity.icon = icon
 	}
 	if len(options.version) > 0 {
@@ -56,8 +59,8 @@ program_identity :: proc(arena: ^memory.Arena, constant: pe.Program_Identity, op
 	}
 	if _, layout_error := pe.resources_layout(identity); layout_error.problem != .None {
 		builder := strings.builder_make(0, memory.arena_allocator(arena))
-		_, _ = strings.builder_write_string(&builder, "the identity of the program is refused: ")
-		_, _ = strings.builder_write_string(&builder, identity_problem_text(layout_error.problem))
+		_, _     = strings.builder_write_string(&builder, "the identity of the program is refused: ")
+		_, _     = strings.builder_write_string(&builder, identity_problem_text(layout_error.problem))
 		if layout_error.icon >= 0 {
 			_, _ = strings.builder_write_string(&builder, ", image ")
 			_, _ = strings.builder_write_i64(&builder, i64(layout_error.icon))
@@ -70,15 +73,18 @@ program_identity :: proc(arena: ^memory.Arena, constant: pe.Program_Identity, op
 
 // Adds the flags of the identity to the key of the cache: their texts and the bytes of each icon, which the build
 // reads. False when an icon cannot be read: the build then reports it.
-identity_options_hash :: proc(arena: ^memory.Arena, hash: ^Cache_Hash, options: Identity_Options) -> bool {
-	cache_hash_u64(hash, u64(len(options.icon)))
+identity_options_hash :: proc(arena: ^memory.Arena, hash: ^buildcache.Cache_Hash, options: Identity_Options) -> bool {
+	buildcache.cache_hash_u64(hash, u64(len(options.icon)))
+
 	for path in options.icon {
-		bytes, read_ok := checker.sys_read_file(arena, path)
-		if !read_ok do return false
-		cache_hash_string(hash, transmute(string)bytes)
+		bytes := checker.sys_read_file(arena, path) or_return
+		buildcache.cache_hash_string(hash, transmute(string) bytes)
 	}
-	texts := [5]string{options.version, options.product, options.description, options.publisher, options.copyright}
-	for text in texts do cache_hash_string(hash, text)
+
+	texts := [5]string {options.version, options.product, options.description, options.publisher, options.copyright}
+
+	for text in texts do buildcache.cache_hash_string(hash, text)
+
 	return true
 }
 
@@ -86,13 +92,14 @@ identity_options_hash :: proc(arena: ^memory.Arena, hash: ^Cache_Hash, options: 
 @(private = "file")
 identity_of_constant :: proc(arena: ^memory.Arena, program: ^checker.Program, symbol: u32) -> (identity: pe.Program_Identity, ok: bool) {
 	s := program.symbols[symbol]
+	if s.kind != .Const do return {}, false
 	pe_module, has_pe := codegen.image_library_module(program, "pe")
 	if !has_pe do return {}, false
 	record_symbol := checker.lookup_module_symbol(program, pe_module, "Program_Identity")
 	if record_symbol == 0 do return {}, false
 	record_type := checker.resolve_type_symbol(program, record_symbol)
 	if checker.type_unwrap_distinct(program, s.type_id) != record_type do return {}, false
-	value_id := s.const_comptime_id
+	value_id := s.kind_data.constant.comptime_id
 	if value_id == 0 {
 		decl := program.files[s.file_index].ast.nodes[s.decl_node]
 		evaluated, _, evaluated_ok := checker.eval_comptime_run(program, s.file_index, decl.b, s.type_id, nil, true)
@@ -102,19 +109,19 @@ identity_of_constant :: proc(arena: ^memory.Arena, program: ^checker.Program, sy
 	value := program.comptime_values[value_id]
 	if value.kind != .Object do return {}, false
 	t := program.types[record_type]
-	for index in u32(0) ..< t.field_count {
-		field := program.fields[t.first_field + index]
-		element, ok_el := checker.constant_object_field(program, value, index)
-		if !ok_el do continue
+
+	for index in u32(0)..<t.field_count {
+		field   := program.fields[t.first_field + index]
+		element := checker.constant_object_field(program, value, index) or_continue
 		switch field.name {
-		case "name":        identity.name = element.str_val
-		case "title":       identity.title = element.str_val
+		case "name": identity.name = element.str_val
+		case "title": identity.title = element.str_val
 		case "description": identity.description = element.str_val
-		case "publisher":   identity.publisher = element.str_val
-		case "copyright":   identity.copyright = element.str_val
+		case "publisher": identity.publisher = element.str_val
+		case "copyright": identity.copyright = element.str_val
 		case "version":
 			if vlen, vok := checker.constant_object_length(program, element); vok {
-				for part in u64(0) ..< min(vlen, 4) {
+				for part in u64(0)..<min(vlen, 4) {
 					part_val, _ := checker.constant_object_index(program, element, part)
 					identity.version[part] = u16(part_val.int_val)
 				}
@@ -123,31 +130,36 @@ identity_of_constant :: proc(arena: ^memory.Arena, program: ^checker.Program, sy
 			if icount, iok := checker.constant_object_length(program, element); iok && icount > 0 {
 				icon, icon_ok := memory.arena_allocate_slice(arena, []u8, int(icount))
 				if !icon_ok do return {}, false
-				for image in u64(0) ..< icount {
+
+				for image in u64(0)..<icount {
 					img_val, _ := checker.constant_object_index(program, element, image)
 					icon[image] = identity_bytes(arena, program, img_val)
 				}
+
 				identity.icon = icon
 			}
 		case "manifest":
 			identity.manifest = identity_manifest(program, field.type_id, element)
 		}
 	}
+
 	return identity, true
 }
 
 // The bytes of an image of the icon: the bytes of `#load`, or an array of bytes.
 @(private = "file")
 identity_bytes :: proc(arena: ^memory.Arena, program: ^checker.Program, value: checker.Comptime_Value) -> []u8 {
-	if value.kind != .Object do return transmute([]u8)value.str_val
+	if value.kind != .Object do return transmute([]u8) value.str_val
 	blen, bok := checker.constant_object_length(program, value)
 	if !bok || blen == 0 do return nil
 	bytes, bytes_ok := memory.arena_allocate_slice(arena, u8, int(blen))
 	if !bytes_ok do return nil
-	for index in u64(0) ..< blen {
-		bval, _ := checker.constant_object_index(program, value, index)
+
+	for index in u64(0)..<blen {
+		bval, _     := checker.constant_object_index(program, value, index)
 		bytes[index] = u8(bval.int_val)
 	}
+
 	return bytes
 }
 
@@ -156,52 +168,56 @@ identity_bytes :: proc(arena: ^memory.Arena, program: ^checker.Program, value: c
 identity_manifest :: proc(program: ^checker.Program, type_id: checker.Type_Id, value: checker.Comptime_Value) -> (manifest: pe.Manifest) {
 	if value.kind != .Object do return
 	t := program.types[checker.type_unwrap_distinct(program, type_id)]
-	for index in u32(0) ..< t.field_count {
-		el, ok_el := checker.constant_object_field(program, value, index)
-		if !ok_el do continue
+
+	for index in u32(0)..<t.field_count {
+		el      := checker.constant_object_field(program, value, index) or_continue
 		setting := el.int_val
 		switch program.fields[t.first_field + index].name {
-		case "dpi_awareness":             manifest.dpi_awareness = pe.Dpi_Awareness(setting)
-		case "code_page":                 manifest.code_page = pe.Code_Page(setting)
-		case "path_length":               manifest.path_length = pe.Path_Length(setting)
-		case "execution_level":           manifest.execution_level = pe.Execution_Level(setting)
+		case "dpi_awareness": manifest.dpi_awareness = pe.Dpi_Awareness(setting)
+		case "code_page": manifest.code_page = pe.Code_Page(setting)
+		case "path_length": manifest.path_length = pe.Path_Length(setting)
+		case "execution_level": manifest.execution_level = pe.Execution_Level(setting)
 		case "common_controls_version_6": manifest.common_controls_version_6 = setting != 0
 		}
 	}
+
 	return
 }
 
 // True when the identity has a field set: its zero value writes no resources.
 @(private = "file")
 identity_is_set :: proc(identity: pe.Program_Identity) -> bool {
-	texts := [5]string{identity.name, identity.title, identity.description, identity.publisher, identity.copyright}
+	texts := [5]string {identity.name, identity.title, identity.description, identity.publisher, identity.copyright}
+
 	for text in texts {
 		if len(text) > 0 do return true
 	}
+
 	return identity.version != {} || len(identity.icon) > 0 || identity.manifest != {}
 }
 
 // The four numbers of a version `a.b.c.d`.
-@(private = "file")
 identity_version_parse :: proc(text: string) -> (version: [4]u16, ok: bool) {
-	part := 0
-	value := 0
+	part   := 0
+	value  := 0
 	digits := 0
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		character := text[index]
 		if character == '.' {
 			if digits == 0 || part == 3 do return {}, false
 			version[part] = u16(value)
-			part += 1
-			value = 0
-			digits = 0
+			part         += 1
+			value         = 0
+			digits        = 0
 			continue
 		}
 		if character < '0' || character > '9' do return {}, false
-		value = value * 10 + int(character - '0')
+		value   = value * 10 + int(character - '0')
 		digits += 1
 		if value > 65535 do return {}, false
 	}
+
 	if digits == 0 || part != 3 do return {}, false
 	version[3] = u16(value)
 	return version, true
@@ -210,13 +226,13 @@ identity_version_parse :: proc(text: string) -> (version: [4]u16, ok: bool) {
 @(private = "file")
 identity_problem_text :: proc(problem: pe.Identity_Problem) -> string {
 	switch problem {
-	case .None:                 return ""
-	case .Icon_Unknown_Format:  return "an image of the icon is neither a PNG nor an .ico file"
-	case .Icon_Truncated:       return "an image of the icon ends before its header"
-	case .Icon_Size:            return "a PNG of the icon is not 1 to 256 pixels on each side"
-	case .Icon_Without_Images:  return "an .ico file of the icon has no image"
+	case .None: return ""
+	case .Icon_Unknown_Format: return "an image of the icon is neither a PNG nor an .ico file"
+	case .Icon_Truncated: return "an image of the icon ends before its header"
+	case .Icon_Size: return "a PNG of the icon is not 1 to 256 pixels on each side"
+	case .Icon_Without_Images: return "an .ico file of the icon has no image"
 	case .Too_Many_Icon_Images: return "the icon has more than 65,535 images"
-	case .Version_Too_Long:     return "the version information passes 65,535 bytes"
+	case .Version_Too_Long: return "the version information passes 65,535 bytes"
 	}
 	return ""
 }
@@ -224,7 +240,7 @@ identity_problem_text :: proc(problem: pe.Identity_Problem) -> string {
 @(private = "file")
 identity_message :: proc(arena: ^memory.Arena, text: string, value: string) -> string {
 	builder := strings.builder_make(0, memory.arena_allocator(arena))
-	_, _ = strings.builder_write_string(&builder, text)
-	_, _ = strings.builder_write_string(&builder, value)
+	_, _     = strings.builder_write_string(&builder, text)
+	_, _     = strings.builder_write_string(&builder, value)
 	return strings.to_string(&builder)
 }

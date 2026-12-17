@@ -1,0 +1,203 @@
+#module commands
+
+#import "std:collections"
+#import "std:lang/lexer"
+#import "std:memory"
+#import "std:strings"
+#import "std:term/style"
+
+@(private = "file") FMT_ALIGN_MAX_PADDING :: 8
+@(private = "file") FMT_ALIGN_MAX_DEPTH :: 256
+
+@(private = "file")
+Fmt_Align_Scope :: struct {
+	close:         lexer.Token_Kind,
+	struct_fields: bool,
+	struct_header: bool,
+}
+
+@(private = "file")
+Fmt_Align_Line :: struct {
+	indent:     string,
+	gap_start:  int,
+	gap_end:    int,
+	column:     int,
+	field_type: bool,
+}
+
+@(private = "file")
+fmt_align_is_assignment :: proc "contextless" (kind: lexer.Token_Kind) -> bool {
+	return kind == .Assign || kind == .Colon_Assign || (kind >= .Plus_Assign && kind <= .Logical_Or_Assign)
+}
+
+@(private = "file")
+fmt_align_line :: proc(source: string, start: int, tokens: []lexer.Token, scopes: []Fmt_Align_Scope, depth: ^int, multiline: bool, tab_width: int) -> (Fmt_Align_Line, bool) {
+	first  := tokens[0]
+	indent := source[start:int(first.start)]
+	base   := depth^
+	scope  := scopes[base]
+	first_is_target := first.kind == .Identifier || first.kind == .Keyword_Context || first.kind == .Left_Paren
+	if scope.struct_fields {
+		first_is_target = first.kind == .Identifier || first.kind == .Keyword_Using
+	}
+	eligible := !multiline && first_is_target && strings.trim(indent, " \t") == ""
+	// A brace can contain statements or fields even when it is nested inside a call.
+	eligible = eligible && (base == 0 || scope.close == .Right_Brace)
+	anchor  := -1
+
+	for token, index in tokens {
+		kind := token.kind
+		if depth^ == base && eligible {
+			if kind == .Colon_Colon || (kind == .Semicolon && index + 1 < len(tokens)) {
+				eligible = false
+			}
+			matches := kind == .Colon if scope.struct_fields else fmt_align_is_assignment(kind)
+			if matches {
+				if anchor >= 0 do eligible = false
+				anchor = index
+			}
+		}
+
+		switch kind {
+		case .Keyword_Struct:
+			scopes[depth^].struct_header = true
+		case .Left_Paren, .Left_Bracket, .Left_Brace:
+			if depth^ + 1 == len(scopes) do return Fmt_Align_Line {}, false
+			nested: Fmt_Align_Scope
+			switch kind {
+			case .Left_Paren: nested.close = .Right_Paren
+			case .Left_Bracket: nested.close = .Right_Bracket
+			case .Left_Brace:
+				nested.close         = .Right_Brace
+				nested.struct_fields = scopes[depth^].struct_header
+				scopes[depth^].struct_header = false
+			case:
+			}
+			depth^        += 1
+			scopes[depth^] = nested
+		case .Right_Paren, .Right_Bracket, .Right_Brace:
+			if depth^ == 0 || scopes[depth^].close != kind do return Fmt_Align_Line {}, false
+			depth^ -= 1
+			if depth^ < base do eligible = false
+		case:
+		}
+	}
+
+	if !eligible || depth^ != base || anchor <= 0 || anchor + 1 == len(tokens) do return Fmt_Align_Line {}, true
+
+	operator     := tokens[anchor]
+	left         := tokens[anchor - 1]
+	gap_start    := int(left.start + left.length)
+	gap_end      := int(operator.start)
+	prefix_width := int(operator.length) - 1
+	if scope.struct_fields {
+		if left.kind != .Identifier do return Fmt_Align_Line {}, true
+		gap_start    = int(operator.start + operator.length)
+		gap_end      = int(tokens[anchor + 1].start)
+		prefix_width = 0
+	}
+	if strings.trim(source[gap_start:gap_end], " \t") != "" do return Fmt_Align_Line {}, true
+	// Measure the smallest column this line can use with one space beside the token.
+	width := style.display_width(source[start:gap_start], tab_width)
+	if width < 0 || width > 0x7fff_ffff_ffff_ffff - 1 - prefix_width do return Fmt_Align_Line {}, true
+	column := width + 1 + prefix_width
+	return Fmt_Align_Line {.indent, .gap_start, .gap_end, .column, field_type = scope.struct_fields}, true
+}
+
+@(private = "file")
+fmt_align_write_group :: proc(output: ^strings.Builder, source: string, cursor: ^int, lines: []Fmt_Align_Line, column: int) -> bool {
+	if len(lines) < 2 do return true
+
+	for line in lines {
+		spaces := 1 + column - line.column
+		gap    := source[line.gap_start:line.gap_end]
+		if len(gap) == spaces && strings.trim(gap, " ") == "" do continue
+		_, write_error := strings.builder_write_string(output, source[cursor^:line.gap_start])
+		if write_error != .None do return false
+		_, padding_error := strings.builder_write_repeated(output, ' ', spaces)
+		if padding_error != .None do return false
+		cursor^ = line.gap_end
+	}
+
+	return true
+}
+
+// Aligns adjacent assignments and struct field types in source with normalized spacing.
+fmt_align :: proc(arena: ^memory.Arena, source: string, tokens: []lexer.Token, protected: []Fmt_Protected_Range, tab_width: int) -> (string, bool) {
+	allocator := memory.arena_allocator(arena)
+	line_view := source
+	if len(protected) > 0 {
+		// Protected lines can still contain bare CR line breaks.
+		view, ok := fmt_newline_view(source, allocator)
+		if !ok do return "", false
+		line_view = view
+	}
+	group  := collections.array_make(Fmt_Align_Line, 0, allocator)
+	output := strings.builder_make(0, allocator)
+	scopes: [FMT_ALIGN_MAX_DEPTH + 1]Fmt_Align_Scope
+	depth         := 0
+	token_index   := 0
+	output_cursor := 0
+	minimum_column  := 0
+	maximum_column  := 0
+	protected_index := 0
+
+	for line_start := 0; line_start < len(source); {
+		newline     := strings.index_byte(line_view[line_start:], '\n')
+		line_end    := len(source) if newline < 0 else line_start + newline
+		first_token := token_index
+		multiline   := false
+
+		for tokens[token_index].kind != .End_Of_File && int(tokens[token_index].start) < line_end {
+			token     := tokens[token_index]
+			token_end := int(token.start + token.length)
+			if token_end > line_end {
+				multiline = true
+				newline   = strings.index_byte(line_view[token_end:], '\n')
+				line_end  = len(source) if newline < 0 else token_end + newline
+			}
+			token_index += 1
+		}
+
+		region: ^Fmt_Protected_Range
+		if protected_index < len(protected) && protected[protected_index].render_start <= line_end {
+			region = &protected[protected_index]
+		}
+		line: Fmt_Align_Line
+		if first_token < token_index {
+			valid: bool
+			line, valid = fmt_align_line(source, line_start, tokens[first_token:token_index], scopes, &depth, multiline || region != nil, tab_width)
+			if !valid do return source, true
+		}
+		line_start = line_end + 1
+		if group.count > 0 {
+			first_line   := group.data[0]
+			incompatible := line.column == 0 || line.indent != first_line.indent || line.field_type != first_line.field_type
+			too_wide     := max(maximum_column, line.column) - min(minimum_column, line.column) > FMT_ALIGN_MAX_PADDING
+			if incompatible || too_wide {
+				if !fmt_align_write_group(&output, source, &output_cursor, group.data[:group.count], maximum_column) do return "", false
+				collections.array_clear(&group)
+			}
+		}
+		if region != nil {
+			if region.render_end <= line_start do protected_index += 1
+		}
+		if line.column == 0 do continue
+		if group.count == 0 {
+			minimum_column = line.column
+			maximum_column = line.column
+		} else {
+			minimum_column = min(minimum_column, line.column)
+			maximum_column = max(maximum_column, line.column)
+		}
+		if collections.array_append(&group, line) != .None do return "", false
+	}
+
+	if group.count > 0 {
+		if !fmt_align_write_group(&output, source, &output_cursor, group.data[:group.count], maximum_column) do return "", false
+	}
+	if output_cursor == 0 do return source, true
+	_, write_error := strings.builder_write_string(&output, source[output_cursor:])
+	if write_error != .None do return "", false
+	return strings.to_string(&output), true
+}

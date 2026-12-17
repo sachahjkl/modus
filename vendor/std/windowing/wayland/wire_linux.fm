@@ -1,0 +1,168 @@
+#module wayland
+
+#import "std:memory"
+#import "std:os"
+#import "std:sys/linux"
+#import "std:sys/posix"
+
+@(private)
+Rights_Buffer :: struct {
+	header:      posix.cmsghdr,
+	descriptors: [32]i32,
+}
+
+@(private)
+connect :: proc() -> i32 {
+	allocator := os.heap_allocator()
+	display   := os.get_env("WAYLAND_DISPLAY", allocator)
+	defer memory.free_string(display, allocator)
+	name := display
+	if len(name) == 0 do name = "wayland-0"
+	if name[0] == '/' do return linux.unix_stream_connect(name)
+	directory := os.get_env("XDG_RUNTIME_DIR", allocator)
+	defer memory.free_string(directory, allocator)
+	if len(directory) == 0 do return -1
+	return linux.unix_stream_connect(directory, "/", name)
+}
+
+@(private)
+Stream :: struct {
+	socket:      i32,
+	input:       [16384]u32,
+	start, end:  int,
+	descriptors: [32]i32,
+	count:       int,
+	next_id:     u32,
+	free_ids:    [64]u32,
+	free_count:  int,
+}
+
+@(private)
+allocate_id :: proc(stream: ^Stream) -> u32 {
+	if stream.free_count > 0 {
+		stream.free_count -= 1
+		return stream.free_ids[stream.free_count]
+	}
+	stream.next_id += 1
+	return stream.next_id
+}
+
+// SCM_RIGHTS travels with bytes, not necessarily with the start of its event.
+@(private)
+take_descriptor :: proc(stream: ^Stream) -> i32 {
+	if stream.count == 0 do return -1
+	result       := stream.descriptors[0]
+	stream.count -= 1
+
+	for index in 0..<stream.count do stream.descriptors[index] = stream.descriptors[index + 1]
+
+	return result
+}
+
+@(private)
+receive :: proc(stream: ^Stream) -> bool {
+	bytes := ([^]u8)(&stream.input[0])[:size_of(stream.input)]
+	if stream.start != 0 {
+		stream.end   = memory.bytes_copy(bytes, bytes[stream.start:stream.end])
+		stream.start = 0
+	}
+	remaining := bytes[stream.end:]
+	vector    := posix.iovec {iov_base = raw_data(remaining), iov_len = uint(len(remaining))}
+	rights: Rights_Buffer
+	message := posix.msghdr {msg_iov = ([^]posix.iovec)(&vector), msg_iovlen = 1, msg_control = &rights, msg_controllen = size_of(rights)}
+	count   := linux.socket_receive_message(stream.socket, &message, linux.MSG_CMSG_CLOEXEC | linux.MSG_DONTWAIT)
+	if count == linux.EINTR || count == linux.EAGAIN do return true
+	if count <= 0 do return false
+	stream.end += int(count)
+	if message.msg_controllen != 0 {
+		header := posix.CMSG_FIRSTHDR(&message)
+		if header == nil || header.cmsg_level != linux.SOL_SOCKET || header.cmsg_type != posix.SCM_RIGHTS do return false
+		if header.cmsg_len < posix.CMSG_LEN(0) || header.cmsg_len > message.msg_controllen do return false
+		received    := int(header.cmsg_len - posix.CMSG_LEN(0)) / size_of(i32)
+		descriptors := rights.descriptors[:received]
+		if message.msg_flags & linux.MSG_CTRUNC != 0 || received > len(stream.descriptors) - stream.count {
+			for descriptor in descriptors do _ = linux.file_close(descriptor)
+
+			return false
+		}
+
+		for descriptor in descriptors {
+			stream.descriptors[stream.count] = descriptor
+			stream.count += 1
+		}
+	}
+	return message.msg_flags & linux.MSG_CTRUNC == 0
+}
+
+@(private)
+packet :: proc(stream: ^Stream) -> (words: []u32, valid: bool) {
+	available := stream.end - stream.start
+	if available < 8 do return nil, true
+	first  := stream.start / 4
+	length := int(stream.input[first + 1] >> 16)
+	if length < 8 || length % 4 != 0 do return nil, false
+	if length > available do return nil, true
+	stream.start += length
+	return stream.input[first:stream.start / 4], true
+}
+
+// Wayland words use the host byte order. The string length includes its NUL.
+@(private)
+request :: proc(stream: ^Stream, object, opcode: u32, arguments: []u32 = nil, descriptor: i32 = -1, text: string = "", after: []u32 = nil) -> bool {
+	// The message header reserves 16 bits for the byte count, including padding.
+	if len(text) > 65535 do return false
+	count := 2 + len(arguments) + len(after)
+	if len(text) > 0 do count += 1 + (len(text) + 4) / 4
+	if count > 65535 / 4 do return false
+	inline_words: [32]u32
+	words := inline_words[:]
+	if count > len(words) {
+		words = memory.make_slice(u32, count, os.heap_allocator()) or { return false }
+	}
+	defer if count > len(inline_words) do memory.free_slice(words, os.heap_allocator())
+	length  := 2 + len(arguments)
+	words[0] = object
+
+	for value, index in arguments do words[2 + index] = value
+
+	bytes := ([^]u8)(&words[0])[:count * 4]
+	if len(text) > 0 {
+		words[length] = u32(len(text) + 1)
+		length       += 1
+		_       = memory.bytes_copy(bytes[length * 4:], transmute([]u8) text)
+		length += (len(text) + 4) / 4
+	}
+
+	for value, index in after do words[length + index] = value
+
+	length  += len(after)
+	words[1] = opcode | (u32(length) << 18)
+	vector  := posix.iovec {iov_base = raw_data(bytes), iov_len = uint(length * 4)}
+	message := posix.msghdr {msg_iov = ([^]posix.iovec)(&vector), msg_iovlen = 1}
+	rights: Rights_Buffer
+	if descriptor >= 0 {
+		rights.header         = {cmsg_len = posix.CMSG_LEN(size_of(descriptor)), cmsg_level = linux.SOL_SOCKET, cmsg_type = posix.SCM_RIGHTS}
+		rights.descriptors[0] = descriptor
+		message.msg_control   = &rights
+		message.msg_controllen = posix.CMSG_SPACE(size_of(descriptor))
+	}
+
+	for vector.iov_len > 0 {
+		sent := linux.socket_send_message(stream.socket, &message, linux.MSG_NOSIGNAL | linux.MSG_DONTWAIT)
+		if sent == linux.EINTR do continue
+		if sent <= 0 do return false
+		message.msg_controllen = 0
+		vector.iov_base        = rawptr(uintptr(vector.iov_base) + uintptr(sent))
+		vector.iov_len        -= uint(sent)
+	}
+
+	return true
+}
+
+@(private)
+read_string :: proc(words: []u32) -> string {
+	if len(words) < 2 || words[0] == 0 || int(words[0]) > (len(words) - 1) * 4 do return ""
+	bytes := ([^]u8)(&words[1])[:int(words[0])]
+	if bytes[len(bytes) - 1] != 0 do return ""
+	return transmute(string) bytes[:len(bytes) - 1]
+}

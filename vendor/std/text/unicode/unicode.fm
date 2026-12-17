@@ -50,7 +50,7 @@ is_upper_int :: proc "contextless" (code_point: int) -> bool {
 }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode uppercase letter.
-is_upper :: proc{is_upper_u32, is_upper_rune, is_upper_int}
+is_upper :: proc { is_upper_u32, is_upper_rune, is_upper_int }
 
 // Reports whether code_point (`u32`) is a Unicode lowercase letter.
 is_lower_u32 :: proc "contextless" (code_point: u32) -> bool {
@@ -85,7 +85,7 @@ is_lower_int :: proc "contextless" (code_point: int) -> bool {
 }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode lowercase letter.
-is_lower :: proc{is_lower_u32, is_lower_rune, is_lower_int}
+is_lower :: proc { is_lower_u32, is_lower_rune, is_lower_int }
 
 // Reports whether code_point (`u32`) is a Unicode letter.
 is_letter_u32 :: proc "contextless" (code_point: u32) -> bool {
@@ -122,7 +122,7 @@ is_letter_int :: proc "contextless" (code_point: int) -> bool {
 }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode letter.
-is_letter :: proc{is_letter_u32, is_letter_rune, is_letter_int}
+is_letter :: proc { is_letter_u32, is_letter_rune, is_letter_int }
 
 // Reports whether code_point (`u32`) is a Unicode decimal digit.
 is_digit_u32 :: proc "contextless" (code_point: u32) -> bool {
@@ -147,16 +147,16 @@ is_digit_int :: proc "contextless" (code_point: int) -> bool {
 }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode decimal digit.
-is_digit :: proc{is_digit_u32, is_digit_rune, is_digit_int}
+is_digit :: proc { is_digit_u32, is_digit_rune, is_digit_int }
 
 // Reports whether code_point (`u32`) is a Unicode number character.
 is_number_u32 :: proc "contextless" (code_point: u32) -> bool {
 	if is_digit_u32(code_point) do return true
 	if code_point == 0x00B2 || code_point == 0x00B3 || code_point == 0x00B9 do return true // Superscript digits
-	if code_point >= 0x00BC && code_point <= 0x00BE do return true                         // Vulgar fractions
-	if code_point >= 0x2070 && code_point <= 0x2089 do return true                         // Superscripts and subscripts
-	if code_point >= 0x2150 && code_point <= 0x218B do return true                         // Number Forms
-	if code_point >= 0x2460 && code_point <= 0x249B do return true                         // Enclosed Alphanumerics numbers
+	if code_point >= 0x00BC && code_point <= 0x00BE do return true // Vulgar fractions
+	if code_point >= 0x2070 && code_point <= 0x2089 do return true // Superscripts and subscripts
+	if code_point >= 0x2150 && code_point <= 0x218B do return true // Number Forms
+	if code_point >= 0x2460 && code_point <= 0x249B do return true // Enclosed Alphanumerics numbers
 	return false
 }
 
@@ -173,7 +173,7 @@ is_number_int :: proc "contextless" (code_point: int) -> bool {
 }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode number character (category N).
-is_number :: proc{is_number_u32, is_number_rune, is_number_int}
+is_number :: proc { is_number_u32, is_number_rune, is_number_int }
 
 // Reports whether code_point (`u32`) is a Unicode whitespace character.
 is_space_u32 :: proc "contextless" (code_point: u32) -> bool {
@@ -197,10 +197,10 @@ is_space_int :: proc "contextless" (code_point: int) -> bool {
 }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode whitespace character.
-is_space :: proc{is_space_u32, is_space_rune, is_space_int}
+is_space :: proc { is_space_u32, is_space_rune, is_space_int }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode whitespace character (alias for `is_space`).
-is_white_space :: proc{is_space_u32, is_space_rune, is_space_int}
+is_white_space :: proc { is_space_u32, is_space_rune, is_space_int }
 
 // Reports whether code_point (`u32`) is a Unicode control character.
 is_control_u32 :: proc "contextless" (code_point: u32) -> bool {
@@ -222,14 +222,14 @@ is_control_int :: proc "contextless" (code_point: int) -> bool {
 }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode control character (C0, delete, or C1).
-is_control :: proc{is_control_u32, is_control_rune, is_control_int}
+is_control :: proc { is_control_u32, is_control_rune, is_control_int }
 
 // Reports whether code_point (`u32`) is a Unicode punctuation character.
 is_punct_u32 :: proc "contextless" (code_point: u32) -> bool {
 	if (code_point >= '!' && code_point <= '/') || (code_point >= ':' && code_point <= '@') ||
-	   (code_point >= '[' && code_point <= '`') || (code_point >= '{' && code_point <= '~') {
+	(code_point >= '[' && code_point <= '`') || (code_point >= '{' && code_point <= '~') {
 		return code_point != '$' && code_point != '+' && code_point != '<' && code_point != '=' &&
-		       code_point != '>' && code_point != '^' && code_point != '`' && code_point != '|' && code_point != '~'
+		code_point != '>' && code_point != '^' && code_point != '`' && code_point != '|' && code_point != '~'
 	}
 	if code_point == 0x00A1 || code_point == 0x00A7 || code_point == 0x00AB || code_point == 0x00B6 || code_point == 0x00B7 || code_point == 0x00BB || code_point == 0x00BF do return true
 	if code_point >= 0x2010 && code_point <= 0x2027 do return true
@@ -252,7 +252,7 @@ is_punct_int :: proc "contextless" (code_point: int) -> bool {
 }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode punctuation character.
-is_punct :: proc{is_punct_u32, is_punct_rune, is_punct_int}
+is_punct :: proc { is_punct_u32, is_punct_rune, is_punct_int }
 
 // Reports whether code_point (`u32`) is a non-control Unicode graphic character.
 is_graphic_u32 :: proc "contextless" (code_point: u32) -> bool {
@@ -276,7 +276,7 @@ is_graphic_int :: proc "contextless" (code_point: int) -> bool {
 }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) is a valid, non-control Unicode graphic character (including spaces).
-is_graphic :: proc{is_graphic_u32, is_graphic_rune, is_graphic_int}
+is_graphic :: proc { is_graphic_u32, is_graphic_rune, is_graphic_int }
 
 // Reports whether code_point (`u32`) is printable.
 is_print_u32 :: proc "contextless" (code_point: u32) -> bool {
@@ -298,7 +298,7 @@ is_print_int :: proc "contextless" (code_point: int) -> bool {
 }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) is printable (a graphic character or ASCII space).
-is_print :: proc{is_print_u32, is_print_rune, is_print_int}
+is_print :: proc { is_print_u32, is_print_rune, is_print_int }
 
 // Maps code_point (`u32`) to its simple Unicode lowercase equivalent.
 to_lower_u32 :: proc "contextless" (code_point: u32) -> u32 {
@@ -331,7 +331,7 @@ to_lower_int :: proc "contextless" (code_point: int) -> u32 {
 }
 
 // Maps code_point (`u32`, `rune`, or `int`) to its simple Unicode lowercase equivalent, or returns it unchanged.
-to_lower :: proc{to_lower_u32, to_lower_rune, to_lower_int}
+to_lower :: proc { to_lower_u32, to_lower_rune, to_lower_int }
 
 // Maps code_point (`u32`) to its simple Unicode uppercase equivalent.
 to_upper_u32 :: proc "contextless" (code_point: u32) -> u32 {
@@ -365,7 +365,7 @@ to_upper_int :: proc "contextless" (code_point: int) -> u32 {
 }
 
 // Maps code_point (`u32`, `rune`, or `int`) to its simple Unicode uppercase equivalent, or returns it unchanged.
-to_upper :: proc{to_upper_u32, to_upper_rune, to_upper_int}
+to_upper :: proc { to_upper_u32, to_upper_rune, to_upper_int }
 
 // Reports whether code_point (`u32`) is a Unicode Fitzpatrick emoji modifier.
 is_emoji_modifier_u32 :: proc "contextless" (code_point: u32) -> bool {
@@ -385,7 +385,7 @@ is_emoji_modifier_int :: proc "contextless" (code_point: int) -> bool {
 }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode Fitzpatrick emoji skin-tone modifier (U+1F3FB..U+1F3FF).
-is_emoji_modifier :: proc{is_emoji_modifier_u32, is_emoji_modifier_rune, is_emoji_modifier_int}
+is_emoji_modifier :: proc { is_emoji_modifier_u32, is_emoji_modifier_rune, is_emoji_modifier_int }
 
 // Reports whether code_point (`u32`) has the Unicode Grapheme_Extend property.
 is_grapheme_extend_u32 :: proc "contextless" (code_point: u32) -> bool {
@@ -405,4 +405,4 @@ is_grapheme_extend_int :: proc "contextless" (code_point: int) -> bool {
 }
 
 // Reports whether code_point (`u32`, `rune`, or `int`) has the Unicode Grapheme_Extend property.
-is_grapheme_extend :: proc{is_grapheme_extend_u32, is_grapheme_extend_rune, is_grapheme_extend_int}
+is_grapheme_extend :: proc { is_grapheme_extend_u32, is_grapheme_extend_rune, is_grapheme_extend_int }

@@ -9,7 +9,7 @@
 
 // One `@(test)` procedure as the harness lists it.
 Test_Case :: struct {
-	name:  string,
+	name: string,
 	// The reason of `@(test, fault = "why")`: the test shows a known fault of the compiler, so it must fail.
 	fault: string,
 	run:   proc(state: ^T),
@@ -33,10 +33,10 @@ current_state: T
 run_tests :: proc(tests: []Test_Case, quiet: bool = false) -> int {
 	heap := os.heap_allocator()
 	base := context
-	base.allocator = heap
-	base.temp_allocator = os.temp_allocator()
+	base.allocator        = heap
+	base.temp_allocator   = os.temp_allocator()
 	base.assertion_failed = report_assertion
-	filter, has_filter := os.lookup_env(TEST_FILTER_VARIABLE, heap)
+	filter, has_filter   := os.lookup_env(TEST_FILTER_VARIABLE, heap)
 	if trap_text, is_child := os.lookup_env(TEST_TRAP_VARIABLE, heap); is_child {
 		push_context base {
 			trap_child_main(tests, filter, trap_text)
@@ -46,10 +46,11 @@ run_tests :: proc(tests: []Test_Case, quiet: bool = false) -> int {
 	passed := 0
 	failed := 0
 	buffer: [512]u8
-	for index in 0 ..< len(tests) {
+
+	for index in 0..<len(tests) {
 		test := tests[index]
 		if has_filter && len(filter) > 0 && !strings.contains(test.name, filter) do continue
-		current_state = {}
+		current_state      = {}
 		current_state.name = test.name
 		// A known fault must fail; its failures are expected, so only its summary line prints.
 		if len(test.fault) == 0 do current_state.report_failure = print_failure
@@ -60,13 +61,13 @@ run_tests :: proc(tests: []Test_Case, quiet: bool = false) -> int {
 		if len(test.fault) > 0 {
 			// A known fault must show: the test fails, and a pass means that the attribute must go.
 			if current_state.failed > 0 {
-				passed += 1
+				passed  += 1
 				line, _ := format.to_buffer(buffer[:], "known fault: {}: {}\n", test.name, test.fault)
-				_ = os.write_standard_output(line)
+				_        = os.write_standard_output(line)
 			} else {
-				failed += 1
+				failed  += 1
 				line, _ := format.to_buffer(buffer[:], "FAIL {}: the fault is fixed: remove its fault attribute\n", test.name)
-				_ = os.write_standard_error(line)
+				_        = os.write_standard_error(line)
 			}
 			continue
 		}
@@ -76,6 +77,7 @@ run_tests :: proc(tests: []Test_Case, quiet: bool = false) -> int {
 			passed += 1
 		}
 	}
+
 	if !quiet {
 		summary, _ := format.to_buffer(buffer[:], "PASS {} FAIL {} TOTAL {}\n", passed, failed, passed + failed)
 		_ = os.write_standard_output(summary)
@@ -99,7 +101,7 @@ print_failure :: proc(state: ^T) {
 // The handler of the context while a test runs: it prints the failed check, then the trap ends the executable.
 @(private)
 report_assertion :: proc "contextless" (message: string, place: Source_Place) {
-	push_context() {
+	push_context () {
 		buffer: [512]u8
 		line: string
 		if len(place.procedure) > 0 {

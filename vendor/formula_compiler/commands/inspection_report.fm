@@ -1,0 +1,706 @@
+#module commands
+
+#import "std:encoding/json"
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:strings"
+
+INSPECTION_ASSERTION_GAP :: "#assert conditions unverified with project execution disabled"
+
+@(private)
+INSPECTION_CONTRACT_NAMES :: []string {
+	"unique", "release", "temporary", "retained", "blocking", "nonblocking", "active", "requires_active",
+	"scoped", "acquire", "no_alloc", "allocates", "consume", "explain",
+	"vectorized amd64", "vectorized arm64", "stack", "filesystem", "no_filesystem",
+}
+
+@(private = "file")
+Inspection_Report :: struct {
+	format:   Output_Format,
+	terminal: Inspection_Terminal,
+	text:     strings.Builder,
+	output:   strings.Builder,
+	writer:   json.Writer,
+	failed:   bool,
+}
+
+@(private = "file")
+inspection_report_begin :: proc(report: ^Inspection_Report, allocator: Allocator) {
+	if report.format != .Json do return
+	report.output = strings.builder_make(0, allocator)
+	report.writer = json.writer_make_builder(&report.output)
+	_ = json.write_object_begin(&report.writer)
+	_ = json.write_key(&report.writer, "events")
+	_ = json.write_array_begin(&report.writer)
+}
+
+@(private = "file")
+inspection_json_text :: proc(writer: ^json.Writer, key, value: string) {
+	_ = json.write_key(writer, key)
+	_ = json.write_string(writer, value)
+}
+
+@(private = "file")
+inspection_json_row :: proc(writer: ^json.Writer, key: string, row: ^Inspection_Row, event := "") {
+	_ = json.write_key(writer, key)
+	if row == nil {
+		_ = json.write_null(writer)
+		return
+	}
+	_ = json.write_object_begin(writer)
+	inspection_json_text(writer, "name", row.name)
+	inspection_json_text(writer, "module", row.module_path)
+	inspection_json_text(writer, "file", row.file)
+	_ = json.write_key(writer, "public")
+	_ = json.write_bool(writer, row.public)
+	_ = json.write_key(writer, "file_private")
+	_ = json.write_bool(writer, row.file_private)
+	_ = json.write_key(writer, "kind")
+	_ = json.write_int(writer, i64(row.kind))
+	signature := blake3.digest_hex(row.signature)
+	inspection_json_text(writer, "signature", transmute(string) signature[:])
+	fingerprint: blake3.Digest
+	field := event
+	switch event {
+	case "layout": fingerprint = row.layout
+	case "body": fingerprint = row.body
+	case "attributes": fingerprint = row.attributes
+	case "constant":
+		field       = "value"
+		fingerprint = row.value
+	case "location-dependent input":
+		field       = "location"
+		fingerprint = row.location
+	case: field = ""
+	}
+	if field != "" {
+		digest := blake3.digest_hex(fingerprint)
+		inspection_json_text(writer, field, transmute(string) digest[:])
+	}
+	_ = json.write_object_end(writer)
+}
+
+@(private = "file")
+inspection_change_event :: proc(report: ^Inspection_Report, event: string, before, after: ^Inspection_Row) {
+	if report.terminal.capabilities.terminal {
+		inspection_terminal_change(&report.terminal, event, before, after)
+		return
+	}
+	if report.format != .Json do return
+	writer := &report.writer
+	_       = json.write_object_begin(writer)
+	inspection_json_text(writer, "event", event)
+	inspection_json_row(writer, "subject", after if after != nil else before)
+	inspection_json_row(writer, "before", before, event)
+	inspection_json_row(writer, "after", after, event)
+	_ = json.write_object_end(writer)
+}
+
+@(private = "file")
+inspection_input_change :: proc(report: ^Inspection_Report, input: string) {
+	if report.terminal.capabilities.terminal {
+		inspection_terminal_input(&report.terminal, input)
+		return
+	}
+	inspection_write(report, "inputs: ", input, " changed\n")
+	if report.format != .Json do return
+	writer := &report.writer
+	_       = json.write_object_begin(writer)
+	inspection_json_text(writer, "event", "input")
+	inspection_json_text(writer, "input", input)
+	_ = json.write_object_end(writer)
+}
+
+@(private = "file")
+inspection_report_contracts :: proc(report: ^Inspection_Report, before, after: ^Inspection_Row) {
+	if report.terminal.capabilities.terminal {
+		inspection_terminal_contracts(&report.terminal, before, after)
+		return
+	}
+	inspection_write(report, after.name, ": contracts changed")
+
+	for name, bit in INSPECTION_CONTRACT_NAMES {
+		mask := u32(1) << u32(bit)
+		if before.contracts & mask == after.contracts & mask do continue
+		inspection_write(report, " + " if after.contracts & mask != 0 else " - ", name)
+	}
+
+	if before.stack_budget != after.stack_budget do inspection_write(report, " (stack budget changed)")
+	inspection_write(report, "\n")
+	if report.format != .Json do return
+	writer := &report.writer
+	_       = json.write_object_begin(writer)
+	inspection_json_text(writer, "event", "contracts")
+	inspection_json_row(writer, "subject", after)
+	_ = json.write_key(writer, "added")
+	_ = json.write_array_begin(writer)
+
+	for name, bit in INSPECTION_CONTRACT_NAMES {
+		if (after.contracts & ~before.contracts) & (u32(1) << u32(bit)) != 0 do _ = json.write_string(writer, name)
+	}
+
+	_ = json.write_array_end(writer)
+	_ = json.write_key(writer, "removed")
+	_ = json.write_array_begin(writer)
+
+	for name, bit in INSPECTION_CONTRACT_NAMES {
+		if (before.contracts & ~after.contracts) & (u32(1) << u32(bit)) != 0 do _ = json.write_string(writer, name)
+	}
+
+	_ = json.write_array_end(writer)
+	if before.stack_budget != after.stack_budget {
+		_ = json.write_key(writer, "old_stack_bytes")
+		_ = json.write_uint(writer, before.stack_budget)
+		_ = json.write_key(writer, "new_stack_bytes")
+		_ = json.write_uint(writer, after.stack_budget)
+	}
+	_ = json.write_object_end(writer)
+}
+
+@(private = "file")
+inspection_write :: proc(report: ^Inspection_Report, parts: ..string) {
+	if report.terminal.capabilities.terminal do return
+
+	for part in parts {
+		_, failure   := strings.builder_write_string(&report.text, part)
+		report.failed = report.failed || failure != .None
+	}
+}
+
+@(private = "file")
+inspection_gaps :: proc(snapshot: Inspection) -> ([9]string, int) {
+	gaps := [9]string {
+		INSPECTION_ASSERTION_GAP if snapshot.unverified_assertions else "",
+		"project execution disabled: #run, #load, #insert or #modify" if snapshot.generation else "",
+		"indirect or unresolved calls" if snapshot.indirect else "",
+		"generic instances" if snapshot.generic else "",
+		"references inside expanded bodies" if snapshot.expanded else "",
+		"some procedure alias declarations are unavailable" if snapshot.aliases else "",
+		"",
+		"",
+		"",
+	}
+	count := 0
+
+	for gap in gaps {
+		if gap == "" do continue
+		gaps[count] = gap
+		count      += 1
+	}
+
+	return gaps, count
+}
+
+@(private = "file")
+inspection_report_coverage :: proc(report: ^Inspection_Report, gaps: []string) {
+	if report.format != .Json {
+		for gap in gaps do inspection_write(report, "coverage: incomplete (", gap, ")\n")
+	}
+}
+
+@(private = "file")
+inspection_report_finish :: proc(report: ^Inspection_Report, gaps: []string, streams: Streams) -> Inspection_Result {
+	if report.terminal.capabilities.terminal do return inspection_terminal_finish(&report.terminal, gaps, streams)
+	if report.failed do return { exit_code = arena_failed(streams) }
+	if report.format != .Json {
+		artifact(streams, strings.to_string(&report.text))
+		return {}
+	}
+	writer := &report.writer
+	_       = json.write_array_end(writer)
+	inspection_json_text(writer, "coverage", "incomplete" if len(gaps) != 0 else "complete")
+	_ = json.write_key(writer, "gaps")
+	_ = json.write_array_begin(writer)
+
+	for gap in gaps do _ = json.write_string(writer, gap)
+
+	_ = json.write_array_end(writer)
+	inspection_json_text(writer, "report", strings.to_string(&report.text))
+	if json.write_object_end(writer) != .None do return { exit_code = arena_failed(streams) }
+	if strings.builder_write_byte(&report.output, '\n') != .None do return { exit_code = arena_failed(streams) }
+	artifact(streams, strings.to_string(&report.output))
+	return {}
+}
+
+@(private = "file")
+Inspection_Visit :: struct {
+	row, root: ^Inspection_Row,
+}
+
+@(private = "file")
+inspection_report_reference :: proc(report: ^Inspection_Report, side: string, root, predecessor: ^Inspection_Row, edge: Inspection_User) {
+	user   := edge.row
+	direct := predecessor == root
+	if report.terminal.capabilities.terminal {
+		inspection_terminal_reference(&report.terminal, side, root, predecessor, user, edge.role)
+		return
+	}
+	if side != "" do inspection_write(report, "  ", side, " ")
+	inspection_write(report, "direct: " if direct else "transitive: ", user.name)
+	if !direct || side != "" do inspection_write(report, " via ", predecessor.name)
+	if edge.role == "default call" || edge.role == "default reference" || edge.role == "expanded call" ||
+	edge.role == "resolved call" || edge.role == "alias use" || edge.role == "alias" ||
+	edge.role == "specialized call" || edge.role == "replacement selection" || edge.role == "replacement target" {
+		inspection_write(report, " (", edge.role, ")")
+	}
+	inspection_write(report, "\n")
+	if report.format != .Json do return
+	writer := &report.writer
+	_       = json.write_object_begin(writer)
+	inspection_json_text(writer, "event", "reference")
+	if side != "" do inspection_json_text(writer, "side", side)
+	inspection_json_row(writer, "subject", root)
+	inspection_json_row(writer, "user", user)
+	inspection_json_row(writer, "predecessor", predecessor)
+	inspection_json_text(writer, "role", edge.role)
+	_ = json.write_key(writer, "direct")
+	_ = json.write_bool(writer, direct)
+	_ = json.write_object_end(writer)
+}
+
+// All roots are already in the queue. The sorted reverse lists break ties at each step.
+@(private = "file")
+inspection_paths :: proc(report: ^Inspection_Report, queue: []Inspection_Visit, roots: int, side: string) {
+	count := roots
+	found := false
+
+	for cursor := 0; cursor < count; cursor += 1 {
+		visit := queue[cursor]
+		row   := visit.row
+
+		for edge in row.users.data[:row.users.count] {
+			user := edge.row
+			if user.impact_seen || user == visit.root do continue
+			// A changed caller can show a direct link without inheriting another root's path.
+			if user.impact_root && row != visit.root do continue
+			user.impact_seen = true
+			if !user.impact_root {
+				queue[count] = {row = user, root = visit.root}
+				count       += 1
+			}
+			if !found && side != "" && report.terminal.capabilities.terminal {
+				inspection_terminal_impact_section(&report.terminal, side)
+			}
+			found = true
+			inspection_report_reference(report, side, visit.root, row, edge)
+		}
+	}
+
+	if !found && side == "" do inspection_write(report, "no known references\n")
+}
+
+@(private = "file")
+inspection_diff_paths :: proc(report: ^Inspection_Report, rows: []^Inspection_Row, queue: []Inspection_Visit, side: string) {
+	count := 0
+
+	for unmatched in ([2]bool { true, false }) {
+		for row in rows {
+			if !row.impact_root || (row.peer == nil) != unmatched do continue
+			queue[count] = {row, row}
+			count       += 1
+		}
+	}
+
+	inspection_paths(report, queue, count, side)
+}
+
+impact :: proc(options: Impact_Options, streams: Streams) -> Inspection_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return { exit_code = arena_failed(streams) }
+	defer command_arena_release(&arena)
+	allocator         := memory.arena_allocator(&arena)
+	snapshot, checked := inspection_check(options.root, options.schedule, streams, allocator)
+	if !checked do return { exit_code = 1 }
+	report         := Inspection_Report {format = streams.format, text = strings.builder_make(0, allocator)}
+	report.terminal = inspection_terminal_make(streams, allocator, "Impact", options.declaration)
+	inspection_report_begin(&report, allocator)
+	gaps, gap_count := inspection_gaps(snapshot)
+	selected: ^Inspection_Row
+	separator := strings.last_index_byte(options.declaration, '.')
+
+	for row in snapshot.rows {
+		name := row.name[strings.last_index_byte(row.name, '.') + 1:]
+		if row.name != options.declaration && (separator <= 0 || row.module_path == "" ||
+			options.declaration[:separator] != row.module_path || options.declaration[separator + 1:] != name) do continue
+		if selected != nil {
+			command_error(streams, {problem = .Operation, detail = "ambiguous declaration: ", subject = options.declaration})
+			return {exit_code = 1}
+		}
+		selected = row
+	}
+
+	if selected == nil {
+		command_error(streams, {problem = .Operation, detail = "declaration not in the checked reference index: ", subject = options.declaration})
+		return {exit_code = 1}
+	}
+	queue, queue_error := memory.make_slice(Inspection_Visit, len(snapshot.rows), allocator)
+	if queue_error != .None do return { exit_code = arena_failed(streams) }
+	selected.impact_root = true
+	queue[0] = {selected, selected}
+	inspection_paths(&report, queue, 1, "")
+	inspection_report_coverage(&report, gaps[:gap_count])
+	return inspection_report_finish(&report, gaps[:gap_count], streams)
+}
+
+@(private = "file")
+inspection_binding_less :: proc(left, right: Inspection_Reference) -> bool {
+	if left.token != right.token do return left.token < right.token
+	return left.role < right.role
+}
+
+@(private = "file")
+inspection_binding_matches :: proc(reference: Inspection_Reference, other_site: ^Inspection_Reference) -> bool {
+	peer := reference.target.peer
+	return other_site != nil && peer != nil && peer.binding_site == other_site
+}
+
+@(private = "file")
+inspection_binding_change :: proc(report: ^Inspection_Report, subject: ^Inspection_Row, site: ^Inspection_Reference, before, after: ^Inspection_Row) {
+	if report.terminal.capabilities.terminal {
+		inspection_terminal_binding(&report.terminal, subject, site.role, before, after)
+		return
+	}
+	old_name := before.name if before != nil else "(none)"
+	new_name := after.name if after != nil else "(none)"
+	inspection_write(report, subject.name, ": binding changed: ")
+	if before != nil && after != nil && old_name == new_name {
+		inspection_write(report, before.module_path, "/", before.file, ":", old_name,
+			" -> ", after.module_path, "/", after.file, ":", new_name, "\n")
+	} else {
+		inspection_write(report, old_name, " -> ", new_name, "\n")
+	}
+	if report.format != .Json do return
+	writer := &report.writer
+	_       = json.write_object_begin(writer)
+	inspection_json_text(writer, "event", "binding")
+	inspection_json_row(writer, "subject", subject)
+	inspection_json_text(writer, "role", site.role)
+	_ = json.write_key(writer, "token")
+	_ = json.write_uint(writer, u64(site.token))
+	inspection_json_row(writer, "before", before)
+	inspection_json_row(writer, "after", after)
+	_ = json.write_object_end(writer)
+}
+
+@(private = "file")
+inspection_bindings :: proc(report: ^Inspection_Report, before, after: ^Inspection_Row) -> bool {
+	left    := before.references.data[:before.references.count]
+	right   := after.references.data[:after.references.count]
+	changed := false
+
+	for len(left) > 0 || len(right) > 0 {
+		site := &left[0] if len(right) == 0 || len(left) > 0 && !inspection_binding_less(right[0], left[0]) else &right[0]
+		old_count, new_count := 0, 0
+
+		for old_count < len(left) && !inspection_binding_less(site^, left[old_count]) do old_count += 1
+
+		for new_count < len(right) && !inspection_binding_less(site^, right[new_count]) do new_count += 1
+
+		old_site := &left[0] if old_count > 0 else nil
+		new_site := &right[0] if new_count > 0 else nil
+
+		// Mark set membership before pairing the remaining removals and additions.
+		for reference in left[:old_count] do reference.target.binding_site = old_site
+
+		for reference in right[:new_count] do reference.target.binding_site = new_site
+
+		removed, added: ^Inspection_Row
+		removals, additions := 0, 0
+
+		for reference in left[:old_count] {
+			if inspection_binding_matches(reference, new_site) do continue
+			removed   = reference.target
+			removals += 1
+		}
+
+		for reference in right[:new_count] {
+			if inspection_binding_matches(reference, old_site) do continue
+			added      = reference.target
+			additions += 1
+		}
+
+		if removals <= 1 && additions <= 1 {
+			if removed != nil || added != nil do inspection_binding_change(report, after, site, removed, added)
+		} else {
+			for reference in left[:old_count] {
+				if !inspection_binding_matches(reference, new_site) do inspection_binding_change(report, after, site, reference.target, nil)
+			}
+
+			for reference in right[:new_count] {
+				if !inspection_binding_matches(reference, old_site) do inspection_binding_change(report, after, site, nil, reference.target)
+			}
+		}
+		changed = changed || removals != 0 || additions != 0
+		left    = left[old_count:]
+		right   = right[new_count:]
+	}
+
+	return changed
+}
+
+@(private = "file")
+inspection_effect_status :: proc(row: ^Inspection_Row, property: int, inputs_missing: bool) -> string {
+	if row.effects[property].present do return "present"
+	if row.effect_gap || inputs_missing || property == 3 && row.filesystem_gap do return "unknown"
+	return "absent"
+}
+
+@(private = "file")
+inspection_effect_changes :: proc(report: ^Inspection_Report, before, after: ^Inspection_Row, before_missing, after_missing: bool) {
+	if after.kind != .Proc || before.generic || after.generic do return
+
+	for name, property in ([4]string { "blocking", "allocation", "active state required", "filesystem" }) {
+		old     := inspection_effect_status(before, property, before_missing)
+		current := inspection_effect_status(after, property, after_missing)
+		if old == current || old != "present" && current != "present" do continue
+		change := " added" if current == "present" else " removed"
+		if old == "unknown" do change = " newly proven (before: unknown)"
+		if current == "unknown" do change = " proof no longer found (after: unknown)"
+		proof := after.effects[property] if current == "present" else before.effects[property]
+		if report.terminal.capabilities.terminal {
+			inspection_terminal_effect(&report.terminal, before, after, name, old, current, proof.through, proof.source)
+			continue
+		}
+		inspection_write(report, after.name, ": ", name, change)
+		if proof.through != nil do inspection_write(report, " via ", proof.through.name)
+		if proof.source != nil && proof.source != proof.through && proof.source != before && proof.source != after {
+			inspection_write(report, " (declared by ", proof.source.name, ")")
+		}
+		inspection_write(report, "\n")
+		if report.format != .Json do continue
+		writer := &report.writer
+		_       = json.write_object_begin(writer)
+		inspection_json_text(writer, "event", "effect")
+		inspection_json_row(writer, "subject", after)
+		inspection_json_text(writer, "property", name)
+		inspection_json_text(writer, "before", old)
+		inspection_json_text(writer, "after", current)
+		inspection_json_row(writer, "through", proof.through)
+		inspection_json_row(writer, "source", proof.source)
+		if proof.role != "" do inspection_json_text(writer, "role", proof.role)
+		_ = json.write_object_end(writer)
+	}
+}
+
+@(private = "file")
+inspection_compare :: proc(report: ^Inspection_Report, before, after: ^Inspection_Row, before_missing, after_missing: bool) -> bool {
+	signature  := before.signature != after.signature || before.public != after.public
+	layout     := before.layout != after.layout
+	contracts  := before.contracts != after.contracts || before.stack_budget != after.stack_budget
+	attributes := before.attributes != after.attributes
+	body       := before.body != after.body
+	moved      := before.file != after.file
+	location   := before.location != after.location
+	value      := before.value != after.value
+	if signature || value {
+		category := "signature"
+		if after.kind == .Const do category = "constant"
+		if after.kind == .Global do category = "global declaration or initializer"
+		inspection_write(report, after.name, ": ", category, " changed\n")
+		inspection_change_event(report, category, before, after)
+	}
+	if layout {
+		inspection_write(report, after.name, ": layout changed\n")
+		inspection_change_event(report, "layout", before, after)
+	}
+	if contracts do inspection_report_contracts(report, before, after)
+	if attributes {
+		inspection_write(report, after.name, ": attributes changed\n")
+		inspection_change_event(report, "attributes", before, after)
+	}
+	if body {
+		inspection_write(report, after.name, ": body changed\n")
+		inspection_change_event(report, "body", before, after)
+	}
+	if moved {
+		inspection_write(report, after.name, ": location changed: ", before.file, " -> ", after.file, "\n")
+		inspection_change_event(report, "location", before, after)
+	}
+	if location {
+		inspection_write(report, after.name, ": location-dependent input changed\n")
+		inspection_change_event(report, "location-dependent input", before, after)
+	}
+	bindings := false
+	if before.signature == after.signature && !body do bindings = inspection_bindings(report, before, after)
+	inspection_effect_changes(report, before, after, before_missing, after_missing)
+	before.impact_root = signature || value || layout || contracts || attributes || body || location || bindings
+	after.impact_root  = before.impact_root
+	return (signature || value || layout) && (before.public || after.public)
+}
+
+// A name can denote several file-private declarations. Never pair them by slice position.
+@(private = "file")
+inspection_candidate :: proc(rows: []^Inspection_Row, key: ^Inspection_Row, pass: int) -> ^Inspection_Row {
+	candidate: ^Inspection_Row
+
+	for row in rows {
+		if row.peer != nil || row.file_private != key.file_private do continue
+		if (pass == 0 || row.file_private) && row.file != key.file do continue
+		if pass < 2 && row.signature != key.signature do continue
+		if candidate != nil do return nil
+		candidate = row
+	}
+
+	return candidate
+}
+
+@(private = "file")
+inspection_match :: proc(before, after: []^Inspection_Row) {
+	left  := before
+	right := after
+
+	for len(left) > 0 && len(right) > 0 {
+		if inspection_key_less(left[0], right[0]) {
+			left = left[1:]
+			continue
+		}
+		if inspection_key_less(right[0], left[0]) {
+			right = right[1:]
+			continue
+		}
+		old_count := 1
+		new_count := 1
+
+		for old_count < len(left) && !inspection_key_less(left[0], left[old_count]) do old_count += 1
+
+		for new_count < len(right) && !inspection_key_less(right[0], right[new_count]) do new_count += 1
+
+		for pass in 0..<3 {
+			for row in left[:old_count] {
+				if row.peer != nil do continue
+				match := inspection_candidate(right[:new_count], row, pass)
+				if match == nil || inspection_candidate(left[:old_count], match, pass) != row do continue
+				row.peer   = match
+				match.peer = row
+			}
+		}
+
+		left  = left[old_count:]
+		right = right[new_count:]
+	}
+}
+
+@(private = "file")
+inspection_report_errors :: proc(report: ^Inspection_Report, subject: string, before, after: Property_Error_Report) {
+	if report.terminal.capabilities.terminal {
+		inspection_terminal_errors(&report.terminal, subject, before, after)
+		return
+	}
+	inspection_write(report, subject, ": error summaries\n")
+	writer := &report.writer
+	if report.format == .Json {
+		_ = json.write_object_begin(writer)
+		inspection_json_text(writer, "event", "errors")
+		inspection_json_text(writer, "subject", subject)
+	}
+
+	for summary, index in ([2]Property_Error_Report { before, after }) {
+		side     := "before" if index == 0 else "after"
+		coverage := "complete" if summary.complete else "incomplete"
+		inspection_write(report, "  ", side, " (", coverage, "):")
+		if summary.type_name != "" {
+			inspection_write(report, " ", summary.type_name)
+			if summary.may_succeed do inspection_write(report, " success possible;" if summary.known_may_succeed else " success not ruled out;")
+
+			for variant in summary.variants do inspection_write(report, " .", variant)
+
+			if summary.may_return_unnamed do inspection_write(report, " unnamed values possible")
+		}
+		if summary.gap != "" do inspection_write(report, " (", summary.gap, ")")
+		if summary.unverified_assertions do inspection_write(report, " (", INSPECTION_ASSERTION_GAP, ")")
+		inspection_write(report, "\n")
+		if report.format != .Json do continue
+		_ = json.write_key(writer, side)
+		_ = json.write_object_begin(writer)
+		inspection_json_text(writer, "coverage", coverage)
+		property_error_report_json(writer, summary)
+		_ = json.write_key(writer, "gaps")
+		_ = json.write_array_begin(writer)
+		if summary.gap != "" do _ = json.write_string(writer, summary.gap)
+		if summary.unverified_assertions do _ = json.write_string(writer, INSPECTION_ASSERTION_GAP)
+		_ = json.write_array_end(writer)
+		_ = json.write_object_end(writer)
+	}
+
+	if report.format == .Json do _ = json.write_object_end(writer)
+}
+
+diff :: proc(options: Diff_Options, streams: Streams) -> Inspection_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return { exit_code = arena_failed(streams) }
+	defer command_arena_release(&arena)
+	allocator      := memory.arena_allocator(&arena)
+	before, old_ok := inspection_check(options.before, options.schedule, streams, allocator, options.errors)
+	if !old_ok do return { exit_code = 1 }
+	after, new_ok := inspection_check(options.after, options.schedule, streams, allocator, options.errors)
+	if !new_ok do return { exit_code = 1 }
+	report         := Inspection_Report {format = streams.format, text = strings.builder_make(0, allocator)}
+	report.terminal = inspection_terminal_make(streams, allocator, "Diff", "", options.before, options.after)
+	inspection_report_begin(&report, allocator)
+	if before.pins != after.pins do inspection_input_change(&report, "pins.lex")
+	if before.collections_key != after.collections_key do inspection_input_change(&report, "collections")
+	gaps, gap_count := inspection_gaps(Inspection {
+			generation = before.generation || after.generation,
+			unverified_assertions = before.unverified_assertions || after.unverified_assertions,
+			indirect = before.indirect || after.indirect,
+			generic  = before.generic || after.generic,
+			expanded = before.expanded || after.expanded,
+			aliases  = before.aliases || after.aliases,
+		})
+	partial := gap_count != 0
+	if options.errors != "" {
+		for summary, index in ([2]Property_Error_Report { before.error_report, after.error_report }) {
+			if summary.complete do continue
+			side         := "before" if index == 0 else "after"
+			reason       := summary.gap if summary.gap != "" else INSPECTION_ASSERTION_GAP
+			gap, failure := strings.concatenate({"error summary ", side, ": ", reason}, allocator)
+			if failure != .None do return { exit_code = arena_failed(streams) }
+			gaps[gap_count] = gap
+			gap_count      += 1
+		}
+	}
+	if before.unavailable_effects || after.unavailable_effects {
+		gaps[gap_count] = "effect evidence incomplete for some procedures"
+		gap_count      += 1
+	}
+	inspection_report_coverage(&report, gaps[:gap_count])
+	if options.errors != "" do inspection_report_errors(&report, options.errors, before.error_report, after.error_report)
+	left  := before.rows
+	right := after.rows
+	queue, queue_error := memory.make_slice(Inspection_Visit, max(len(left), len(right)), allocator)
+	if queue_error != .None do return { exit_code = arena_failed(streams) }
+	public_changed := false
+	before_missing := before.generation || before.unverified_assertions
+	after_missing  := after.generation || after.unverified_assertions
+	inspection_match(left, right)
+
+	for len(left) > 0 || len(right) > 0 {
+		if len(right) > 0 && right[0].peer != nil {
+			right = right[1:]
+			continue
+		}
+		if len(left) > 0 && left[0].peer != nil && (len(right) == 0 || !inspection_key_less(right[0], left[0])) {
+			if inspection_compare(&report, left[0], left[0].peer, before_missing, after_missing) do public_changed = true
+			left = left[1:]
+		} else if len(right) == 0 || len(left) > 0 && !inspection_key_less(right[0], left[0]) {
+			inspection_write(&report, left[0].name, ": removed\n")
+			inspection_change_event(&report, "removed", left[0], nil)
+			left[0].impact_root = true
+			public_changed      = public_changed || left[0].public
+			left = left[1:]
+		} else {
+			inspection_write(&report, right[0].name, ": added\n")
+			inspection_change_event(&report, "added", nil, right[0])
+			right[0].impact_root = true
+			public_changed       = public_changed || right[0].public
+			right = right[1:]
+		}
+	}
+
+	inspection_diff_paths(&report, before.rows, queue, "old")
+	inspection_diff_paths(&report, after.rows, queue, "new")
+	signatures := "changed" if public_changed else "no changes found" if partial else "unchanged"
+	report.terminal.public_changed = public_changed
+	inspection_write(&report, "public signatures: ", signatures, " (partial)\n" if partial else "\n")
+	return inspection_report_finish(&report, gaps[:gap_count], streams)
+}

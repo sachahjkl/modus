@@ -14,8 +14,8 @@ asm_reg_width_and_id :: proc(name: string) -> (width: u32, id: int, ok: bool) {
 	if name == "rbp" do return 8, int(Abi_Register.Rbp), true
 	if name == "rsi" do return 8, int(Abi_Register.Rsi), true
 	if name == "rdi" do return 8, int(Abi_Register.Rdi), true
-	if name == "r8"  do return 8, int(Abi_Register.R8),  true
-	if name == "r9"  do return 8, int(Abi_Register.R9),  true
+	if name == "r8" do return 8, int(Abi_Register.R8), true
+	if name == "r9" do return 8, int(Abi_Register.R9), true
 	if name == "r10" do return 8, int(Abi_Register.R10), true
 	if name == "r11" do return 8, int(Abi_Register.R11), true
 	if name == "r12" do return 8, int(Abi_Register.R12), true
@@ -30,8 +30,8 @@ asm_reg_width_and_id :: proc(name: string) -> (width: u32, id: int, ok: bool) {
 	if name == "ebp" do return 4, int(Abi_Register.Rbp), true
 	if name == "esi" do return 4, int(Abi_Register.Rsi), true
 	if name == "edi" do return 4, int(Abi_Register.Rdi), true
-	if name == "r8d" do return 4, int(Abi_Register.R8),  true
-	if name == "r9d" do return 4, int(Abi_Register.R9),  true
+	if name == "r8d" do return 4, int(Abi_Register.R8), true
+	if name == "r9d" do return 4, int(Abi_Register.R9), true
 	if name == "r10d" do return 4, int(Abi_Register.R10), true
 	if name == "r11d" do return 4, int(Abi_Register.R11), true
 	if name == "r12d" do return 4, int(Abi_Register.R12), true

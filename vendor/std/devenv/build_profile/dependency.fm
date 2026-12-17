@@ -1,0 +1,119 @@
+#module build_profile
+
+#import "std:memory"
+#import "std:slice"
+
+Dependency_Edge :: struct { source, target: int }
+
+Dependency_Index :: struct {
+	edges:  []Dependency_Edge,
+	starts: []int,
+}
+
+// Stores both directions so a search can identify which reachable nodes return to the root.
+Dependency_Graph :: struct {
+	forward, reverse: Dependency_Index,
+}
+
+dependency_graph :: proc(count: int, imports: []Dependency_Edge, allocator: Allocator) -> (Dependency_Graph, memory.Allocator_Error) {
+	if count < 0 || count == max(int) do return {}, .Invalid_Argument
+
+	for edge in imports {
+		if edge.source < 0 || edge.source >= count || edge.target < 0 || edge.target >= count do return {}, .Invalid_Argument
+	}
+
+	forward, error := dependency_index(count, imports, false, allocator)
+	if error != .None do return {}, error
+	reverse, reverse_error := dependency_index(count, imports, true, allocator)
+	if reverse_error != .None {
+		memory.free_slice(forward.edges, allocator)
+		memory.free_slice(forward.starts, allocator)
+		return {}, reverse_error
+	}
+	return {.forward, .reverse}
+}
+
+dependency_graph_destroy :: proc(graph: ^Dependency_Graph, allocator: Allocator) {
+	memory.free_slice(graph.forward.edges, allocator)
+	memory.free_slice(graph.forward.starts, allocator)
+	memory.free_slice(graph.reverse.edges, allocator)
+	memory.free_slice(graph.reverse.starts, allocator)
+	graph^ = {}
+}
+
+@(private = "file")
+dependency_index :: proc(count: int, imports: []Dependency_Edge, reverse: bool, allocator: Allocator) -> (Dependency_Index, memory.Allocator_Error) {
+	edges, error := memory.make_slice_non_zeroed(Dependency_Edge, len(imports), allocator)
+	if error != .None do return {}, error
+	starts, start_error := memory.make_slice(int, count + 1, allocator)
+	if start_error != .None {
+		memory.free_slice(edges, allocator)
+		return {}, start_error
+	}
+
+	for edge, index in imports do edges[index] = { edge.target, edge.source } if reverse else edge
+
+	slice.sort_by(edges, proc(left, right: Dependency_Edge) -> bool {
+			if left.source != right.source do return left.source < right.source
+			return left.target < right.target
+		})
+
+	// Parallel imports share one edge when searched.
+	used := 0
+
+	for edge in edges {
+		if used > 0 && edge == edges[used - 1] do continue
+		edges[used] = edge
+		starts[edge.source + 1] += 1
+		used += 1
+	}
+
+	for node in 1..<len(starts) do starts[node] += starts[node - 1]
+
+	return {.edges, .starts}
+}
+
+// Fills one distance per module in each direction. Distance 1 is a direct import.
+// A negative distance means unreachable. The root has a positive distance only if a cycle returns to it.
+// Supply three disjoint scratch slices with one entry per module.
+dependency_distances :: proc(graph: ^Dependency_Graph, root: int, forward, reverse, queue: []int) -> bool {
+	return dependency_routes(graph, root, forward, reverse, queue, nil)
+}
+
+// Also fills the first hop of each shortest forward route. The root entry follows
+// the shortest cycle when one exists. Unreachable entries are -1.
+// Pass nil to omit first hops. Otherwise supply one entry per module.
+dependency_routes :: proc(graph: ^Dependency_Graph, root: int, forward, reverse, queue, first_hop: []int) -> bool {
+	count := len(graph.forward.starts) - 1
+	if root < 0 || root >= count || len(forward) < count || len(reverse) < count ||
+	len(queue) < count || (first_hop != nil && len(first_hop) < count) do return false
+	hops := first_hop[:count] if first_hop != nil else nil
+	dependency_walk(&graph.forward, root, forward[:count], queue[:count], hops)
+	dependency_walk(&graph.reverse, root, reverse[:count], queue[:count], nil)
+	return true
+}
+
+@(private = "file")
+dependency_walk :: proc(index: ^Dependency_Index, root: int, distances, queue, first_hop: []int) {
+	for node in 0..<len(distances) do distances[node] = -1
+
+	for node in 0..<len(first_hop) do first_hop[node] = -1
+
+	queue[0] = root
+	used    := 1
+
+	for next := 0; next < used; next += 1 {
+		source := queue[next]
+		depth  := 0 if source == root else distances[source]
+
+		for edge in index.edges[index.starts[source]:index.starts[source + 1]] {
+			target := edge.target
+			if distances[target] >= 0 do continue
+			distances[target] = depth + 1
+			if first_hop != nil do first_hop[target] = target if source == root else first_hop[source]
+			if target == root do continue
+			queue[used] = target
+			used       += 1
+		}
+	}
+}

@@ -1,0 +1,312 @@
+#module vendor
+
+#import "std:archive/tar"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+// Installs the files of a local Git commit as a pinned GitHub input without network access.
+// Use owner/repository and a full lowercase commit ID. Git must be on PATH.
+vendor_add_local :: proc(project_root, name, repository, checkout, commit: string, allocator: Allocator = context.allocator) -> (pin: Pin_Record, error_message: string, ok: bool) {
+	if !pin_commit_valid(commit) do return pin, "the local Git commit must be a full lowercase SHA-1", false
+	slash := strings.index_byte(repository, '/')
+	if slash <= 0 || slash == len(repository) - 1 || slash != strings.last_index_byte(repository, '/') || !pin_path_valid(repository) {
+		return pin, "expected a GitHub repository of the form owner/repository", false
+	}
+
+	for character in transmute([]u8) repository {
+		if (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') do continue
+		if character != '/' && character != '-' && character != '_' && character != '.' do return pin, "invalid GitHub repository name", false
+	}
+
+	if len(checkout) == 0 do return pin, "the Git checkout path is empty", false
+	metadata, joined := join_path(checkout, ".git", allocator)
+	if !joined || !os.exists(metadata) do return pin, "the checkout must be the root of a Git worktree", false
+	address, address_error := strings.concatenate({"https://github.com/", repository}, allocator)
+	if address_error != .None do return pin, "cannot build GitHub repository address", false
+	if len(address) > PIN_ADDRESS_MAX_BYTES do return pin, "the GitHub repository address is too long for pins.lex", false
+	input := Lexicon_Input {name = name, source_kind = .Github, location = repository, ref_kind = .Commit, ref_value = commit}
+	revision, revision_error := strings.concatenate({commit, "^{commit}"}, allocator)
+	if revision_error != .None do return pin, "cannot build Git revision", false
+	defer memory.free(revision, allocator)
+	output, run_error := os.process_run({
+			command = {"git", "--no-lazy-fetch", "--no-replace-objects", "-c", "tar.umask=0002", "-C", checkout, "archive", "--format=tar", "--prefix=source/", revision},
+		}, allocator)
+	if run_error != .None do return pin, "cannot run git archive for the local checkout", false
+	defer os.process_output_destroy(output, allocator)
+	if output.exit_code != 0 do return pin, format_subject_error(allocator, "cannot export local Git commit ", commit, ""), false
+	return vendor_add_tar(project_root, input, address, commit, "", "", output.stdout_bytes, allocator)
+}
+
+// Formats a vendor error around a path, URL or input name.
+format_subject_error :: proc(allocator: Allocator, prefix: string, subject: string, suffix: string) -> string {
+	return strings.concatenate({prefix, subject, suffix}, allocator) or_else "cannot format vendor error"
+}
+
+@(private = "file")
+safe_relative_path :: proc "contextless" (rel: string) -> bool {
+	if len(rel) == 0 || rel[0] == '/' || rel[0] == '\\' do return false
+	if rel == ".." || strings.has_prefix(rel, "../") || strings.has_suffix(rel, "/..") || strings.contains(rel, "/../") do return false
+	if strings.contains(rel, "\\") do return false
+	return true
+}
+
+@(private = "file")
+strip_leading_dot_slash :: proc "contextless" (raw: string) -> string {
+	result := raw
+
+	for strings.has_prefix(result, "./") do result = result[2:]
+
+	return result
+}
+
+// Inspects tar entry names to determine if all entries share a single top-level wrapper directory
+// (as GitHub `/archive/<commit>.tar.gz` tarballs do). Flat archives with root files return `""`.
+@(private = "file")
+detect_common_tar_prefix :: proc(tar_bytes: []u8, allocator: Allocator) -> (prefix: string, ok: bool) {
+	reader        := tar.tar_reader_init(tar_bytes)
+	candidate     := ""
+	has_candidate := false
+
+	for {
+		entry, has_entry, tar_error := tar.tar_reader_next(&reader, allocator)
+		if tar_error != .None do return "", false
+		if !has_entry do break
+		cleaned := strings.trim_right(strip_leading_dot_slash(entry.name), "/")
+		if len(cleaned) == 0 || cleaned == "." do continue
+		slash := strings.index_byte(cleaned, '/')
+		top   := cleaned if (slash < 0 && entry.entry_type == .Directory) else (cleaned[:slash] if slash > 0 else "")
+		if len(top) == 0 || top == ".." do return "", true
+		if !has_candidate {
+			candidate     = top
+			has_candidate = true
+		} else if top != candidate {
+			return "", true
+		}
+	}
+
+	return candidate, true
+}
+
+// Unpacks a tar tree, stripping a single wrapper directory.
+unpack_tar_tree :: proc(tar_bytes: []u8, subpath: string, destination_dir: string, allocator: Allocator) -> (error_message: string, ok: bool) {
+	if os.make_directory_all(destination_dir) != .None {
+		return format_subject_error(allocator, "cannot create destination directory `", destination_dir, "`"), false
+	}
+	common_prefix, prefix_ok := detect_common_tar_prefix(tar_bytes, allocator)
+	if !prefix_ok {
+		return format_subject_error(allocator, "corrupt `.tar` archive for `", destination_dir, "`"), false
+	}
+	clean_subpath := strings.trim_right(strings.trim_left(subpath, "/"), "/")
+	wrote_any     := false
+	reader        := tar.tar_reader_init(tar_bytes)
+
+	for {
+		entry, has_entry, tar_error := tar.tar_reader_next(&reader, allocator)
+		if tar_error != .None {
+			return format_subject_error(allocator, "corrupt `.tar` archive entry for `", destination_dir, "`"), false
+		}
+		if !has_entry do break
+		// Check raw name before any stripping so `../` traversal or leading `/` is never masked.
+		raw_name := strip_leading_dot_slash(entry.name)
+		if len(raw_name) == 0 || raw_name == "." do continue
+		relative_path := strings.trim_right(raw_name, "/")
+		if len(relative_path) == 0 do continue
+		if len(common_prefix) > 0 {
+			if relative_path == common_prefix do continue
+			if strings.has_prefix(relative_path, common_prefix) && len(relative_path) > len(common_prefix) && relative_path[len(common_prefix)] == '/' {
+				relative_path = relative_path[len(common_prefix) + 1:]
+			}
+		}
+		if len(relative_path) == 0 do continue
+		if len(clean_subpath) > 0 {
+			if relative_path == clean_subpath do continue
+			sub_prefix, sub_ok := join_path(clean_subpath, "", allocator)
+			if !sub_ok do return "out of memory while building archive subpath", false
+			if !strings.has_prefix(relative_path, sub_prefix) do continue
+			relative_path = relative_path[len(sub_prefix):]
+			if len(relative_path) == 0 do continue
+		}
+		if !safe_relative_path(relative_path) {
+			return format_subject_error(allocator, "archive entry `", entry.name, "` has an unsafe path"), false
+		}
+		if entry.entry_type == .Symlink || entry.entry_type == .Link {
+			return format_subject_error(allocator, "archive entry `", entry.name, "` is a link, which MODTREEC v3 refuses"), false
+		}
+		if entry.entry_type == .Char_Device || entry.entry_type == .Block_Device || entry.entry_type == .Fifo {
+			return format_subject_error(allocator, "archive entry `", entry.name, "` is a special file, which MODTREEC v3 refuses"), false
+		}
+		target, target_ok := join_path(destination_dir, relative_path, allocator)
+		if !target_ok do return "out of memory while building extracted file path", false
+		if entry.entry_type == .Directory {
+			if os.make_directory_all(target) != .None {
+				return format_subject_error(allocator, "cannot create directory `", target, "` from archive"), false
+			}
+			wrote_any = true
+			continue
+		}
+		if entry.entry_type == .Regular {
+			if parent_slash := strings.last_index_byte(target, '/'); parent_slash > 0 {
+				if os.make_directory_all(target[:parent_slash]) != .None {
+					return format_subject_error(allocator, "cannot create parent directory for `", target, "`"), false
+				}
+			}
+			if os.write_entire_file(target, entry.data) != .None {
+				return format_subject_error(allocator, "cannot write extracted file `", target, "`"), false
+			}
+			if (entry.mode & 0o100) != 0 && os.chmod(target, os.perm_number(0o755)) != .None {
+				return format_subject_error(allocator, "cannot make extracted file `", target, "` executable"), false
+			}
+			wrote_any = true
+		}
+	}
+
+	if !wrote_any {
+		if len(clean_subpath) > 0 {
+			return format_subject_error(allocator, "archive did not contain the requested path `", clean_subpath, "`"), false
+		}
+		return format_subject_error(allocator, "archive unpacked into `", destination_dir, "` contained no files"), false
+	}
+	return "", true
+}
+
+// Replaces a vendored tree with its staged copy.
+install_stage_dir :: proc(stage_dir: string, dst_dir: string) -> (err: string, ok: bool) {
+	if os.exists(dst_dir) {
+		if os.remove_all(dst_dir) != .None do return "cannot replace existing vendored folder", false
+	}
+	if os.rename(stage_dir, dst_dir) != .None do return "cannot move staged folder into vendor/", false
+	return "", true
+}
+
+// Inserts or replaces a pin in name order.
+upsert_pin :: proc(table: ^Pin_Table, rec: Pin_Record, allocator: Allocator) -> bool {
+	for i in 0..<int(table.pin_count) {
+		if table.pins[i].name == rec.name {
+			table.pins[i] = rec
+			return true
+		}
+	}
+
+	new_len  := int(table.pin_count) + 1
+	raw, err := memory.allocate_bytes(new_len * size_of(Pin_Record), align_of(Pin_Record), allocator)
+	if err != .None do return false
+	grown := ([^]Pin_Record)(raw_data(raw))[:new_len]
+
+	for i in 0..<int(table.pin_count) do grown[i] = table.pins[i]
+
+	grown[table.pin_count] = rec
+	table.pins      = grown
+	table.pin_count = u32(new_len)
+
+	for i := 1; i < int(table.pin_count); i += 1 {
+		key := table.pins[i]
+		p   := i
+
+		for p > 0 && memory.bytes_compare(transmute([]u8) table.pins[p - 1].name, transmute([]u8) key.name) > 0 {
+			table.pins[p] = table.pins[p - 1]
+			p -= 1
+		}
+
+		table.pins[p] = key
+	}
+
+	return true
+}
+
+@(private = "file")
+upsert_lexicon_input :: proc(manifest: ^Lexicon_File, inp: Lexicon_Input, allocator: Allocator) -> bool {
+	for i in 0..<int(manifest.input_count) {
+		if manifest.inputs[i].name == inp.name {
+			manifest.inputs[i] = inp
+			return true
+		}
+	}
+
+	new_len  := int(manifest.input_count) + 1
+	raw, err := memory.allocate_bytes(new_len * size_of(Lexicon_Input), align_of(Lexicon_Input), allocator)
+	if err != .None do return false
+	grown := ([^]Lexicon_Input)(raw_data(raw))[:new_len]
+
+	for i in 0..<int(manifest.input_count) do grown[i] = manifest.inputs[i]
+
+	grown[manifest.input_count] = inp
+	manifest.inputs      = grown
+	manifest.input_count = u32(new_len)
+
+	for i := 1; i < int(manifest.input_count); i += 1 {
+		key := manifest.inputs[i]
+		p   := i
+
+		for p > 0 && memory.bytes_compare(transmute([]u8) manifest.inputs[p - 1].name, transmute([]u8) key.name) > 0 {
+			manifest.inputs[p] = manifest.inputs[p - 1]
+			p -= 1
+		}
+
+		manifest.inputs[p] = key
+	}
+
+	return true
+}
+
+// Installs a resolved input from an uncompressed archive.
+vendor_add_tar :: proc(project_root: string, inp: Lexicon_Input, address, commit, branch, version: string, archive: []u8, allocator: Allocator) -> (pin: Pin_Record, error_message: string, ok: bool) {
+	name := inp.name
+	if !pin_name_valid(name) || name == "base" || name == "formula" do return pin, "invalid or reserved input name", false
+	lexicon_path, lex_ok      := join_path(project_root, "lexicon.lex", allocator)
+	pins_path, pins_ok        := join_path(project_root, "pins.lex", allocator)
+	vendor_dir, vendor_dir_ok := join_path(project_root, "vendor", allocator)
+	if !lex_ok || !pins_ok || !vendor_dir_ok do return pin, "out of memory while building vendor paths", false
+
+	manifest: Lexicon_File
+	if os.exists(lexicon_path) && !os.is_dir(lexicon_path) {
+		m, merr, mok := lexicon_load_file(lexicon_path, allocator)
+		if !mok do return pin, merr, false
+		manifest = m
+	}
+	table: Pin_Table
+	if os.exists(pins_path) && !os.is_dir(pins_path) {
+		t, _, perr, pok := pins_load_file(pins_path, allocator)
+		if !pok do return pin, perr, false
+		table = t
+	}
+
+	if os.make_directory_all(vendor_dir) != .None do return pin, "cannot create vendor/ directory", false
+	stage_dir, terr := os.make_directory_temp(vendor_dir, ".stage_*", allocator)
+	if terr != .None do return pin, "cannot create staging directory in vendor/", false
+	defer _ = os.remove_all(stage_dir)
+	unpack_error, unpacked := unpack_tar_tree(archive, inp.subpath, stage_dir, allocator)
+	if !unpacked do return pin, unpack_error, false
+	digest, hash_error, hashed := pins_compute_tree_hash(stage_dir, allocator)
+	if !hashed do return pin, hash_error, false
+	dst_dir, dst_ok := join_path(vendor_dir, name, allocator)
+	if !dst_ok do return pin, "out of memory while building destination path", false
+	tree_hex := pins_format_hash(digest, allocator)
+	if len(tree_hex) == 0 do return pin, "out of memory while formatting pin hash", false
+	pin = Pin_Record {
+		name     = name,
+		address  = address,
+		branch   = branch,
+		commit   = commit,
+		path     = inp.subpath,
+		tree     = digest,
+		tree_hex = tree_hex,
+		version  = version,
+	}
+	if !upsert_lexicon_input(&manifest, inp, allocator) || !upsert_pin(&table, pin, allocator) {
+		return pin, "out of memory while updating lexicon.lex/pins.lex", false
+	}
+	lexicon_text, lexicon_format_ok := lexicon_format_canonical(&manifest, allocator)
+	if !lexicon_format_ok do return pin, "out of memory while formatting lexicon.lex", false
+	pins_text, pins_format_ok := pins_format_canonical(&table, allocator)
+	if !pins_format_ok do return pin, "out of memory while formatting pins.lex", false
+	install_error, installed := install_stage_dir(stage_dir, dst_dir)
+	if !installed do return pin, install_error, false
+	if os.write_entire_file(lexicon_path, transmute([]u8) lexicon_text) != .None {
+		return pin, "cannot write lexicon.lex", false
+	}
+	if os.write_entire_file(pins_path, transmute([]u8) pins_text) != .None {
+		return pin, "cannot write pins.lex", false
+	}
+	return pin, "", true
+}

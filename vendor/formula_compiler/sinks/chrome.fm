@@ -17,7 +17,7 @@ Chrome :: struct {
 // Starts the document of chrome in place: its writer points at its builder.
 chrome_start :: proc(timeline: ^Chrome) {
 	timeline.builder = strings.builder_make(0, os.heap_allocator())
-	timeline.writer = chrome.Writer{builder = &timeline.builder, ticks_per_microsecond = 1000, process = 1, name = chrome_name}
+	timeline.writer  = chrome.Writer {builder = &timeline.builder, ticks_per_microsecond = 1000, process = 1, name = chrome_name}
 	chrome.writer_begin(&timeline.writer)
 }
 
@@ -25,7 +25,7 @@ chrome_start :: proc(timeline: ^Chrome) {
 // parts.
 chrome_sink :: proc(timeline: ^Chrome) -> trace.Sink {
 	kinds := trace.kind_bit(.Build) | trace.kind_bit(.Phase) | trace.kind_bit(.Check_Pass) | trace.kind_bit(.Procedure) | trace.kind_bit(.Procedure_Part)
-	return trace.Sink{kinds = kinds, receive = chrome_receive, data = timeline}
+	return trace.Sink {.kinds, receive = chrome_receive, data = timeline}
 }
 
 // Ends the document and returns its text.
@@ -46,7 +46,7 @@ chrome_receive :: proc(data: rawptr, record: ^trace.Record) {
 
 // The name and the category of a record in the timeline.
 @(private)
-chrome_name :: proc(data: rawptr, record: ^trace.Record) -> (name: string, category: string) {
+chrome_name :: proc(_: rawptr, record: ^trace.Record) -> (name: string, category: string) {
 	#partial switch trace.Kind(record.kind) {
 	case .Phase:
 		return trace.phase_name((^trace.Phase_Result)(record.fields).phase), "phase"

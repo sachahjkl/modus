@@ -1,0 +1,86 @@
+#module commands
+
+#import "std:encoding/json"
+#import "std:memory"
+#import "std:strings"
+#import "../checker"
+
+@(private)
+Property_Error_Report :: struct {
+	type_name, gap: string,
+	variants, known_variants:        []string,
+	complete, unverified_assertions: bool,
+	may_succeed, known_may_succeed:  bool,
+	may_return_unnamed, known_unnamed_failure: bool,
+}
+
+@(private)
+property_error_report :: proc(q: ^Property_Query, allocator: Allocator) -> (Property_Error_Report, bool) {
+	summary := property_error_summary(q)
+	report := Property_Error_Report {
+		complete = summary.complete,
+		unverified_assertions = q.program.unverified_assertions,
+		may_succeed        = summary.may_succeed,
+		known_may_succeed  = summary.known_may_succeed,
+		may_return_unnamed = summary.may_return_unnamed,
+		known_unnamed_failure = summary.known_unnamed_failure,
+	}
+	gap, gap_error := strings.clone(summary.gap, allocator)
+	if gap_error != .None do return {}, false
+	report.gap = gap
+	if q.status_type == checker.TYPE_INVALID do return report, true
+
+	domain := &q.program.types[q.status_type]
+	name, name_error         := strings.clone(checker.type_declaration_name(domain), allocator)
+	variants, variants_error := memory.make_slice(string, len(summary.known_variants), allocator)
+	known_variants, known_error := memory.make_slice(string, len(summary.known_variants), allocator)
+	if name_error != .None || variants_error != .None || known_error != .None do return {}, false
+	report.type_name    = name
+	count, known_count := 0, 0
+
+	for known, index in summary.known_variants {
+		member := q.program.enum_values[domain.first_field + u32(index)]
+		if !known && (summary.complete || property_error_member_is_zero(q.program, q.status_type, member) ||
+			property_error_excludes(summary, index)) do continue
+		member_name, failure := strings.clone(member.name, allocator)
+		if failure != .None do return {}, false
+		variants[count] = member_name
+		count += 1
+		if known {
+			known_variants[known_count] = member_name
+			known_count += 1
+		}
+	}
+
+	report.variants       = variants[:count]
+	report.known_variants = known_variants[:known_count]
+	return report, true
+}
+
+@(private = "file")
+property_error_variant_json :: proc(writer: ^json.Writer, key: string, variants: []string) {
+	_ = json.write_key(writer, key)
+	_ = json.write_array_begin(writer)
+
+	for name in variants do _ = json.write_string(writer, name)
+
+	_ = json.write_array_end(writer)
+}
+
+@(private)
+property_error_report_json :: proc(writer: ^json.Writer, report: Property_Error_Report) {
+	if report.type_name == "" do return
+	_ = json.write_key(writer, "type")
+	_ = json.write_string(writer, report.type_name)
+	_ = json.write_key(writer, "may_succeed")
+	_ = json.write_bool(writer, report.may_succeed)
+	property_error_variant_json(writer, "variants", report.variants)
+	_ = json.write_key(writer, "may_return_unnamed")
+	_ = json.write_bool(writer, report.may_return_unnamed)
+	if report.complete do return
+	_ = json.write_key(writer, "known_may_succeed")
+	_ = json.write_bool(writer, report.known_may_succeed)
+	property_error_variant_json(writer, "known_variants", report.known_variants)
+	_ = json.write_key(writer, "known_unnamed_failure")
+	_ = json.write_bool(writer, report.known_unnamed_failure)
+}

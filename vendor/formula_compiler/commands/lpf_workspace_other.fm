@@ -1,0 +1,12 @@
+#+build !linux !windows
+#module commands
+
+@(private)
+lpf_root_identity :: lpf_workspace_file_identity
+
+@(private)
+lpf_workspace_file_identity :: proc(path: string, allocator: Allocator) -> (Lpf_Workspace_Identity, bool) {
+	_ = path
+	_ = allocator
+	return {}, false
+}

@@ -6,6 +6,7 @@
 // runs the steps and prints the failures. `test_runner.fm` runs the files of a folder.
 
 #import "std:memory"
+#import "std:os"
 #import "std:strings"
 #import "std:lang/build_tags"
 #import "std:testing/annotations"
@@ -50,20 +51,24 @@ check_errors_match_annotations :: proc(run: ^Test_Run, arena: ^memory.Arena, fil
 	// An error in another file needs its annotation in that file.
 	read_files: [MAX_ERROR_FILES]string
 	read_count := 0
-	for index in 0 ..< errors.count {
+
+	for index in 0..<errors.count {
 		other := errors.errors[index].file
 		if len(other) == 0 || other == file_path do continue
 		known := false
-		for k in 0 ..< read_count {
+
+		for k in 0..<read_count {
 			if read_files[k] == other do known = true
 		}
+
 		if known || read_count == MAX_ERROR_FILES do continue
 		read_files[read_count] = other
 		read_count += 1
 		if bytes, ok := checker.sys_read_file(arena, other); ok {
-			annotations.read_comments(expectations, other, transmute(string)bytes, true, allocator)
+			annotations.read_comments(expectations, other, transmute(string) bytes, true, allocator)
 		}
 	}
+
 	if expectations.problem_line > 0 {
 		write_test_problem(run, expectations)
 		return .Failed
@@ -73,14 +78,17 @@ check_errors_match_annotations :: proc(run: ^Test_Run, arena: ^memory.Arena, fil
 		test_write(run, output)
 		return .Failed
 	}
-	verdict := annotations.compare(expectations, errors)
+	verdict   := annotations.compare(expectations, errors)
 	run.failed = 0
-	for k in 0 ..< expectations.annotation_count {
+
+	for k in 0..<expectations.annotation_count {
 		if !expectations.annotations[k].matched && len(expectations.annotations[k].missing) == 0 do run.failed += 1
 	}
-	for index in 0 ..< errors.count {
+
+	for index in 0..<errors.count {
 		if !errors.errors[index].matched do run.failed += 1
 	}
+
 	if verdict == .Matches {
 		run.failed = 0
 		return .Passed
@@ -93,17 +101,21 @@ check_errors_match_annotations :: proc(run: ^Test_Run, arena: ^memory.Arena, fil
 	}
 	if verdict == .Known_Fault {
 		run.failed = 0
-		for k in 0 ..< expectations.annotation_count {
+
+		for k in 0..<expectations.annotation_count {
 			reason := expectations.annotations[k].fault
 			if len(reason) == 0 do reason = expectations.annotations[k].missing
 			if len(reason) > 0 do test_add_reason(run, reason)
 		}
+
 		return .Known_Fault
 	}
 	marked := false
-	for k in 0 ..< expectations.annotation_count {
+
+	for k in 0..<expectations.annotation_count {
 		if len(expectations.annotations[k].fault) > 0 || len(expectations.annotations[k].missing) > 0 do marked = true
 	}
+
 	if marked {
 		// The errors are neither the output of today nor the fixed one: the difference from today shows the regression.
 		test_write(run, file_path)
@@ -120,7 +132,7 @@ check_errors_match_annotations :: proc(run: ^Test_Run, arena: ^memory.Arena, fil
 // Prints the annotations of the last comparison that have no error, and the errors that have no annotation.
 @(private = "file")
 write_differences :: proc(run: ^Test_Run, expectations: ^annotations.Expectations, errors: ^annotations.Errors) {
-	for k in 0 ..< expectations.annotation_count {
+	for k in 0..<expectations.annotation_count {
 		annotation := expectations.annotations[k]
 		if annotation.matched || len(annotation.missing) > 0 do continue
 		test_write(run, "  missing warning: " if annotation.severity == .Warning else "  missing error: ")
@@ -133,7 +145,8 @@ write_differences :: proc(run: ^Test_Run, expectations: ^annotations.Expectation
 			test_write(run, ")")
 		}
 		test_write(run, "\n")
-		for note in annotation.first_note ..< annotation.first_note + annotation.note_count {
+
+		for note in annotation.first_note..<annotation.first_note + annotation.note_count {
 			test_write(run, "    with the note ")
 			test_write(run, expectations.notes[note].label)
 			test_write(run, ": ")
@@ -141,7 +154,8 @@ write_differences :: proc(run: ^Test_Run, expectations: ^annotations.Expectation
 			test_write(run, "\n")
 		}
 	}
-	for index in 0 ..< errors.count {
+
+	for index in 0..<errors.count {
 		error := errors.errors[index]
 		if error.matched do continue
 		test_write(run, "  unexpected warning: " if error.severity == .Warning else "  unexpected error: ")
@@ -151,7 +165,8 @@ write_differences :: proc(run: ^Test_Run, expectations: ^annotations.Expectation
 		}
 		test_write(run, error.message)
 		test_write(run, "\n")
-		for note in error.first_note ..< error.first_note + error.note_count {
+
+		for note in error.first_note..<error.first_note + error.note_count {
 			test_write(run, "    ")
 			test_write(run, errors.notes[note].label)
 			test_write(run, ": ")
@@ -159,6 +174,7 @@ write_differences :: proc(run: ^Test_Run, expectations: ^annotations.Expectation
 			test_write(run, "\n")
 		}
 	}
+
 	if errors.count == 0 do test_write(run, "  the check succeeded\n")
 }
 
@@ -170,6 +186,7 @@ write_ir_refusal :: proc(run: ^Test_Run, arena: ^memory.Arena, file_path: string
 	trace.internal_error_text(&text, refusal)
 	test_write(run, strings.to_string(&text))
 }
+
 @(private = "file")
 write_pattern_failure :: proc(run: ^Test_Run, file_path: string, pattern: annotations.Pattern, mode: annotations.Mode, detail: string) {
 	test_write(run, file_path)
@@ -196,7 +213,7 @@ write_pattern_failure :: proc(run: ^Test_Run, file_path: string, pattern: annota
 @(private = "file")
 pattern_procedure_symbol :: proc(run: ^Test_Run, program: ^checker.Program, file_path: string, expectations: ^annotations.Expectations, index: int) -> u32 {
 	pattern := expectations.patterns[index]
-	symbol := checker.lookup_module_symbol(program, 0, pattern.procedure)
+	symbol  := checker.lookup_module_symbol(program, 0, pattern.procedure)
 	if symbol == 0 || program.symbols[symbol].kind != .Proc || program.symbols[symbol].is_polymorphic {
 		test_write(run, file_path)
 		test_write(run, ":")
@@ -211,10 +228,12 @@ pattern_procedure_symbol :: proc(run: ^Test_Run, program: ^checker.Program, file
 @(private = "file")
 first_pattern_of_procedure :: proc(expectations: ^annotations.Expectations, index: int) -> bool {
 	pattern := expectations.patterns[index]
-	for k in 0 ..< index {
+
+	for k in 0..<index {
 		other := expectations.patterns[k]
 		if other.kind == pattern.kind && other.procedure == pattern.procedure do return false
 	}
+
 	return true
 }
 
@@ -222,19 +241,22 @@ first_pattern_of_procedure :: proc(expectations: ^annotations.Expectations, inde
 @(private = "file")
 procedure_reads_mode :: proc(expectations: ^annotations.Expectations, index: int, mode: annotations.Mode) -> bool {
 	pattern := expectations.patterns[index]
-	for k in index ..< expectations.pattern_count {
+
+	for k in index..<expectations.pattern_count {
 		if annotations.pattern_applies(expectations.patterns[k], pattern.kind, pattern.procedure, mode) do return true
 	}
+
 	return false
 }
 
 // True when a pattern of `kind` of the file reads the code of `mode`.
 @(private = "file")
 file_reads_mode :: proc(expectations: ^annotations.Expectations, kind: annotations.Pattern_Kind, mode: annotations.Mode) -> bool {
-	for k in 0 ..< expectations.pattern_count {
+	for k in 0..<expectations.pattern_count {
 		pattern := expectations.patterns[k]
 		if pattern.kind == kind && (pattern.mode == .Both || pattern.mode == mode) do return true
 	}
+
 	return false
 }
 
@@ -244,8 +266,9 @@ file_reads_mode :: proc(expectations: ^annotations.Expectations, kind: annotatio
 code_patterns_hold :: proc(run: ^Test_Run, arena: ^memory.Arena, program: ^checker.Program, file_path: string, source: string, expectations: ^annotations.Expectations) -> bool {
 	if run.write_ir do return write_ir_patterns(run, arena, program, file_path, source, expectations)
 	all_hold := true
-	kinds := [2]annotations.Pattern_Kind{.IR, .Assembly}
-	modes := [2]annotations.Mode{.Debug, .Release}
+	kinds    := [2]annotations.Pattern_Kind {.IR, .Assembly}
+	modes    := [2]annotations.Mode {.Debug, .Release}
+
 	for kind in kinds {
 		for mode in modes {
 			if !file_reads_mode(expectations, kind, mode) do continue
@@ -263,7 +286,8 @@ code_patterns_hold :: proc(run: ^Test_Run, arena: ^memory.Arena, program: ^check
 				}
 				symbols = code_symbols_make(program, &image)
 			}
-			for index in 0 ..< expectations.pattern_count {
+
+			for index in 0..<expectations.pattern_count {
 				pattern := expectations.patterns[index]
 				if pattern.kind != kind || !first_pattern_of_procedure(expectations, index) || !procedure_reads_mode(expectations, index, mode) do continue
 				symbol := pattern_procedure_symbol(run, program, file_path, expectations, index)
@@ -272,7 +296,7 @@ code_patterns_hold :: proc(run: ^Test_Run, arena: ^memory.Arena, program: ^check
 					return false
 				}
 				text_mark := memory.arena_mark(arena)
-				text := strings.builder_make(0, memory.arena_allocator(arena))
+				text      := strings.builder_make(0, memory.arena_allocator(arena))
 				if kind == .IR {
 					if refusal, refused := procedure_ir_text(program, symbol, mode == .Release, &text); refused {
 						write_ir_refusal(run, arena, file_path, &refusal)
@@ -291,19 +315,21 @@ code_patterns_hold :: proc(run: ^Test_Run, arena: ^memory.Arena, program: ^check
 					return false
 				}
 				code_text := strings.to_string(&text)
-				failure := annotations.patterns_hold(expectations, kind, pattern.procedure, mode, code_text, memory.arena_allocator(arena))
+				failure   := annotations.patterns_hold(expectations, kind, pattern.procedure, mode, code_text, memory.arena_allocator(arena))
 				if failure.pattern >= 0 {
-					all_hold = false
+					all_hold    = false
 					run.failed += 1
-					detail := failure.line if expectations.patterns[failure.pattern].negative else "no line after the previous match holds it"
+					detail     := failure.line if expectations.patterns[failure.pattern].negative else "no line after the previous match holds it"
 					write_pattern_failure(run, file_path, expectations.patterns[failure.pattern], mode, detail)
 					test_write(run, code_text)
 				}
 				memory.arena_reset(arena, text_mark)
 			}
+
 			memory.arena_reset(arena, mark)
 		}
 	}
+
 	return all_hold
 }
 
@@ -311,15 +337,17 @@ code_patterns_hold :: proc(run: ^Test_Run, arena: ^memory.Arena, program: ^check
 // and none is negative.
 @(private = "file")
 block_is_rewritten :: proc(expectations: ^annotations.Expectations, index: int) -> bool {
-	procedure := expectations.patterns[index].procedure
+	procedure     := expectations.patterns[index].procedure
 	previous_line := -1
-	for k in 0 ..< expectations.pattern_count {
+
+	for k in 0..<expectations.pattern_count {
 		pattern := expectations.patterns[k]
 		if pattern.kind != .IR || pattern.procedure != procedure do continue
 		if pattern.negative do return false
 		if previous_line >= 0 && pattern.line != previous_line + 1 do return false
 		previous_line = pattern.line
 	}
+
 	return true
 }
 
@@ -328,20 +356,25 @@ block_is_rewritten :: proc(expectations: ^annotations.Expectations, index: int) 
 // that a person writes: the command keeps it and says so. It keeps the assembly patterns.
 @(private = "file")
 write_ir_patterns :: proc(run: ^Test_Run, arena: ^memory.Arena, program: ^checker.Program, file_path: string, source: string, expectations: ^annotations.Expectations) -> bool {
-	out := strings.builder_make(len(source), memory.arena_allocator(arena))
-	bytes := transmute([]u8)source
-	pos := 0
+	out         := strings.builder_make(len(source), memory.arena_allocator(arena))
+	bytes       := transmute([]u8) source
+	pos         := 0
 	line_number := 0
-	written := 0
+	written     := 0
+
 	for pos < len(bytes) {
 		line_start := pos
+
 		for pos < len(bytes) && bytes[pos] != '\n' do pos += 1
+
 		if pos < len(bytes) do pos += 1
 		line_number += 1
-		index := -1
-		for k in 0 ..< expectations.pattern_count {
+		index       := -1
+
+		for k in 0..<expectations.pattern_count {
 			if expectations.patterns[k].line == line_number && expectations.patterns[k].kind == .IR do index = k
 		}
+
 		if index < 0 {
 			_, _ = strings.builder_write_string(&out, source[line_start:pos])
 			continue
@@ -360,7 +393,8 @@ write_ir_patterns :: proc(run: ^Test_Run, arena: ^memory.Arena, program: ^checke
 		if !first do continue
 		symbol := pattern_procedure_symbol(run, program, file_path, expectations, index)
 		if symbol == 0 do return false
-		modes := [2]annotations.Mode{.Debug, .Release}
+		modes := [2]annotations.Mode {.Debug, .Release}
+
 		for mode in modes {
 			if !procedure_reads_mode(expectations, index, mode) do continue
 			text := strings.builder_make(0, memory.arena_allocator(arena))
@@ -368,25 +402,30 @@ write_ir_patterns :: proc(run: ^Test_Run, arena: ^memory.Arena, program: ^checke
 				write_ir_refusal(run, arena, file_path, &refusal)
 				return false
 			}
-			ir_text := strings.to_string(&text)
-			ir_bytes := transmute([]u8)ir_text
-			at := 0
+			ir_text  := strings.to_string(&text)
+			ir_bytes := transmute([]u8) ir_text
+			at       := 0
+
 			for at < len(ir_bytes) {
 				ir_start := at
+
 				for at < len(ir_bytes) && ir_bytes[at] != '\n' do at += 1
+
 				ir_line := trim_ws(ir_text[ir_start:at])
 				if at < len(ir_bytes) do at += 1
 				if len(ir_line) == 0 do continue
 				_, _ = strings.builder_write_string(&out, expectations.patterns[index].indent)
 				_, _ = strings.builder_write_string(&out, "// ir release: " if mode == .Release else "// ir debug: ")
 				_, _ = strings.builder_write_string(&out, ir_line)
-				_ = strings.builder_write_byte(&out, '\n')
+				_    = strings.builder_write_byte(&out, '\n')
 			}
 		}
+
 		written += 1
 	}
+
 	if written == 0 do return true
-	if !checker.sys_write_file(arena, file_path, transmute([]u8)strings.to_string(&out), false) {
+	if !checker.sys_write_file(arena, file_path, transmute([]u8) strings.to_string(&out), false) {
 		test_write(run, file_path)
 		test_write(run, ": cannot write the IR patterns\n")
 		return false
@@ -403,10 +442,12 @@ write_ir_patterns :: proc(run: ^Test_Run, arena: ^memory.Arena, program: ^checke
 @(private = "file")
 leading_count :: proc(text: string) -> int {
 	value := 0
-	for character in transmute([]u8)text {
+
+	for character in transmute([]u8) text {
 		if character < '0' || character > '9' do break
 		value = value * 10 + int(character - '0')
 	}
+
 	return value
 }
 
@@ -416,17 +457,20 @@ leading_count :: proc(text: string) -> int {
 @(private = "file")
 read_program_output :: proc(run: ^Test_Run, output: string, keep_lines: bool) -> (tests: int, failed: int, summary: bool) {
 	position := 0
+
 	for position < len(output) {
 		end := position
+
 		for end < len(output) && output[end] != '\n' do end += 1
+
 		line := output[position:end]
 		next := end + 1 if end < len(output) else end
 		if strings.has_prefix(line, "PASS ") {
-			fail_at := strings.index(line, " FAIL ")
+			fail_at  := strings.index(line, " FAIL ")
 			total_at := strings.index(line, " TOTAL ")
 			if fail_at > 0 && total_at > fail_at {
-				failed = leading_count(line[fail_at + len(" FAIL "):])
-				tests = leading_count(line[total_at + len(" TOTAL "):])
+				failed  = leading_count(line[fail_at + len(" FAIL "):])
+				tests   = leading_count(line[total_at + len(" TOTAL "):])
 				summary = true
 			}
 		} else if strings.has_prefix(line, "known fault: ") {
@@ -436,6 +480,7 @@ read_program_output :: proc(run: ^Test_Run, output: string, keep_lines: bool) ->
 		}
 		position = next
 	}
+
 	return
 }
 
@@ -449,7 +494,7 @@ code_test_file_status :: proc(arena: ^memory.Arena, file_path: string, source: s
 	if !ok do return .Failed
 	defer checker.program_destroy(&program)
 	apply_cli_options(&program, &run.settings)
-	program.color_errors = false
+	program.root_warnings_only = true
 	// A file whose tags exclude this system tests nothing here, as a file of a module that they exclude. An unknown
 	// term goes on to the check, whose loader reports it at its place.
 	if build_tags.lines_read(checker.build_target_of(&program), source).verdict == .Excluded do return .Skipped
@@ -464,11 +509,15 @@ code_test_file_status :: proc(arena: ^memory.Arena, file_path: string, source: s
 		return .Failed
 	}
 
-	checked := checker.load_program(&program, file_path) && checker.check_program(&program)
 	error_annotations := 0
-	for k in 0 ..< expectations.annotation_count {
+
+	for k in 0..<expectations.annotation_count {
 		if expectations.annotations[k].severity == .Error do error_annotations += 1
 	}
+
+	if error_annotations == 0 do program.ast_cache = run.ast_cache
+	checked := checker.load_program(&program, file_path) && checker.check_program(&program)
+
 	if error_annotations > 0 || !checked || program_failed(&program) {
 		// A file whose check must fail runs no test. An error in another file has its annotation there, so the
 		// comparison runs even when this file has none; the errors that no annotation names show as unexpected.
@@ -488,9 +537,11 @@ code_test_file_status :: proc(arena: ^memory.Arena, file_path: string, source: s
 	pattern_count := 0 if run.patterns_done else expectations.pattern_count
 	if pattern_count > 0 do patterns_hold = code_patterns_hold(run, arena, &program, file_path, source, expectations)
 	test_count := 0
+
 	for sid := u32(1); sid < program.symbol_count; sid += 1 {
-		if harness_lists_test(&program, program.symbols[sid]) do test_count += 1
+		if harness_lists_test(program.symbols[sid]) do test_count += 1
 	}
+
 	run.checks = warning_checks + pattern_count + test_count
 	if test_count == 0 {
 		if expectations.pattern_count > 0 do return .Passed if patterns_hold else .Failed
@@ -504,23 +555,58 @@ code_test_file_status :: proc(arena: ^memory.Arena, file_path: string, source: s
 
 	module_name := program.modules[0].name
 	if len(module_name) == 0 do module_name = detect_module_name(source)
-	harness := test_harness_source(arena, &program, module_name, false)
+	harness := ""
+	if run.allow_closed {
+		start  := os.monotonic_nanoseconds()
+		harness = closed_harness(arena, &program, source, test_count)
+		run.suite.proof_ns = os.monotonic_nanoseconds() - start
+		if harness != "" do run.closed.count = test_count
+	}
+	if harness == "" do harness = test_harness_source(arena, &program, module_name, false)
 	// The checked program goes before the harness builds; the text of the harness moves out of the arena.
 	checker.program_destroy(&program)
 	harness_temp: []u8
 	defer sys_free_temp(harness_temp)
 	if slab, slab_ok := sys_alloc_temp(len(harness) + TEMP_HARNESS_SLACK_BYTES); slab_ok {
 		harness_temp = slab
-		_ = memory.bytes_copy(slab[:len(harness)], transmute([]u8)harness)
+		_       = memory.bytes_copy(slab[:len(harness)], transmute([]u8) harness)
 		harness = transmute(string)(slab[:len(harness)])
 		memory.arena_reset(arena, mark)
 	}
-	rc, output, ran := run_test_harness(arena, file_path, harness, run, seq, "__fm_test_main")
-	if !ran {
+	executable := make_temp_bin_path(arena, "test", seq)
+	image_mark := memory.arena_mark(arena)
+	closed     := run.closed.count > 0
+	if !build_test_harness(arena, file_path, harness, executable, run, source) {
+		if closed && run.closed.count == 0 {
+			// A changed input invalidates both the selection and the proof.
+			// Reread it once with the ordinary runner.
+			run.allow_closed = false
+			defer run.allow_closed = true
+			memory.arena_reset(arena, mark)
+			return run_single_test_file(arena, file_path, run, seq)
+		}
 		run.failed = max(run.failed, 1)
 		return .Failed
 	}
-	_, failed, summary := read_program_output(run, output, rc != 0)
+	memory.arena_reset(arena, image_mark)
+	arena^ = os.arena_discard(arena^)
+
+	if run.closed.count > 0 do return run_closed_suite(arena, executable, run, seq)
+	start := os.monotonic_nanoseconds() if run.reuse_results else i64(0)
+	rc, output, ran := run_test_executable(arena, executable, run, seq)
+	if run.reuse_results do run.suite.execution_ns = os.monotonic_nanoseconds() - start
+	if !ran {
+		run.suite.incomplete = true
+		if run.explain_reuse do _, _ = strings.builder_write_string(&run.reuse, "  incomplete: cannot run the harness\n")
+		test_write(run, file_path)
+		test_write(run, ": cannot run the harness\n")
+		run.failed = max(run.failed, 1)
+		return .Failed
+	}
+	tests, failed, summary := read_program_output(run, output, rc != 0)
+	if summary do run.suite.executed = tests
+	run.suite.incomplete = !summary
+	if run.explain_reuse do explain_test_summary(run, tests, failed, summary)
 	run.failed += failed
 	if rc != 0 {
 		if !summary {

@@ -11,7 +11,7 @@ Rtl_Gen_Random_Proc :: #type proc "win64" (buffer: rawptr, length: u32) -> u8
 // Traps if the OS CSPRNG cannot be loaded or fails rather than falling back to weak entropy.
 rand_bytes :: proc "contextless" (dst: []u8) {
 	if len(dst) == 0 do return
-	dll_name := [13]u16{'a', 'd', 'v', 'a', 'p', 'i', '3', '2', '.', 'd', 'l', 'l', 0}
+	dll_name      := [13]u16 {'a', 'd', 'v', 'a', 'p', 'i', '3', '2', '.', 'd', 'l', 'l', 0}
 	module_handle := windows.LoadLibraryExW(windows.wstring(&dll_name[0]), nil, windows.LOAD_LIBRARY_SEARCH_SYSTEM32)
 	if module_handle == nil {
 		intrinsics.trap()
@@ -21,8 +21,9 @@ rand_bytes :: proc "contextless" (dst: []u8) {
 	if symbol == nil {
 		intrinsics.trap()
 	}
-	rtl_gen_random := transmute(Rtl_Gen_Random_Proc)symbol
-	offset := 0
+	rtl_gen_random := transmute(Rtl_Gen_Random_Proc) symbol
+	offset         := 0
+
 	for offset < len(dst) {
 		chunk := len(dst) - offset
 		if chunk > 0x7FFF_FFFF do chunk = 0x7FFF_FFFF

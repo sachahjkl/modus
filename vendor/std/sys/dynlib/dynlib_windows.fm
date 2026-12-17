@@ -27,9 +27,11 @@ unload_library :: proc(library: Library) -> (did_unload: bool) {
 symbol_address :: proc(library: Library, symbol: string) -> (ptr: rawptr, found: bool) {
 	if library == nil || len(symbol) == 0 || len(symbol) >= 1024 do return nil, false
 	stack_buffer: [1024]u8
-	for index in 0 ..< len(symbol) {
+
+	for index in 0..<len(symbol) {
 		stack_buffer[index] = symbol[index]
 	}
+
 	stack_buffer[len(symbol)] = 0
 	resolved := windows.GetProcAddress(windows.Handle(rawptr(library)), cstring(&stack_buffer[0]))
 	if resolved == nil do return nil, false

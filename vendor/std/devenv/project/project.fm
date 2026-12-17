@@ -119,13 +119,16 @@ trim_cr :: proc "contextless" (s: string) -> string {
 @(private = "file")
 trim_space :: proc "contextless" (s: string) -> string {
 	start := 0
-	end := len(s)
+	end   := len(s)
+
 	for start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n') {
 		start += 1
 	}
+
 	for end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\r' || s[end - 1] == '\n') {
 		end -= 1
 	}
+
 	return s[start:end]
 }
 
@@ -133,10 +136,12 @@ trim_space :: proc "contextless" (s: string) -> string {
 next_line :: proc "contextless" (src: string, pos: ^int) -> (line: string, ok: bool) {
 	if pos^ >= len(src) do return "", false
 	start := pos^
-	i := start
+	i     := start
+
 	for i < len(src) && src[i] != '\n' {
 		i += 1
 	}
+
 	line = trim_cr(src[start:i])
 	if i < len(src) do pos^ = i + 1
 	else do pos^ = len(src)
@@ -157,13 +162,13 @@ fragment_type_parse :: proc "contextless" (name: string) -> Fragment_Type {
 // Returns the canonical Keep a Changelog heading name for `kind`.
 fragment_type_name :: proc "contextless" (kind: Fragment_Type) -> string {
 	switch kind {
-	case .Invalid:    return ""
-	case .Added:      return "Added"
-	case .Changed:    return "Changed"
+	case .Invalid: return ""
+	case .Added: return "Added"
+	case .Changed: return "Changed"
 	case .Deprecated: return "Deprecated"
-	case .Removed:    return "Removed"
-	case .Fixed:      return "Fixed"
-	case .Security:   return "Security"
+	case .Removed: return "Removed"
+	case .Fixed: return "Fixed"
+	case .Security: return "Security"
 	}
 	return ""
 }
@@ -179,7 +184,8 @@ fragment_parse :: proc(file_name: string, content: string, allocator: Allocator 
 
 	prefix_size :: len("yyyymmdd-hhmmss-")
 	well_formed := len(file_name) > prefix_size + len(".md") && strings.has_suffix(file_name, ".md")
-	for index in 0 ..< prefix_size {
+
+	for index in 0..<prefix_size {
 		if !well_formed do break
 		if index == 8 || index == 15 {
 			well_formed = file_name[index] == '-'
@@ -187,25 +193,28 @@ fragment_parse :: proc(file_name: string, content: string, allocator: Allocator 
 			well_formed = is_digit(file_name[index])
 		}
 	}
+
 	if !well_formed {
 		if issue_append(&list, allocator, location, 1, "the name is not <yyyymmdd-hhmmss>-<subject>.md") != .None do return {}, nil, .Out_Of_Memory
 	} else {
-		subject := file_name[prefix_size:len(file_name) - len(".md")]
+		subject     := file_name[prefix_size:len(file_name) - len(".md")]
 		info.subject = subject
 		if len(subject) > FRAGMENT_SUBJECT_MAX {
 			builder := strings.builder_make(0, allocator, location)
 			if builder_add(&builder, location, "the subject has ") != .None do return {}, nil, .Out_Of_Memory
 			if _, write_err := strings.builder_write_i64(&builder, i64(len(subject)), location = location); write_err != .None do return {}, nil, .Out_Of_Memory
 			if builder_add(&builder, location, " bytes; the limit is 48") != .None do return {}, nil, .Out_Of_Memory
-			if collections.append(&list, Issue{line = 1, message = strings.to_string(&builder)}, location) != .None do return {}, nil, .Out_Of_Memory
+			if collections.append(&list, Issue { line = 1, message = strings.to_string(&builder) }, location) != .None do return {}, nil, .Out_Of_Memory
 		}
-		for index in 0 ..< len(subject) {
+
+		for index in 0..<len(subject) {
 			character := subject[index]
 			if !is_lower_alnum(character) && character != '-' {
 				if issue_append(&list, allocator, location, 1, "the subject has a byte outside a-z, 0-9 and -") != .None do return {}, nil, .Out_Of_Memory
 				break
 			}
 		}
+
 		if subject[0] == '-' || subject[len(subject) - 1] == '-' || strings.contains(subject, "--") {
 			if issue_append(&list, allocator, location, 1, "the subject starts or ends with - or has two - in a row") != .None do return {}, nil, .Out_Of_Memory
 		}
@@ -214,23 +223,29 @@ fragment_parse :: proc(file_name: string, content: string, allocator: Allocator 
 	text := content
 	if strings.index_byte(content, '\r') >= 0 {
 		builder := strings.builder_make(len(content), allocator, location)
+
 		for index := 0; index < len(content); index += 1 {
 			if content[index] == '\r' && index + 1 < len(content) && content[index + 1] == '\n' do continue
 			if strings.builder_write_byte(&builder, content[index], location) != .None do return {}, nil, .Out_Of_Memory
 		}
+
 		text = strings.to_string(&builder)
 	}
 	trimmed := text
+
 	for len(trimmed) > 0 && trimmed[len(trimmed) - 1] == '\n' {
 		trimmed = trimmed[:len(trimmed) - 1]
 	}
+
 	line_list := collections.array_make(string, 0, allocator, location)
-	start := 0
-	for index in 0 ..< len(trimmed) {
+	start     := 0
+
+	for index in 0..<len(trimmed) {
 		if trimmed[index] != '\n' do continue
 		if collections.append(&line_list, trimmed[start:index], location) != .None do return {}, nil, .Out_Of_Memory
 		start = index + 1
 	}
+
 	if collections.append(&line_list, trimmed[start:], location) != .None do return {}, nil, .Out_Of_Memory
 	lines := collections.to_slice(&line_list)
 
@@ -239,7 +254,8 @@ fragment_parse :: proc(file_name: string, content: string, allocator: Allocator 
 	} else if len(text) - len(trimmed) > 1 {
 		if issue_append(&list, allocator, location, len(lines) + 1, "the file ends with an empty line") != .None do return {}, nil, .Out_Of_Memory
 	}
-	for index in 0 ..< len(lines) {
+
+	for index in 0..<len(lines) {
 		line := lines[index]
 		if strings.index_byte(line, '\t') >= 0 {
 			if issue_append(&list, allocator, location, index + 1, "the line has a tab") != .None do return {}, nil, .Out_Of_Memory
@@ -248,8 +264,9 @@ fragment_parse :: proc(file_name: string, content: string, allocator: Allocator 
 			if issue_append(&list, allocator, location, index + 1, "the line starts or ends with a space") != .None do return {}, nil, .Out_Of_Memory
 		}
 	}
+
 	if strings.has_prefix(lines[0], "type: ") {
-		info.type = fragment_type_parse(lines[0][len("type: "):])
+		info.type      = fragment_type_parse(lines[0][len("type: "):])
 		info.type_name = fragment_type_name(info.type)
 	}
 	if info.type == .Invalid {
@@ -257,7 +274,7 @@ fragment_parse :: proc(file_name: string, content: string, allocator: Allocator 
 	}
 	if len(lines) < 3 {
 		if issue_append(&list, allocator, location, len(lines), "the fragment has no entry after line 2") != .None do return {}, nil, .Out_Of_Memory
-		return info, collections.to_slice(&list), .None
+		return info, collections.to_slice(&list)
 	}
 	if lines[1] != "" {
 		if issue_append(&list, allocator, location, 2, "line 2 is not empty") != .None do return {}, nil, .Out_Of_Memory
@@ -265,8 +282,9 @@ fragment_parse :: proc(file_name: string, content: string, allocator: Allocator 
 	if !strings.has_prefix(lines[2], "**") {
 		if issue_append(&list, allocator, location, 3, "the entry does not start with a bold summary") != .None do return {}, nil, .Out_Of_Memory
 	}
+
 	for index := 2; index < len(lines); index += 1 {
-		line := lines[index]
+		line    := lines[index]
 		message := ""
 		if line == "" {
 			message = "the entry has an empty line; it must be one paragraph"
@@ -282,6 +300,7 @@ fragment_parse :: proc(file_name: string, content: string, allocator: Allocator 
 
 	// The entry of a changelog is one line: the lines of the paragraph, joined by a space.
 	body := strings.builder_make(len(trimmed), allocator, location)
+
 	for index := 2; index < len(lines); index += 1 {
 		part := trim_space(lines[index])
 		if len(part) == 0 do continue
@@ -290,8 +309,9 @@ fragment_parse :: proc(file_name: string, content: string, allocator: Allocator 
 		}
 		if builder_add(&body, location, part) != .None do return {}, nil, .Out_Of_Memory
 	}
+
 	info.body = strings.to_string(&body)
-	return info, collections.to_slice(&list), .None
+	return info, collections.to_slice(&list)
 }
 // One subsection of a version of `CHANGELOG.md`: `### <type>` and its entries.
 Changelog_Section :: struct {
@@ -330,12 +350,12 @@ CHANGELOG_UNRELEASED_ANCHOR :: "not-released-yet"
 
 @(private = "file")
 Changelog_Parse_State :: enum u8 {
-	Introduction,    // Before the first version heading.
-	Version,         // Under a version heading, before its first subsection.
-	Section,         // In a subsection.
+	Introduction, // Before the first version heading.
+	Version, // Under a version heading, before its first subsection.
+	Section, // In a subsection.
 	Skipped_Version, // Under a refused version heading: its lines are not read.
 	Skipped_Section, // In a refused subsection: its entries are not read.
-	Links,           // After the first link.
+	Links, // After the first link.
 }
 
 @(private = "file")
@@ -360,7 +380,7 @@ Changelog_Parser :: struct {
 	section_type: Fragment_Type,
 	section_line: int,
 	state:        Changelog_Parse_State,
-	err:          memory.Allocator_Error,
+	err: memory.Allocator_Error,
 }
 
 @(private = "file")
@@ -368,6 +388,7 @@ builder_add :: proc(builder: ^strings.Builder, location: Source_Place, parts: ..
 	for part in parts {
 		if _, err := strings.builder_write_string(builder, part, location); err != .None do return .Out_Of_Memory
 	}
+
 	return .None
 }
 
@@ -379,12 +400,14 @@ issue_append :: proc(issues: ^collections.Array(Issue), allocator: Allocator, lo
 		message = parts[0]
 	} else {
 		builder := strings.builder_make(0, allocator, location)
+
 		for part in parts {
 			if _, err := strings.builder_write_string(&builder, part, location); err != .None do return .Out_Of_Memory
 		}
+
 		message = strings.to_string(&builder)
 	}
-	return collections.append(issues, Issue{line = line, message = message}, location)
+	return collections.append(issues, Issue {line = line, message = message}, location)
 }
 
 @(private = "file")
@@ -394,15 +417,17 @@ parser_issue :: proc(parser: ^Changelog_Parser, line: int, parts: ..string) {
 		message = parts[0]
 	} else {
 		builder := strings.builder_make(0, parser.allocator, parser.location)
+
 		for part in parts {
 			if _, err := strings.builder_write_string(&builder, part, parser.location); err != .None {
 				parser.err = .Out_Of_Memory
 				return
 			}
 		}
+
 		message = strings.to_string(&builder)
 	}
-	if collections.append(&parser.issues, Issue{line = line, message = message}, parser.location) != .None do parser.err = .Out_Of_Memory
+	if collections.append(&parser.issues, Issue { line = line, message = message }, parser.location) != .None do parser.err = .Out_Of_Memory
 }
 
 @(private = "file")
@@ -411,10 +436,10 @@ parser_close_section :: proc(parser: ^Changelog_Parser) {
 	if parser.entries.count == 0 {
 		parser_issue(parser, parser.section_line, "the subsection ### ", fragment_type_name(parser.section_type), " has no entry")
 	}
-	section := Changelog_Section{type = parser.section_type, entries = collections.to_slice(&parser.entries)}
+	section := Changelog_Section {type = parser.section_type, entries = collections.to_slice(&parser.entries)}
 	if collections.append(&parser.sections, section, parser.location) != .None do parser.err = .Out_Of_Memory
 	parser.entries = collections.array_make(string, 0, parser.allocator, parser.location)
-	parser.state = .Version
+	parser.state   = .Version
 }
 
 // Ends the version that the parser reads, if any. The caller sets the next state.
@@ -434,25 +459,27 @@ parser_close_version :: proc(parser: ^Changelog_Parser) {
 
 // Reads `x.y.z`, three numbers with no leading zero.
 version_parse :: proc "contextless" (text: string) -> (numbers: [3]int, ok: bool) {
-	part := 0
+	part   := 0
 	digits := 0
-	value := 0
-	for index in 0 ..< len(text) {
+	value  := 0
+
+	for index in 0..<len(text) {
 		character := text[index]
 		if is_digit(character) {
 			if digits == 1 && value == 0 do return {}, false
 			if digits == 9 do return {}, false
-			value = value * 10 + int(character - '0')
+			value   = value * 10 + int(character - '0')
 			digits += 1
 		} else if character == '.' && digits > 0 && part < 2 {
 			numbers[part] = value
-			part += 1
-			digits = 0
-			value = 0
+			part         += 1
+			digits        = 0
+			value         = 0
 		} else {
 			return {}, false
 		}
 	}
+
 	if part != 2 || digits == 0 do return {}, false
 	numbers[2] = value
 	return numbers, true
@@ -460,22 +487,25 @@ version_parse :: proc "contextless" (text: string) -> (numbers: [3]int, ok: bool
 
 @(private = "file")
 version_less :: proc "contextless" (left: [3]int, right: [3]int) -> bool {
-	for index in 0 ..< 3 {
+	for index in 0..<3 {
 		if left[index] != right[index] do return left[index] < right[index]
 	}
+
 	return false
 }
 
 @(private = "file")
 date_valid :: proc "contextless" (text: string) -> bool {
 	if len(text) != 10 do return false
-	for index in 0 ..< 10 {
+
+	for index in 0..<10 {
 		if index == 4 || index == 7 {
 			if text[index] != '-' do return false
 		} else if !is_digit(text[index]) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -483,13 +513,13 @@ date_valid :: proc "contextless" (text: string) -> bool {
 @(private = "file")
 version_heading_parse :: proc "contextless" (line: string) -> (version: string, date: string, ok: bool) {
 	if !strings.has_prefix(line, "## [") do return "", "", false
-	rest := line[4:]
+	rest        := line[4:]
 	close_index := strings.index_byte(rest, ']')
 	if close_index < 0 do return "", "", false
 	tail := rest[close_index + 1:]
 	if !strings.has_prefix(tail, " - ") do return "", "", false
 	version = rest[:close_index]
-	date = tail[3:]
+	date    = tail[3:]
 	if _, valid := version_parse(version); !valid do return "", "", false
 	if !date_valid(date) do return "", "", false
 	return version, date, true
@@ -511,7 +541,7 @@ link_line_parse :: proc "contextless" (line: string) -> (version: string, url: s
 // the end (`[x.y.z]: <url>`). Each line that breaks the form is an issue, and the parse goes on after it. The strings
 // of `changelog` are views into `content`.
 changelog_parse :: proc(content: string, allocator: Allocator = context.allocator, location := #caller_location) -> (changelog: Changelog, issues: []Issue, err: memory.Allocator_Error) {
-	parser := Changelog_Parser{
+	parser := Changelog_Parser {
 		allocator = allocator,
 		location  = location,
 		issues    = collections.array_make(Issue, 0, allocator, location),
@@ -528,11 +558,12 @@ changelog_parse :: proc(content: string, allocator: Allocator = context.allocato
 	}
 	if title != "# Changelog" do parser_issue(&parser, 1, "the title is not # Changelog")
 	introduction_start := position
-	introduction_end := len(content)
-	line_number := 1
+	introduction_end   := len(content)
+	line_number        := 1
+
 	for {
-		line_start := position
-		line := next_line(content, &position) or { break }
+		line_start  := position
+		line        := next_line(content, &position) or { break }
 		line_number += 1
 		if len(trim_space(line)) == 0 do continue
 
@@ -551,29 +582,31 @@ changelog_parse :: proc(content: string, allocator: Allocator = context.allocato
 				parser_issue(&parser, line_number, "the heading is not ## [x.y.z] - yyyy-mm-dd")
 				continue
 			}
-			known := collections.to_slice(&parser.versions)
+			known    := collections.to_slice(&parser.versions)
 			repeated := false
+
 			for other in known {
 				if other.version == version {
 					repeated = true
 					break
 				}
 			}
+
 			if repeated {
 				parser_issue(&parser, line_number, "the version ", version, " appears twice")
 				continue
 			}
 			if len(known) > 0 {
 				numbers, _ := version_parse(version)
-				above, _ := version_parse(known[len(known) - 1].version)
+				above, _   := version_parse(known[len(known) - 1].version)
 				if !version_less(numbers, above) {
 					parser_issue(&parser, line_number, "the version ", version, " is not older than the version above it; the versions go newest first")
 				}
 			}
-			parser.version = Changelog_Version{version = version, date = date, line = line_number}
+			parser.version    = Changelog_Version {version = version, date = date, line = line_number}
 			parser.types_seen = {}
-			parser.last_type = .Invalid
-			parser.state = .Version
+			parser.last_type  = .Invalid
+			parser.state      = .Version
 			continue
 		}
 
@@ -604,10 +637,10 @@ changelog_parse :: proc(content: string, allocator: Allocator = context.allocato
 				parser_issue(&parser, line_number, "the subsection ### ", name, " is out of order; the order is Added, Changed, Deprecated, Removed, Fixed, Security")
 			}
 			parser.types_seen[int(kind)] = true
-			parser.last_type = kind
+			parser.last_type    = kind
 			parser.section_type = kind
 			parser.section_line = line_number
-			parser.state = .Section
+			parser.state        = .Section
 			continue
 		}
 
@@ -628,38 +661,44 @@ changelog_parse :: proc(content: string, allocator: Allocator = context.allocato
 		if link_version, link_url, is_link := link_line_parse(line); is_link {
 			parser_close_version(&parser)
 			parser.state = .Links
-			if collections.append(&parser.links, Changelog_Link{version = link_version, url = link_url, line = line_number}, location) != .None do parser.err = .Out_Of_Memory
+			if collections.append(&parser.links, Changelog_Link { version = link_version, url = link_url, line = line_number }, location) != .None do parser.err = .Out_Of_Memory
 			continue
 		}
 
 		if parser.state == .Skipped_Version || parser.state == .Skipped_Section do continue
 		parser_issue(&parser, line_number, "the line is not a heading, an entry or a link; an entry is one line")
 	}
+
 	parser_close_version(&parser)
 
 	versions := collections.to_slice(&parser.versions)
+
 	for link in collections.to_slice(&parser.links) {
 		found := false
+
 		for &version in versions {
 			if version.version != link.version do continue
 			found = true
 			if version.link_line != 0 {
 				parser_issue(&parser, link.line, "the link of the version ", link.version, " appears twice")
 			} else {
-				version.link = link.url
+				version.link      = link.url
 				version.link_line = link.line
 			}
 			break
 		}
+
 		if !found do parser_issue(&parser, link.line, "the link [", link.version, "] names no version of the file")
 	}
+
 	for version in versions {
 		if version.link_line == 0 {
 			parser_issue(&parser, version.line, "the version ", version.version, " has no link at the end of the file ([", version.version, "]: <url>)")
 		}
 	}
+
 	changelog.introduction = trim_space(content[introduction_start:introduction_end])
-	changelog.versions = versions
+	changelog.versions     = versions
 	return changelog, collections.to_slice(&parser.issues), parser.err
 }
 
@@ -673,24 +712,30 @@ changelog_write :: proc(changelog: Changelog, allocator: Allocator = context.all
 		if builder_add(&builder, location, "\n", changelog.introduction, "\n") != .None do return "", .Out_Of_Memory
 	}
 	has_link := false
+
 	for version in changelog.versions {
 		if builder_add(&builder, location, "\n## [", version.version, "] - ", version.date, "\n") != .None do return "", .Out_Of_Memory
+
 		for section in version.sections {
 			if builder_add(&builder, location, "\n### ", fragment_type_name(section.type), "\n\n") != .None do return "", .Out_Of_Memory
+
 			for entry in section.entries {
 				if builder_add(&builder, location, "- ", entry, "\n") != .None do return "", .Out_Of_Memory
 			}
 		}
+
 		if len(version.link) > 0 do has_link = true
 	}
+
 	if has_link {
 		if builder_add(&builder, location, "\n") != .None do return "", .Out_Of_Memory
+
 		for version in changelog.versions {
 			if len(version.link) == 0 do continue
 			if builder_add(&builder, location, "[", version.version, "]: ", version.link, "\n") != .None do return "", .Out_Of_Memory
 		}
 	}
-	return strings.to_string(&builder), .None
+	return strings.to_string(&builder)
 }
 
 // Parses `content` with `changelog_parse` and, when the form holds, compares it with the output of `changelog_write`:
@@ -699,27 +744,31 @@ changelog_validate :: proc(content: string, allocator: Allocator = context.alloc
 	changelog, issues, err = changelog_parse(content, allocator, location)
 	if err != .None || len(issues) > 0 do return changelog, issues, err
 	canonical := changelog_write(changelog, allocator, location) or write_err { return changelog, issues, write_err }
-	if canonical == content do return changelog, issues, .None
+	if canonical == content do return changelog, issues
 
 	// The line of the first byte that differs; a carriage return or a missing last newline also differs.
 	line_number := 1
-	line_start := 0
-	index := 0
+	line_start  := 0
+	index       := 0
+
 	for index < len(content) && index < len(canonical) && content[index] == canonical[index] {
 		if content[index] == '\n' {
 			line_number += 1
-			line_start = index + 1
+			line_start   = index + 1
 		}
 		index += 1
 	}
+
 	list := collections.array_make(Issue, 0, allocator, location)
 	if line_start >= len(canonical) {
 		err = issue_append(&list, allocator, location, line_number, "the canonical form of the file ends before this line")
 	} else {
 		line_end := line_start
+
 		for line_end < len(canonical) && canonical[line_end] != '\n' {
 			line_end += 1
 		}
+
 		expected := canonical[line_start:line_end]
 		if len(expected) == 0 {
 			err = issue_append(&list, allocator, location, line_number, "the canonical form of the file has an empty line here")
@@ -734,18 +783,22 @@ changelog_validate :: proc(content: string, allocator: Allocator = context.alloc
 // Changelog, then the fragments of one type in the order of `fragments` (the order of their file names, which start
 // with the time). Each entry is the body of its fragment, which `fragment_parse` gives on one line.
 changelog_sections_from_fragments :: proc(fragments: []Fragment_Info, allocator: Allocator = context.allocator, location := #caller_location) -> (sections: []Changelog_Section, err: memory.Allocator_Error) {
-	order := [6]Fragment_Type{.Added, .Changed, .Deprecated, .Removed, .Fixed, .Security}
-	out := collections.array_make(Changelog_Section, 0, allocator, location)
+	order := [6]Fragment_Type {.Added, .Changed, .Deprecated, .Removed, .Fixed, .Security}
+	out   := collections.array_make(Changelog_Section, 0, allocator, location)
+
 	for kind in order {
 		entries := collections.array_make(string, 0, allocator, location)
+
 		for fragment in fragments {
 			if fragment.type != kind do continue
 			if collections.append(&entries, fragment.body, location) != .None do return nil, .Out_Of_Memory
 		}
+
 		if entries.count == 0 do continue
-		if collections.append(&out, Changelog_Section{type = kind, entries = collections.to_slice(&entries)}, location) != .None do return nil, .Out_Of_Memory
+		if collections.append(&out, Changelog_Section { type = kind, entries = collections.to_slice(&entries) }, location) != .None do return nil, .Out_Of_Memory
 	}
-	return collections.to_slice(&out), .None
+
+	return collections.to_slice(&out)
 }
 
 // Adds the version `version` of `date`, with the entries of `fragments` and the link `link`, above the newest version
@@ -753,17 +806,17 @@ changelog_sections_from_fragments :: proc(fragments: []Fragment_Info, allocator:
 // that is not x.y.z or not newer than the newest one, a date that is not yyyy-mm-dd, an empty link, and no fragment;
 // then `issues` says why and `text` is empty.
 changelog_assemble :: proc(
-	existing:  string,
-	version:   string,
-	date:      string,
-	link:      string,
+	existing: string,
+	version: string,
+	date: string,
+	link: string,
 	fragments: []Fragment_Info,
 	allocator: Allocator = context.allocator,
 	location := #caller_location,
 ) -> (text: string, issues: []Issue, err: memory.Allocator_Error) {
 	changelog, parse_issues, parse_err := changelog_parse(existing, allocator, location)
 	if parse_err != .None do return "", nil, parse_err
-	if len(parse_issues) > 0 do return "", parse_issues, .None
+	if len(parse_issues) > 0 do return "", parse_issues
 
 	refusals := collections.array_make(Issue, 0, allocator, location)
 	numbers, version_valid := version_parse(version)
@@ -785,14 +838,16 @@ changelog_assemble :: proc(
 	if len(fragments) == 0 {
 		if issue_append(&refusals, allocator, location, 0, "no fragment to release") != .None do return "", nil, .Out_Of_Memory
 	}
-	if refusals.count > 0 do return "", collections.to_slice(&refusals), .None
+	if refusals.count > 0 do return "", collections.to_slice(&refusals)
 
 	sections := changelog_sections_from_fragments(fragments, allocator, location) or sections_err { return "", nil, sections_err }
 	versions := collections.array_make(Changelog_Version, len(changelog.versions) + 1, allocator, location)
-	if collections.append(&versions, Changelog_Version{version = version, date = date, link = link, sections = sections}, location) != .None do return "", nil, .Out_Of_Memory
+	if collections.append(&versions, Changelog_Version { version = version, date = date, link = link, sections = sections }, location) != .None do return "", nil, .Out_Of_Memory
+
 	for older in changelog.versions {
 		if collections.append(&versions, older, location) != .None do return "", nil, .Out_Of_Memory
 	}
+
 	changelog.versions = collections.to_slice(&versions)
 	text, err = changelog_write(changelog, allocator, location)
 	return text, nil, err
@@ -804,19 +859,23 @@ changelog_version_markdown :: proc(changelog: Changelog, version: string, alloca
 	for candidate in changelog.versions {
 		if candidate.version != version do continue
 		builder := strings.builder_make(0, allocator, location)
-		for index in 0 ..< len(candidate.sections) {
+
+		for index in 0..<len(candidate.sections) {
 			section := candidate.sections[index]
 			if index > 0 {
 				if builder_add(&builder, location, "\n") != .None do return "", true, .Out_Of_Memory
 			}
 			if builder_add(&builder, location, "### ", fragment_type_name(section.type), "\n\n") != .None do return "", true, .Out_Of_Memory
+
 			for entry in section.entries {
 				if builder_add(&builder, location, "- ", entry, "\n") != .None do return "", true, .Out_Of_Memory
 			}
 		}
-		return strings.to_string(&builder), true, .None
+
+		return strings.to_string(&builder), true
 	}
-	return "", false, .None
+
+	return "", false
 }
 
 // Returns the bold summary that starts `entry` (`**summary**: text`), without its marks, or "" when the entry has none.
@@ -833,11 +892,13 @@ write_sections_html :: proc(builder: ^strings.Builder, sections: []Changelog_Sec
 		_, _ = strings.builder_write_string(builder, "<h3>", location)
 		_, _ = strings.builder_write_string(builder, fragment_type_name(section.type), location)
 		_, _ = strings.builder_write_string(builder, "</h3>\n<ul>\n", location)
+
 		for entry in section.entries {
 			_, _ = strings.builder_write_string(builder, "<li>", location)
 			write_inline_markdown_html(builder, entry, true, location)
 			_, _ = strings.builder_write_string(builder, "</li>\n", location)
 		}
+
 		_, _ = strings.builder_write_string(builder, "</ul>\n", location)
 	}
 }
@@ -854,6 +915,7 @@ changelog_html :: proc(changelog: Changelog, unreleased: []Changelog_Section, al
 		write_sections_html(&builder, unreleased, location)
 		_, _ = strings.builder_write_string(&builder, "</section>\n", location)
 	}
+
 	for version in changelog.versions {
 		_, _ = strings.builder_write_string(&builder, "<section class=\"changelog-version\">\n<h2 id=\"", location)
 		write_html_escaped(&builder, version.version, location)
@@ -869,7 +931,8 @@ changelog_html :: proc(changelog: Changelog, unreleased: []Changelog_Section, al
 		write_sections_html(&builder, version.sections, location)
 		_, _ = strings.builder_write_string(&builder, "</section>\n", location)
 	}
-	return strings.to_string(&builder), .None
+
+	return strings.to_string(&builder)
 }
 
 // Renders the released versions of `changelog` as an Atom feed, newest first. The `updated` date of the feed is the
@@ -895,6 +958,7 @@ changelog_atom :: proc(changelog: Changelog, feed: Changelog_Feed, allocator: Al
 	_, _ = strings.builder_write_string(&builder, "T00:00:00Z</updated>\n<author><name>", location)
 	write_html_escaped(&builder, feed.author, location)
 	_, _ = strings.builder_write_string(&builder, "</name></author>\n", location)
+
 	for version in changelog.versions {
 		_, _ = strings.builder_write_string(&builder, "<entry>\n<title>", location)
 		write_html_escaped(&builder, feed.name, location)
@@ -916,15 +980,16 @@ changelog_atom :: proc(changelog: Changelog, feed: Changelog_Feed, allocator: Al
 		write_html_escaped(&builder, strings.to_string(&content), location)
 		_, _ = strings.builder_write_string(&builder, "</content>\n</entry>\n", location)
 	}
+
 	_, _ = strings.builder_write_string(&builder, "</feed>\n", location)
-	return strings.to_string(&builder), .None
+	return strings.to_string(&builder)
 }
 
 // What the summary of the newest version shows, and where it links.
 Changelog_Summary :: struct {
 	page_href:   string, // The changelog page; a version links to `<page_href>#<version>`.
 	feed_href:   string, // The Atom feed of the changelog.
-	entry_limit: int,    // The most entries that the summary names.
+	entry_limit: int, // The most entries that the summary names.
 }
 
 // Renders the newest version of `changelog` for the release section of a home page: its date; the bold summaries of
@@ -934,17 +999,18 @@ Changelog_Summary :: struct {
 // repeated: the heading of the section gives it. An entry with no bold summary counts with the others. Returns ""
 // when the changelog has no version.
 changelog_summary_html :: proc(changelog: Changelog, unreleased_count: int, summary: Changelog_Summary, allocator: Allocator = context.allocator, location := #caller_location) -> (html: string, err: memory.Allocator_Error) {
-	if len(changelog.versions) == 0 do return "", .None
-	newest := changelog.versions[0]
+	if len(changelog.versions) == 0 do return ""
+	newest  := changelog.versions[0]
 	builder := strings.builder_make(0, allocator, location)
 
 	_, _ = strings.builder_write_string(&builder, "<div class=\"download-changes\">\n<h3>What changed <time datetime=\"", location)
 	write_html_escaped(&builder, newest.date, location)
 	_, _ = strings.builder_write_string(&builder, "\">", location)
 	write_html_escaped(&builder, newest.date, location)
-	_, _ = strings.builder_write_string(&builder, "</time></h3>\n<ul>\n", location)
+	_, _   = strings.builder_write_string(&builder, "</time></h3>\n<ul>\n", location)
 	total := 0
 	shown := 0
+
 	for section in newest.sections {
 		for entry in section.entries {
 			total += 1
@@ -952,7 +1018,7 @@ changelog_summary_html :: proc(changelog: Changelog, unreleased_count: int, summ
 			text := changelog_entry_summary(entry)
 			if len(text) == 0 do continue
 			shown += 1
-			_, _ = strings.builder_write_string(&builder, "<li><a href=\"", location)
+			_, _   = strings.builder_write_string(&builder, "<li><a href=\"", location)
 			write_html_escaped(&builder, summary.page_href, location)
 			_ = strings.builder_write_byte(&builder, '#', location)
 			write_html_escaped(&builder, newest.version, location)
@@ -962,6 +1028,7 @@ changelog_summary_html :: proc(changelog: Changelog, unreleased_count: int, summ
 			_, _ = strings.builder_write_string(&builder, "</a></li>\n", location)
 		}
 	}
+
 	_, _ = strings.builder_write_string(&builder, "</ul>\n<p class=\"download-changes-links\">", location)
 	if total > shown {
 		_, _ = strings.builder_write_string(&builder, "<a href=\"", location)
@@ -988,8 +1055,9 @@ changelog_summary_html :: proc(changelog: Changelog, unreleased_count: int, summ
 	_, _ = strings.builder_write_string(&builder, "\">Changelog</a> &middot; <a href=\"", location)
 	write_html_escaped(&builder, summary.feed_href, location)
 	_, _ = strings.builder_write_string(&builder, "\">Atom feed</a></p>\n</div>\n", location)
-	return strings.to_string(&builder), .None
+	return strings.to_string(&builder)
 }
+
 @(private = "file")
 roadmap_section_from_heading :: proc "contextless" (line: string) -> (sec: Roadmap_Section, ok: bool) {
 	if line == "## Now" do return .Now, true
@@ -1002,81 +1070,86 @@ roadmap_section_from_heading :: proc "contextless" (line: string) -> (sec: Roadm
 // Validates a `ROADMAP.md` file (`# Roadmap`, required `## Now`, `## Next`, `## Later`, optional `## Maybe`).
 roadmap_validate :: proc(content: string, allocator: Allocator = context.allocator, location := #caller_location) -> (issues: []Issue, err: memory.Allocator_Error) {
 	out := collections.array_make(Issue, 0, allocator, location)
+	defer #on_error collections.destroy(&out, location)
 	pos := 0
 	first := next_line(content, &pos) or {
-		collections.append(&out, Issue{line = 1, message = "roadmap is empty"}, location)
-		return collections.to_slice(&out), .None
+		collections.append(&out, Issue {line = 1, message = "roadmap is empty"}, location) or_return
+		return collections.to_slice(&out)
 	}
 	if first == "---" {
-		collections.append(&out, Issue{line = 1, message = "roadmap must not contain YAML front matter"}, location)
+		collections.append(&out, Issue {line = 1, message = "roadmap must not contain YAML front matter"}, location) or_return
 	} else if first != "# Roadmap" {
-		collections.append(&out, Issue{line = 1, message = "line 1 must be '# Roadmap'"}, location)
+		collections.append(&out, Issue {line = 1, message = "line 1 must be '# Roadmap'"}, location) or_return
 	}
 
-	seen := [4]bool{false, false, false, false}
+	seen     := [4]bool {false, false, false, false}
 	last_sec := -1
-	line_no := 1
+	line_no  := 1
+
 	for {
-		line := next_line(content, &pos) or { break }
+		line    := next_line(content, &pos) or { break }
 		line_no += 1
 		if strings.has_prefix(line, "## ") {
 			sec := roadmap_section_from_heading(line) or {
-				collections.append(&out, Issue{line = line_no, message = "unexpected roadmap section heading"}, location)
+				collections.append(&out, Issue {line = line_no, message = "unexpected roadmap section heading"}, location) or_return
 				continue
 			}
 			idx := int(sec)
 			if seen[idx] {
-				collections.append(&out, Issue{line = line_no, message = "duplicate roadmap section heading"}, location)
+				collections.append(&out, Issue {line = line_no, message = "duplicate roadmap section heading"}, location) or_return
 			}
 			if idx < last_sec {
-				collections.append(&out, Issue{line = line_no, message = "roadmap sections must appear in order: Now, Next, Later, Maybe"}, location)
+				collections.append(&out, Issue {line = line_no, message = "roadmap sections must appear in order: Now, Next, Later, Maybe"}, location) or_return
 			}
 			seen[idx] = true
-			last_sec = idx
+			last_sec  = idx
 		}
 	}
-	if !seen[0] do collections.append(&out, Issue{line = 1, message = "missing required section '## Now'"}, location)
-	if !seen[1] do collections.append(&out, Issue{line = 1, message = "missing required section '## Next'"}, location)
-	if !seen[2] do collections.append(&out, Issue{line = 1, message = "missing required section '## Later'"}, location)
-	return collections.to_slice(&out), .None
+
+	if !seen[0] do collections.append(&out, Issue { line = 1, message = "missing required section '## Now'" }, location) or_return
+	if !seen[1] do collections.append(&out, Issue { line = 1, message = "missing required section '## Next'" }, location) or_return
+	if !seen[2] do collections.append(&out, Issue { line = 1, message = "missing required section '## Later'" }, location) or_return
+	return collections.to_slice(&out)
 }
 
 // Parses bullet entries from `ROADMAP.md` along with their section and bold summary prefix if present.
 roadmap_parse :: proc(content: string, allocator: Allocator = context.allocator, location := #caller_location) -> (items: []Roadmap_Item, err: memory.Allocator_Error) {
-	out := collections.array_make(Roadmap_Item, 0, allocator, location)
-	pos := 0
+	out     := collections.array_make(Roadmap_Item, 0, allocator, location)
+	pos     := 0
 	line_no := 0
-	in_sec := false
+	in_sec  := false
 	cur_sec := Roadmap_Section.Now
+
 	for {
-		line := next_line(content, &pos) or { break }
+		line    := next_line(content, &pos) or { break }
 		line_no += 1
 		if strings.has_prefix(line, "## ") {
 			sec, ok := roadmap_section_from_heading(line)
-			in_sec = ok
+			in_sec   = ok
 			if ok do cur_sec = sec
 			continue
 		}
 		if !in_sec do continue
 		if strings.has_prefix(line, "- ") {
-			text := trim_space(line[2:])
+			text    := trim_space(line[2:])
 			summary := ""
 			if strings.has_prefix(text, "**") {
-				rest := text[2:]
+				rest      := text[2:]
 				close_idx := strings.index(rest, "**")
 				if close_idx > 0 {
 					summary = rest[:close_idx]
 				}
 			}
-			collections.append(&out, Roadmap_Item{
-				section = cur_sec,
-				line    = line_no,
-				summary = summary,
-				text    = text,
-			}, location)
+			_ = collections.append(&out, Roadmap_Item {
+					section = cur_sec,
+					line    = line_no,
+					summary = summary,
+					text    = text,
+				}, location)
 		}
 	}
-	return collections.to_slice(&out), .None
+
+	return collections.to_slice(&out)
 }
 
 // Extracts the first sentence from a documentation string for summaries and index pages.
@@ -1084,6 +1157,7 @@ first_sentence :: proc "contextless" (doc: string) -> string {
 	s := trim_space(doc)
 	if len(s) == 0 do return ""
 	in_code := false
+
 	for i := 0; i < len(s); i += 1 {
 		ch := s[i]
 		if ch == '`' {
@@ -1099,77 +1173,85 @@ first_sentence :: proc "contextless" (doc: string) -> string {
 			}
 		}
 	}
+
 	return s
 }
 
 // Extracts fenced code blocks (```lang ... ```) from Markdown.
 // If `language_filter` is non-empty, only blocks matching that language tag are returned.
 extract_fenced_blocks :: proc(markdown: string, language_filter: string = "", allocator: Allocator = context.allocator, location := #caller_location) -> (blocks: []Fenced_Block, err: memory.Allocator_Error) {
-	out := collections.array_make(Fenced_Block, 0, allocator, location)
-	pos := 0
+	out     := collections.array_make(Fenced_Block, 0, allocator, location)
+	pos     := 0
 	line_no := 0
+
 	for pos < len(markdown) {
-		line := next_line(markdown, &pos) or { break }
+		line    := next_line(markdown, &pos) or { break }
 		line_no += 1
 		trimmed := trim_space(line)
 		if !strings.has_prefix(trimmed, "```") do continue
-		lang := trim_space(trimmed[3:])
+		lang       := trim_space(trimmed[3:])
 		start_line := line_no
 		body_start := pos
-		body_end := pos
+		body_end   := pos
+
 		for pos < len(markdown) {
 			line_start := pos
-			inner := next_line(markdown, &pos) or { break }
-			line_no += 1
+			inner      := next_line(markdown, &pos) or { break }
+			line_no    += 1
 			if strings.has_prefix(trim_space(inner), "```") {
 				body_end = line_start
 				break
 			}
 			body_end = pos
 		}
+
 		if len(language_filter) == 0 || lang == language_filter {
-			collections.append(&out, Fenced_Block{
-				language = lang,
-				body     = markdown[body_start:body_end],
-				line     = start_line,
-			}, location)
+			_ = collections.append(&out, Fenced_Block {
+					language = lang,
+					body     = markdown[body_start:body_end],
+					line     = start_line,
+				}, location)
 		}
 	}
-	return collections.to_slice(&out), .None
+
+	return collections.to_slice(&out)
 }
 
 // Converts heading text into a lowercase hyphenated URL anchor slug.
 slugify :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (slug: string, err: memory.Allocator_Error) {
-	b := strings.builder_make(len(text), allocator, location)
+	b         := strings.builder_make(len(text), allocator, location)
 	prev_dash := true
-	for i in 0 ..< len(text) {
+
+	for i in 0..<len(text) {
 		ch := text[i]
 		if ch >= 'A' && ch <= 'Z' {
-			_ = strings.builder_write_byte(&b, ch + 32, location)
+			_         = strings.builder_write_byte(&b, ch + 32, location)
 			prev_dash = false
 		} else if is_lower_alnum(ch) {
-			_ = strings.builder_write_byte(&b, ch, location)
+			_         = strings.builder_write_byte(&b, ch, location)
 			prev_dash = false
 		} else if !prev_dash {
-			_ = strings.builder_write_byte(&b, '-', location)
+			_         = strings.builder_write_byte(&b, '-', location)
 			prev_dash = true
 		}
 	}
+
 	s := strings.to_string(&b)
 	if len(s) > 0 && s[len(s) - 1] == '-' {
 		s = s[:len(s) - 1]
 	}
-	return s, .None
+	return s
 }
 
 // Extracts Markdown ATX headings (`#` through `######`), skipping fenced code blocks.
 extract_headings :: proc(markdown: string, allocator: Allocator = context.allocator, location := #caller_location) -> (headings: []Heading, err: memory.Allocator_Error) {
-	out := collections.array_make(Heading, 0, allocator, location)
-	pos := 0
-	line_no := 0
+	out      := collections.array_make(Heading, 0, allocator, location)
+	pos      := 0
+	line_no  := 0
 	in_fence := false
+
 	for pos < len(markdown) {
-		line := next_line(markdown, &pos) or { break }
+		line    := next_line(markdown, &pos) or { break }
 		line_no += 1
 		trimmed := trim_space(line)
 		if strings.has_prefix(trimmed, "```") {
@@ -1178,31 +1260,35 @@ extract_headings :: proc(markdown: string, allocator: Allocator = context.alloca
 		}
 		if in_fence do continue
 		hashes := 0
+
 		for hashes < len(trimmed) && hashes < 6 && trimmed[hashes] == '#' {
 			hashes += 1
 		}
+
 		if hashes > 0 && hashes < len(trimmed) && trimmed[hashes] == ' ' {
-			title := trim_space(trimmed[hashes + 1:])
+			title   := trim_space(trimmed[hashes + 1:])
 			slug, _ := slugify(title, allocator, location)
-			collections.append(&out, Heading{
-				level = u8(hashes),
-				text  = title,
-				slug  = slug,
-				line  = line_no,
-			}, location)
+			_ = collections.append(&out, Heading {
+					level = u8(hashes),
+					text  = title,
+					slug  = slug,
+					line  = line_no,
+				}, location)
 		}
 	}
-	return collections.to_slice(&out), .None
+
+	return collections.to_slice(&out)
 }
 
 // Extracts Markdown inline links (`[text](target)`), skipping fenced code blocks.
 extract_links :: proc(markdown: string, allocator: Allocator = context.allocator, location := #caller_location) -> (links: []Link_Ref, err: memory.Allocator_Error) {
-	out := collections.array_make(Link_Ref, 0, allocator, location)
-	pos := 0
-	line_no := 0
+	out      := collections.array_make(Link_Ref, 0, allocator, location)
+	pos      := 0
+	line_no  := 0
 	in_fence := false
+
 	for pos < len(markdown) {
-		line := next_line(markdown, &pos) or { break }
+		line    := next_line(markdown, &pos) or { break }
 		line_no += 1
 		if strings.has_prefix(trim_space(line), "```") {
 			in_fence = !in_fence
@@ -1210,54 +1296,60 @@ extract_links :: proc(markdown: string, allocator: Allocator = context.allocator
 		}
 		if in_fence do continue
 		i := 0
+
 		for i < len(line) {
 			if line[i] != '[' {
 				i += 1
 				continue
 			}
 			close_br := -1
+
 			for j := i + 1; j < len(line); j += 1 {
 				if line[j] == ']' {
 					close_br = j
 					break
 				}
 			}
+
 			if close_br < 0 || close_br + 1 >= len(line) || line[close_br + 1] != '(' {
 				i += 1
 				continue
 			}
 			close_par := -1
+
 			for j := close_br + 2; j < len(line); j += 1 {
 				if line[j] == ')' {
 					close_par = j
 					break
 				}
 			}
+
 			if close_par < 0 {
 				i += 1
 				continue
 			}
-			collections.append(&out, Link_Ref{
-				text   = line[i + 1:close_br],
-				target = line[close_br + 2:close_par],
-				line   = line_no,
-			}, location)
+			_ = collections.append(&out, Link_Ref {
+					text   = line[i + 1:close_br],
+					target = line[close_br + 2:close_par],
+					line   = line_no,
+				}, location)
 			i = close_par + 1
 		}
 	}
-	return collections.to_slice(&out), .None
+
+	return collections.to_slice(&out)
 }
 
 @(private = "file")
 write_html_escaped :: proc(b: ^strings.Builder, text: string, location: Source_Place) {
-	for i in 0 ..< len(text) {
+	for i in 0..<len(text) {
 		switch text[i] {
-		case '&':  _, _ = strings.builder_write_string(b, "&amp;", location)
-		case '<':  _, _ = strings.builder_write_string(b, "&lt;", location)
-		case '>':  _, _ = strings.builder_write_string(b, "&gt;", location)
-		case '"':  _, _ = strings.builder_write_string(b, "&quot;", location)
+		case '&': _, _ = strings.builder_write_string(b, "&amp;", location)
+		case '<': _, _ = strings.builder_write_string(b, "&lt;", location)
+		case '>': _, _ = strings.builder_write_string(b, "&gt;", location)
+		case '"': _, _ = strings.builder_write_string(b, "&quot;", location)
 		case '\'': _, _ = strings.builder_write_string(b, "&#39;", location)
-		case:      _ = strings.builder_write_byte(b, text[i], location)
+		case: _ = strings.builder_write_byte(b, text[i], location)
 		}
 	}
 }
@@ -1266,65 +1358,74 @@ write_html_escaped :: proc(b: ^strings.Builder, text: string, location: Source_P
 html_escape :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (out: string, err: memory.Allocator_Error) {
 	b := strings.builder_make(len(text), allocator, location)
 	write_html_escaped(&b, text, location)
-	return strings.to_string(&b), .None
+	return strings.to_string(&b)
 }
 
 @(private = "file")
 // With `links` false, a link shows as its label only: for text that sits inside a link.
 write_inline_markdown_html :: proc(b: ^strings.Builder, text: string, links: bool, location: Source_Place) {
 	i := 0
+
 	for i < len(text) {
 		// Inline code: `...`
 		if text[i] == '`' {
 			end := -1
+
 			for j := i + 1; j < len(text); j += 1 {
 				if text[j] == '`' {
 					end = j
 					break
 				}
 			}
+
 			if end > i {
 				_, _ = strings.builder_write_string(b, "<code>", location)
 				write_html_escaped(b, text[i + 1:end], location)
 				_, _ = strings.builder_write_string(b, "</code>", location)
-				i = end + 1
+				i    = end + 1
 				continue
 			}
 		}
 		// Bold: **...**
 		if i + 1 < len(text) && text[i] == '*' && text[i + 1] == '*' {
 			end := -1
+
 			for j := i + 2; j + 1 < len(text); j += 1 {
 				if text[j] == '*' && text[j + 1] == '*' {
 					end = j
 					break
 				}
 			}
+
 			if end > i + 2 {
 				_, _ = strings.builder_write_string(b, "<strong>", location)
 				write_inline_markdown_html(b, text[i + 2:end], links, location)
 				_, _ = strings.builder_write_string(b, "</strong>", location)
-				i = end + 2
+				i    = end + 2
 				continue
 			}
 		}
 		// Link: [label](href)
 		if text[i] == '[' {
 			close_br := -1
+
 			for j := i + 1; j < len(text); j += 1 {
 				if text[j] == ']' {
 					close_br = j
 					break
 				}
 			}
+
 			if close_br > i && close_br + 1 < len(text) && text[close_br + 1] == '(' {
 				close_par := -1
+
 				for j := close_br + 2; j < len(text); j += 1 {
 					if text[j] == ')' {
 						close_par = j
 						break
 					}
 				}
+
 				if close_par > close_br + 2 && !links {
 					write_inline_markdown_html(b, text[i + 1:close_br], links, location)
 					i = close_par + 1
@@ -1336,7 +1437,7 @@ write_inline_markdown_html :: proc(b: ^strings.Builder, text: string, links: boo
 					_, _ = strings.builder_write_string(b, "\">", location)
 					write_inline_markdown_html(b, text[i + 1:close_br], links, location)
 					_, _ = strings.builder_write_string(b, "</a>", location)
-					i = close_par + 1
+					i    = close_par + 1
 					continue
 				}
 			}
@@ -1349,24 +1450,24 @@ write_inline_markdown_html :: proc(b: ^strings.Builder, text: string, links: boo
 // Renders technical Markdown (headings, paragraphs, bullet lists, fenced code, inline code,
 // bold text, and links) to clean semantic HTML.
 render_markdown_html :: proc(markdown: string, allocator: Allocator = context.allocator, location := #caller_location) -> (html: string, err: memory.Allocator_Error) {
-	b := strings.builder_make(len(markdown) + 128, allocator, location)
-	pos := 0
+	b       := strings.builder_make(len(markdown) + 128, allocator, location)
+	pos     := 0
 	in_list := false
 	in_para := false
 
 	close_blocks := proc(b: ^strings.Builder, in_list: ^bool, in_para: ^bool, location: Source_Place) {
 		if in_para^ {
-			_, _ = strings.builder_write_string(b, "</p>\n", location)
+			_, _     = strings.builder_write_string(b, "</p>\n", location)
 			in_para^ = false
 		}
 		if in_list^ {
-			_, _ = strings.builder_write_string(b, "</ul>\n", location)
+			_, _     = strings.builder_write_string(b, "</ul>\n", location)
 			in_list^ = false
 		}
 	}
 
 	for pos < len(markdown) {
-		line := next_line(markdown, &pos) or { break }
+		line    := next_line(markdown, &pos) or { break }
 		trimmed := trim_space(line)
 
 		if len(trimmed) == 0 {
@@ -1385,31 +1486,35 @@ render_markdown_html :: proc(markdown: string, allocator: Allocator = context.al
 			} else {
 				_, _ = strings.builder_write_string(&b, "<pre><code>", location)
 			}
+
 			for pos < len(markdown) {
 				inner := next_line(markdown, &pos) or { break }
 				if strings.has_prefix(trim_space(inner), "```") do break
 				write_html_escaped(&b, inner, location)
 				_ = strings.builder_write_byte(&b, '\n', location)
 			}
+
 			_, _ = strings.builder_write_string(&b, "</code></pre>\n", location)
 			continue
 		}
 
 		// ATX heading.
 		hashes := 0
+
 		for hashes < len(trimmed) && hashes < 6 && trimmed[hashes] == '#' {
 			hashes += 1
 		}
+
 		if hashes > 0 && hashes < len(trimmed) && trimmed[hashes] == ' ' {
 			close_blocks(&b, &in_list, &in_para, location)
 			title := trim_space(trimmed[hashes + 1:])
-			tag := u8('0' + hashes)
-			_, _ = strings.builder_write_string(&b, "<h", location)
-			_ = strings.builder_write_byte(&b, tag, location)
-			_ = strings.builder_write_byte(&b, '>', location)
+			tag   := u8('0' + hashes)
+			_, _   = strings.builder_write_string(&b, "<h", location)
+			_      = strings.builder_write_byte(&b, tag, location)
+			_      = strings.builder_write_byte(&b, '>', location)
 			write_inline_markdown_html(&b, title, true, location)
 			_, _ = strings.builder_write_string(&b, "</h", location)
-			_ = strings.builder_write_byte(&b, tag, location)
+			_    = strings.builder_write_byte(&b, tag, location)
 			_, _ = strings.builder_write_string(&b, ">\n", location)
 			continue
 		}
@@ -1417,11 +1522,11 @@ render_markdown_html :: proc(markdown: string, allocator: Allocator = context.al
 		// Bullet list item.
 		if strings.has_prefix(trimmed, "- ") || strings.has_prefix(trimmed, "* ") {
 			if in_para {
-				_, _ = strings.builder_write_string(&b, "</p>\n", location)
+				_, _    = strings.builder_write_string(&b, "</p>\n", location)
 				in_para = false
 			}
 			if !in_list {
-				_, _ = strings.builder_write_string(&b, "<ul>\n", location)
+				_, _    = strings.builder_write_string(&b, "<ul>\n", location)
 				in_list = true
 			}
 			_, _ = strings.builder_write_string(&b, "<li>", location)
@@ -1432,17 +1537,18 @@ render_markdown_html :: proc(markdown: string, allocator: Allocator = context.al
 
 		// Paragraph text.
 		if in_list {
-			_, _ = strings.builder_write_string(&b, "</ul>\n", location)
+			_, _    = strings.builder_write_string(&b, "</ul>\n", location)
 			in_list = false
 		}
 		if !in_para {
-			_, _ = strings.builder_write_string(&b, "<p>", location)
+			_, _    = strings.builder_write_string(&b, "<p>", location)
 			in_para = true
 		} else {
 			_ = strings.builder_write_byte(&b, ' ', location)
 		}
 		write_inline_markdown_html(&b, trimmed, true, location)
 	}
+
 	close_blocks(&b, &in_list, &in_para, location)
-	return strings.to_string(&b), .None
+	return strings.to_string(&b)
 }

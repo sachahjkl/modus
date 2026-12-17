@@ -1,0 +1,92 @@
+#module backend
+
+#import "std:lang/parser"
+#import "../checker"
+#import "../ir"
+#import "../trace"
+
+Operation_Counts :: struct {
+	bounds: u32,
+	copies: u32,
+}
+
+// The worker releases the IR before the deterministic merge. Keep only the decisions.
+Procedure_Explanation :: struct {
+	requested: bool,
+	required:  bool,
+	lowered:   Operation_Counts,
+	final:     Operation_Counts,
+	vectorized_loops: u32,
+	vector_bytes:     u32,
+}
+
+operation_counts :: proc(function: ^ir.Ir_Function) -> (counts: Operation_Counts) {
+	for block in u32(0)..<function.block_count {
+		list := &function.block_instructions[block]
+
+		for index in u32(0)..<list.count {
+			operation := function.ops[list.items[index]]
+			if operation == .Bounds do counts.bounds += 1
+			if operation == .Copy do counts.copies += 1
+		}
+	}
+
+	return counts
+}
+
+explanation_begin :: proc(cg: ^Codegen, function: ^ir.Ir_Function) {
+	flags := checker.contract_flags(cg.program, function.symbol_id)
+	if flags == 0 do return
+	result := &cg.explanation
+	result.requested = flags & parser.CONTRACT_EXPLAIN != 0
+	result.required  = (flags & parser.CONTRACT_VECTOR_AMD64 != 0 && cg.program.target_arch == "amd64") ||
+	(flags & parser.CONTRACT_VECTOR_ARM64 != 0 && cg.program.target_arch == "arm64")
+	if result.requested && trace.reads(cg.program.explanation_trace, .Explanation) do result.lowered = operation_counts(function)
+}
+
+explanation_finish :: proc(cg: ^Codegen, function: ^ir.Ir_Function) {
+	result := &cg.explanation
+	if !result.requested && !result.required do return
+	result.vectorized_loops = function.vectorized_loops
+	result.vector_bytes     = function.vector_bytes
+	if result.requested && trace.reads(cg.program.explanation_trace, .Explanation) do result.final = operation_counts(function)
+}
+
+explanation_report :: proc(program: ^checker.Program, sid: u32, result: Procedure_Explanation) -> bool {
+	if !result.requested && !result.required do return true
+	symbol := &program.symbols[sid]
+	file   := &program.files[symbol.file_index]
+	token  := file.ast.nodes[symbol.decl_node].token
+	if result.requested {
+		// A later cache hit must not skip the explanation, even when this build has no sink.
+		program.explanation_written = true
+		if trace.reads(program.explanation_trace, .Explanation) {
+			place    := file.ast.tokens[token]
+			location := checker.file_location_of(program, symbol.file_index, place.start)
+			fields := trace.Explanation {
+				procedure   = symbol.name,
+				target_arch = program.target_arch,
+				path        = file.path,
+				line        = location.line,
+				column      = location.column,
+				length      = int(place.length),
+				vectorized_loops  = result.vectorized_loops,
+				vector_width_bits = u64(result.vector_bytes) * 8,
+				tail = .Scalar if result.vectorized_loops > 0 else .None,
+				bounds_checks_before = result.lowered.bounds,
+				bounds_checks_after  = result.final.bounds,
+				copies_before        = result.lowered.copies,
+				copies_after         = result.final.copies,
+			}
+			trace.event(program.explanation_trace, .Explanation, &fields)
+		}
+	}
+	if result.required && result.vectorized_loops == 0 {
+		saved := program.in_codegen
+		program.in_codegen = false
+		checker.program_error_named_two(program, symbol.file_index, token, "`#assert_vectorized` failed: ", symbol.name, " has no vectorized loop on ", program.target_arch, "", "E7001")
+		program.in_codegen = saved
+		return false
+	}
+	return true
+}

@@ -1,0 +1,221 @@
+#module migration
+
+#import "../checker"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:strings"
+
+@(private = "file")
+expression_return_literal :: proc(batch: ^checker.Batch, index: u32, kind: lexer.Token_Kind) -> bool {
+	entry := checker.semantic_node(batch.view, index)
+	if entry.kind != .Stmt_Return || entry.a == parser.NO_NODE || checker.semantic_type(batch.view, entry.a) != checker.TYPE_BOOL do return false
+	value := checker.semantic_node(batch.view, entry.a)
+	return value.kind == .Expr_Bool && value.next == parser.NO_NODE && value.token == entry.token + 1 &&
+	checker.semantic_token_kind(batch.view, value.token) == kind && expression_clear_gaps(batch.view, entry.token, value.token)
+}
+
+@(private)
+check_implicit_success :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for index in batch.nodes {
+		status, implicit := checker.semantic_return_status(view, index)
+		if status == checker.TYPE_INVALID || implicit do continue
+		last := checker.semantic_node(view, index).a
+		if last == parser.NO_NODE || checker.semantic_node_next(view, last) == parser.NO_NODE do continue
+
+		for checker.semantic_node_next(view, last) != parser.NO_NODE do last = checker.semantic_node_next(view, last)
+
+		if checker.semantic_type(view, last) != status || !checker.semantic_is_zero_enum_member(view, last) do continue
+		member := checker.semantic_node(view, last)
+		comma  := member.token - 2
+		if member.a != parser.NO_NODE do comma -= 1
+		if checker.semantic_token_kind(view, comma) != .Comma || !expression_clear_gaps(view, comma, member.token) do continue
+		expression_report_tokens(batch, comma, member.token, "omit the final success value", "")
+	}
+}
+
+@(private)
+check_boolean_return :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for index in batch.nodes {
+		entry := checker.semantic_node(view, index)
+		if entry.c != parser.NO_NODE || entry.d != parser.NO_NODE || entry.next == parser.NO_NODE ||
+		!expression_canonical_bool(batch, entry.a) || !expression_return_literal(batch, entry.next, .Keyword_False) do continue
+		branch     := checker.semantic_node(view, entry.b)
+		then_start := branch.token
+		then_end   := branch.token + 1
+		if branch.kind == .Stmt_Block && branch.flags == 0 && checker.semantic_token_kind(view, branch.token) == .Left_Brace {
+			if branch.a == parser.NO_NODE || checker.semantic_node_next(view, branch.a) != parser.NO_NODE ||
+			!expression_return_literal(batch, branch.a, .Keyword_True) do continue
+			then_end = checker.semantic_group_close(view, branch.token)
+			if then_end <= then_start do continue
+			if then_start > 0 && checker.semantic_token_kind(view, then_start - 1) == .Keyword_Do do then_start -= 1
+		} else {
+			if !expression_return_literal(batch, entry.b, .Keyword_True) || then_start == 0 ||
+			checker.semantic_token_kind(view, then_start - 1) != .Keyword_Do do continue
+			then_start -= 1
+		}
+
+		condition_first := entry.token + 1
+		if then_start <= condition_first do continue
+		condition_last  := then_start - 1
+		following       := checker.semantic_node(view, entry.next)
+		following_token := then_end + 1
+
+		for checker.semantic_token_kind(view, following_token) == .Semicolon do following_token += 1
+
+		if following_token != following.token || !expression_clear_gaps(view, entry.token, condition_first) ||
+		!expression_clear_gaps(view, condition_last, following.token + 1) do continue
+
+		condition := expression_text(view, condition_first, condition_last)
+		replacement, failure := strings.concatenate({"return ", condition}, batch.scratch)
+		if failure == .None {
+			expression_report_tokens(batch, entry.token, following.token + 1, "return the boolean condition directly", replacement)
+		}
+	}
+}
+
+@(private = "file")
+expression_variable_type :: proc(batch: ^checker.Batch, index: u32) -> checker.Type_Id {
+	entry := checker.semantic_node(batch.view, index)
+	if entry.kind == .Stmt_Var_Decl do return checker.semantic_type(batch.view, index)
+
+	symbol := checker.semantic_declaration(batch.view, index)
+	if symbol.kind != .Global do return checker.TYPE_INVALID
+	return symbol.type_id
+}
+
+@(private)
+check_redundant_zero :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for index in batch.nodes {
+		entry := checker.semantic_node(view, index)
+		if entry.flags != 0 || entry.token == 0 || checker.semantic_token_kind(view, entry.token - 1) == .Comma ||
+		checker.semantic_token_kind(view, entry.token + 1) != .Colon do continue
+		declared := entry.a
+		value    := entry.b
+		if entry.kind == .Stmt_Var_Decl {
+			if entry.a == parser.NO_NODE || checker.semantic_node_next(view, entry.a) != parser.NO_NODE do continue
+			declared = entry.b
+			value    = entry.c
+		}
+		if declared == parser.NO_NODE || value == parser.NO_NODE || checker.semantic_node_next(view, value) != parser.NO_NODE do continue
+		literal := checker.semantic_node(view, value)
+		if literal.token < entry.token + 4 || checker.semantic_token_kind(view, literal.token - 1) != .Assign ||
+		!expression_clear_gaps(view, literal.token - 2, literal.token) do continue
+		checked := expression_variable_type(batch, index)
+		kind    := checker.semantic_type_info(view, checked).kind
+		// Literal scalar zeros are the same as the implicit initializer. Empty strings can carry a data address.
+		if !(kind == .Int && literal.kind == .Expr_Int || kind == .Float && (literal.kind == .Expr_Int || literal.kind == .Expr_Float) ||
+			kind == .Bool && literal.kind == .Expr_Bool || kind == .Pointer && literal.kind == .Expr_Nil) do continue
+		if !checker.semantic_is_zero_literal(view, value) do continue
+		type_token := checker.semantic_token(view, literal.token - 2)
+		last       := checker.semantic_token(view, literal.token)
+		expression_report(batch, type_token.start + type_token.length, last.start + last.length, "the variable starts at zero by default", "")
+	}
+}
+
+@(private = "file")
+expression_direct_local :: proc(batch: ^checker.Batch, index: u32) -> bool {
+	entry := checker.semantic_node(batch.view, index)
+	if entry.kind != .Expr_Ident || entry.b != 0 do return false
+	binding         := checker.semantic_symbol(batch.view, index)
+	local, is_local := checker.semantic_local(batch.view, binding)
+	return is_local && !local.is_ref && !local.is_soa_ref
+}
+
+@(private = "file")
+expression_compound_operators := [10]lexer.Token_Kind {
+	.Plus_Assign, .Minus_Assign, .Star_Assign, .Slash_Assign, .Percent_Assign, .Percent_Percent_Assign,
+	.Ampersand_Assign, .Pipe_Assign, .Tilde_Assign, .Ampersand_Tilde_Assign,
+}
+
+@(private)
+check_compound_assignment :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for index in batch.nodes {
+		entry := checker.semantic_node(view, index)
+		if entry.flags != 0 || checker.semantic_token_kind(view, entry.token) != .Assign || entry.a == parser.NO_NODE ||
+		entry.b == parser.NO_NODE || !expression_direct_local(batch, entry.a) do continue
+		target := checker.semantic_node(view, entry.a)
+		value  := checker.semantic_node(view, entry.b)
+		if target.next != parser.NO_NODE || target.token + 1 != entry.token ||
+		value.kind != .Expr_Binary || value.next != parser.NO_NODE || !expression_direct_local(batch, value.a) ||
+		checker.semantic_symbol(batch.view, entry.a) != checker.semantic_symbol(batch.view, value.a) do continue
+		checked := checker.semantic_type(batch.view, entry.a)
+		if checker.semantic_type_info(view, checked).kind != .Int ||
+		checker.semantic_type(batch.view, entry.b) != checked || checker.semantic_type(batch.view, value.a) != checked || checker.semantic_type(batch.view, value.b) != checked do continue
+		// A compound assignment reads its target after the other operand.
+		// An integer literal or a direct local has no effect that can observe this order.
+		right := checker.semantic_node(view, value.b)
+		if right.kind != .Expr_Int && !expression_direct_local(batch, value.b) do continue
+		if checker.semantic_node(view, value.a).token != entry.token + 1 || value.token != entry.token + 2 || right.token != entry.token + 3 ||
+		!expression_clear_gaps(view, entry.token, right.token) do continue
+
+		operator := checker.semantic_token(view, value.token)
+
+		for assignment in expression_compound_operators {
+			binary, _ := checker.assign_binary_operator(assignment)
+			if binary != operator.kind do continue
+			replacement, failure := strings.concatenate({lexer.token_text(checker.semantic_source(view), operator), "= "}, batch.scratch)
+			if failure == .None {
+				expression_report(batch, checker.semantic_token(view, entry.token).start, checker.semantic_token(view, right.token).start,
+					"use the compound assignment operator", replacement)
+			}
+			break
+		}
+	}
+}
+
+@(private)
+check_else_after_return :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for index in batch.nodes {
+		block := checker.semantic_node(view, index)
+		if block.flags != 0 || checker.semantic_token_kind(view, block.token) != .Left_Brace do continue
+
+		// Only siblings in a real block can gain a new statement. A `do` body cannot.
+		for statement := block.a; statement != parser.NO_NODE; {
+			entry    := checker.semantic_node(view, statement)
+			statement = entry.next
+			if entry.kind != .Stmt_If || entry.c == parser.NO_NODE || entry.d != parser.NO_NODE ||
+			checker.semantic_type(batch.view, entry.a) != checker.TYPE_BOOL do continue
+			branch      := checker.semantic_node(view, entry.b)
+			alternative := checker.semantic_node(view, entry.c)
+			if alternative.kind != .Stmt_Block || alternative.flags != 0 || checker.semantic_token_kind(view, alternative.token) != .Left_Brace ||
+			alternative.token < 2 || checker.semantic_token_kind(view, alternative.token - 1) != .Keyword_Else do continue
+			if branch.kind == .Stmt_Block && branch.flags == 0 && checker.semantic_token_kind(view, branch.token) == .Left_Brace {
+				last := branch.a
+				if last == parser.NO_NODE do continue
+
+				for next := checker.semantic_node_next(view, last); next != parser.NO_NODE; next = checker.semantic_node_next(view, last) {
+					last = next
+				}
+
+				if checker.semantic_node_kind(view, last) != .Stmt_Return do continue
+			} else if branch.kind != .Stmt_Return {
+				continue
+			}
+
+			// Keep the alternative block and its scope. Replace only the `else` and its separating gaps.
+			previous := checker.semantic_token(view, alternative.token - 2)
+			keyword  := checker.semantic_token(view, alternative.token - 1)
+			opening  := checker.semantic_token(view, alternative.token)
+			before   := checker.semantic_source(view)[previous.start + previous.length:keyword.start]
+			after    := checker.semantic_source(view)[keyword.start + keyword.length:opening.start]
+			if strings.trim_space(before) != "" || strings.trim_space(after) != "" do continue
+			if strings.contains_byte(before, '\n') {
+				expression_report(batch, keyword.start, opening.start, "the previous branch always returns", "")
+			} else if strings.contains_byte(after, '\n') {
+				expression_report(batch, previous.start + previous.length, keyword.start + keyword.length, "the previous branch always returns", "")
+			} else {
+				expression_report(batch, previous.start + previous.length, opening.start, "the previous branch always returns", "; ")
+			}
+		}
+	}
+}

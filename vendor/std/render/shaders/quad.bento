@@ -1,0 +1,77 @@
+import std;
+
+struct Frame {
+	[[storage(0)]] words: [array; _]u32,
+}
+
+struct Quad {
+	[[location(0), interpolate(.Flat)]] command: u32,
+}
+
+struct VertexOutput { [[position]] position: f32x4, ...Quad }
+struct FragmentInput { ...Quad, ...Frame }
+struct FragmentOutput { [[color(0)]] color: f32x4 }
+
+[[stage(.Vertex)]]
+fn vs_main(frame: Frame) -> VertexOutput with (vertex: std::Vertex) {
+	let index = vertex.index as u32;
+	let command = 4 + 24 * (index / 6);
+	// Both triangles share the top-right to bottom-left diagonal.
+	let corner = index % 6;
+	let right = corner == 1 || corner == 4 || corner == 5;
+	let bottom = corner == 2 || corner == 3 || corner == 5;
+	let x = frame.words[command + (right ? 2 : 0)] as f32;
+	let y = frame.words[command + (bottom ? 3 : 1)] as f32;
+	let width = frame.words[0] as f32;
+	let height = frame.words[1] as f32;
+	return { f32x4 { 2.0 * x / width - 1.0, 1.0 - 2.0 * y / height, 0.0, 1.0 }, command };
+}
+
+fn read_four(words: &storage [array; _]u32, offset: u32) -> f32x4 {
+	return std::uint_bits_to_float(u32x4 {
+		words[offset], words[offset + 1], words[offset + 2], words[offset + 3]
+	});
+}
+
+fn channel(word: u32, shift: u32) -> f32 {
+	return ((word >> shift) & 255) as f32 / 255.0;
+}
+
+fn image_color(pixel: u32, mode: u32) -> f32x4 {
+	let alpha = mode == 2 ? 1.0 : channel(pixel, 24);
+	let scale = mode == 1 ? alpha : 1.0;
+	return f32x4 {
+		channel(pixel, 16) * scale, channel(pixel, 8) * scale, channel(pixel, 0) * scale, alpha
+	};
+}
+
+[[stage(.Fragment)]]
+fn ps_main(frame: FragmentInput) -> FragmentOutput with (fragment: std::Fragment) {
+	let command = frame.command;
+	let kind = frame.words[command + 16];
+	let color = read_four(&frame.words, command + 8);
+	if kind == 0 { return { color }; }
+
+	// Clipping limits rasterization. Sampling still uses the original rectangle.
+	let bounds = read_four(&frame.words, command + 4);
+	let center = fragment.coord.xy - bounds.xy;
+	let extent = bounds.zw - bounds.xy;
+	if kind >= 3 {
+		let end = read_four(&frame.words, command + 12);
+		let t = kind == 3 ? center.x / extent.x : center.y / extent.y;
+		return { color + (end - color) * t };
+	}
+
+	let payload = frame.words[command + 17];
+	let width = frame.words[command + 18];
+	let height = frame.words[command + 19];
+	let x = std::min((center.x * (width as f32) / extent.x) as u32, width - 1);
+	let y = std::min((center.y * (height as f32) / extent.y) as u32, height - 1);
+	let pixel = y * width + x;
+	if kind == 1 {
+		// Rows share a word when the mask width is not divisible by four.
+		let packed = frame.words[payload + pixel / 4];
+		return { color * channel(packed, (pixel % 4) * 8) };
+	}
+	return { image_color(frame.words[payload + pixel], frame.words[command + 20]) };
+}

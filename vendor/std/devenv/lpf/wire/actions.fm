@@ -1,0 +1,450 @@
+#module wire
+
+#import "std:bytes"
+#import "std:memory"
+#import "std:devenv/actions"
+
+MAX_ACTION_PAYLOAD :: 1024 * 1024
+MAX_ACTIONS :: 128
+MAX_ACTION_DOCUMENTS :: 64
+MAX_ACTION_EDITS :: 4096
+MAX_ACTION_ERRORS :: 32
+
+Action_Kind :: enum u32 {
+	Quick_Fix = 1,
+	Refactor  = 2,
+}
+
+negotiate_action_caps :: proc "contextless" (offered, accepted: u32) -> u32 {
+	caps := offered & accepted & (CAP_ACTIONS | CAP_ACTION_WORKSPACE | CAP_ACTION_TARGETS)
+	if caps & CAP_ACTIONS == 0 do return 0
+	if caps & CAP_ACTION_WORKSPACE == 0 do return caps & ~CAP_ACTION_TARGETS
+	return caps
+}
+
+action_targets_enabled :: proc "contextless" (negotiated_caps: u32) -> bool {
+	required := CAP_ACTIONS | CAP_ACTION_WORKSPACE | CAP_ACTION_TARGETS
+	return negotiated_caps & required == required
+}
+
+encode_query_actions :: proc "contextless" (buffer: []u8, start, length: u32) -> ([]u8, bool) {
+	if u64(start) + u64(length) > 0xffff_ffff do return nil, false
+	return encode_query_range(buffer, start, length)
+}
+
+decode_query_actions :: proc "contextless" (payload: []u8) -> (Query_Range_Payload, bool) {
+	selection, ok := decode_query_range(payload)
+	if !ok || u64(selection.start) + u64(selection.len) > 0xffff_ffff do return {}, false
+	return selection, true
+}
+
+@(private)
+ACTION_LIST_HEADER_SIZE :: 16
+@(private)
+ACTION_RECORD_SIZE :: 48
+@(private)
+ACTION_REQUIRES_TARGETS :: u32(1 << 8)
+@(private)
+ACTION_PARAMETER_SIZE :: 40
+@(private)
+ACTION_PAIR_SIZE :: 16
+@(private)
+RESOLVE_ACTION_HEADER_SIZE :: 40
+
+@(private)
+Action_Pool_Writer :: struct {
+	buffer: []u8,
+	length: int,
+	failed: bool,
+}
+
+@(private)
+action_write_text :: proc "contextless" (writer: ^Action_Pool_Writer, reference: []u8, text: string) {
+	if writer.failed || len(text) > len(writer.buffer) - writer.length {
+		writer.failed = true
+		return
+	}
+	bytes.unchecked_put_u32_le(reference, u32(writer.length))
+	bytes.unchecked_put_u32_le(reference[4:], u32(len(text)))
+	_ = memory.bytes_copy(writer.buffer[writer.length:], str_bytes(text))
+	writer.length += len(text)
+}
+
+@(private)
+action_read_text :: proc "contextless" (pool, reference: []u8) -> (string, bool) {
+	return str_resolve(pool, Str_Ref {
+			off = bytes.unchecked_get_u32_le(reference),
+			len = bytes.unchecked_get_u32_le(reference[4:]),
+		})
+}
+
+Action_Spec :: struct {
+	handle: u64,
+	owner, id, title: string,
+	kind:   Action_Kind,
+	scopes: actions.Action_Scopes,
+	requires_targets: bool,
+	parameters:       []actions.Parameter,
+}
+
+Action_Item :: struct {
+	handle: u64,
+	owner, id, title: string,
+	kind:   Action_Kind,
+	scopes: actions.Action_Scopes,
+	requires_targets: bool,
+	first_parameter, parameter_count: int,
+}
+
+Decoded_Actions :: struct {
+	action_count: int,
+	@(private) negotiated_caps: u32,
+	@(private) action_records, parameter_records, choice_records, pool: []u8,
+}
+
+encode_actions_result :: proc "contextless" (buffer: []u8, items: []Action_Spec, negotiated_caps: u32 = 0) -> ([]u8, bool) {
+	if len(items) > MAX_ACTIONS do return nil, false
+	parameter_count := 0
+	choice_count    := 0
+
+	for item in items {
+		if len(item.parameters) > actions.MAX_PARAMETERS do return nil, false
+		parameter_count += len(item.parameters)
+
+		for parameter in item.parameters {
+			if len(parameter.choices) > actions.MAX_CHOICES do return nil, false
+			choice_count += len(parameter.choices)
+		}
+	}
+
+	parameter_start := ACTION_LIST_HEADER_SIZE + len(items) * ACTION_RECORD_SIZE
+	choice_start    := parameter_start + parameter_count * ACTION_PARAMETER_SIZE
+	pool_start      := choice_start + choice_count * ACTION_PAIR_SIZE
+	if pool_start > min(len(buffer), MAX_ACTION_PAYLOAD) do return nil, false
+	writer := Action_Pool_Writer {buffer = buffer[pool_start:min(len(buffer), MAX_ACTION_PAYLOAD)]}
+	parameter_index, choice_index := 0, 0
+
+	for item, index in items {
+		record := buffer[ACTION_LIST_HEADER_SIZE + index * ACTION_RECORD_SIZE:]
+		bytes.unchecked_put_u64_le(record, item.handle)
+		action_write_text(&writer, record[8:], item.owner)
+		action_write_text(&writer, record[16:], item.id)
+		action_write_text(&writer, record[24:], item.title)
+		bytes.unchecked_put_u32_le(record[32:], u32(item.kind))
+		flags := u32(transmute(u8) item.scopes)
+		if item.requires_targets do flags |= ACTION_REQUIRES_TARGETS
+		bytes.unchecked_put_u32_le(record[36:], flags)
+		bytes.unchecked_put_u32_le(record[40:], u32(parameter_index))
+		bytes.unchecked_put_u32_le(record[44:], u32(len(item.parameters)))
+
+		for parameter in item.parameters {
+			entry := buffer[parameter_start + parameter_index * ACTION_PARAMETER_SIZE:]
+			action_write_text(&writer, entry, parameter.id)
+			action_write_text(&writer, entry[8:], parameter.label)
+			action_write_text(&writer, entry[16:], parameter.default_value)
+			bytes.unchecked_put_u32_le(entry[24:], u32(parameter.kind))
+			bytes.unchecked_put_u32_le(entry[28:], u32(parameter.presence))
+			bytes.unchecked_put_u32_le(entry[32:], u32(choice_index))
+			bytes.unchecked_put_u32_le(entry[36:], u32(len(parameter.choices)))
+			parameter_index += 1
+
+			for choice in parameter.choices {
+				option := buffer[choice_start + choice_index * ACTION_PAIR_SIZE:]
+				action_write_text(&writer, option, choice.id)
+				action_write_text(&writer, option[8:], choice.label)
+				choice_index += 1
+			}
+		}
+	}
+
+	if writer.failed do return nil, false
+	bytes.unchecked_put_u32_le(buffer, u32(len(items)))
+	bytes.unchecked_put_u32_le(buffer[4:], u32(parameter_count))
+	bytes.unchecked_put_u32_le(buffer[8:], u32(choice_count))
+	bytes.unchecked_put_u32_le(buffer[12:], u32(writer.length))
+	payload := buffer[:pool_start + writer.length]
+	if _, ok := decode_actions_result(payload, negotiated_caps); !ok do return nil, false
+	return payload, true
+}
+
+action_at :: proc "contextless" (result: Decoded_Actions, index: int) -> (Action_Item, bool) {
+	if index < 0 || index >= len(result.action_records) / ACTION_RECORD_SIZE do return {}, false
+	record := result.action_records[index * ACTION_RECORD_SIZE:]
+	handle := bytes.unchecked_get_u64_le(record)
+	owner, owner_ok := action_read_text(result.pool, record[8:])
+	id, id_ok       := action_read_text(result.pool, record[16:])
+	title, title_ok := action_read_text(result.pool, record[24:])
+	kind  := bytes.unchecked_get_u32_le(record[32:])
+	flags := bytes.unchecked_get_u32_le(record[36:])
+	first_parameter := u64(bytes.unchecked_get_u32_le(record[40:]))
+	parameter_count := u64(bytes.unchecked_get_u32_le(record[44:]))
+	allowed_scopes  := actions.Action_Scopes {.Occurrence, .Document}
+	allowed_flags   := u32(transmute(u8) allowed_scopes)
+	if action_targets_enabled(result.negotiated_caps) do allowed_flags |= ACTION_REQUIRES_TARGETS
+	if !owner_ok || !id_ok || !title_ok || handle == 0 || flags & ~allowed_flags != 0 do return {}, false
+	scopes := transmute(actions.Action_Scopes) u8(flags)
+	if !(.Occurrence in scopes) do return {}, false
+	if parameter_count > actions.MAX_PARAMETERS ||
+	first_parameter + parameter_count > u64(len(result.parameter_records) / ACTION_PARAMETER_SIZE) do return {}, false
+	if !actions.valid_id(owner) || !actions.valid_id(id) || !actions.valid_label(title) do return {}, false
+	if kind != u32(Action_Kind.Quick_Fix) && kind != u32(Action_Kind.Refactor) do return {}, false
+	if .Document in scopes && (kind != u32(Action_Kind.Quick_Fix) || parameter_count != 0) do return {}, false
+	return Action_Item {handle = handle, owner = owner, id = id, title = title, kind = Action_Kind(kind),
+		scopes = scopes, requires_targets = flags & ACTION_REQUIRES_TARGETS != 0,
+		first_parameter = int(first_parameter), parameter_count = int(parameter_count)}, true
+}
+
+// The parameter borrows text from the payload and options from caller storage.
+action_parameter :: proc "contextless" (result: Decoded_Actions, index: int, choices: []actions.Option) -> (actions.Parameter, bool) {
+	if index < 0 || index >= len(result.parameter_records) / ACTION_PARAMETER_SIZE do return {}, false
+	record       := result.parameter_records[index * ACTION_PARAMETER_SIZE:]
+	first_choice := u64(bytes.unchecked_get_u32_le(record[32:]))
+	choice_count := u64(bytes.unchecked_get_u32_le(record[36:]))
+	return action_read_parameter(result, record, first_choice, choice_count, choices)
+}
+
+@(private)
+action_read_parameter :: proc "contextless" (
+	result: Decoded_Actions, record: []u8, first_choice, choice_count: u64, choices: []actions.Option,
+) -> (actions.Parameter, bool) {
+	if choice_count > u64(min(len(choices), actions.MAX_CHOICES)) ||
+	first_choice + choice_count > u64(len(result.choice_records) / ACTION_PAIR_SIZE) do return {}, false
+	id, id_ok       := action_read_text(result.pool, record)
+	label, label_ok := action_read_text(result.pool, record[8:])
+	default_value, default_ok := action_read_text(result.pool, record[16:])
+	kind     := bytes.unchecked_get_u32_le(record[24:])
+	presence := bytes.unchecked_get_u32_le(record[28:])
+	if !id_ok || !label_ok || !default_ok || presence > u32(actions.Parameter_Presence.Default) do return {}, false
+	if kind < u32(actions.Kind.Text) || kind > u32(actions.Kind.Boolean) do return {}, false
+
+	for index in 0..<int(choice_count) {
+		option := result.choice_records[(int(first_choice) + index) * ACTION_PAIR_SIZE:]
+		option_id, option_ok := action_read_text(result.pool, option)
+		option_label, option_label_ok := action_read_text(result.pool, option[8:])
+		if !option_ok || !option_label_ok do return {}, false
+		choices[index] = actions.Option {id = option_id, label = option_label}
+	}
+
+	return actions.Parameter {id = id, label = label, kind = actions.Kind(kind),
+		presence = actions.Parameter_Presence(presence), default_value = default_value,
+		choices = choices[:int(choice_count)]}, true
+}
+
+// The returned list borrows the payload. Keep it unchanged while reading the list.
+decode_actions_result :: proc "contextless" (payload: []u8, negotiated_caps: u32 = 0) -> (Decoded_Actions, bool) {
+	if len(payload) < ACTION_LIST_HEADER_SIZE || len(payload) > MAX_ACTION_PAYLOAD do return {}, false
+	action_count    := u64(bytes.unchecked_get_u32_le(payload))
+	parameter_count := u64(bytes.unchecked_get_u32_le(payload[4:]))
+	choice_count    := u64(bytes.unchecked_get_u32_le(payload[8:]))
+	pool_length     := u64(bytes.unchecked_get_u32_le(payload[12:]))
+	if action_count > MAX_ACTIONS || parameter_count > action_count * actions.MAX_PARAMETERS ||
+	choice_count > parameter_count * actions.MAX_CHOICES do return {}, false
+	parameter_start := ACTION_LIST_HEADER_SIZE + action_count * ACTION_RECORD_SIZE
+	choice_start    := parameter_start + parameter_count * ACTION_PARAMETER_SIZE
+	pool_start      := choice_start + choice_count * ACTION_PAIR_SIZE
+	if pool_start + pool_length != u64(len(payload)) do return {}, false
+	result := Decoded_Actions {
+		action_count      = int(action_count),
+		negotiated_caps   = negotiated_caps,
+		action_records    = payload[ACTION_LIST_HEADER_SIZE:int(parameter_start)],
+		parameter_records = payload[int(parameter_start):int(choice_start)],
+		choice_records    = payload[int(choice_start):int(pool_start)],
+		pool = payload[int(pool_start):],
+	}
+	handles: [MAX_ACTIONS]u64 = ---
+	parameters: [actions.MAX_PARAMETERS]actions.Parameter = ---
+	choices: [actions.MAX_PARAMETERS * actions.MAX_CHOICES]actions.Option = ---
+	parameter_index, choice_index := 0, 0
+
+	for index in 0..<result.action_count {
+		item, ok := action_at(result, index)
+		if !ok || item.first_parameter != parameter_index do return {}, false
+
+		for previous in handles[:index] {
+			if previous == item.handle do return {}, false
+		}
+
+		handles[index] = item.handle
+		first_choice  := choice_index
+
+		for position in 0..<item.parameter_count {
+			record := result.parameter_records[parameter_index * ACTION_PARAMETER_SIZE:]
+			start  := u64(bytes.unchecked_get_u32_le(record[32:]))
+			count  := u64(bytes.unchecked_get_u32_le(record[36:]))
+			if start != u64(choice_index) do return {}, false
+			parameter, parameter_ok := action_read_parameter(result, record, start, count, choices[choice_index - first_choice:])
+			if !parameter_ok do return {}, false
+			parameters[position] = parameter
+			parameter_index     += 1
+			choice_index        += int(count)
+		}
+
+		if actions.validate_parameters(parameters[:item.parameter_count]).code != .None do return {}, false
+	}
+
+	if u64(parameter_index) != parameter_count || u64(choice_index) != choice_count do return {}, false
+	return result, true
+}
+
+Materialized_Actions :: struct {
+	items: []Action_Spec,
+	@(private) parameters: []actions.Parameter,
+	@(private) choices: []actions.Option,
+	@(private) pool: []u8,
+}
+
+// Copy a decoded list into allocator-owned storage. The payload must remain
+// unchanged until this returns. Free the copy with free_materialized_actions.
+materialize_actions :: proc(result: Decoded_Actions, allocator: Allocator) -> (copy: Materialized_Actions, ok: bool) {
+	owned: Materialized_Actions
+	defer if !ok do free_materialized_actions(&owned, allocator)
+	items, items_error := memory.make_slice_non_zeroed(Action_Spec, len(result.action_records) / ACTION_RECORD_SIZE, allocator)
+	if items_error != .None do return {}, false
+	owned.items = items
+	parameters, parameters_error := memory.make_slice_non_zeroed(
+		actions.Parameter, len(result.parameter_records) / ACTION_PARAMETER_SIZE, allocator)
+	if parameters_error != .None do return {}, false
+	owned.parameters        = parameters
+	choices, choices_error := memory.make_slice_non_zeroed(actions.Option, len(result.choice_records) / ACTION_PAIR_SIZE, allocator)
+	if choices_error != .None do return {}, false
+	owned.choices     = choices
+	pool, pool_error := bytes.clone(result.pool, allocator)
+	if pool_error != .None do return {}, false
+	owned.pool = pool
+
+	view         := result
+	view.pool     = pool
+	choice_index := 0
+
+	for index in 0..<len(items) {
+		item, item_ok := action_at(view, index)
+		if !item_ok do return {}, false
+		fields := parameters[item.first_parameter:item.first_parameter + item.parameter_count]
+
+		for position in 0..<len(fields) {
+			parameter, parameter_ok := action_parameter(view, item.first_parameter + position, choices[choice_index:])
+			if !parameter_ok do return {}, false
+			fields[position] = parameter
+			choice_index    += len(parameter.choices)
+		}
+
+		items[index] = {
+			handle = item.handle, owner = item.owner, id = item.id, title = item.title,
+			kind = item.kind, scopes = item.scopes, requires_targets = item.requires_targets, parameters = fields,
+		}
+	}
+
+	return owned, true
+}
+
+free_materialized_actions :: proc(list: ^Materialized_Actions, allocator: Allocator) {
+	memory.free_slice(list.pool, allocator)
+	memory.free_slice(list.choices, allocator)
+	memory.free_slice(list.parameters, allocator)
+	memory.free_slice(list.items, allocator)
+	list^ = {}
+}
+
+Materialized_Action_Errors :: struct {
+	errors: []Action_Error,
+	@(private) pool: []u8,
+}
+
+// Copy field errors into allocator-owned storage. The payload must remain
+// unchanged until this returns. Free the copy with free_materialized_action_errors.
+materialize_action_errors :: proc(result: Decoded_Action_Result, allocator: Allocator) -> (copy: Materialized_Action_Errors, ok: bool) {
+	owned: Materialized_Action_Errors
+	defer if !ok do free_materialized_action_errors(&owned, allocator)
+	errors, errors_error := memory.make_slice_non_zeroed(Action_Error, len(result.error_records) / ACTION_PAIR_SIZE, allocator)
+	if errors_error != .None do return {}, false
+	if len(errors) == 0 do return {}, true
+	owned.errors      = errors
+	pool, pool_error := bytes.clone(result.pool, allocator)
+	if pool_error != .None do return {}, false
+	owned.pool = pool
+
+	view     := result
+	view.pool = pool
+
+	for index in 0..<len(errors) {
+		error, error_ok := action_error(view, index)
+		if !error_ok do return {}, false
+		errors[index] = error
+	}
+
+	return owned, true
+}
+
+free_materialized_action_errors :: proc(result: ^Materialized_Action_Errors, allocator: Allocator) {
+	memory.free_slice(result.pool, allocator)
+	memory.free_slice(result.errors, allocator)
+	result^ = {}
+}
+
+Decoded_Resolve_Action :: struct {
+	handle:      u64,
+	owner, id:   string,
+	scope:       actions.Action_Scope,
+	value_count: int,
+	@(private) values, pool: []u8,
+}
+
+encode_resolve_action :: proc "contextless" (
+	buffer: []u8, handle: u64, owner, id: string, scope: actions.Action_Scope, values: []actions.Argument,
+) -> ([]u8, bool) {
+	if len(values) > actions.MAX_PARAMETERS do return nil, false
+	pool_start := RESOLVE_ACTION_HEADER_SIZE + len(values) * ACTION_PAIR_SIZE
+	if pool_start > min(len(buffer), MAX_ACTION_PAYLOAD) do return nil, false
+	writer := Action_Pool_Writer {buffer = buffer[pool_start:min(len(buffer), MAX_ACTION_PAYLOAD)]}
+	bytes.unchecked_put_u64_le(buffer, handle)
+	action_write_text(&writer, buffer[8:], owner)
+	action_write_text(&writer, buffer[16:], id)
+	bytes.unchecked_put_u32_le(buffer[24:], u32(scope))
+	bytes.unchecked_put_u32_le(buffer[28:], u32(len(values)))
+	bytes.unchecked_put_u32_le(buffer[36:], 0)
+
+	for value, index in values {
+		record := buffer[RESOLVE_ACTION_HEADER_SIZE + index * ACTION_PAIR_SIZE:]
+		action_write_text(&writer, record, value.id)
+		action_write_text(&writer, record[8:], value.value)
+	}
+
+	if writer.failed do return nil, false
+	bytes.unchecked_put_u32_le(buffer[32:], u32(writer.length))
+	payload := buffer[:pool_start + writer.length]
+	if _, ok := decode_resolve_action(payload); !ok do return nil, false
+	return payload, true
+}
+
+resolve_action_value :: proc "contextless" (request: Decoded_Resolve_Action, index: int) -> (actions.Argument, bool) {
+	if index < 0 || index >= len(request.values) / ACTION_PAIR_SIZE do return {}, false
+	record    := request.values[index * ACTION_PAIR_SIZE:]
+	id, id_ok := action_read_text(request.pool, record)
+	value, value_ok := action_read_text(request.pool, record[8:])
+	return actions.Argument {id = id, value = value}, id_ok && value_ok
+}
+
+decode_resolve_action :: proc "contextless" (payload: []u8) -> (Decoded_Resolve_Action, bool) {
+	if len(payload) < RESOLVE_ACTION_HEADER_SIZE || len(payload) > MAX_ACTION_PAYLOAD do return {}, false
+	handle      := bytes.unchecked_get_u64_le(payload)
+	scope       := bytes.unchecked_get_u32_le(payload[24:])
+	value_count := u64(bytes.unchecked_get_u32_le(payload[28:]))
+	pool_length := u64(bytes.unchecked_get_u32_le(payload[32:]))
+	pool_start  := RESOLVE_ACTION_HEADER_SIZE + value_count * ACTION_PAIR_SIZE
+	if handle == 0 || scope > u32(actions.Action_Scope.Document) || value_count > actions.MAX_PARAMETERS ||
+	bytes.unchecked_get_u32_le(payload[36:]) != 0 || pool_start + pool_length != u64(len(payload)) do return {}, false
+	if scope == u32(actions.Action_Scope.Document) && value_count != 0 do return {}, false
+	pool := payload[int(pool_start):]
+	owner, owner_ok := action_read_text(pool, payload[8:])
+	id, id_ok       := action_read_text(pool, payload[16:])
+	if !owner_ok || !id_ok || !actions.valid_id(owner) || !actions.valid_id(id) do return {}, false
+	request := Decoded_Resolve_Action {handle = handle, owner = owner, id = id, scope = actions.Action_Scope(scope),
+		value_count = int(value_count), values = payload[RESOLVE_ACTION_HEADER_SIZE:int(pool_start)], pool = pool}
+
+	for index in 0..<request.value_count {
+		value, ok := resolve_action_value(request, index)
+		if !ok || !actions.valid_id(value.id) || !actions.valid_value(value.value) do return {}, false
+	}
+
+	return request, true
+}

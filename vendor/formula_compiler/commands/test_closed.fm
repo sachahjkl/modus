@@ -1,0 +1,198 @@
+#module commands
+
+#import "base:target"
+#import "std:hash/blake3"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "../checker"
+#import "../trace"
+
+// Only the digest survives the release of the checked harness arena.
+Closed_Suite :: struct {
+	count:    int,
+	digest:   blake3.Digest,
+	storable: bool,
+	restored: bool,
+}
+
+@(private)
+closed_selection :: proc(arena: ^memory.Arena) -> bool {
+	if target.OS != .Linux || target.ARCH != .amd64 do return false
+	entries, failure := os.environ_list(memory.arena_allocator(arena))
+	if failure != .None do return false
+
+	for entry in entries {
+		if (strings.has_prefix(entry, testing.TEST_FILTER_VARIABLE + "=") && len(entry) > len(testing.TEST_FILTER_VARIABLE) + 1) ||
+		strings.has_prefix(entry, testing.TEST_TRAP_VARIABLE + "=") do return false
+	}
+
+	return true
+}
+
+// Keep a parent for each call site. A second call to the same helper is
+// independent, but a second occurrence on the same path is recursion.
+@(private)
+closed_call :: proc(walk: ^Reuse_Walk, source: Reuse_Source, target: u32) -> bool {
+	if walk.queue.count >= REUSE_PROCEDURE_LIMIT do return false
+	parent := source.procedure
+	depth  := 0
+
+	for parent != 0 {
+		if !checker.effect_spend_work(&walk.work_remaining) || depth >= 64 do return false
+		caller := walk.queue.items[parent - 1]
+		if caller.symbol == target do return false
+		parent = caller.parent
+		depth += 1
+	}
+
+	return collections.stack_push(&walk.queue, {target, source.procedure, source.file, source.node})
+}
+
+@(private = "file")
+closed_test :: proc(walk: ^Reuse_Walk, pending: ^collections.Stack(Reuse_Node), root: u32) -> bool {
+	walk.queue.count = 0
+	if !closed_call(walk, {}, root) do return false
+	assertions := 0
+
+	for index := u32(0); index < walk.queue.count; index += 1 {
+		_, reason := reuse_scalar_scan(walk, index + 1, root, 0, pending, &assertions, closed = true)
+		if reason != "" do return false
+	}
+
+	return assertions > 0
+}
+
+// A name in the generated source is not proof of dispatch. Match each
+// checked call to the original selection before accepting the second image.
+@(private)
+closed_dispatch :: proc(program: ^checker.Program) -> bool {
+	file_index, body := reuse_body(program, program.entry_symbol)
+	if body == 0 do return false
+	file := &program.files[file_index]
+	if file.source_input || file.ast.nodes[body].kind != .Stmt_Block do return false
+	statement := file.ast.nodes[body].a
+
+	for id := u32(1); id < program.symbol_count; id += 1 {
+		if !harness_lists_test(program.symbols[id]) do continue
+		if statement == 0 || file.ast.nodes[statement].kind != .Stmt_Expr do return false
+		call := file.ast.nodes[statement].a
+		if call == 0 || file.ast.nodes[call].kind != .Expr_Call || file.ast.nodes[call].b != 0 do return false
+		target := checker.effect_call_target(program, {file_index, call})
+		if target.indirect || target.symbol != id do return false
+		statement = file.ast.nodes[statement].next
+	}
+
+	if statement == 0 do return false
+	last := file.ast.nodes[statement]
+	return last.kind == .Stmt_Return && last.next == 0 && last.a != 0 && file.ast.nodes[last.a].kind == .Expr_Int
+}
+
+@(private)
+closed_harness :: proc(arena: ^memory.Arena, program: ^checker.Program, source: string, count: int) -> string {
+	if !test_image_eligible(program) || count < 1 do return ""
+	inputs := 0
+	handler, writer := false, false
+
+	for &file, index in program.files[:program.file_count] {
+		if !file.source_input || file.origin_file != checker.File_Id(index) do continue
+		if file.module_index != 0 {
+			// The loader injects this handler even without imports. Only a
+			// failed assertion reaches its write, and then the process traps.
+			if !handler && file.ast.source == string(#load("../../library/sys/failure/failure.fm")) {
+				handler = true
+			} else if !writer && file.ast.source == string(#load("../../library/sys/failure/failure_linux.fm")) {
+				writer = true
+			} else {
+				return ""
+			}
+			continue
+		}
+		if file.ast.source != source || source_has_generation(&file) do return ""
+
+		for node := file.ast.nodes[file.ast.root].a; node != 0; node = file.ast.nodes[node].next {
+			if file.ast.nodes[node].kind != .Decl_Proc do return ""
+		}
+
+		inputs += 1
+	}
+
+	if inputs != 1 || !handler || !writer do return ""
+	allocator := memory.arena_allocator(arena)
+	walk      := Reuse_Walk {.program, work_remaining = REUSE_WORK_LIMIT}
+	walk.queue = collections.stack_make([]Reuse_Procedure {}, allocator)
+	pending   := collections.stack_make([]Reuse_Node {}, allocator)
+	name      := program.modules[0].name
+	if name == "" do return ""
+	builder := strings.builder_make(len(source) + 128, allocator)
+	if len(builder.buffer) < len(source) + 128 do return ""
+	_, _   = strings.builder_write_string(&builder, "#module ")
+	_, _   = strings.builder_write_string(&builder, name)
+	_, _   = strings.builder_write_string(&builder, "\n__fm_test_main :: proc() -> int {\n")
+	calls := 0
+
+	for id := u32(1); id < program.symbol_count; id += 1 {
+		symbol := program.symbols[id]
+		// The compiler supplies the prelude type table. The subset has
+		// no reflection operation and cannot read the table.
+		if symbol.is_init do return ""
+		if symbol.kind == .Global && (symbol.module_index != program.prelude_module || symbol.name != "type_descriptors") do return ""
+		if !harness_lists_test(symbol) do continue
+		if test_fault_literal(program, symbol) != "" || !closed_test(&walk, &pending, id) do return ""
+		if builder.length + len(symbol.name) + 32 > len(builder.buffer) do return ""
+		_, _   = strings.builder_write_string(&builder, symbol.name)
+		_, _   = strings.builder_write_string(&builder, "()\n")
+		calls += 1
+	}
+
+	if calls != count do return ""
+	_, _ = strings.builder_write_string(&builder, "return 73\n}\n")
+	return strings.to_string(&builder)
+}
+
+// A marker has no output payload. Its only possible result is complete success.
+@(private)
+closed_marker :: proc(arena: ^memory.Arena, run: ^Test_Run) -> string {
+	if !run.closed.storable do return ""
+	hex := blake3.digest_hex(run.closed.digest)
+	return strings.concatenate({run.cache_folder, "/suite_", transmute(string) hex[:], ".pass"}, memory.arena_allocator(arena)) or_else ""
+}
+
+@(private)
+run_closed_suite :: proc(arena: ^memory.Arena, executable: string, run: ^Test_Run, sequence: int) -> trace.Test_Status {
+	start  := os.monotonic_nanoseconds()
+	marker := closed_marker(arena, run)
+	if marker != "" {
+		saved, failure := os.read_entire_file(marker, memory.arena_allocator(arena))
+		if failure == .None {
+			if run.closed.restored && run.cache == .Always && memory.bytes_equal(saved, run.closed.digest) {
+				if os.remove(executable) == .None {
+					run.suite.key_ns += os.monotonic_nanoseconds() - start
+					run.suite.reused  = run.closed.count
+					return .Passed
+				}
+			}
+			if os.remove(marker) != .None do marker = ""
+		} else if failure != .Not_Found {
+			marker = ""
+		}
+	}
+	run.suite.key_ns += os.monotonic_nanoseconds() - start
+	start = os.monotonic_nanoseconds()
+	code, output, ran     := run_test_executable(arena, executable, run, sequence)
+	run.suite.execution_ns = os.monotonic_nanoseconds() - start
+	if !ran || code != 73 || output != "" {
+		run.suite.incomplete = true
+		test_write(run, "the closed test suite did not complete successfully; exit code ")
+		test_write_int(run, i64(code))
+		test_write(run, "\n")
+		test_write(run, output)
+		run.failed = 1
+		return .Failed
+	}
+	run.suite.executed = run.closed.count
+	if marker != "" do _ = cache_write_file_atomic(arena, marker, run.closed.digest)
+	return .Passed
+}

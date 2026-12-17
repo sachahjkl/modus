@@ -1,0 +1,98 @@
+#module testing
+
+#import "base:intrinsics"
+#import "std:random"
+
+// Limits for `expect_property`. Each generated record counts as one case, even if the domain rejects it.
+Property_Options :: struct {
+	seed:         u64,
+	cases:        int,
+	shrink_limit: int,
+}
+
+@(private)
+property_signed :: proc(identifier: typeid) -> bool {
+	return identifier == i8 || identifier == i16 || identifier == i32 || identifier == i64 || identifier == int
+}
+
+// Checks a deterministic predicate on records generated from their field descriptors.
+// Supply a named record with bool and integer fields up to 64 bits. The optional domain
+// rejects inputs before each check, including shrink attempts. An empty sample fails.
+// On failure, `example` receives the reduced input. The report gives the seed, zero-based
+// case and literal. Use the same seed and at least case + 1 attempts to replay it.
+// Set `shrink_limit` to zero to inspect the original input.
+expect_property :: proc(
+	state: ^T,
+	example: ^$Value,
+	property: proc(value: Value) -> bool,
+	domain: proc(value: Value) -> bool = nil,
+	options: Property_Options = {cases = 100, shrink_limit = 256},
+	loc := #caller_location,
+) -> bool {
+	info := type_info(Value)
+	if info.kind != .Struct || len(info.fields) == 0 || property == nil || example == nil || options.cases <= 0 || options.shrink_limit < 0 {
+		return expect(state, false, "property requires a nonempty record, predicate and valid limits", loc)
+	}
+
+	for field in info.fields {
+		identifier := field.type
+		unsigned   := identifier == u8 || identifier == u16 || identifier == u32 || identifier == u64 || identifier == uint || identifier == uintptr
+		if identifier != bool && !property_signed(identifier) && !unsigned {
+			return expectf(state, false, "unsupported property field: {}", field.name, loc = loc)
+		}
+	}
+
+	generator := random.splitmix64_from_seed(options.seed)
+	accepted  := false
+
+	for number in 0..<options.cases {
+		value: Value
+
+		for field in info.fields {
+			word := random.splitmix64_next(&generator)
+			if field.type == bool do word &= 1
+			intrinsics.mem_copy(rawptr(uintptr(&value) + uintptr(field.offset)), &word, type_info(field.type).size)
+		}
+
+		if domain != nil && !domain(value) do continue
+		accepted = true
+		if property(value) do continue
+
+		// Search magnitudes without negating the minimum signed integer.
+		remaining := options.shrink_limit
+
+		for field in info.fields {
+			if remaining == 0 do break
+			address := rawptr(uintptr(&value) + uintptr(field.offset))
+			width   := type_info(field.type).size
+			word: u64
+			intrinsics.mem_copy(&word, address, width)
+			sign     := u64(1) << uint(width * 8 - 1)
+			negative := property_signed(field.type) && word & sign != 0
+			upper    := word
+			if negative do upper = sign - (word - sign)
+			lower: u64
+			trial: u64
+
+			for lower < upper && remaining > 0 {
+				remaining -= 1
+				bits      := trial
+				if negative && trial != 0 do bits = ~(trial - 1)
+				intrinsics.mem_copy(address, &bits, width)
+				if (domain == nil || domain(value)) && !property(value) {
+					upper = trial
+					word  = bits
+				} else {
+					lower = trial + 1
+					intrinsics.mem_copy(address, &word, width)
+				}
+				trial = lower + (upper - lower) / 2
+			}
+		}
+
+		example^ = value
+		return expectf(state, false, "property failed: seed={} case={} {}", options.seed, number, value, loc = loc)
+	}
+
+	return expectf(state, accepted, "property domain rejected all cases: seed={}", options.seed, loc = loc)
+}

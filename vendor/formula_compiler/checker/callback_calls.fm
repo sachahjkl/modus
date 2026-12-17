@@ -1,0 +1,184 @@
+#module checker
+
+#import "std:collections"
+#import "std:lang/parser"
+#import "std:memory"
+
+@(private = "file")
+Callback_Argument :: struct {
+	call:   Effect_Call,
+	value:  Effect_Place,
+	active: bool,
+}
+
+Callback_Body :: struct {
+	bindings: Effect_Bindings,
+	visited:  []u8,
+	checked, checked_locals, exposed, gap: bool,
+}
+
+@(private = "file")
+callback_prepare :: proc(p: ^Program, caller: u32, body: ^Callback_Body, work: Allocator, remaining: ^int, strict: bool) -> bool {
+	if body.checked do return true
+	failure: memory.Allocator_Error
+	body.bindings, failure = callback_bindings(p, caller, work, remaining, strict)
+	body.checked = failure == .None
+	return body.checked
+}
+
+// Check every use, including forwarding branches that never call their parameter.
+// The depth limit also rejects a cycle without treating a repeated visit as evidence.
+@(private = "file")
+callback_synchronous :: proc(p: ^Program, bodies: []Callback_Body, caller, slot: u32, work: Allocator,
+	remaining: ^int, depth: int = 0, copy := false) -> bool {
+	if depth == 64 || !effect_spend_work(remaining) do return false
+	body := &bodies[caller]
+	if !callback_prepare(p, caller, body, work, remaining, true) {
+		p.table_full = true
+		return false
+	}
+	if int(slot) >= len(body.bindings.locals) do return false
+	binding := &p.locals[body.bindings.first + slot]
+	local   := &body.bindings.locals[slot]
+	if binding.is_ref || local.unproven || local.non_call_use do return false
+	if copy {
+		if !local.single_initializer do return false
+	} else if !binding.is_param || binding.param_index != slot do return false
+
+	for edge := local.forwarded; edge != nil; edge = edge.next {
+		same_frame := edge.callee == 0
+		target     := caller if same_frame else edge.callee
+		if !callback_synchronous(p, bodies, target, edge.slot, work, remaining, depth + 1, same_frame) do return false
+	}
+
+	return true
+}
+
+// A callback parameter describes a demand on the incoming calls, not a call to
+// every value ever passed to this procedure. Move the demand one frame at a time.
+callback_calls :: proc(program: ^Program, bodies: []Callback_Body, sources: []Effect_Source,
+	calls: ^collections.Stack(Effect_Call), guarded: ^collections.Map(u32, bool), work: Allocator, strict: bool) -> bool {
+	if sources[0].last_call == 0 do return true
+	pending   := collections.stack_make([]Callback_Argument {}, work)
+	output    := collections.stack_make([]Effect_Call {}, work)
+	remaining := 2_000_000
+
+	// Rebuild the incoming lists after alias resolution, before adding contextual edges.
+	for index in 0..<len(sources) do sources[index].last_call = 0
+
+	for call, index in calls.items[:calls.count] {
+		if call.filesystem_only {
+			if !collections.stack_push(&output, call) do return false
+			continue
+		}
+		if call.callee != 0 {
+			calls.items[index].previous    = sources[call.callee].last_call
+			sources[call.callee].last_call = u32(index) + 1
+			if !collections.stack_push(&output, call) do return false
+			continue
+		}
+		origin := call.origin
+		value  := Effect_Place {origin.file, program.files[origin.file].ast.nodes[origin.node].a}
+		if !collections.stack_push(&pending, Callback_Argument { .call, .value }) do return false
+	}
+
+	first_inferred := output.count
+
+	for cursor := u32(0); cursor < pending.count; cursor += 1 {
+		item   := pending.items[cursor]
+		call   := item.call
+		caller := call.caller
+		body   := &bodies[caller]
+		if !callback_prepare(program, caller, body, work, &remaining, strict) do return false
+		if strict && !body.checked_locals {
+			// A local alias passed by value can also escape through another argument.
+			for index in 0..<len(body.bindings.locals) {
+				local := &body.bindings.locals[index]
+				if local.initializer.node == parser.NO_NODE do continue
+				local.unproven = !callback_synchronous(program, bodies, caller, u32(index), work, &remaining, copy = true)
+			}
+
+			body.checked_locals = true
+		}
+		targets := callback_targets(program, item.value, body.bindings, &remaining)
+
+		for symbol in targets.symbols[:targets.count] {
+			call.callee = resolve_symbol_alias(program, symbol)
+			if !collections.stack_push(&output, call) do return false
+			if item.active && collections.map_set(guarded, output.count, true) != .None do return false
+		}
+
+		incomplete := targets.incomplete
+
+		for slot in targets.parameters[:targets.parameter_count] {
+			body.gap = true
+			flags   := contract_flags(program, caller)
+			if strict {
+				incomplete ||= flags & parser.CONTRACT_NO_FILESYSTEM != 0
+				if !callback_synchronous(program, bodies, caller, slot, work, &remaining) {
+					incomplete = true
+					continue
+				}
+			} else {
+				incomplete ||= bodies[replacement_source_procedure(program, caller)].exposed
+			}
+			active := !strict && (item.active || flags & parser.CONTRACT_ACTIVE != 0)
+			state  := u8(2) if active else u8(1)
+			if body.visited == nil {
+				visited, failure := memory.make_slice(u8, len(body.bindings.locals), work)
+				if failure != .None do return false
+				body.visited = visited
+			}
+			if int(slot) >= len(body.visited) {
+				incomplete = true
+				continue
+			}
+			if body.visited[slot] & state != 0 do continue
+			body.visited[slot] |= state
+			first       := sources[caller].last_call
+			incomplete ||= first == 0 || (!strict && program.symbols[caller].is_export)
+
+			for edge := first; edge != 0; edge = calls.items[edge - 1].previous {
+				if !effect_spend_work(&remaining) {
+					incomplete = true
+					break
+				}
+				incoming     := calls.items[edge - 1]
+				value, found := callback_argument(program, incoming.origin, caller, slot, &remaining)
+				if strict && found {
+					file      := &program.files[incoming.origin.file]
+					name      := file.ast.nodes[incoming.origin.node].a
+					signature := &program.types[type_unwrap_distinct(program, file.node_types[name])]
+					// A replacement can insert state before the visible arguments.
+					found = replacement_wrapper(program, incoming.origin) == caller &&
+					signature.field_count == program.types[program.symbols[caller].type_id].field_count
+				}
+				if !found {
+					incoming.callee = 0
+					if !collections.stack_push(&output, incoming) do return false
+					continue
+				}
+				if !collections.stack_push(&pending, Callback_Argument { incoming, value, active }) do return false
+			}
+		}
+
+		if incomplete {
+			call.callee = 0
+			if !collections.stack_push(&output, call) do return false
+		}
+	}
+
+	if strict {
+		// Inferred edges have no corresponding argument list in the original graph.
+		last := output.count
+
+		for index in first_inferred..<last {
+			call := output.items[index]
+			if call.callee == 0 || !bodies[call.callee].gap do continue
+			call.callee = 0
+			if !collections.stack_push(&output, call) do return false
+		}
+	}
+	calls^ = output
+	return true
+}

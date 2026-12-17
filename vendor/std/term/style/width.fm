@@ -31,6 +31,7 @@ Width_Table :: struct {
 @(private = "file")
 hexadecimal_value :: proc(text: string, start: int) -> (value: u32, end: int) {
 	index := start
+
 	for index < len(text) {
 		character := text[index]
 		digit: u32
@@ -41,9 +42,10 @@ hexadecimal_value :: proc(text: string, start: int) -> (value: u32, end: int) {
 		} else {
 			break
 		}
-		value = value * 16 + digit
+		value  = value * 16 + digit
 		index += 1
 	}
+
 	return value, index
 }
 
@@ -52,7 +54,9 @@ hexadecimal_value :: proc(text: string, start: int) -> (value: u32, end: int) {
 @(private = "file")
 width_table_add :: proc(ranges: ^[$Capacity][2]u32, count: ^int, overflow: ^bool, first: u32, last: u32) {
 	at := count^
+
 	for at > 0 && ranges[at - 1][0] > first do at -= 1
+
 	if at > 0 && ranges[at - 1][1] + 1 >= first {
 		if last > ranges[at - 1][1] do ranges[at - 1][1] = last
 		at -= 1
@@ -61,14 +65,19 @@ width_table_add :: proc(ranges: ^[$Capacity][2]u32, count: ^int, overflow: ^bool
 			overflow^ = true
 			return
 		}
+
 		for index := count^; index > at; index -= 1 do ranges[index] = ranges[index - 1]
+
 		ranges[at] = {first, last}
-		count^ += 1
+		count^    += 1
 	}
+
 	for at + 1 < count^ && ranges[at][1] + 1 >= ranges[at + 1][0] {
 		if ranges[at + 1][1] > ranges[at][1] do ranges[at][1] = ranges[at + 1][1]
-		for index in at + 1 ..< count^ - 1 do ranges[index] = ranges[index + 1]
-		count^ -= 1
+
+		for index in at + 1..<count^ - 1 do ranges[index] = ranges[index + 1]
+
+		count^        -= 1
 		ranges[count^] = {}
 	}
 }
@@ -78,9 +87,12 @@ width_table_add :: proc(ranges: ^[$Capacity][2]u32, count: ^int, overflow: ^bool
 width_table_make :: proc(data: string) -> Width_Table {
 	table: Width_Table
 	index := 0
+
 	for index < len(data) {
 		line_end := index
+
 		for line_end < len(data) && data[line_end] != '\n' do line_end += 1
+
 		line := data[index:line_end]
 		index = line_end + 1
 		if len(line) == 0 || line[0] == '#' do continue
@@ -102,6 +114,7 @@ width_table_make :: proc(data: string) -> Width_Table {
 			table.overflow = true
 		}
 	}
+
 	return table
 }
 
@@ -117,8 +130,9 @@ width_table: Width_Table = WIDTH_TABLE
 
 @(private = "file")
 ranges_contain :: proc "contextless" (ranges: [][2]u32, code_point: u32) -> bool {
-	low := 0
+	low  := 0
 	high := len(ranges)
+
 	for low < high {
 		middle := (low + high) / 2
 		if code_point > ranges[middle][1] {
@@ -129,6 +143,7 @@ ranges_contain :: proc "contextless" (ranges: [][2]u32, code_point: u32) -> bool
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -166,15 +181,16 @@ Unit :: struct {
 sequence_length :: proc "contextless" (text: string, index: int) -> int {
 	if index + 1 >= len(text) do return 1
 	introducer := text[index + 1]
-	cursor := index + 2
+	cursor     := index + 2
 	switch introducer {
 	case '[':
 		// CSI: parameters and intermediates, then one final byte in 0x40..0x7E.
 		for cursor < len(text) {
-			value := text[cursor]
+			value  := text[cursor]
 			cursor += 1
 			if value >= 0x40 && value <= 0x7E do break
 		}
+
 		return cursor - index
 	case ']', 'P', 'X', '^', '_':
 		// OSC, DCS, SOS, PM, APC: a string that BEL (OSC only) or ESC \ ends.
@@ -189,6 +205,7 @@ sequence_length :: proc "contextless" (text: string, index: int) -> int {
 			}
 			cursor += 1
 		}
+
 		return cursor - index
 	}
 	if introducer >= 0x20 && introducer <= 0x7E do return 2
@@ -198,29 +215,31 @@ sequence_length :: proc "contextless" (text: string, index: int) -> int {
 // Returns the unit that starts at index of text.
 next_unit :: proc "contextless" (text: string, index: int) -> Unit {
 	value := text[index]
-	if value == '\n' do return Unit{kind = .Newline, end = index + 1}
-	if value == '\t' do return Unit{kind = .Tab, end = index + 1}
-	if value == 0x1B do return Unit{kind = .Sequence, end = index + sequence_length(text, index)}
+	if value == '\n' do return Unit { kind = .Newline, end = index + 1 }
+	if value == '\t' do return Unit { kind = .Tab, end = index + 1 }
+	if value == 0x1B do return Unit { kind = .Sequence, end = index + sequence_length(text, index) }
 	if value < 0x80 {
 		width := 1
 		if value < 0x20 || value == 0x7F do width = 0
-		return Unit{kind = .Character, end = index + 1, width = width}
+		return Unit {kind = .Character, end = index + 1, width = width}
 	}
 	code_point, size := utf8.decode_rune_in_string(text[index:])
-	if code_point == utf8.RUNE_ERROR && size <= 1 do return Unit{kind = .Character, end = index + 1, width = 1}
-	return Unit{kind = .Character, end = index + size, width = code_point_width(code_point)}
+	if code_point == utf8.RUNE_ERROR && size <= 1 do return Unit { kind = .Character, end = index + 1, width = 1 }
+	return Unit {kind = .Character, end = index + size, width = code_point_width(code_point)}
 }
 
 // Returns the columns that a tab takes at column.
-tab_width_at :: proc "contextless" (column: int) -> int {
-	return TAB_WIDTH - column % TAB_WIDTH
+tab_width_at :: proc "contextless" (column: int, tab_width: int = TAB_WIDTH) -> int {
+	stop := tab_width if tab_width > 0 else TAB_WIDTH
+	return stop - column % stop
 }
 
 // Returns the display width of text: the width of its widest line.
-display_width :: proc "contextless" (text: string) -> int {
+display_width :: proc "contextless" (text: string, tab_width: int = TAB_WIDTH) -> int {
 	widest := 0
 	column := 0
-	index := 0
+	index  := 0
+
 	for index < len(text) {
 		unit := next_unit(text, index)
 		switch unit.kind {
@@ -228,13 +247,14 @@ display_width :: proc "contextless" (text: string) -> int {
 			if column > widest do widest = column
 			column = 0
 		case .Tab:
-			column += tab_width_at(column)
+			column += tab_width_at(column, tab_width)
 		case .Character:
 			column += unit.width
 		case .Sequence:
 		}
 		index = unit.end
 	}
+
 	if column > widest do widest = column
 	return widest
 }
@@ -242,8 +262,10 @@ display_width :: proc "contextless" (text: string) -> int {
 // Returns the count of lines of text: one more than its count of newlines.
 line_count :: proc "contextless" (text: string) -> int {
 	count := 1
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		if text[index] == '\n' do count += 1
 	}
+
 	return count
 }

@@ -1,0 +1,163 @@
+#module checker
+
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+
+ORDINARY_ENUM_STATUS_ERROR :: "E4193"
+IMPLICIT_ERROR_DISCARD :: "E5087"
+
+@(private = "file")
+discard_call_prefix :: proc(bc: ^Body_Checker, statement: parser.Ast_Node, result_type: Type_Id) -> string {
+	program := bc.program
+	file    := &program.files[bc.file_index]
+	call    := file.ast.nodes[statement.a]
+	if call.kind != .Expr_Call || call.a == parser.NO_NODE || statement.token >= call.token ||
+	statement.flags != 0 || statement.attribute_metadata != parser.NO_NODE ||
+	!status_edit_source(program, bc.file_index) do return ""
+
+	// A discard assignment supplies no expected result type. Only offer it for a checked procedure call.
+	callee := program.types[file.node_types[call.a]].kind
+	if callee != .Proc && callee != .Closure do return ""
+	target := file.node_symbols[statement.a]
+	if target > 0 && target < program.symbol_count &&
+	(program.symbols[target].require_results || program.symbols[target].is_expand) do return ""
+	if symbol := file.node_symbols[call.a]; symbol > 0 && symbol < program.symbol_count &&
+	(program.symbols[symbol].require_results || program.symbols[symbol].is_expand) do return ""
+
+	first         := file.ast.tokens[statement.token]
+	count         := int(program.types[result_type].field_count) if program.types[result_type].kind == .Tuple else 1
+	final_target  := 3 * (count - 1)
+	text, failure := memory.make_slice_non_zeroed(u8, final_target + 4 + int(first.length), context.temp_allocator)
+	if failure != .None do return ""
+
+	for index in 0..<(count - 1) do _ = copy(text[3 * index:], transmute([]u8) "_, ")
+
+	_ = copy(text[final_target:], transmute([]u8) "_ = ")
+	_ = copy(text[final_target + 4:], transmute([]u8) file.ast.source[first.start:first.start + first.length])
+	return transmute(string) text
+}
+
+@(cold)
+report_implicit_error_discard :: proc(bc: ^Body_Checker, node: u32, result_type: Type_Id, valid_call: bool) {
+	program     := bc.program
+	statement   := program.files[bc.file_index].ast.nodes[node]
+	place       := error_place_node(statement.a)
+	replacement := ""
+	if valid_call && program_error_shown(program) {
+		replacement = discard_call_prefix(bc, statement, result_type)
+		if replacement != "" do place = statement.token
+	}
+
+	program_error(program, bc.file_index, place, "the error result is implicitly discarded", IMPLICIT_ERROR_DISCARD)
+	if replacement != "" {
+		program_note(program, .Help, "discard every result explicitly", replacement, exact_edit = true)
+		memory.free(transmute([]u8) replacement, context.temp_allocator)
+	}
+}
+
+@(private = "file")
+status_edit_source :: proc(program: ^Program, index: File_Id) -> bool {
+	file := &program.files[index]
+	return file.origin_file == index && program.modules[file.module_index].owned &&
+	!strings.has_suffix(file.path, ".generated.fm") && !analysis_generated(file.ast.source, file.ast.tokens)
+}
+
+@(cold)
+report_ordinary_enum_status :: proc(bc: ^Body_Checker, node: u32, failure_type: Type_Id) {
+	program := bc.program
+	file    := &program.files[bc.file_index]
+	info    := &program.types[type_unwrap_distinct(program, failure_type)]
+	decl    := type_declaration(info)
+	place   := error_place_node(node)
+	diagnostic_file := bc.file_index
+	replacement     := ""
+
+	// A propagation with a matching destination proves the intended role of the enum.
+	// The exact edit belongs to the source file that contains the declaration.
+	if program_error_shown(program) && file.ast.nodes[node].kind == .Expr_Or_Return &&
+	bc.defer_depth == 0 && decl.decl_node != parser.NO_NODE && u32(decl.decl_file) < program.file_count &&
+	status_edit_source(program, bc.file_index) && (decl.decl_file == bc.file_index ||
+		(program.migration != nil && program.files[decl.decl_file].module_index == file.module_index &&
+			status_edit_source(program, decl.decl_file))) {
+		results := program.types[bc.proc_type].kind_data.procedure_returns
+		if results.count > 0 {
+			destination := program.fields[results.first_field + results.count - 1].type_id
+			if destination == failure_type || types_assignable(program, destination, failure_type) {
+				for index in u32(0)..<info.field_count {
+					member := program.enum_values[info.first_field + index]
+					if member.value != 0 || member.value_hi != 0 || member.name == "_" do continue
+					token         := program.files[decl.decl_file].ast.nodes[decl.decl_node].token
+					text, failure := strings.concatenate({"@(error) ", node_tok_text(program, decl.decl_file, token)}, context.temp_allocator)
+					if failure == .None {
+						diagnostic_file = decl.decl_file
+						place       = token
+						replacement = text
+					}
+					break
+				}
+			}
+		}
+	}
+
+	program_error_typed(program, diagnostic_file, place, "the enum ", failure_type, " must declare `@(error)` to act as a status", ORDINARY_ENUM_STATUS_ERROR)
+	if replacement != "" {
+		program_note(program, .Help, "mark the enum to allow propagation with `or_return`", replacement, exact_edit = true)
+		memory.free(transmute([]u8) replacement, context.temp_allocator)
+	} else if program_notes_wanted(program) {
+		path, line := name_declaration_place(program, decl.name, bc.file_index)
+		program_note(program, .Help, "compare the status explicitly, or add `@(error)` to its declaration if zero means success", declared_path = path, declared_line = line)
+	}
+}
+
+semantic_procedure_results :: proc(view: Semantic_View, type: Type_Id) -> (first, count: u32) {
+	program := semantic_program(view)
+	if program == nil || !type_id_valid(program, type) do return 0, 0
+	entry := &program.types[type]
+	if entry.kind != .Proc do return 0, 0
+	return entry.kind_data.procedure_returns.first_field, entry.kind_data.procedure_returns.count
+}
+
+semantic_is_or_status :: proc(view: Semantic_View, type: Type_Id, is_return := false) -> bool {
+	program := semantic_program(view)
+	if program == nil || !type_id_valid(program, type) do return false
+	if is_return do return or_return_type_allowed(program, type)
+	if !failure_type_allowed(program, type) do return false
+	entry := &program.types[type_unwrap_distinct(program, type)]
+	return entry.kind != .Union || !entry.is_no_nil
+}
+
+// Count expanded values so a forwarded failure is never reported as success.
+semantic_return_status :: proc(view: Semantic_View, node: u32) -> (status: Type_Id, implicit: bool) {
+	results := semantic_type_info(view, semantic_type(view, node))
+	if results.kind != .Tuple || results.field_count < 2 do return TYPE_INVALID, false
+	last := semantic_field(view, results.first_field + results.field_count - 1).type_id
+	if !type_is_error_enum(semantic_program(view), last) do return TYPE_INVALID, false
+	count := u32(0)
+
+	for value := semantic_node(view, node).a; value != parser.NO_NODE; value = semantic_node_next(view, value) {
+		info  := semantic_type_info(view, semantic_type(view, value))
+		count += info.field_count if info.kind == .Tuple else 1
+	}
+
+	return last, count + 1 == results.field_count
+}
+
+semantic_is_zero_enum_member :: proc(view: Semantic_View, node: u32) -> bool {
+	type := semantic_underlying_type(view, semantic_type(view, node))
+	if semantic_type_info(view, type).kind != .Enum do return false
+	entry := semantic_node(view, node)
+	if entry.kind != .Expr_Selector || entry.flags != 0 do return false
+	if entry.a != parser.NO_NODE {
+		base := semantic_node(view, entry.a)
+		if base.kind != .Expr_Ident || base.b != 0 do return false
+		binding := semantic_symbol(view, entry.a)
+		if binding != node_sym_encode_type(type) {
+			// A checked enum qualifier can have no symbol of its own.
+			if binding != 0 || semantic_type(view, entry.a) != TYPE_INVALID do return false
+			if !semantic_names_enum(view, entry.a, type) do return false
+		}
+	}
+	member := enum_member_by_name(semantic_program(view), type, semantic_token_text(view, entry.token))
+	return member != nil && member.value == 0 && member.value_hi == 0
+}

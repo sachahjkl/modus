@@ -1,0 +1,58 @@
+#module checker
+
+#import "std:lang/parser"
+
+@(private = "file")
+quality_catalog := [12]Rule {
+	{id = "A2001", name = "self-assignment", trigger = {kinds = {.Stmt_Assign}}, check = quality_self_assignment},
+	{id = "A2002", name = "identical-branches", trigger = {kinds = {.Stmt_If, .If_Clause}}, check = quality_identical_branches},
+	{id = "A2003", name = "duplicate-condition", trigger = {kinds = {.Stmt_If}}, check = quality_duplicate_condition},
+	{id = "A2004", name = "constant-condition", trigger = {kinds = {.Stmt_If, .If_Clause}}, check = quality_constant_condition},
+	{id = "A2005", name = "shadowed-local", trigger = {kinds = {.Stmt_Var_Decl, .Stmt_For_Range, .Stmt_For_In, .Stmt_For_Zip}}, check = quality_shadowed_local},
+	{id = "A2006", name = "unused-parameter", trigger = {kinds = {.Decl_Proc}}, check = quality_unused_parameter},
+	{id = QUALITY_UNUSED_PRIVATE_ID, name = "unused-private-procedure", trigger = {kinds = {.Decl_Proc}}, check = quality_unused_private_procedure},
+	{id = "A2008", name = "self-copy", trigger = {kinds = {.Expr_Call}}, check = quality_self_copy},
+	{id = "A2009", name = "skipped-release", trigger = {kinds = {.Stmt_Var_Decl}}, check = quality_skipped_release},
+	{id = "A2010", name = "public-procedure-name", trigger = {kinds = {.Decl_Proc}}, check = quality_public_procedure_name},
+	{id = UNUSED_ANALYSIS_ALLOW_ID, name = "unused-allow"},
+	{id = "A2012", name = "arena-use-after-reset", trigger = {kinds = {.Decl_Proc}}, check = quality_arena_use},
+}
+
+quality_rules :: proc() -> []Rule {
+	return quality_catalog[:]
+}
+
+quality_report_token :: proc(batch: ^Batch, token_index: u32, message: string) {
+	token := semantic_token(batch.view, token_index)
+	report(batch, int(token.start), int(token.length), message)
+}
+
+quality_local :: proc(batch: ^Batch, node: u32) -> ^Local_Info {
+	return quality_local_symbol(batch, semantic_symbol(batch.view, node))
+}
+
+quality_local_symbol :: proc(batch: ^Batch, symbol: u32) -> ^Local_Info {
+	if symbol < LOCAL_SYMBOL_BASE || symbol - LOCAL_SYMBOL_BASE >= semantic_program(batch.view).local_count do return nil
+	return &semantic_program(batch.view).locals[symbol - LOCAL_SYMBOL_BASE]
+}
+
+@(private = "file")
+quality_self_assignment :: proc(batch: ^Batch) {
+	for index in batch.nodes {
+		node := &quality_ast(batch.view).nodes[index]
+		if (node.flags & (parser.NODE_FLAG_NEXT | parser.NODE_FLAG_SECURE)) != 0 do continue
+		if semantic_token_kind(batch.view, node.token) != .Assign || node.a == parser.NO_NODE || node.b == parser.NO_NODE do continue
+		left, right := &quality_ast(batch.view).nodes[node.a], &quality_ast(batch.view).nodes[node.b]
+		if left.kind != .Expr_Ident || right.kind != .Expr_Ident || left.next != parser.NO_NODE || right.next != parser.NO_NODE do continue
+		if left.b != parser.NO_NODE || right.b != parser.NO_NODE || semantic_type(batch.view, node.a) != semantic_type(batch.view, node.b) do continue
+		if semantic_symbol(batch.view, node.a) != semantic_symbol(batch.view, node.b) do continue
+		local := quality_local(batch, node.a)
+		if local == nil || local.is_ref || local.is_soa_ref || local.static_symbol != 0 do continue
+		quality_report_token(batch, node.token, "the assignment writes the local back to itself")
+	}
+}
+
+@(private)
+quality_ast :: proc(view: Semantic_View) -> ^parser.Ast {
+	return &semantic_source_file(view).ast
+}

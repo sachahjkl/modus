@@ -1,0 +1,121 @@
+#module checker
+
+#import "std:lang/lexer"
+#import "std:lang/parser"
+
+// A borrowed view is valid only for the lifetime of the checked snapshot.
+Semantic_View :: distinct [2]uintptr
+
+semantic_view :: proc(program: ^Program, file: File_Id) -> Semantic_View {
+	if program == nil || u32(file) >= program.file_count do return {}
+	return Semantic_View([2]uintptr {uintptr(program), uintptr(file)})
+}
+
+@(private)
+semantic_program :: proc(view: Semantic_View) -> ^Program {
+	state := cast([2]uintptr) view
+	return (^Program)(state[0])
+}
+
+semantic_file :: proc(view: Semantic_View) -> File_Id {
+	state := cast([2]uintptr) view
+	return File_Id(state[1]) if state[0] != 0 else NO_FILE
+}
+
+semantic_file_count :: proc(view: Semantic_View) -> u32 {
+	program := semantic_program(view)
+	return program.file_count if program != nil else 0
+}
+
+semantic_document :: proc(view: Semantic_View, file: File_Id) -> (Semantic_View, bool) {
+	document := semantic_view(semantic_program(view), file)
+	return document, semantic_program(document) != nil
+}
+
+@(private)
+semantic_source_file :: proc(view: Semantic_View) -> ^Source_File #expand {
+	state   := cast([2]uintptr) view
+	program := (^Program)(state[0])
+	if program == nil do return nil
+	return &program.files[File_Id(state[1])]
+}
+
+semantic_source :: proc(view: Semantic_View) -> string {
+	file := semantic_source_file(view)
+	return file.ast.source if file != nil else ""
+}
+
+semantic_path :: proc(view: Semantic_View) -> string {
+	file := semantic_source_file(view)
+	return file.path if file != nil else ""
+}
+
+semantic_node_count :: proc(view: Semantic_View) -> u32 {
+	file := semantic_source_file(view)
+	return file.ast.node_count if file != nil else 0
+}
+
+semantic_node :: proc(view: Semantic_View, node: u32) -> parser.Ast_Node {
+	file := semantic_source_file(view)
+	if file == nil || node >= file.ast.node_count do return {}
+	return file.ast.nodes[node]
+}
+
+semantic_node_kind :: proc(view: Semantic_View, node: u32) -> parser.Node_Kind {
+	file := semantic_source_file(view)
+	if file == nil || node >= file.ast.node_count do return .Invalid
+	return file.ast.nodes[node].kind
+}
+
+semantic_node_next :: proc(view: Semantic_View, node: u32) -> u32 {
+	file := semantic_source_file(view)
+	if file == nil || node >= file.ast.node_count do return 0
+	return file.ast.nodes[node].next
+}
+
+semantic_node_span :: proc(view: Semantic_View, node: u32) -> (offset, length: int) {
+	if node == parser.NO_NODE || node >= semantic_node_count(view) do return 0, 0
+	first, end := node_span(semantic_program(view), semantic_file(view), node, false)
+	return first, end - first
+}
+
+semantic_token_count :: proc(view: Semantic_View) -> u32 {
+	file := semantic_source_file(view)
+	return u32(len(file.ast.tokens)) if file != nil else 0
+}
+
+semantic_token :: proc(view: Semantic_View, token: u32) -> lexer.Token {
+	file := semantic_source_file(view)
+	if file == nil || token >= u32(len(file.ast.tokens)) do return {}
+	return file.ast.tokens[token]
+}
+
+semantic_token_kind :: proc(view: Semantic_View, token: u32) -> lexer.Token_Kind {
+	file := semantic_source_file(view)
+	if file == nil || token >= u32(len(file.ast.tokens)) do return .End_Of_File
+	return file.ast.tokens[token].kind
+}
+
+semantic_token_text :: proc(view: Semantic_View, token: u32) -> string {
+	file := semantic_source_file(view)
+	if file == nil || token >= u32(len(file.ast.tokens)) do return ""
+	return lexer.token_text(file.ast.source, file.ast.tokens[token])
+}
+
+semantic_group_close :: proc(view: Semantic_View, opening: u32) -> u32 {
+	file := semantic_source_file(view)
+	if file == nil || opening >= u32(len(file.ast.tokens)) do return opening
+	return parser.group_close(file.ast.tokens, opening)
+}
+
+semantic_type :: proc(view: Semantic_View, node: u32) -> Type_Id {
+	file := semantic_source_file(view)
+	if file == nil || node == parser.NO_NODE || node >= file.ast.node_count || node >= u32(len(file.node_types)) do return TYPE_INVALID
+	return file.node_types[node]
+}
+
+semantic_symbol :: proc(view: Semantic_View, node: u32) -> u32 {
+	file := semantic_source_file(view)
+	if file == nil || node == parser.NO_NODE || node >= file.ast.node_count || node >= u32(len(file.node_symbols)) do return 0
+	return file.node_symbols[node]
+}

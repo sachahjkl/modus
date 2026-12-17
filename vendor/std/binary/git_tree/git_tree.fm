@@ -9,12 +9,12 @@
 commit_tree :: proc "contextless" (body: []u8) -> (sha1.Digest, bool) {
 	prefix :: "tree "
 	end :: len(prefix) + 2 * sha1.DIGEST_SIZE
-	if len(body) <= end || body[end] != '\n' || transmute(string)body[:len(prefix)] != prefix {
+	if len(body) <= end || body[end] != '\n' || transmute(string) body[:len(prefix)] != prefix {
 		return {}, false
 	}
 	digest: sha1.Digest
 	_, fault := base.hex_decode_into(digest[:], body[len(prefix):end])
-	if fault != .None || digest == (sha1.Digest{}) do return {}, false
+	if fault != .None || digest == (sha1.Digest {}) do return {}, false
 	return digest, true
 }
 
@@ -27,8 +27,8 @@ Mode :: enum {
 }
 
 Entry :: struct {
-	mode: Mode,
-	name: string,
+	mode:   Mode,
+	name:   string,
 	digest: sha1.Digest,
 }
 
@@ -45,13 +45,13 @@ Status :: enum {
 
 Reader :: struct {
 	remaining: []u8,
-	previous: Entry,
+	previous:  Entry,
 	duplicate_remaining: int,
 }
 
 // Keep the body unchanged while using the reader or its entry names.
 reader_make :: proc "contextless" (body: []u8) -> Reader {
-	return Reader{remaining = body}
+	return Reader {remaining = body}
 }
 
 @(private)
@@ -61,7 +61,7 @@ decode :: proc "contextless" (body: []u8) -> (Entry, int, Status) {
 	space := bytes.index_byte(body[:min(len(body), 7)], ' ')
 	if space < 0 do return {}, 0, .Bad_Mode
 	entry: Entry
-	switch transmute(string)body[:space] {
+	switch transmute(string) body[:space] {
 	case "100644": entry.mode = .Regular
 	case "100755": entry.mode = .Executable
 	case "120000": entry.mode = .Symbolic_Link
@@ -69,17 +69,17 @@ decode :: proc "contextless" (body: []u8) -> (Entry, int, Status) {
 	case "160000": entry.mode = .Gitlink
 	case: return {}, 0, .Bad_Mode
 	}
-	rest := body[space+1:]
+	rest   := body[space + 1:]
 	length := bytes.index_byte(rest, 0)
 	if length < 0 || len(rest) - length - 1 < sha1.DIGEST_SIZE do return {}, 0, .Truncated
-	name := transmute(string)rest[:length]
+	name := transmute(string) rest[:length]
 	if name == "" || name == "." || name == ".." || ascii.equal_fold(name, ".git") || bytes.index_byte(rest[:length], '/') >= 0 {
 		return {}, 0, .Bad_Name
 	}
 	entry.name = name
-	start := length + 1
-	copy(entry.digest[:], rest[start:start+sha1.DIGEST_SIZE])
-	if entry.digest == (sha1.Digest{}) do return {}, 0, .Null_Object
+	start     := length + 1
+	copy(entry.digest[:], rest[start:start + sha1.DIGEST_SIZE])
+	if entry.digest == (sha1.Digest {}) do return {}, 0, .Null_Object
 	return entry, space + 1 + start + sha1.DIGEST_SIZE, .Ok
 }
 
@@ -93,9 +93,11 @@ sort_byte :: proc "contextless" (entry: Entry, index: int) -> u8 {
 @(private)
 before :: proc "contextless" (left, right: Entry) -> bool {
 	length := min(len(left.name), len(right.name))
+
 	for index in 0..<length {
 		if left.name[index] != right.name[index] do return left.name[index] < right.name[index]
 	}
+
 	return sort_byte(left, length) < sort_byte(right, length)
 }
 
@@ -103,6 +105,7 @@ before :: proc "contextless" (left, right: Entry) -> bool {
 @(private)
 duplicate_position :: proc "contextless" (name: string, rest: []u8, known: int) -> int {
 	remaining := rest
+
 	for len(remaining) > known {
 		candidate, size, status := decode(remaining)
 		if status != .Ok do break
@@ -110,6 +113,7 @@ duplicate_position :: proc "contextless" (name: string, rest: []u8, known: int) 
 		if len(candidate.name) <= len(name) || candidate.name[len(name)] >= '/' || candidate.name[:len(name)] != name do break
 		remaining = remaining[size:]
 	}
+
 	return known
 }
 

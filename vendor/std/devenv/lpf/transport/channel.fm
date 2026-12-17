@@ -73,11 +73,11 @@ channel_create_heap :: proc(ed_cap: u32 = wire.DEFAULT_RING_CAP, prov_cap: u32 =
 	ctrl := wire.control_ptr(buf)
 	ctrl.host_state.store(u32(wire.Host_State.Running), .Release)
 
-	return Channel{
+	return Channel {
 		kind      = .Heap,
 		is_host   = true,
 		buf       = buf,
-		shm       = Shm_Mapping{fd = -1},
+		shm       = Shm_Mapping {fd = -1},
 		geom      = geom,
 		ctrl      = ctrl,
 		ed_ring   = wire.ring_ed_to_prov(buf, geom),
@@ -101,7 +101,7 @@ channel_create_shm :: proc(ed_cap: u32 = wire.DEFAULT_RING_CAP, prov_cap: u32 = 
 	ctrl := wire.control_ptr(shm.buf)
 	ctrl.host_state.store(u32(wire.Host_State.Running), .Release)
 
-	return Channel{
+	return Channel {
 		kind      = .Shm,
 		is_host   = true,
 		buf       = shm.buf,
@@ -123,7 +123,7 @@ channel_attach_shm :: proc(fd: i32, size: u64) -> (ch: Channel, ok: bool) {
 		return {}, false
 	}
 
-	return Channel{
+	return Channel {
 		kind      = .Shm,
 		is_host   = false,
 		buf       = shm.buf,
@@ -139,11 +139,11 @@ channel_attach_memory :: proc(buf: []u8) -> (ch: Channel, ok: bool) {
 	geom, att_ok := wire.control_attach(buf)
 	if !att_ok do return {}, false
 
-	return Channel{
+	return Channel {
 		kind      = .Borrowed,
 		is_host   = false,
 		buf       = buf,
-		shm       = Shm_Mapping{fd = -1},
+		shm       = Shm_Mapping {fd = -1},
 		geom      = geom,
 		ctrl      = wire.control_ptr(buf),
 		ed_ring   = wire.ring_ed_to_prov(buf, geom),
@@ -263,14 +263,14 @@ provider_wait_readable :: proc "contextless" (ch: ^Channel, timeout_ms: i64) -> 
 // Streams any document size (from 0 bytes to tens of megabytes) across Ring_A
 // without requiring a separate large-payload pool.
 host_send_doc_transfer :: proc(
-	ch:             ^Channel,
-	kind:           wire.Msg_Kind,
-	doc_id:         u32,
-	rev:            u64,
-	lang:           string,
-	path:           string,
-	text:           []u8,
-	scratch:        []u8,
+	ch: ^Channel,
+	kind: wire.Msg_Kind,
+	doc_id: u32,
+	rev: u64,
+	lang: string,
+	path: string,
+	text: []u8,
+	scratch: []u8,
 	max_wait_spins: int = 2000,
 ) -> wire.Ring_Error {
 	wire.doc_publish_rev(ch.ctrl, doc_id, rev)
@@ -289,8 +289,9 @@ host_send_doc_transfer :: proc(
 		max_chunk = 256 * 1024
 	}
 
-	total := len(text)
+	total  := len(text)
 	offset := 0
+
 	for {
 		chunk_lang := ""
 		chunk_path := ""
@@ -299,13 +300,13 @@ host_send_doc_transfer :: proc(
 			chunk_path = path
 		}
 		avail := total - offset
-		n := max_chunk
+		n     := max_chunk
 		if avail <= max_chunk {
 			n = avail
 		}
 		chunk_slice: []u8
 		if n > 0 {
-			chunk_slice = text[offset : offset + n]
+			chunk_slice = text[offset:offset + n]
 		}
 		is_final := (offset + n) == total
 
@@ -321,7 +322,7 @@ host_send_doc_transfer :: proc(
 
 		flags := u16(0)
 		if is_final do flags = wire.FLAG_FINAL
-		hdr := wire.Msg_Header{
+		hdr := wire.Msg_Header {
 			kind   = kind,
 			flags  = flags,
 			doc_id = doc_id,
@@ -331,7 +332,8 @@ host_send_doc_transfer :: proc(
 
 		// Backpressure loop: wait for provider to drain Ring_A if ring is temporarily full.
 		pushed := false
-		for _ in 0 ..< max_wait_spins {
+
+		for _ in 0..<max_wait_spins {
 			err := host_push(ch, hdr, payload)
 			if err == .None {
 				pushed = true
@@ -343,10 +345,12 @@ host_send_doc_transfer :: proc(
 			host_wake_provider(ch)
 			_ = host_wait_readable(ch, 2)
 		}
+
 		if !pushed do return .Full
 
 		offset += n
 		if is_final do break
 	}
+
 	return .None
 }

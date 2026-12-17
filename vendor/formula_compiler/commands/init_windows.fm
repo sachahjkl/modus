@@ -1,0 +1,30 @@
+#module commands
+
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "std:sys/windows"
+#import "../checker"
+
+@(private)
+init_paths :: proc "contextless" (directory: string) -> (destination, parent: string) {
+	destination = strings.trim_right(directory, "/\\")
+	if len(destination) == 0 do destination = directory
+	return destination, path.parent(destination)
+}
+
+@(private)
+@(contract = "blocking")
+init_publish :: proc(arena: ^memory.Arena, stage, destination: string) -> os.Error {
+	from, _, from_ok := checker.win_utf8_to_utf16(arena, stage)
+	to, _, to_ok     := checker.win_utf8_to_utf16(arena, destination)
+	if !from_ok || !to_ok do return .Invalid_Argument
+	if windows.file_rename(from, to, 0) do return .None
+	switch windows.GetLastError() {
+	case windows.ERROR_ALREADY_EXISTS, windows.ERROR_FILE_EXISTS: return .Already_Exists
+	case windows.ERROR_FILE_NOT_FOUND, windows.ERROR_PATH_NOT_FOUND: return .Not_Found
+	case windows.ERROR_ACCESS_DENIED: return .Permission_Denied
+	case: return .IO_Error
+	}
+}

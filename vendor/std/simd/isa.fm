@@ -1,0 +1,78 @@
+#module simd
+
+#import "base:compiler"
+#import "base:intrinsics"
+#import "base:target"
+
+// The widest safe variant of a procedure with the simd_bytes attribute.
+// AVX2 and AVX512 require the complete x86-64-v3 and x86-64-v4 levels.
+ISA :: enum u8 {
+	Scalar,
+	SSE2,
+	AVX2,
+	AVX512,
+	NEON,
+}
+
+// The compiler can also select scalar instructions from the same level.
+@(private)
+LEVEL_2 :: u32(1 << 0 | 1 << 9 | 1 << 13 | 1 << 19 | 1 << 20 | 1 << 23) // SSE3, SSSE3, CX16, SSE4.1/2, POPCNT
+@(private)
+LEVEL_3 :: LEVEL_2 | u32(1 << 12 | 1 << 22 | 1 << 26 | 1 << 27 | 1 << 28 | 1 << 29) // FMA, MOVBE, XSAVE, OSXSAVE, AVX, F16C
+@(private)
+EXTENDED :: u32(1 << 0 | 1 << 5) // LAHF/SAHF, LZCNT
+@(private)
+LEVEL_3_FEATURES :: u32(1 << 3 | 1 << 5 | 1 << 8) // BMI1, AVX2, BMI2
+@(private)
+LEVEL_4_FEATURES :: u32(1 << 16 | 1 << 17 | 1 << 28 | 1 << 30 | 1 << 31) // AVX512F, DQ, CD, BW, VL
+
+@(private)
+cached_isa: Atomic(u32)
+
+// Detects the host ISA once per process. Concurrent first calls can repeat the same probe.
+host_isa :: proc "contextless" () -> ISA {
+	#if target.ARCH == .amd64 {
+		// The value publishes no other data. Zero (Scalar) is never an amd64 result.
+		cached := cached_isa.load(.Relaxed)
+		if cached != 0 do return ISA(cached)
+		detected := detect_isa()
+		cached_isa.store(u32(detected), .Relaxed)
+		return detected
+	} else #if target.ARCH == .arm64 {
+		return .NEON
+	} else {
+		return .Scalar
+	}
+}
+
+// Reports whether the host can run x86-64-v3 and x86-64-v4 code, respectively.
+host_levels :: proc "contextless" () -> (level_3: bool, level_4: bool) {
+	isa := host_isa()
+	return isa == .AVX2 || isa == .AVX512, isa == .AVX512
+}
+
+@(private)
+detect_isa :: proc "contextless" () -> ISA {
+	#if !compiler.HAS_SIMD {
+		// The seed builds the baseline bootstrap compiler without CPUID or XGETBV.
+		return .SSE2
+	} else #if target.ARCH == .amd64 {
+		highest, _, _, _ := intrinsics.x86_cpuid(0, 0)
+		if highest < 7 do return .SSE2
+		_, _, features, _ := intrinsics.x86_cpuid(1, 0)
+		if features & LEVEL_3 != LEVEL_3 do return .SSE2
+		extended, _, _, _ := intrinsics.x86_cpuid(0x80000000, 0)
+		if extended < 0x80000001 do return .SSE2
+		_, _, extra, _ := intrinsics.x86_cpuid(0x80000001, 0)
+		if extra & EXTENDED != EXTENDED do return .SSE2
+		_, structured, _, _ := intrinsics.x86_cpuid(7, 0)
+		if structured & LEVEL_3_FEATURES != LEVEL_3_FEATURES do return .SSE2
+		// OSXSAVE above makes XGETBV legal. XCR0 must enable XMM and YMM, then opmask and both ZMM groups.
+		state, _ := intrinsics.x86_xgetbv(0)
+		if state & 0x06 != 0x06 do return .SSE2
+		if structured & LEVEL_4_FEATURES != LEVEL_4_FEATURES || state & 0xE0 != 0xE0 do return .AVX2
+		return .AVX512
+	} else {
+		return .Scalar
+	}
+}

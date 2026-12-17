@@ -1,0 +1,316 @@
+#module ir
+
+@(private = "file")
+Load_Choice_Address :: struct {
+	base, index, shift: Value_Id,
+	scale: u8,
+}
+
+@(private = "file")
+load_choice_address :: proc(function: ^Ir_Function, load: Value_Id) -> (Load_Choice_Address, bool) #no_bounds_check {
+	address := Load_Choice_Address {base = NO_VALUE, index = NO_VALUE, shift = NO_VALUE}
+	if u32(load) >= function.value_count do return address, false
+	if function.ops[load] != .Load || (function.flags[load] & ~(ADDRESS_SCALE_MASK << ADDRESS_SCALE_SHIFT)) != 0 do return address, false
+	base  := ir_operand(function, Value_Id(function.operand_a[load]))
+	index := ir_operand(function, Value_Id(function.operand_c[load]))
+	if u32(base) >= function.value_count do return address, false
+	if index != NO_VALUE {
+		if u32(index) >= function.value_count do return address, false
+		address.base  = base
+		address.index = index
+		address.scale = (function.flags[load] >> ADDRESS_SCALE_SHIFT) & ADDRESS_SCALE_MASK
+		return address, true
+	}
+	if function.ops[base] != .Add || function.types[base] != .Integer_64 do return address, false
+	left  := ir_operand(function, Value_Id(function.operand_a[base]))
+	right := ir_operand(function, Value_Id(function.operand_b[base]))
+	if u32(left) >= function.value_count || u32(right) >= function.value_count do return address, false
+	if function.ops[left] == .Shift_Left do left, right = right, left
+	if function.ops[right] != .Shift_Left || function.types[right] != .Integer_64 || function.operand_c[right] != 64 do return address, false
+	shift := ir_operand(function, Value_Id(function.operand_b[right]))
+	if !ir_is_constant(function, shift) || function.constants[shift] < 1 || function.constants[shift] >= 64 do return address, false
+	address.base  = left
+	address.index = ir_operand(function, Value_Id(function.operand_a[right]))
+	address.shift = shift
+	address.scale = u8(function.constants[shift])
+	return address, u32(address.index) < function.value_count
+}
+
+@(private = "file")
+load_choice_available :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg, numbers: ^Dominance_Numbers, value: Value_Id, block: Block_Id, position: u32) -> bool #no_bounds_check {
+	if u32(value) >= function.value_count do return false
+	definition := function.blocks[value]
+	#partial switch function.ops[value] {
+	case .Nop: return false
+	case .Constant, .Slot, .Global_Address, .Rodata_Address, .Procedure_Address: return true
+	}
+	if definition != block do return ir_dominance_numbers_dominate(numbers, cfg, definition, block)
+	list := &function.block_instructions[block]
+
+	for index in u32(0)..<position {
+		if list.items[index] == value do return true
+	}
+
+	return false
+}
+
+@(private = "file")
+load_choice_append_fallback :: proc(function: ^Ir_Function, block: Block_Id, address: Load_Choice_Address, fallback_index: Value_Id, load: Value_Id) -> Value_Id #no_bounds_check {
+	base  := address.base
+	index := fallback_index
+	if address.shift != NO_VALUE {
+		product := ir_value_new(function, .Shift_Left, .Integer_64, block)
+		function.operand_a[product] = u32(index)
+		function.operand_b[product] = u32(address.shift)
+		function.operand_c[product] = 64
+		ir_block_append(function, block, product)
+		base = ir_value_new(function, .Add, .Integer_64, block)
+		function.operand_a[base] = u32(address.base)
+		function.operand_b[base] = u32(product)
+		ir_block_append(function, block, base)
+		index = NO_VALUE
+	}
+	result := ir_value_new(function, .Load, function.types[load], block)
+	function.operand_a[result] = u32(base)
+	function.operand_c[result] = u32(index)
+	function.flags[result]     = function.flags[load]
+	function.constants[result] = function.constants[load]
+	if function.source_places != nil do function.source_places[result] = function.source_places[load]
+	ir_block_append(function, block, result)
+	return result
+}
+
+@(private = "file")
+load_choice_select :: proc(function: ^Ir_Function, block: Block_Id, condition, on_true, on_false: Value_Id, kind: Ir_Type) -> Value_Id #no_bounds_check {
+	selected := ir_value_new(function, .Select, kind, block)
+	function.operand_a[selected] = u32(condition)
+	function.operand_b[selected] = u32(on_true)
+	function.operand_c[selected] = u32(on_false)
+	ir_insert_before(function, block, function.block_instructions[block].count - 1, selected)
+	return selected
+}
+
+@(private = "file")
+load_choice_phi_inputs :: proc(function: ^Ir_Function, phi, choice, fallback: Value_Id) #no_bounds_check {
+	inputs := ir_list_add(function, 2)
+	function.extra.items[inputs + 1] = u32(choice)
+	function.extra.items[inputs + 2] = u32(fallback)
+	function.operand_c[phi] = inputs
+}
+
+@(private = "file")
+load_choice_share_address :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg, numbers: ^Dominance_Numbers, block: Block_Id, position: u32, loads: [2]Value_Id, addresses: [2]Load_Choice_Address) #no_bounds_check {
+	scale := addresses[0].scale
+	if scale <= 3 || scale > 16 do return
+	common_index := NO_VALUE
+	displacements: [2]i64
+
+	for lane in 0..<2 {
+		index := addresses[lane].index
+		if function.ops[index] != .Add || function.types[index] != .Integer_64 do return
+		variable := ir_operand(function, Value_Id(function.operand_a[index]))
+		constant := ir_operand(function, Value_Id(function.operand_b[index]))
+		if ir_is_constant(function, variable) do variable, constant = constant, variable
+		if !ir_is_constant(function, constant) do return
+		offset := function.constants[constant]
+		if offset < -IR_MAX_INDEX_OFFSET || offset > IR_MAX_INDEX_OFFSET do return
+		disp := function.constants[loads[lane]] + (offset << scale)
+		if disp < -IR_MAX_DISP || disp > IR_MAX_DISP do return
+		displacements[lane] = disp
+		if lane == 0 do common_index = variable
+		else if common_index != variable do return
+	}
+
+	if !load_choice_available(function, cfg, numbers, common_index, block, position) do return
+	if !load_choice_available(function, cfg, numbers, addresses[0].base, block, position) do return
+	product := ir_value_new(function, .Shift_Left, .Integer_64, block)
+	function.operand_a[product] = u32(common_index)
+	function.operand_b[product] = u32(addresses[0].shift)
+	function.operand_c[product] = 64
+	ir_insert_before(function, block, position, product)
+
+	for lane in 0..<2 {
+		load := loads[lane]
+		function.operand_a[load] = u32(addresses[lane].base)
+		function.operand_c[load] = u32(product)
+		function.flags[load]     = 0
+		function.constants[load] = displacements[lane]
+	}
+}
+
+opt_guarded_load_choices :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	changed := false
+	cfg: Ir_Cfg
+	numbers: Dominance_Numbers
+	original_blocks := function.block_count
+
+	for raw in u32(0)..<original_blocks {
+		block  := Block_Id(raw)
+		branch := ir_terminator(function, block)
+		if branch == NO_VALUE || function.ops[branch] != .Branch || function.flags[branch] != 0 do continue
+		true_block  := Block_Id(function.operand_b[branch])
+		false_block := Block_Id(function.operand_c[branch])
+		if u32(true_block) >= function.block_count || u32(false_block) >= function.block_count do continue
+		arm_is_true := function.block_predecessors[true_block].count == 1
+		arm         := true_block if arm_is_true else false_block
+		join        := false_block if arm_is_true else true_block
+		if arm == join || arm == block || join == block || function.block_predecessors[join].count != 3 do continue
+		if function.block_predecessors[arm].count != 1 || function.block_predecessors[arm].items[0] != block do continue
+		jump := ir_terminator(function, arm)
+		if jump == NO_VALUE || function.ops[jump] != .Jump || Block_Id(function.operand_a[jump]) != join do continue
+		arm_empty := true
+
+		for position in u32(0)..<function.block_instructions[arm].count - 1 {
+			if function.ops[function.block_instructions[arm].items[position]] != .Nop {
+				arm_empty = false
+				break
+			}
+		}
+
+		if !arm_empty do continue
+		condition := ir_operand(function, Value_Id(function.operand_a[branch]))
+		if u32(condition) >= function.value_count || function.blocks[condition] != block do continue
+		#partial switch function.ops[condition] {
+		case .Equal, .Not_Equal, .Less, .Less_Equal, .Greater, .Greater_Equal:
+		case: continue
+		}
+		first  := ir_operand(function, Value_Id(function.operand_a[condition]))
+		second := ir_operand(function, Value_Id(function.operand_b[condition]))
+		if u32(first) >= function.value_count || u32(second) >= function.value_count do continue
+		if first == second || function.blocks[first] != block || function.blocks[second] != block do continue
+		first_address  := load_choice_address(function, first) or_continue
+		second_address := load_choice_address(function, second) or_continue
+
+		// The selected load remains valid only until the first intervening effect.
+		seen := 0
+		first_position := u32(0)
+		list := &function.block_instructions[block]
+
+		for position := list.count - 1; position > 0 && list.count - position <= 12; {
+			position -= 1
+			value    := list.items[position]
+			if value == first || value == second {
+				seen += 1
+				if seen == 2 {
+					first_position = position
+					break
+				}
+			} else if function.ops[value] == .Load || ir_has_effect(function, value) {
+				break
+			}
+		}
+
+		if seen != 2 do continue
+
+		phi, load := NO_VALUE, NO_VALUE
+		join_list := &function.block_instructions[join]
+
+		for position in u32(0)..<join_list.count {
+			value := join_list.items[position]
+			if function.ops[value] == .Phi {
+				if phi != NO_VALUE {
+					phi = NO_VALUE
+					break
+				}
+				phi = value
+				continue
+			}
+			if load != NO_VALUE do continue
+			if position >= 8 do break
+			#partial switch function.ops[value] {
+			case .Nop, .Add, .Shift_Left: continue
+			case .Load:
+				if phi != NO_VALUE do load = value
+				else do break
+				continue
+			case:
+			}
+			break
+		}
+
+		if phi == NO_VALUE || load == NO_VALUE || function.types[phi] != .Integer_64 do continue
+		if function.types[load] != .Integer_64 && function.types[load] != .Unsigned_32 do continue
+		if function.types[first] != function.types[load] || function.types[second] != function.types[load] do continue
+		address := load_choice_address(function, load) or_continue
+		if address.index != phi || function.blocks[address.base] == join do continue
+		if first_address.base != address.base || second_address.base != address.base ||
+		first_address.scale != address.scale || second_address.scale != address.scale ||
+		function.constants[first] != function.constants[load] || function.constants[second] != function.constants[load] do continue
+
+		arm_input, direct_input, fallback_input := NO_VALUE, NO_VALUE, NO_VALUE
+		guard  := NO_BLOCK
+		inputs := function.operand_c[phi]
+		if inputs >= function.extra.count || function.extra.count - inputs < 4 || function.extra.items[inputs] != 3 do continue
+		preds := &function.block_predecessors[join]
+
+		for column in u32(0)..<3 {
+			pred  := preds.items[column]
+			input := ir_operand(function, Value_Id(function.extra.items[inputs + 1 + column]))
+			if pred == arm {
+				arm_input = input
+			} else if pred == block {
+				direct_input = input
+			} else {
+				guard = pred
+				fallback_input = input
+			}
+		}
+
+		if arm_input == direct_input || fallback_input == NO_VALUE || guard == NO_BLOCK || guard == join do continue
+		if first_address.index == direct_input do first_address, second_address, first, second = second_address, first_address, second, first
+		if first_address.index != arm_input || second_address.index != direct_input do continue
+		guard_branch := ir_terminator(function, guard)
+		if guard_branch == NO_VALUE || function.ops[guard_branch] != .Branch do continue
+		guard_true := Block_Id(function.operand_b[guard_branch]) == join
+		if !guard_true && Block_Id(function.operand_c[guard_branch]) != join do continue
+		if Block_Id(function.operand_c[guard_branch] if guard_true else function.operand_b[guard_branch]) != block do continue
+
+		if numbers.enter == nil {
+			// Collapsing the empty arm and splitting the guard edge preserve dominance between surviving original blocks.
+			available: bool
+			cfg, available = ir_cfg_compute(function, function.arena)
+			if !available do return changed
+			numbers, available = ir_cfg_dominance_numbers(&cfg, function.arena)
+			if !available do return changed
+		}
+		if u32(guard) >= cfg.block_count || cfg.rpo[guard] == u32(NO_BLOCK) do continue
+		guard_position := function.block_instructions[guard].count - 1
+		if !load_choice_available(function, &cfg, &numbers, address.base, guard, guard_position) do continue
+		if !load_choice_available(function, &cfg, &numbers, fallback_input, guard, guard_position) do continue
+		branch_position := list.count - 1
+		if !load_choice_available(function, &cfg, &numbers, condition, block, branch_position) do continue
+		if !load_choice_available(function, &cfg, &numbers, arm_input, block, branch_position) do continue
+		if !load_choice_available(function, &cfg, &numbers, direct_input, block, branch_position) do continue
+
+		edge := ir_block_add(function)
+		if edge == 0 do return changed
+		load_choice_share_address(function, &cfg, &numbers, block, first_position, {first, second}, {first_address, second_address})
+		selected_index := load_choice_select(function, block, condition, arm_input if arm_is_true else direct_input, direct_input if arm_is_true else arm_input, .Integer_64)
+		selected_value := load_choice_select(function, block, condition, first if arm_is_true else second, second if arm_is_true else first, function.types[load])
+		fallback_value := load_choice_append_fallback(function, edge, address, fallback_input, load)
+		edge_jump      := ir_value_new(function, .Jump, .Void, edge)
+		function.operand_a[edge_jump] = u32(join)
+		ir_block_append(function, edge, edge_jump)
+		block_list_push(function.arena, &function.block_predecessors[edge], guard)
+		if guard_true do function.operand_b[guard_branch] = u32(edge)
+		else do function.operand_c[guard_branch] = u32(edge)
+
+		function.ops[branch]       = .Jump
+		function.operand_a[branch] = u32(join)
+		function.operand_b[branch] = u32(NO_VALUE)
+		function.operand_c[branch] = u32(NO_VALUE)
+		function.block_instructions[arm].count     = 0
+		function.block_predecessors[arm].count     = 0
+		function.block_predecessors[join].count    = 2
+		function.block_predecessors[join].items[0] = block
+		function.block_predecessors[join].items[1] = edge
+		load_choice_phi_inputs(function, phi, selected_index, fallback_input)
+		value_phi := ir_value_new(function, .Phi, function.types[load], join)
+		load_choice_phi_inputs(function, value_phi, selected_value, fallback_value)
+		ir_insert_before(function, join, 0, value_phi)
+		ir_replace_with(function, load, value_phi)
+		changed = true
+	}
+
+	return changed
+}

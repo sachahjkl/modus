@@ -4,8 +4,9 @@
 #import "base:target"
 
 // Error category returned by allocator procedures and allocation helpers.
+@(error)
 Allocator_Error :: enum u8 {
-	None                 = 0,
+	None = 0,
 	Out_Of_Memory        = 1,
 	Invalid_Pointer      = 2,
 	Invalid_Argument     = 3,
@@ -14,14 +15,14 @@ Allocator_Error :: enum u8 {
 
 // Operation requested from a generic Allocator procedure callback.
 Allocator_Mode :: enum u8 {
-	Allocate            = 0,
+	Allocate = 0,
 	Allocate_Non_Zeroed = 1,
-	Resize              = 2,
-	Resize_Non_Zeroed   = 3,
-	Free                = 4,
-	Free_All            = 5,
-	Query_Features      = 6,
-	Query_Info          = 7,
+	Resize = 2,
+	Resize_Non_Zeroed = 3,
+	Free     = 4,
+	Free_All = 5,
+	Query_Features = 6,
+	Query_Info     = 7,
 }
 
 // Bit set of operations supported by an Allocator implementation, populated by `.Query_Features`.
@@ -30,43 +31,42 @@ Allocator_Mode_Set :: bit_set[Allocator_Mode]
 // Callback signature stored in `Allocator.procedure`.
 Allocator_Proc :: #type proc(
 	allocator_data: rawptr,
-	mode:           Allocator_Mode,
-	size:           int,
-	alignment:      int,
-	old_memory:     rawptr,
-	old_size:       int,
-	location:       Source_Place,
+	mode: Allocator_Mode,
+	size: int,
+	alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	location: Source_Place,
 ) -> (data: []u8, err: Allocator_Error)
 
-// No allocator: `std:os` gives the default of `context.allocator`, and a freestanding program sets one. A debug build
-// stops at the faulty allocation with the reason; a release build returns the error.
+// A debug build stops at the allocation if the caller supplies no allocator. A release build returns the error.
 @(cold)
 allocator_missing :: proc() -> Allocator_Error {
 	#if target.DEBUG {
-		panic("no allocator: import std:os, or set context.allocator")
+		panic("no allocator: pass an allocator or set context.allocator")
 	}
 	return .Invalid_Argument
 }
 
 // Allocates size zero-initialized bytes aligned to alignment using allocator.
-allocate_bytes :: proc(size: int, alignment: int = 8, allocator: Allocator = context.allocator, location := #caller_location) -> (data: []u8, err: Allocator_Error) {
+allocate_bytes :: proc(size: int, alignment: int = 8, allocator: Allocator = context.allocator, location := #caller_location) -> (data: []u8, err: Allocator_Error) #allocates {
 	// An arena serves the usual request here, with no call through the allocator (`arena_allocate_short`).
-	if allocator.procedure == transmute(rawptr)arena_allocator_proc {
-		arena := (^Arena)(allocator.data)
+	if allocator.procedure == transmute(rawptr) arena_allocator_proc {
+		arena         := (^Arena)(allocator.data)
 		from, touched := arena.used, arena.touched
 		if bytes := arena_allocate_short(arena, size, alignment); bytes != nil {
 			arena_zero_reused(arena, from, touched)
-			return bytes[:size], .None
+			return bytes[:size]
 		}
 	}
 	return allocate_by_procedure(.Allocate, size, alignment, allocator, location)
 }
 
 // Allocates size uninitialized bytes aligned to alignment using allocator.
-allocate_bytes_non_zeroed :: proc(size: int, alignment: int = 8, allocator: Allocator = context.allocator, location := #caller_location) -> (data: []u8, err: Allocator_Error) {
+allocate_bytes_non_zeroed :: proc(size: int, alignment: int = 8, allocator: Allocator = context.allocator, location := #caller_location) -> (data: []u8, err: Allocator_Error) #allocates {
 	// An arena serves the usual request here, with no call through the allocator (`arena_allocate_short`).
-	if allocator.procedure == transmute(rawptr)arena_allocator_proc {
-		if bytes := arena_allocate_short((^Arena)(allocator.data), size, alignment); bytes != nil do return bytes[:size], .None
+	if allocator.procedure == transmute(rawptr) arena_allocator_proc {
+		if bytes := arena_allocate_short((^Arena)(allocator.data), size, alignment); bytes != nil do return bytes[:size]
 	}
 	return allocate_by_procedure(.Allocate_Non_Zeroed, size, alignment, allocator, location)
 }
@@ -77,25 +77,25 @@ allocate_bytes_non_zeroed :: proc(size: int, alignment: int = 8, allocator: Allo
 @(private, force_no_inline)
 allocate_by_procedure :: proc(mode: Allocator_Mode, size: int, alignment: int, allocator: Allocator, location: Source_Place) -> (data: []u8, err: Allocator_Error) {
 	if size < 0 || alignment <= 0 || !is_power_of_two(alignment) do return nil, .Invalid_Argument
-	if size == 0 do return nil, .None
+	if size == 0 do return nil
 	if allocator.procedure == nil do return nil, allocator_missing()
-	callback := transmute(Allocator_Proc)allocator.procedure
+	callback := transmute(Allocator_Proc) allocator.procedure
 	return callback(allocator.data, mode, size, alignment, nil, 0, location)
 }
 
 // Resizes old_memory to new_size bytes using allocator, zero-initializing any grown tail.
-resize_bytes :: proc(old_memory: []u8, new_size: int, alignment: int = 8, allocator: Allocator = context.allocator, location := #caller_location) -> (data: []u8, err: Allocator_Error) {
+resize_bytes :: proc(old_memory: []u8, new_size: int, alignment: int = 8, allocator: Allocator = context.allocator, location := #caller_location) -> (data: []u8, err: Allocator_Error) #allocates {
 	if new_size < 0 || alignment <= 0 || !is_power_of_two(alignment) do return nil, .Invalid_Argument
 	if allocator.procedure == nil do return nil, allocator_missing()
-	callback := transmute(Allocator_Proc)allocator.procedure
+	callback := transmute(Allocator_Proc) allocator.procedure
 	return callback(allocator.data, .Resize, new_size, alignment, raw_data(old_memory), len(old_memory), location)
 }
 
 // Resizes old_memory to new_size bytes using allocator without zero-initializing grown bytes.
-resize_bytes_non_zeroed :: proc(old_memory: []u8, new_size: int, alignment: int = 8, allocator: Allocator = context.allocator, location := #caller_location) -> (data: []u8, err: Allocator_Error) {
+resize_bytes_non_zeroed :: proc(old_memory: []u8, new_size: int, alignment: int = 8, allocator: Allocator = context.allocator, location := #caller_location) -> (data: []u8, err: Allocator_Error) #allocates {
 	if new_size < 0 || alignment <= 0 || !is_power_of_two(alignment) do return nil, .Invalid_Argument
 	if allocator.procedure == nil do return nil, allocator_missing()
-	callback := transmute(Allocator_Proc)allocator.procedure
+	callback := transmute(Allocator_Proc) allocator.procedure
 	return callback(allocator.data, .Resize_Non_Zeroed, new_size, alignment, raw_data(old_memory), len(old_memory), location)
 }
 
@@ -145,36 +145,36 @@ make_slice_non_zeroed :: proc($T: typeid, count: int, allocator: Allocator = con
 // Frees a single value previously allocated with `new` or `new_clone`.
 free_ptr :: proc(ptr: ^$T, allocator: Allocator = context.allocator, location := #caller_location) {
 	if allocator.procedure == nil || ptr == nil || size_of(T) == 0 do return
-	callback := transmute(Allocator_Proc)allocator.procedure
-	_, _ = callback(allocator.data, .Free, 0, 1, rawptr(ptr), size_of(T), location)
+	callback := transmute(Allocator_Proc) allocator.procedure
+	_, _      = callback(allocator.data, .Free, 0, 1, rawptr(ptr), size_of(T), location)
 }
 
 // Frees a slice previously allocated with `make_slice`, `make_slice_non_zeroed`, or `allocate_bytes`.
-free_slice :: proc(items: []$T, allocator: Allocator = context.allocator, location := #caller_location) {
+free_slice :: proc(items: [] $T, allocator: Allocator = context.allocator, location := #caller_location) {
 	if allocator.procedure == nil || len(items) == 0 || raw_data(items) == nil || size_of(T) == 0 do return
-	callback := transmute(Allocator_Proc)allocator.procedure
-	_, _ = callback(allocator.data, .Free, 0, 1, raw_data(items), len(items) * size_of(T), location)
+	callback := transmute(Allocator_Proc) allocator.procedure
+	_, _      = callback(allocator.data, .Free, 0, 1, raw_data(items), len(items) * size_of(T), location)
 }
 
 // Frees a string previously allocated using allocator.
 free_string :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) {
 	if allocator.procedure == nil || len(text) == 0 || raw_data(text) == nil do return
-	callback := transmute(Allocator_Proc)allocator.procedure
-	_, _ = callback(allocator.data, .Free, 0, 1, raw_data(text), len(text), location)
+	callback := transmute(Allocator_Proc) allocator.procedure
+	_, _      = callback(allocator.data, .Free, 0, 1, raw_data(text), len(text), location)
 }
 
 // Frees a pointer, slice, or string previously allocated using allocator.
-free :: proc{free_ptr, free_slice, free_string}
+free :: proc { free_ptr, free_slice, free_string }
 
 // Frees all allocations owned by allocator when supported by the backing allocator.
 free_all :: proc(allocator: Allocator = context.allocator, location := #caller_location) {
 	if allocator.procedure == nil do return
-	callback := transmute(Allocator_Proc)allocator.procedure
-	_, _ = callback(allocator.data, .Free_All, 0, 1, nil, 0, location)
+	callback := transmute(Allocator_Proc) allocator.procedure
+	_, _      = callback(allocator.data, .Free_All, 0, 1, nil, 0, location)
 }
 
 // Reinterprets a typed slice items as a byte slice covering its raw element storage.
-slice_to_bytes :: proc "contextless" (items: []$Element) -> []u8 {
+slice_to_bytes :: proc "contextless" (items: [] $Element) -> []u8 {
 	byte_count := len(items) * size_of(Element)
 	if byte_count == 0 do return nil
 	return ([^]u8)(raw_data(items))[:byte_count]
@@ -195,7 +195,7 @@ compare_ptrs :: proc "contextless" (left: rawptr, right: rawptr, count: int) -> 
 }
 
 // Sets every byte of items to zero.
-zero_slice :: proc "contextless" (items: []$Element) {
+zero_slice :: proc "contextless" (items: [] $Element) {
 	if len(items) == 0 || size_of(Element) == 0 || raw_data(items) == nil do return
 	intrinsics.mem_zero(raw_data(items), len(items) * size_of(Element))
 }
@@ -204,8 +204,9 @@ zero_slice :: proc "contextless" (items: []$Element) {
 // release optimizations never eliminate clearing of sensitive buffers.
 zero_explicit :: proc "contextless" (pointer: rawptr, size: int) {
 	if pointer == nil || size <= 0 do return
-	base := uintptr(pointer)
+	base   := uintptr(pointer)
 	offset := 0
+
 	for offset < size {
 		intrinsics.volatile_store((^u8)(base + uintptr(offset)), u8(0))
 		offset += 1
@@ -215,110 +216,133 @@ zero_explicit :: proc "contextless" (pointer: rawptr, size: int) {
 @(private)
 arena_allocator_proc :: proc(
 	allocator_data: rawptr,
-	mode:           Allocator_Mode,
-	size:           int,
-	alignment:      int,
-	old_memory:     rawptr,
-	old_size:       int,
-	location:       Source_Place,
+	mode: Allocator_Mode,
+	size: int,
+	alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	location: Source_Place,
 ) -> (data: []u8, err: Allocator_Error) {
-	arena := (^Arena)(allocator_data)
+	arena    := (^Arena)(allocator_data)
+	required := 0
+	data, err = arena_allocator_request(arena, mode, size, alignment, old_memory, old_size, &required)
+	if required == 0 || !arena_grow(arena, required) do return data, err
+	return arena_allocator_request(arena, mode, size, alignment, old_memory, old_size, nil)
+}
+
+@(private, nonblocking)
+fixed_arena_allocator_proc :: proc(
+	allocator_data: rawptr,
+	mode: Allocator_Mode,
+	size: int,
+	alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	location: Source_Place,
+) -> (data: []u8, err: Allocator_Error) {
+	return arena_allocator_request((^Arena)(allocator_data), mode, size, alignment, old_memory, old_size, nil)
+}
+
+// Only the caller can grow the arena. Even an untaken growth call requires a contextless callback guard.
+@(private)
+arena_allocator_request :: proc(
+	arena: ^Arena,
+	mode: Allocator_Mode,
+	size: int,
+	alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	required: ^int,
+) -> (data: []u8, err: Allocator_Error) {
 	if arena == nil do return nil, .Invalid_Argument
 
 	switch mode {
-	case .Allocate:
+	case .Allocate, .Allocate_Non_Zeroed, .Resize, .Resize_Non_Zeroed:
 		if size < 0 do return nil, .Invalid_Argument
-		if size == 0 do return nil, .None
-		if alignment < 0 || (alignment > 0 && !is_power_of_two(alignment)) do return nil, .Invalid_Argument
-		slice, allocated := arena_allocate_bytes(arena, size, alignment)
-		if !allocated do return nil, .Out_Of_Memory
-		return slice, .None
-	case .Allocate_Non_Zeroed:
-		if size < 0 do return nil, .Invalid_Argument
-		if size == 0 do return nil, .None
-		if alignment < 0 || (alignment > 0 && !is_power_of_two(alignment)) do return nil, .Invalid_Argument
-		slice, allocated := arena_allocate_bytes_uninitialized(arena, size, alignment)
-		if !allocated do return nil, .Out_Of_Memory
-		return slice, .None
-	case .Resize, .Resize_Non_Zeroed:
-		if size < 0 do return nil, .Invalid_Argument
+		resize  := mode == .Resize || mode == .Resize_Non_Zeroed
+		has_old := resize && old_memory != nil && old_size > 0
+		base    := uintptr(raw_data(arena.buffer))
+		address := uintptr(old_memory)
+		last    := has_old && address >= base && address - base <= uintptr(arena.used) &&
+		old_size == arena.used - int(address - base)
 		if size == 0 {
-			if old_memory != nil && old_size > 0 {
-				base_address := uintptr(raw_data(arena.buffer))
-				old_address := uintptr(old_memory)
-				if old_address >= base_address && old_address + uintptr(old_size) == base_address + uintptr(arena.used) {
-					arena.used = int(old_address - base_address)
-				}
-			}
-			return nil, .None
+			if last do arena.used -= old_size
+			return nil
 		}
-		if alignment < 0 || (alignment > 0 && !is_power_of_two(alignment)) do return nil, .Invalid_Argument
-		if old_memory == nil || old_size <= 0 {
-			if mode == .Resize {
-				slice, allocated := arena_allocate_bytes(arena, size, alignment)
-				if !allocated do return nil, .Out_Of_Memory
-				return slice, .None
+		effective_alignment := alignment if alignment != 0 else 1
+		if !is_power_of_two(effective_alignment) do return nil, .Invalid_Argument
+		zeroed := mode == .Allocate || mode == .Resize
+		if last && (address & uintptr(effective_alignment - 1)) == 0 {
+			start := arena.used - old_size
+			if size > len(arena.buffer) - start {
+				if required != nil && size <= arena.reserved - start do required^ = start + size
+				return nil, .Out_Of_Memory
 			}
-			slice, allocated := arena_allocate_bytes_uninitialized(arena, size, alignment)
-			if !allocated do return nil, .Out_Of_Memory
-			return slice, .None
+			arena.used = start + size
+			if arena.used > arena.touched do arena.touched = arena.used
+			grown := arena.buffer[start:arena.used]
+			if zeroed && size > old_size do bytes_zero(grown[old_size:])
+			return grown
 		}
-		base_address := uintptr(raw_data(arena.buffer))
-		old_address := uintptr(old_memory)
-		effective_alignment := alignment if alignment > 0 else 1
-		if old_address >= base_address && old_address + uintptr(old_size) == base_address + uintptr(arena.used) && (old_address & uintptr(effective_alignment - 1)) == 0 {
-			start_offset := int(old_address - base_address)
-			if size <= len(arena.buffer) - start_offset || (size <= arena.reserved - start_offset && arena_grow(arena, start_offset + size)) {
-				arena.used = start_offset + size
-				if arena.used > arena.touched do arena.touched = arena.used
-				grown := arena.buffer[start_offset : start_offset + size]
-				if mode == .Resize && size > old_size {
-					bytes_zero(grown[old_size:size])
-				}
-				return grown, .None
+
+		from, touched := arena.used, arena.touched
+		fresh: []u8
+		if bytes := arena_allocate_short(arena, size, effective_alignment); bytes != nil {
+			fresh = bytes[:size]
+			if zeroed && !has_old do arena_zero_reused(arena, from, touched)
+		} else {
+			if required != nil {
+				start := align_forward(int(base) + from, effective_alignment) - int(base)
+				if start >= from && size <= arena.reserved - start do required^ = start + size
 			}
 			return nil, .Out_Of_Memory
 		}
-		fresh, allocated := arena_allocate_bytes_uninitialized(arena, size, alignment)
-		if !allocated do return nil, .Out_Of_Memory
-		copy_count := old_size
-		if size < copy_count do copy_count = size
-		if copy_count > 0 {
+		if has_old {
+			copy_count := old_size if old_size < size else size
 			_ = bytes_copy(fresh[:copy_count], ([^]u8)(old_memory)[:copy_count])
+			if zeroed && size > copy_count do bytes_zero(fresh[copy_count:])
 		}
-		if mode == .Resize && size > copy_count {
-			bytes_zero(fresh[copy_count:size])
-		}
-		return fresh, .None
+		return fresh
 	case .Free:
 		if old_memory != nil && old_size > 0 {
 			base_address := uintptr(raw_data(arena.buffer))
-			old_address := uintptr(old_memory)
+			old_address  := uintptr(old_memory)
 			if old_address >= base_address && old_address + uintptr(old_size) == base_address + uintptr(arena.used) {
 				arena.used = int(old_address - base_address)
 			}
 		}
-		return nil, .None
+		return nil
 	case .Free_All:
 		arena_clear(arena)
-		return nil, .None
+		return nil
 	case .Query_Features:
 		if old_memory != nil {
 			(^Allocator_Mode_Set)(old_memory)^ = {.Allocate, .Allocate_Non_Zeroed, .Resize, .Resize_Non_Zeroed, .Free, .Free_All, .Query_Features}
 		}
-		return nil, .None
+		return nil
 	case .Query_Info:
 		return nil, .Mode_Not_Implemented
 	}
 	return nil, .Mode_Not_Implemented
 }
 
+// Returns an Allocator that uses only the current buffer of arena. Allocation and resize
+// return .Out_Of_Memory instead of committing pages, even if arena.commit changes later.
+// Use it in a nonblocking scope. The allocator shares the cursor and marks of arena.
+fixed_arena_allocator :: proc(arena: ^Arena) -> Allocator {
+	if arena == nil do return Allocator {}
+	return Allocator {
+		procedure = transmute(rawptr) fixed_arena_allocator_proc,
+		data      = rawptr(arena),
+	}
+}
+
 // Wraps arena as a freestanding Allocator suitable for `context.allocator`,
 // `collections.Array`, `collections.Map`, `slice.clone`, and `strings.Builder`.
 arena_allocator :: proc(arena: ^Arena) -> Allocator {
-	if arena == nil do return Allocator{}
-	return Allocator{
-		procedure = transmute(rawptr)arena_allocator_proc,
+	if arena == nil do return Allocator {}
+	return Allocator {
+		procedure = transmute(rawptr) arena_allocator_proc,
 		data      = rawptr(arena),
 	}
 }

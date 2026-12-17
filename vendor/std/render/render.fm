@@ -1,0 +1,255 @@
+#module render
+
+// Draw with software or a graphics driver. Present a window or read back BGRA8 pixels.
+//
+// ```formula
+// #module example
+//
+// #import "std:render"
+//
+// main :: proc() -> int {
+// 	pixels: [6][4]f32
+// 	renderer, error := render.init(render.Config{backend = .Software, width = 3, height = 2, pixels = pixels[:]})
+// 	assert(error == .None)
+// 	render.clear(&renderer, [4]f32{})
+// 	render.fill_rectangle(&renderer, render.Rect{-1, 0, 2, 2}, [4]f32{1, 0, 0, 0.5})
+// 	render.fill_rectangle(&renderer, render.Rect{1, 1, 4, 3}, [4]f32{0, 0, 1, 0.5})
+// 	output: [24]u8
+// 	assert(render.write_bgra8(&renderer, output[:]))
+// 	expected := [24]u8{
+// 		0, 0, 128, 128, 0, 0, 128, 128, 0, 0, 0, 0,
+// 		0, 0, 128, 128, 128, 0, 64, 191, 128, 0, 0, 128,
+// 	}
+// 	assert(output == expected)
+// 	return 0
+// }
+// ```
+
+#import "std:render/device"
+
+Backend :: device.Backend
+Driver :: device.Driver
+Surface :: device.Surface
+
+// Result of initializing a renderer.
+@(error)
+Error :: enum u8 {
+	None = 0,
+	Unsupported_Backend = 1,
+	Invalid_Dimensions  = 2,
+	Buffer_Too_Small    = 3,
+	Device_Unavailable  = 4,
+	Out_Of_Memory       = 5,
+}
+
+// Supply pixels for immediate software rendering or a driver for tiles, Vulkan or Direct3D 12.
+Config :: struct {
+	backend: Backend,
+	width:   int,
+	height:  int,
+	pixels:  [][4]f32,
+	driver:  Driver,
+}
+
+// A renderer borrows software pixels or owns a device. Release it with `destroy`.
+Renderer :: struct {
+	width:    int,
+	height:   int,
+	pixels:   [][4]f32,
+	commands: ^Commands,
+}
+
+// Half-open bounds in pixels, measured from the top left of the frame.
+Rect :: struct {
+	left:   int,
+	top:    int,
+	right:  int,
+	bottom: int,
+}
+
+// Borrows the visible pixels without changing their values.
+// Keep the pixel storage alive and synchronize access to it.
+// Clear the frame before drawing unless it already holds valid premultiplied RGBA.
+init :: proc(config: Config, allocator: Allocator = context.allocator) -> (Renderer, Error) {
+	if config.driver.backend != config.backend do return {}, .Unsupported_Backend
+	if config.width <= 0 || config.height <= 0 do return Renderer {}, .Invalid_Dimensions
+	if config.backend != .Software || config.driver.open != nil do return open_device(config, allocator)
+	if config.width > len(config.pixels) / config.height do return Renderer {}, .Buffer_Too_Small
+	pixel_count := config.width * config.height
+	return Renderer {width = config.width, height = config.height, pixels = config.pixels[:pixel_count]}
+}
+
+// Replaces all visible pixels with `color`, a straight RGBA color in sRGB values.
+clear :: proc "contextless" (renderer: ^Renderer, color: [4]f32) {
+	pixel := premultiply(color)
+	if renderer.commands != nil {
+		reset_commands(renderer.commands, pixel)
+		return
+	}
+	clear_premultiplied(renderer, pixel)
+}
+
+// Replaces a software frame with a premultiplied pixel.
+clear_premultiplied :: proc "contextless" (renderer: ^Renderer, pixel: [4]f32) {
+	solid_rows(renderer.pixels, len(renderer.pixels), len(renderer.pixels), 1, pixel, true)
+}
+
+// Composites a straight RGBA color in sRGB values over the clipped rectangle.
+fill_rectangle :: proc(renderer: ^Renderer, rectangle: Rect, color: [4]f32) {
+	left   := max(rectangle.left, 0)
+	top    := max(rectangle.top, 0)
+	right  := min(rectangle.right, renderer.width)
+	bottom := min(rectangle.bottom, renderer.height)
+	if left >= right || top >= bottom do return
+
+	source := premultiply(color)
+	if source[3] == 0 do return
+	if renderer.commands != nil {
+		_ = record(renderer.commands, .Solid, {left, top, right, bottom}, rectangle, source)
+		return
+	}
+	fill_premultiplied(renderer, {left, top, right, bottom}, source)
+}
+
+// Composites a premultiplied color over a nonempty, clipped software area.
+fill_premultiplied :: proc "contextless" (renderer: ^Renderer, area: Rect, source: [4]f32) {
+	if source[3] == 0 do return
+	start := area.top * renderer.width + area.left
+	if source[3] == 1 {
+		solid_rows(renderer.pixels[start:], renderer.width, area.right - area.left, area.bottom - area.top, source, true)
+	} else {
+		solid_rows(renderer.pixels[start:], renderer.width, area.right - area.left, area.bottom - area.top, source, false)
+	}
+}
+
+// Composites a straight RGBA color through the row-major 8-bit coverage mask at `bounds`.
+// `clip` limits writes without changing the mask origin. Extra mask bytes are ignored.
+// Returns false before writing if the bounds or storage are invalid.
+draw_mask :: proc(renderer: ^Renderer, bounds: Rect, clip: Rect, mask: []u8, color: [4]f32) -> bool {
+	mask_width  := i128(bounds.right) - i128(bounds.left)
+	mask_height := i128(bounds.bottom) - i128(bounds.top)
+	if mask_width <= 0 || mask_height <= 0 || mask_height > i128(len(mask)) do return false
+	if mask_width > i128(len(mask) / int(mask_height)) do return false
+
+	left   := max(max(bounds.left, clip.left), 0)
+	top    := max(max(bounds.top, clip.top), 0)
+	right  := min(min(bounds.right, clip.right), renderer.width)
+	bottom := min(min(bounds.bottom, clip.bottom), renderer.height)
+	if left >= right || top >= bottom do return true
+	if renderer.commands != nil {
+		return record(renderer.commands, .Mask, {left, top, right, bottom}, bounds, premultiply(color),
+			bytes = mask[:int(mask_width * mask_height)], width = int(mask_width), height = int(mask_height))
+	}
+	if renderer.width > len(renderer.pixels) / renderer.height do return false
+
+	mask_premultiplied(renderer, bounds, {left, top, right, bottom}, mask, premultiply(color))
+	return true
+}
+
+// Composites a validated mask over a nonempty software area clipped to the mask and frame.
+mask_premultiplied :: proc "contextless" (renderer: ^Renderer, bounds, area: Rect, mask: []u8, source: [4]f32) {
+	stride := bounds.right - bounds.left
+	start  := (area.top - bounds.top) * stride + (area.left - bounds.left)
+	pixels := renderer.pixels[area.top * renderer.width + area.left:]
+	mask_rows(pixels, renderer.width, area.right - area.left, area.bottom - area.top, mask[start:], stride, source)
+}
+
+// Writes premultiplied BGRA8 to separate storage. Use a zero stride for tight packing.
+// Returns false before writing if the dimensions, pixel count, stride, or output length are invalid.
+// Row padding and spare output bytes keep their values.
+write_bgra8 :: proc(renderer: ^Renderer, output: []u8, stride_bytes: int = 0) -> bool {
+	if renderer.width <= 0 || renderer.height <= 0 do return false
+	if renderer.width > len(output) / 4 do return false
+	row_bytes := renderer.width * 4
+	stride    := stride_bytes
+	if stride == 0 do stride = row_bytes
+	if stride < row_bytes do return false
+	if renderer.height - 1 > (len(output) - row_bytes) / stride do return false
+	if renderer.commands != nil do return submit(renderer, output, stride)
+	if renderer.width > len(renderer.pixels) / renderer.height do return false
+
+	native_one    := u32(1)
+	little_endian := (^u8)(&native_one)^ == 1
+	span_count    := renderer.height
+	span_width    := renderer.width
+	if stride == row_bytes {
+		span_count = 1
+		span_width = renderer.width * renderer.height
+	}
+
+	cache: Bgra8_Cache
+
+	for span in 0..<span_count {
+		pixel_start := span * span_width
+		pixels      := renderer.pixels[pixel_start:pixel_start + span_width]
+		destination := ([^]u8)(&output[span * stride])
+		if little_endian && uintptr(destination) % align_of(u32) == 0 {
+			encode_pixels(pixels, destination, &cache, true)
+		} else {
+			encode_pixels(pixels, destination, &cache, false)
+		}
+	}
+
+	return true
+}
+
+@(private)
+Bgra8_Cache :: struct {
+	pixel: [4]f32,
+	word:  u32,
+}
+
+// The scalar encoder handles incomplete batches after the caller validates the output.
+@(private)
+write_bgra8_span :: proc "contextless" (pixels: [][4]f32, destination: [^]u8, cache: ^Bgra8_Cache, $packed_store: bool) {
+	previous := cache.pixel
+	word     := cache.word
+
+	for pixel, index in pixels {
+		if pixel != previous {
+			previous = pixel
+			word     = pack_bgra8(pixel)
+		}
+		#if packed_store {
+			words       := ([^]u32)(destination)
+			words[index] = word
+		} else {
+			offset := index * 4
+			destination[offset]     = u8(word)
+			destination[offset + 1] = u8(word >> 8)
+			destination[offset + 2] = u8(word >> 16)
+			destination[offset + 3] = u8(word >> 24)
+		}
+	}
+
+	cache.pixel = previous
+	cache.word  = word
+}
+
+@(private)
+pack_bgra8 :: #force_inline proc "contextless" (pixel: [4]f32) -> u32 {
+	return u32(channel_byte(pixel[2])) | (u32(channel_byte(pixel[1])) << 8) |
+	(u32(channel_byte(pixel[0])) << 16) | (u32(channel_byte(pixel[3])) << 24)
+}
+
+@(private)
+clamp_channel :: #force_inline proc "contextless" (value: f32) -> f32 {
+	// The lower bound is selected when the comparison with NaN is unordered.
+	return clamp(value, 0.0, 1.0)
+}
+
+@(private)
+premultiply :: proc "contextless" (color: [4]f32) -> [4]f32 {
+	alpha := clamp_channel(color[3])
+	return [4]f32 {
+		clamp_channel(color[0]) * alpha,
+		clamp_channel(color[1]) * alpha,
+		clamp_channel(color[2]) * alpha,
+		alpha,
+	}
+}
+
+@(private, simd_bytes = 16)
+channel_byte :: proc "contextless" (value: f32) -> u8 {
+	return u8(clamp_channel(value) * 255.0 + 0.5)
+}

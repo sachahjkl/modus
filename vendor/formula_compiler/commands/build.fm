@@ -1,10 +1,10 @@
 #module commands
 
-// Build, check, run, code dump, `--test`, and `--impure` orchestration,
-// host x86-64-v3 ISA detection, and temporary child-process execution.
+// Build, check, run, code dump, `--test`, `--impure`, and temporary child-process execution.
 
 #import "base:intrinsics"
 #import "base:target"
+#import "std:binary/elf"
 #import "std:binary/pe"
 #import "std:memory"
 #import "std:os"
@@ -13,128 +13,64 @@
 #import "std:sys/linux"
 #import "std:sys/windows"
 #import "std:lang/parser"
+#import "../buildcache"
 #import "../checker"
 #import "../codegen"
 #import "../trace"
 
-WIN_PF_AVX2_INSTRUCTIONS_AVAILABLE :: u32(40)
-CPUINFO_PATH_BUF_SIZE              :: 16
-CPUINFO_BUF_SIZE                   :: 4096
-MS_PER_SEC                         :: 1000
-NS_PER_MS                          :: 1_000_000
-NS_PER_SEC                         :: 1_000_000_000
-WIN_TERMINATE_WAIT_MS              :: u32(2000)
-EXIT_CODE_TIMEOUT                  :: 124
-EXIT_CODE_EXEC_FAILED              :: 127
-EXIT_CODE_SIGNAL_BASE              :: 128
-WAIT_SIGNAL_MASK                   :: 0x7F
-WAIT_EXIT_STATUS_SHIFT             :: 8
-WAIT_EXIT_STATUS_MASK              :: 0xFF
-TEMP_HARNESS_SLACK_BYTES           :: 4096
-
-#if target.OS == .Windows {
-	#foreign _ {
-		IsProcessorFeaturePresent :: proc "win64" (feature: u32) -> windows.BOOL ---
-	}
-}
-
-// Detects x86-64-v3 host support (AVX2, FMA3, BMI1, BMI2, POPCNT, LZCNT/ABM)
-// without inline assembly so the zero-C bootstrap seed (`fm2`) compiles `src/driver`.
-detect_host_x86_64_v3 :: proc() -> bool {
-	#if target.OS == .Windows {
-		// PF_AVX2_INSTRUCTIONS_AVAILABLE (40) implies AVX2 + FMA3 + BMI1/2 + POPCNT + LZCNT.
-		return bool(IsProcessorFeaturePresent(WIN_PF_AVX2_INSTRUCTIONS_AVAILABLE))
-	} else {
-		path_buf: [CPUINFO_PATH_BUF_SIZE]u8
-		path_str := "/proc/cpuinfo"
-		for i in 0 ..< len(path_str) {
-			path_buf[i] = path_str[i]
-		}
-		path_buf[len(path_str)] = 0
-		open_flags := uintptr(u32(linux.O_RDONLY | linux.O_CLOEXEC))
-		fd := i64(intrinsics.syscall(linux.SYS_OPENAT, uintptr(i64(linux.AT_FDCWD)), uintptr(&path_buf[0]), open_flags, 0))
-		if fd < 0 do return false
-		buf: [CPUINFO_BUF_SIZE]u8
-		total := 0
-		for total < len(buf) {
-			got := i64(intrinsics.syscall(linux.SYS_READ, uintptr(fd), uintptr(&buf[total]), uintptr(len(buf) - total)))
-			if got <= 0 do break
-			total += int(got)
-		}
-		_ = intrinsics.syscall(linux.SYS_CLOSE, uintptr(fd))
-		if total <= 0 do return false
-		text := transmute(string)(buf[:total])
-		pos := 0
-		for pos < total {
-			line_start := pos
-			for pos < total && buf[pos] != '\n' do pos += 1
-			line := text[line_start:pos]
-			if pos < total do pos += 1
-			if !strings.has_prefix(line, "flags") do continue
-			colon := strings.index_byte(line, ':')
-			if colon < 0 do continue
-			rest := line[colon + 1:]
-			rbytes := transmute([]u8)rest
-			has_avx2 := false
-			has_fma := false
-			has_bmi1 := false
-			has_bmi2 := false
-			has_popcnt := false
-			has_abm := false
-			i := 0
-			for i < len(rbytes) {
-				for i < len(rbytes) && (rbytes[i] == ' ' || rbytes[i] == '\t' || rbytes[i] == '\r') do i += 1
-				wstart := i
-				for i < len(rbytes) && rbytes[i] != ' ' && rbytes[i] != '\t' && rbytes[i] != '\r' do i += 1
-				if i > wstart {
-					word := rest[wstart:i]
-					if word == "avx2" do has_avx2 = true
-					else if word == "fma" do has_fma = true
-					else if word == "bmi1" do has_bmi1 = true
-					else if word == "bmi2" do has_bmi2 = true
-					else if word == "popcnt" do has_popcnt = true
-					else if word == "abm" || word == "lzcnt" do has_abm = true
-				}
-			}
-			return has_avx2 && has_fma && has_bmi1 && has_bmi2 && has_popcnt && has_abm
-		}
-		return false
-	}
-}
+MS_PER_SEC :: 1000
+NS_PER_MS :: 1_000_000
+NS_PER_SEC :: 1_000_000_000
+WIN_TERMINATE_WAIT_MS :: u32(2000)
+EXIT_CODE_TIMEOUT :: 124
+EXIT_CODE_EXEC_FAILED :: 127
+EXIT_CODE_SIGNAL_BASE :: 128
+WAIT_SIGNAL_MASK :: 0x7F
+WAIT_EXIT_STATUS_SHIFT :: 8
+WAIT_EXIT_STATUS_MASK :: 0xFF
+TEMP_HARNESS_SLACK_BYTES :: 4096
 
 win_append_quoted_arg :: proc(b: ^strings.Builder, arg: string) {
-	bytes := transmute([]u8)arg
+	bytes        := transmute([]u8) arg
 	needs_quotes := len(bytes) == 0
+
 	for ch in bytes {
 		if ch == ' ' || ch == '\t' || ch == '"' {
 			needs_quotes = true
 			break
 		}
 	}
+
 	if !needs_quotes {
 		_, _ = strings.builder_write_string(b, arg)
 		return
 	}
 	_ = strings.builder_write_byte(b, '"')
 	backslashes := 0
+
 	for ch in bytes {
 		if ch == '\\' {
 			backslashes += 1
 		} else if ch == '"' {
-			for _ in 0 ..< backslashes * 2 + 1 do _ = strings.builder_write_byte(b, '\\')
+			for _ in 0..<backslashes * 2 + 1 do _ = strings.builder_write_byte(b, '\\')
+
 			_ = strings.builder_write_byte(b, '"')
 			backslashes = 0
 		} else {
-			for _ in 0 ..< backslashes do _ = strings.builder_write_byte(b, '\\')
+			for _ in 0..<backslashes do _ = strings.builder_write_byte(b, '\\')
+
 			backslashes = 0
 			_ = strings.builder_write_byte(b, ch)
 		}
 	}
-	for _ in 0 ..< backslashes * 2 do _ = strings.builder_write_byte(b, '\\')
+
+	for _ in 0..<backslashes * 2 do _ = strings.builder_write_byte(b, '\\')
+
 	_ = strings.builder_write_byte(b, '"')
 }
 
 // Executes a temporary executable with an optional timeout (seconds), then deletes it.
+@(contract = "blocking")
 exec_and_unlink :: proc(arena: ^memory.Arena, bin_path: string, extra_args: []string, envp: [^][^]u8, timeout_secs: u64) -> (exit_code: int, ok: bool) {
 	#if target.OS == .Windows {
 		_ = envp
@@ -145,10 +81,12 @@ exec_and_unlink :: proc(arena: ^memory.Arena, bin_path: string, extra_args: []st
 		}
 		cb := strings.builder_make(0, memory.arena_allocator(arena))
 		win_append_quoted_arg(&cb, bin_path)
+
 		for arg in extra_args {
 			_ = strings.builder_write_byte(&cb, ' ')
 			win_append_quoted_arg(&cb, arg)
 		}
+
 		wcmd, _, wcok := checker.win_utf8_to_utf16(arena, strings.to_string(&cb), false)
 		if !wcok {
 			_ = os.remove(bin_path)
@@ -183,17 +121,19 @@ exec_and_unlink :: proc(arena: ^memory.Arena, bin_path: string, extra_args: []st
 
 		argv_raw, argv_ok := memory.arena_allocate_bytes(arena, (len(extra_args) + 2) * size_of([^]u8), align_of([^]u8))
 		if !argv_ok do return 1, false
-		argv_buf := ([^][^]u8)(raw_data(argv_raw))[:len(extra_args) + 2]
+		argv_buf   := ([^][^]u8)(raw_data(argv_raw))[:len(extra_args) + 2]
 		argv_buf[0] = cpath
-		argc := 1
+		argc       := 1
+
 		for arg in extra_args {
 			argv_buf[argc] = to_cstr(arena, arg)
 			argc += 1
 		}
+
 		argv_buf[argc] = nil
 		fallback_envp: [1][^]u8
 		fallback_envp[0] = nil
-		exec_envp := envp if envp != nil else raw_data(fallback_envp[:])
+		exec_envp       := envp if envp != nil else raw_data(fallback_envp[:])
 
 		pid := linux.process_fork()
 		if pid < 0 {
@@ -205,24 +145,26 @@ exec_and_unlink :: proc(arena: ^memory.Arena, bin_path: string, extra_args: []st
 			_ = intrinsics.syscall(linux.SYS_EXIT, EXIT_CODE_EXEC_FAILED)
 		}
 
-		status: i32 = 0
+		status: i32
 		if timeout_secs == 0 {
 			_ = intrinsics.syscall(linux.SYS_WAIT4, uintptr(pid), uintptr(&status), 0, 0)
 		} else {
-			deadline := os.monotonic_nanoseconds() + i64(timeout_secs) * NS_PER_SEC
-			wnohang := uintptr(u32(1) << u32(linux.Wait_Option.WNOHANG))
+			deadline  := os.monotonic_nanoseconds() + i64(timeout_secs) * NS_PER_SEC
+			wnohang   := uintptr(u32(1) << u32(linux.Wait_Option.WNOHANG))
 			timed_out := false
+
 			for {
 				got := i64(intrinsics.syscall(linux.SYS_WAIT4, uintptr(pid), uintptr(&status), wnohang, 0))
 				if got == pid || got < 0 do break
 				if os.monotonic_nanoseconds() >= deadline {
 					timed_out = true
-					_ = intrinsics.syscall(linux.SYS_KILL, uintptr(pid), uintptr(u32(linux.Signal.SIGKILL)))
-					_ = intrinsics.syscall(linux.SYS_WAIT4, uintptr(pid), uintptr(&status), 0, 0)
+					_         = intrinsics.syscall(linux.SYS_KILL, uintptr(pid), uintptr(u32(linux.Signal.SIGKILL)))
+					_         = intrinsics.syscall(linux.SYS_WAIT4, uintptr(pid), uintptr(&status), 0, 0)
 					break
 				}
 				_ = linux.sleep_nanoseconds(NS_PER_MS)
 			}
+
 			if timed_out {
 				_ = os.remove(bin_path)
 				return EXIT_CODE_TIMEOUT, true
@@ -246,68 +188,112 @@ make_temp_bin_path :: proc(arena: ^memory.Arena, tag: string, seq: int) -> strin
 			tmp_dir, ok = checker.sys_get_env(arena, "TMP")
 		}
 		if !ok || len(tmp_dir) == 0 do tmp_dir = "."
-		b := strings.builder_make(0, memory.arena_allocator(arena))
+		b   := strings.builder_make(0, memory.arena_allocator(arena))
 		_, _ = strings.builder_write_string(&b, tmp_dir)
 		if !checker.path_is_sep(tmp_dir[len(tmp_dir) - 1]) do _ = strings.builder_write_byte(&b, '/')
 		_, _ = strings.builder_write_string(&b, "fm_selfhost_")
 		_, _ = strings.builder_write_string(&b, tag)
-		_ = strings.builder_write_byte(&b, '_')
+		_    = strings.builder_write_byte(&b, '_')
 		_, _ = strings.builder_write_i64(&b, pid)
-		_ = strings.builder_write_byte(&b, '_')
+		_    = strings.builder_write_byte(&b, '_')
 		_, _ = strings.builder_write_i64(&b, i64(seq))
 		_, _ = strings.builder_write_string(&b, ".exe")
 		return strings.to_string(&b)
 	} else {
-		b := strings.builder_make(0, memory.arena_allocator(arena))
+		b   := strings.builder_make(0, memory.arena_allocator(arena))
 		_, _ = strings.builder_write_string(&b, "/tmp/fm_selfhost_")
 		_, _ = strings.builder_write_string(&b, tag)
-		_ = strings.builder_write_byte(&b, '_')
+		_    = strings.builder_write_byte(&b, '_')
 		_, _ = strings.builder_write_i64(&b, pid)
-		_ = strings.builder_write_byte(&b, '_')
+		_    = strings.builder_write_byte(&b, '_')
 		_, _ = strings.builder_write_i64(&b, i64(seq))
 		return strings.to_string(&b)
 	}
 }
 
-emit_host_executable :: proc(arena: ^memory.Arena, program: ^checker.Program, output_path: string, release_mode: bool, no_simd: bool) -> bool {
+emit_host_executable :: proc(arena: ^memory.Arena, program: ^checker.Program, output_path: string, release_mode: bool, no_simd: bool, output: ^Executable_Output = nil) -> bool {
 	#if target.OS == .Windows {
-		return codegen.emit_windows_pe(arena, program, output_path, release_mode, no_simd)
+		return codegen.emit_windows_pe(arena, program, output_path, release_mode, no_simd, image_bytes = &output.bytes if output != nil else nil)
 	} else {
-		return codegen.compile_to_elf(arena, program, output_path, release_mode, no_simd)
+		return emit_linux_executable(arena, program, output_path, release_mode, no_simd, false, output)
 	}
+}
+
+Executable_Output :: struct {
+	linked: bool,
+	bytes:  []u8,
+}
+
+emit_linux_executable :: proc(arena: ^memory.Arena, program: ^checker.Program, output_path: string, release_mode: bool, no_simd: bool, debug_info: bool, output: ^Executable_Output = nil, allow_system_link: bool = true) -> bool {
+	native :: target.OS == .Linux && target.ARCH == .amd64
+	file_storage: []u8
+	record, ok := codegen.compile_elf_image(arena, program, release_mode, no_simd, debug_info, native, &file_storage)
+	if !ok do return false
+	#if native {
+		if len(record.foreign) > 0 {
+			if !allow_system_link {
+				checker.program_error(program, checker.NO_FILE, 0, "an approved LPF driver cannot link unsealed system libraries", "E7092")
+				return false
+			}
+			if !link_linux_executable(arena, program, output_path, record) do return false
+			if output != nil do output^ = Executable_Output { linked = true }
+			return true
+		}
+	}
+	bytes := elf.executable_file(record, int(program.symbols[program.entry_symbol].code_offset), memory.arena_allocator(arena), owned_file_storage = file_storage)
+	if len(bytes) == 0 {
+		checker.program_error(program, checker.NO_FILE, 0, "`elf.executable_file` refused the image of the program", "E7053")
+		return false
+	}
+	if !codegen.output_file_write(arena, program, output_path, bytes, true) do return false
+	if output != nil do output^ = Executable_Output { .bytes }
+	return true
 }
 
 // Extracts the `#module <name>` header from source text (defaults to "main").
 detect_module_name :: proc(source: string) -> string {
-	bytes := transmute([]u8)source
-	pos := 0
+	bytes := transmute([]u8) source
+	pos   := 0
+
 	for pos < len(bytes) {
 		line_start := pos
+
 		for pos < len(bytes) && bytes[pos] != '\n' do pos += 1
+
 		line := trim_ws(source[line_start:pos])
 		if pos < len(bytes) do pos += 1
 		if strings.has_prefix(line, "#module ") || strings.has_prefix(line, "#module\t") {
-			rest := trim_ws(line[7:])
-			rbytes := transmute([]u8)rest
-			end := 0
+			rest   := trim_ws(line[7:])
+			rbytes := transmute([]u8) rest
+			end    := 0
+
 			for end < len(rbytes) && rbytes[end] != ' ' && rbytes[end] != '\t' && rbytes[end] != '/' && rbytes[end] != ';' {
 				end += 1
 			}
+
 			if end > 0 do return rest[:end]
 		}
 	}
+
 	return "main"
 }
 
 // Gives program the settings of its compile: the collections, the target, the defines, the mode and the threads.
 apply_cli_options :: proc(program: ^checker.Program, settings: ^Compile_Settings) {
+	program.explanation_trace         = settings.explanation_trace
+	program.analysis_disabled         = settings.analysis_disabled
+	program.parallel_builtin_analysis = settings.parallel_builtin_analysis
+	program.analysis_pack   = settings.analysis_pack
+	program.warning_options = settings.warning_options
 	checker.program_add_collection(program, "std", settings.library, .Builtin)
 	// The compiler as a library; a `--collection formula=...` of the user replaces it.
 	if len(settings.source) > 0 do checker.program_add_collection(program, "formula", settings.source, .Builtin)
 	checker.program_add_collection(program, "tests", "tests", .Builtin)
+
 	for c in settings.collections {
 		checker.program_add_collection(program, c.name, c.value, .Explicit)
 	}
+
 	switch settings.target {
 	case .Windows:
 		program.target_os = "Windows"
@@ -319,64 +305,101 @@ apply_cli_options :: proc(program: ^checker.Program, settings: ^Compile_Settings
 		program.target_os = "Linux"
 	}
 	checker.program_set_target_arch(program, architecture_name(settings.architecture))
+
 	for d in settings.defines {
 		checker.program_add_define(program, d.name, d.value)
 	}
-	program.os_minimum = settings.os_minimum
-	program.release_mode = settings.release
-	program.no_simd = settings.no_simd
-	program.thread_count = settings.threads
+
+	program.os_minimum    = settings.os_minimum
+	program.release_mode  = settings.release
+	program.no_simd       = settings.no_simd
+	program.thread_count  = settings.threads
 	program.schedule_seed = settings.schedule_seed
 	program.worker_code_bytes = settings.worker_code_bytes
-	program.lowering_sweep = settings.lowering_sweep
+	program.lowering_sweep    = settings.lowering_sweep
 	if settings.list_walks do checker.program_list_walks(program)
-	program.color_errors = settings.color_errors
 	program.machine = settings_machine(settings)
 	program.workspace_emit_hook = codegen.compile_workspace_image
 }
 
+// Applies the implicit build defines (`TEST=true` in `--test` builds, `THREADS_PTHREAD=true` in Linux `--emit obj`
+// builds) unless the command line already supplied them, so both passes of `formula build --test` see identical defines.
+apply_build_defines :: proc(program: ^checker.Program, settings: ^Compile_Settings, is_test: bool, emit_obj: bool) {
+	if is_test {
+		has_test_def := false
+
+		for define in settings.defines {
+			if define.name == "TEST" {
+				has_test_def = true
+				break
+			}
+		}
+
+		if !has_test_def do checker.program_add_define(program, "TEST", "true")
+	}
+	if emit_obj && settings.target == .Linux {
+		has_threads_pthread := false
+
+		for define in settings.defines {
+			if define.name == "THREADS_PTHREAD" {
+				has_threads_pthread = true
+				break
+			}
+		}
+
+		if !has_threads_pthread do checker.program_add_define(program, "THREADS_PTHREAD", "true")
+	}
+}
+
 // Compiles `<target>` (file or module folder) and prints amd64 machine code hex bytes per procedure. It compiles each
 // procedure, reachable or not, so it reports every procedure that the IR path refuses.
-command_code :: proc(arena: ^memory.Arena, target_path: string, settings: ^Compile_Settings) -> int {
+command_code :: proc(arena: ^memory.Arena, target_path: string, settings: ^Compile_Settings, streams: Streams) -> int {
 	release_mode := settings.release
-	no_simd := settings.no_simd
-	program, ok := checker.program_create(arena)
+	no_simd      := settings.no_simd
+	program, ok  := checker.program_create(arena)
 	if !ok {
-		checker.sys_write_fd(STDERR_FD, "error: failed to initialize compiler tables\n")
+		command_error(streams, {problem = .Operation, detail = "failed to initialize compiler tables"})
 		return 1
 	}
 	apply_cli_options(&program, settings)
+	command := report_command(arena, settings, target_path)
 	if !checker.load_program(&program, target_path) || !checker.check_program(&program) {
-		checker.sys_write_fd(STDERR_FD, checker.program_error_text(&program, program.color_errors))
+		errors, _, internal_errors := report_errors(streams, &program, command)
+		if errors == 0 && internal_errors == 0 {
+			command_error(streams, {problem = .Operation, detail = "failed to load or check ", subject = target_path})
+		}
 		return 1
 	}
 	img := codegen.compile_image(arena, &program, release_mode, no_simd, .Workspace)
 	if !img.ok {
-		if program_failed(&program) {
-			checker.sys_write_fd(STDERR_FD, checker.program_error_text(&program, program.color_errors))
-		} else {
-			checker.sys_write_fd(STDERR_FD, "error: failed to generate machine code\n")
+		errors, _, internal_errors := report_errors(streams, &program, command)
+		if errors == 0 && internal_errors == 0 {
+			command_error(streams, {problem = .Operation, detail = "failed to generate machine code for ", subject = target_path})
 		}
 		return 1
 	}
 	hex := "0123456789abcdef"
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b   := strings.builder_make(0, memory.arena_allocator(arena))
+
 	for sid in img.proc_syms {
 		sym := program.symbols[sid]
 		if sym.is_foreign || !sym.checked do continue
 		_, _ = strings.builder_write_string(&b, sym.name)
-		_ = strings.builder_write_byte(&b, ':')
+		_    = strings.builder_write_byte(&b, ':')
 		end := sym.code_offset + sym.code_size
 		if int(end) > len(img.image) do end = u32(len(img.image))
+
 		for offset := sym.code_offset; offset < end; offset += 1 {
 			byte_val := img.image[offset]
-			_ = strings.builder_write_byte(&b, ' ')
-			_ = strings.builder_write_byte(&b, hex[(byte_val >> 4) & 0xF])
-			_ = strings.builder_write_byte(&b, hex[byte_val & 0xF])
+			_         = strings.builder_write_byte(&b, ' ')
+			_         = strings.builder_write_byte(&b, hex[(byte_val >> 4) & 0xF])
+			_         = strings.builder_write_byte(&b, hex[byte_val & 0xF])
 		}
+
 		_ = strings.builder_write_byte(&b, '\n')
 	}
-	checker.sys_write_fd(STDOUT_FD, strings.to_string(&b))
+
+	artifact(streams, strings.to_string(&b))
 	return 0
 }
 
@@ -385,15 +408,17 @@ command_code :: proc(arena: ^memory.Arena, target_path: string, settings: ^Compi
 // Whether a file of the root module holds a `#run` at its top level: a build program, whose work runs in `#run` and
 // which has no `main`.
 root_has_top_level_run :: proc(program: ^checker.Program) -> bool {
-	for file_index in u32(0) ..< program.file_count {
+	for file_index in u32(0)..<program.file_count {
 		file := &program.files[file_index]
-		if file.module_index != 0 do continue
+		if file.module_index != 0 || !file.has_decl_run do continue
 		declaration := file.ast.nodes[file.ast.root].a
+
 		for declaration != parser.NO_NODE {
 			if file.ast.nodes[declaration].kind == .Decl_Run do return true
 			declaration = file.ast.nodes[declaration].next
 		}
 	}
+
 	return false
 }
 
@@ -402,25 +427,27 @@ root_has_top_level_run :: proc(program: ^checker.Program) -> bool {
 // the procedure replaces them. An error of the program itself keeps every error.
 run_procedure_missing_error :: proc(arena: ^memory.Arena, program: ^checker.Program, root_path: string, procedure: string) {
 	if checker.lookup_module_symbol(program, 0, procedure) != 0 do return
-	for index in 0 ..< int(program.diagnostic_count) {
+
+	for index in 0..<int(program.diagnostic_count) {
 		if program.diagnostics[index].path != "<harness>" do return
 	}
+
 	program.diagnostic_count = 0
 	message := strings.builder_make(0, memory.arena_allocator(arena))
-	_, _ = strings.builder_write_string(&message, root_path)
-	_, _ = strings.builder_write_string(&message, " declares no procedure `")
-	_, _ = strings.builder_write_string(&message, procedure)
-	_ = strings.builder_write_byte(&message, '`')
-	checker.program_error(program, checker.NO_FILE, 0, strings.to_string(&message))
+	_, _     = strings.builder_write_string(&message, root_path)
+	_, _     = strings.builder_write_string(&message, " declares no procedure `")
+	_, _     = strings.builder_write_string(&message, procedure)
+	_        = strings.builder_write_byte(&message, '`')
+	checker.program_error(program, checker.NO_FILE, 0, strings.to_string(&message), "E7054")
 }
 
 command_run :: proc(arena: ^memory.Arena, root_path: string, procedure: string, arguments: []string, settings: ^Compile_Settings, streams: Streams) -> int {
 	release_mode := settings.release
-	no_simd := settings.no_simd
-	envp := process_environment(arena)
-	extra_src := ""
+	no_simd      := settings.no_simd
+	envp         := process_environment(arena)
+	extra_src    := ""
 	use_custom_entry := false
-	child_args := arguments
+	child_args       := arguments
 	if len(procedure) > 0 {
 		proc_name := procedure
 		if proc_name != "main" {
@@ -428,52 +455,58 @@ command_run :: proc(arena: ^memory.Arena, root_path: string, procedure: string, 
 			if !read_ok {
 				fm_names, list_ok := checker.sys_list_fm_files(arena, root_path)
 				if list_ok && len(fm_names) > 0 {
-					first_path := checker.path_join(arena, root_path, fm_names[0])
+					first_path        := checker.path_join(arena, root_path, fm_names[0])
 					src_bytes, read_ok = checker.sys_read_file(arena, first_path)
 				}
 			}
 			if !read_ok {
-				checker.sys_write_fd(STDERR_FD, "error: cannot read source file\n")
+				command_error(streams, {problem = .Operation, detail = "cannot read source file: ", subject = root_path})
 				return 1
 			}
-			mod_name := detect_module_name(transmute(string)src_bytes)
-			hb := strings.builder_make(0, memory.arena_allocator(arena))
-			_, _ = strings.builder_write_string(&hb, "#module ")
-			_, _ = strings.builder_write_string(&hb, mod_name)
+			mod_name := detect_module_name(transmute(string) src_bytes)
+			hb       := strings.builder_make(0, memory.arena_allocator(arena))
+			_, _      = strings.builder_write_string(&hb, "#module ")
+			_, _      = strings.builder_write_string(&hb, mod_name)
 			#if target.OS == .Windows {
 				_, _ = strings.builder_write_string(&hb, "\n#foreign _ {\n\tGetStdHandle :: proc \"win64\" (dev: u32) -> rawptr ---\n\tWriteFile :: proc \"win64\" (h: rawptr, buf: rawptr, n: u32, written: ^u32, ov: rawptr) -> i32 ---\n}\n__fm_run_entry :: proc() -> int {\n\tv := i64(")
 			} else {
 				_, _ = strings.builder_write_string(&hb, "\n#import \"base:intrinsics\"\n__fm_run_entry :: proc() -> int {\n\tv := i64(")
 			}
 			_, _ = strings.builder_write_string(&hb, proc_name)
-			_ = strings.builder_write_byte(&hb, '(')
+			_    = strings.builder_write_byte(&hb, '(')
+
 			for argument, argument_index in arguments {
 				if argument_index > 0 do _, _ = strings.builder_write_string(&hb, ", ")
 				_, _ = strings.builder_write_string(&hb, argument)
 			}
+
 			#if target.OS == .Windows {
 				_, _ = strings.builder_write_string(&hb, "))\n\tbuf: [32]u8\n\tpos := 0\n\tneg := v < 0\n\tmag := u64(-v) if neg else u64(v)\n\tif mag == 0 { buf[pos] = '0'; pos += 1 } else { for mag > 0 { buf[pos] = u8('0' + (mag % 10)); pos += 1; mag /= 10 } }\n\tif neg { buf[pos] = '-'; pos += 1 }\n\tfor i := 0; i < pos / 2; i += 1 { tmp := buf[i]; buf[i] = buf[pos - 1 - i]; buf[pos - 1 - i] = tmp }\n\tbuf[pos] = '\\n'\n\tpos += 1\n\tw: u32 = 0\n\t_ = WriteFile(GetStdHandle(0xFFFFFFF5), &buf[0], u32(pos), &w, nil)\n\treturn 0\n}\n")
 			} else {
 				sys_write := "64" if settings.architecture == .arm64 else "1"
-				_, _ = strings.builder_write_string(&hb, "))\n\tbuf: [32]u8\n\tpos := 0\n\tneg := v < 0\n\tmag := u64(-v) if neg else u64(v)\n\tif mag == 0 { buf[pos] = '0'; pos += 1 } else { for mag > 0 { buf[pos] = u8('0' + (mag % 10)); pos += 1; mag /= 10 } }\n\tif neg { buf[pos] = '-'; pos += 1 }\n\tfor i := 0; i < pos / 2; i += 1 { tmp := buf[i]; buf[i] = buf[pos - 1 - i]; buf[pos - 1 - i] = tmp }\n\tbuf[pos] = '\\n'\n\tpos += 1\n\t_ = intrinsics.syscall(")
-				_, _ = strings.builder_write_string(&hb, sys_write)
-				_, _ = strings.builder_write_string(&hb, ", 1, uintptr(&buf[0]), uintptr(pos))\n\treturn 0\n}\n")
+				_, _       = strings.builder_write_string(&hb, "))\n\tbuf: [32]u8\n\tpos := 0\n\tneg := v < 0\n\tmag := u64(-v) if neg else u64(v)\n\tif mag == 0 { buf[pos] = '0'; pos += 1 } else { for mag > 0 { buf[pos] = u8('0' + (mag % 10)); pos += 1; mag /= 10 } }\n\tif neg { buf[pos] = '-'; pos += 1 }\n\tfor i := 0; i < pos / 2; i += 1 { tmp := buf[i]; buf[i] = buf[pos - 1 - i]; buf[pos - 1 - i] = tmp }\n\tbuf[pos] = '\\n'\n\tpos += 1\n\t_ = intrinsics.syscall(")
+				_, _       = strings.builder_write_string(&hb, sys_write)
+				_, _       = strings.builder_write_string(&hb, ", 1, uintptr(&buf[0]), uintptr(pos))\n\treturn 0\n}\n")
 			}
-			extra_src = strings.to_string(&hb)
+			extra_src        = strings.to_string(&hb)
 			use_custom_entry = true
-			child_args = nil
+			child_args       = nil
 		}
 	}
 
 	program, ok := checker.program_create(arena)
 	if !ok {
-		checker.sys_write_fd(STDERR_FD, "error: failed to initialize compiler tables\n")
+		command_error(streams, {problem = .Operation, detail = "failed to initialize compiler tables"})
 		return 1
 	}
 	apply_cli_options(&program, settings)
+	command := report_command(arena, settings, root_path)
 	if !checker.load_program(&program, root_path, extra_src) || !checker.check_program(&program) {
 		if use_custom_entry do run_procedure_missing_error(arena, &program, root_path, procedure)
-		_, _, _ = report_errors(streams, &program, report_command(arena, settings, root_path))
+		errors, _, internal_errors := report_errors(streams, &program, command)
+		if errors == 0 && internal_errors == 0 {
+			command_error(streams, {problem = .Operation, detail = "failed to load or check ", subject = root_path})
+		}
 		return 1
 	}
 	if use_custom_entry {
@@ -482,32 +515,31 @@ command_run :: proc(arena: ^memory.Arena, root_path: string, procedure: string, 
 	}
 	if program.entry_symbol == 0 && root_has_top_level_run(&program) {
 		message := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = strings.builder_write_byte(&message, '`')
-		_, _ = strings.builder_write_string(&message, root_path)
-		_, _ = strings.builder_write_string(&message, "` has no `main`: it is a build program, whose work runs in `#run`")
-		checker.program_error(&program, checker.NO_FILE, 0, strings.to_string(&message))
+		_        = strings.builder_write_byte(&message, '`')
+		_, _     = strings.builder_write_string(&message, root_path)
+		_, _     = strings.builder_write_string(&message, "` has no `main`: it is a build program, whose work runs in `#run`")
+		checker.program_error(&program, checker.NO_FILE, 0, strings.to_string(&message), "E7055")
 		help := strings.builder_make(0, memory.arena_allocator(arena))
-		_, _ = strings.builder_write_string(&help, "to run it, use `formula build ")
-		_, _ = strings.builder_write_string(&help, root_path)
-		_ = strings.builder_write_byte(&help, '`')
+		_, _  = strings.builder_write_string(&help, "to run it, use `formula build ")
+		_, _  = strings.builder_write_string(&help, root_path)
+		_     = strings.builder_write_byte(&help, '`')
 		checker.program_note(&program, .Help, strings.to_string(&help))
-		_, _, _ = report_errors(streams, &program, report_command(arena, settings, root_path))
+		_, _, _ = report_errors(streams, &program, command)
 		return 1
 	}
 	tmp_path := make_temp_bin_path(arena, "run", 0)
 	if !emit_host_executable(arena, &program, tmp_path, release_mode, no_simd) {
-		if program_failed(&program) {
-			_, _, _ = report_errors(streams, &program, report_command(arena, settings, root_path))
-		} else {
-			checker.sys_write_fd(STDERR_FD, "error: failed to compile executable\n")
+		errors, _, internal_errors := report_errors(streams, &program, command)
+		if errors == 0 && internal_errors == 0 {
+			command_error(streams, {problem = .Operation, detail = "failed to compile executable for ", subject = root_path})
 		}
 		return 1
 	}
 	// The warnings of the program come before its output; they do not stop the run.
-	if program.diagnostic_count > 0 do _, _, _ = report_errors(streams, &program, report_command(arena, settings, root_path))
+	if program.diagnostic_count > 0 do _, _, _ = report_errors(streams, &program, command)
 	rc, exec_ok := exec_and_unlink(arena, tmp_path, child_args, envp, 0)
 	if !exec_ok {
-		checker.sys_write_fd(STDERR_FD, "error: failed to execute compiled binary\n")
+		command_error(streams, {problem = .Operation, detail = "failed to execute compiled binary for ", subject = root_path})
 		return 1
 	}
 	return rc
@@ -525,7 +557,7 @@ Build_Plan :: struct {
 	check_only: bool,
 	warnings:   Warnings_Mode,
 	report_command: string, // the command that writes a reduced case of an internal error of this build
-	identity:   Identity_Options, // the flags of the identity of a Windows program (identity.fm)
+	identity:       Identity_Options, // the flags of the identity of a Windows program (identity.fm)
 }
 
 // Returns the output of a build: `-o`, else the name of the root with no `.fm`, in the working folder, with the
@@ -544,7 +576,7 @@ default_output_path :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings: ^
 		if len(project) == 0 do project = sys_get_cwd(arena)
 		name = path_basename(project)
 	}
-	name = strings.trim_suffix(name, ".fm")
+	name       = strings.trim_suffix(name, ".fm")
 	extension := ""
 	if plan.emit == .Ir {
 		extension = ".ir"
@@ -558,16 +590,16 @@ default_output_path :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings: ^
 		extension = ".wasm"
 	}
 	builder := strings.builder_make(len(name) + len(extension), memory.arena_allocator(arena))
-	_, _ = strings.builder_write_string(&builder, name)
-	_, _ = strings.builder_write_string(&builder, extension)
+	_, _     = strings.builder_write_string(&builder, name)
+	_, _     = strings.builder_write_string(&builder, extension)
 	return strings.to_string(&builder)
 }
 
 // Writes the IR of each procedure of program into the file at path.
 write_program_ir :: proc(arena: ^memory.Arena, program: ^checker.Program, path: string) -> bool {
 	builder := strings.builder_make(0, memory.arena_allocator(arena))
-	dump, dump_ok := ir_dump_begin(program)
-	if !dump_ok do return false
+	dump    := ir_dump_begin(program) or_return
+
 	for symbol := u32(1); symbol < program.symbol_count; symbol += 1 {
 		info := program.symbols[symbol]
 		if info.kind != .Proc || !info.checked || info.is_foreign || info.is_polymorphic do continue
@@ -575,14 +607,13 @@ write_program_ir :: proc(arena: ^memory.Arena, program: ^checker.Program, path: 
 		_, _ = strings.builder_write_string(&builder, ":\n")
 		print_procedure_ir(&dump, symbol, program.release_mode, &builder)
 	}
+
 	ir_dump_end(&dump)
-	return checker.sys_write_file(arena, path, transmute([]u8)strings.to_string(&builder), false)
+	return checker.sys_write_file(arena, path, transmute([]u8) strings.to_string(&builder), false)
 }
 
-
-
 // Writes the executable of program for the target of settings at path; on Modus, its module.
-emit_executable :: proc(arena: ^memory.Arena, program: ^checker.Program, settings: ^Compile_Settings, path: string, debug_info: bool, identity: pe.Program_Identity = {}) -> bool {
+emit_executable :: proc(arena: ^memory.Arena, program: ^checker.Program, settings: ^Compile_Settings, path: string, debug_info: bool, identity: pe.Program_Identity = {}, output: ^Executable_Output = nil) -> bool {
 	switch settings.target {
 	case .Windows:
 		return codegen.emit_windows_pe(arena, program, path, settings.release, settings.no_simd, identity)
@@ -592,12 +623,12 @@ emit_executable :: proc(arena: ^memory.Arena, program: ^checker.Program, setting
 		return codegen.compile_to_wasm(arena, program, path, settings.release)
 	case .Linux:
 	}
-	return codegen.compile_to_elf(arena, program, path, settings.release, settings.no_simd)
+	return emit_linux_executable(arena, program, path, settings.release, settings.no_simd, debug_info, output)
 }
 
 // Ends the span of a build that failed: records the errors of program (nil before the program exists), then the end.
 build_failed :: proc(streams: Streams, program: ^checker.Program, plan: ^Build_Plan, phase: trace.Phase, started: trace.Tick, progress: bool, exit_code: int = 1) -> int {
-	result := trace.Build_Result{check_only = plan.check_only, root = plan.root, stopped = phase}
+	result := trace.Build_Result {check_only = plan.check_only, root = plan.root, stopped = phase}
 	if program != nil {
 		result.errors, result.warnings, result.internal_errors = report_errors(streams, program, plan.report_command)
 	}
@@ -614,17 +645,17 @@ build_failed :: proc(streams: Streams, program: ^checker.Program, plan: ^Build_P
 @(cold)
 build_failure_unexplained :: proc(streams: Streams, phase: trace.Phase) {
 	message := strings.builder_make(0, context.temp_allocator)
-	_, _ = strings.builder_write_string(&message, "the phase `")
-	_, _ = strings.builder_write_string(&message, trace.phase_name(phase))
-	_, _ = strings.builder_write_string(&message, "` failed with an error that has no text: this is a bug of formula, run `formula report` to report it")
-	report_message(streams, strings.to_string(&message))
+	_, _     = strings.builder_write_string(&message, "the phase `")
+	_, _     = strings.builder_write_string(&message, trace.phase_name(phase))
+	_, _     = strings.builder_write_string(&message, "` failed with an error that has no text: this is a bug of formula")
+	command_error(streams, {problem = .Operation, detail = strings.to_string(&message), help = "run `formula report` to report it"})
 	strings.destroy(&message)
 }
 
 // Ends the span of a build that failed with a message and no place.
 build_refused :: proc(streams: Streams, plan: ^Build_Plan, phase: trace.Phase, started: trace.Tick, progress: bool, message: string, exit_code: int = 1) -> int {
-	report_message(streams, message)
-	result := trace.Build_Result{check_only = plan.check_only, root = plan.root, stopped = phase, errors = 1}
+	command_error(streams, {problem = .Operation, detail = message})
+	result := trace.Build_Result {check_only = plan.check_only, root = plan.root, stopped = phase, errors = 1}
 	if progress do trace.end(streams.trace, .Build, started, &result)
 	return exit_code
 }
@@ -632,20 +663,20 @@ build_refused :: proc(streams: Streams, plan: ^Build_Plan, phase: trace.Phase, s
 // Ends the span of a build that succeeded: the file that it wrote ("" for none) and its size, after the lines of the
 // program when a sink reads them.
 build_succeeded :: proc(streams: Streams, program: ^checker.Program, plan: ^Build_Plan, output: string, procedures: int, started: trace.Tick, progress: bool, cached: bool = false) -> int {
-	result := trace.Build_Result{succeeded = true, check_only = plan.check_only, cached = cached, root = plan.root, output = output, procedures = procedures}
+	result := trace.Build_Result {succeeded = true, check_only = plan.check_only, .cached, root = plan.root, .output, .procedures}
 	// A program with warnings and no error: the warnings come before the end, and `--warnings error` fails the command.
 	if program != nil && program.diagnostic_count > 0 {
 		_, result.warnings, _ = report_errors(streams, program, plan.report_command)
 		if result.warnings > 0 && plan.warnings == .Error {
-			result.succeeded = false
+			result.succeeded       = false
 			result.warnings_failed = true
-			result.stopped = .Check
+			result.stopped         = .Check
 		}
 	}
 	exit_code := 1 if result.warnings_failed else 0
 	if !progress do return exit_code
 	if program != nil && trace.reads(streams.trace, .Lines) {
-		lines := trace.Lines{lines = source_line_count(program)}
+		lines := trace.Lines {lines = source_line_count(program)}
 		trace.event(streams.trace, .Lines, &lines)
 	}
 	if len(output) > 0 do result.output_bytes = output_size(output)
@@ -655,10 +686,10 @@ build_succeeded :: proc(streams: Streams, program: ^checker.Program, plan: ^Buil
 
 // Starts the span of a phase, and records the counts that its workers raise when a sink draws them.
 phase_begin :: proc(streams: Streams, phase: trace.Phase, total: int, done: ^Atomic(u32), known: ^Atomic(u32)) -> trace.Tick {
-	begin := trace.Phase_Begin{phase = phase, total = total}
+	begin := trace.Phase_Begin {.phase, .total}
 	start := trace.begin(streams.trace, .Phase, &begin)
 	if trace.reads(streams.trace, .Counter) {
-		counter := trace.Counter{phase = phase, done = done, known = known}
+		counter := trace.Counter {.phase, .done, .known}
 		trace.event(streams.trace, .Counter, &counter)
 	}
 	return start
@@ -666,45 +697,56 @@ phase_begin :: proc(streams: Streams, phase: trace.Phase, total: int, done: ^Ato
 
 // Ends the span of a phase with its count.
 phase_end :: proc(streams: Streams, phase: trace.Phase, start: trace.Tick, count: int) {
-	result := trace.Phase_Result{phase = phase, count = count}
+	result := trace.Phase_Result {.phase, .count}
 	trace.end(streams.trace, .Phase, start, &result)
 }
+
 // Orchestrates `build` and `check`, including the build cache, `--test`, and `--impure` build scripts.
 command_build_or_check :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings: ^Compile_Settings, streams: Streams) -> int {
 	root_path := plan.root
 	plan.report_command = report_command(arena, settings, root_path)
 	// A build script (`--impure`) runs a program whose output is its own: it records only its failures.
 	progress := !plan.impure
-	started := trace.now(streams.trace)
+	started  := trace.now(streams.trace)
 	if progress {
-		build := trace.Build{root = root_path, mode = mode_name(settings), target = target_name(settings), threads = threads_of(settings), check_only = plan.check_only}
+		build  := trace.Build {root = root_path, mode = mode_name(settings), target = target_name(settings), threads = threads_of(settings), check_only = plan.check_only}
 		started = trace.begin(streams.trace, .Build, &build)
 	}
 	emit_obj := plan.emit == .Obj
-	project_pins, _ := vendor.project_pins_path(root_path, memory.arena_allocator(arena))
+	project_anchor, _ := environment_value(arena, ANALYZER_BUILD_PROJECT)
+	analyzer_build    := project_anchor != ""
+	project_pins, _   := vendor.project_pins_path(project_anchor if analyzer_build else root_path, memory.arena_allocator(arena))
 
 	// Content-hashed build cache: by default for `build` with an explicit `-o`. The identity of the compiler and the keys
 	// are computed only where they serve (src/md/features/modules.md, "No cache work for a program that cannot be cached").
 	use_build_cache := false
-	cache: Build_Cache
+	cache := Build_Cache {rules = settings.analysis_pack.rules, warning_options = settings.warning_options}
+	defer cache_destroy(&cache)
 	manifest_found := false
-	cache_exec := !emit_obj && settings.target == .Linux
-	cache_wanted := plan.cache == .Always || plan.cache == .Verify || (plan.cache == .Auto && len(plan.output) > 0)
+	cache_exec     := !emit_obj && settings.target == .Linux
+	cache_wanted   := plan.cache == .Always || plan.cache == .Verify || (plan.cache == .Auto && len(plan.output) > 0)
 	if !plan.check_only && !plan.test && !plan.impure && plan.emit != .Ir && !(settings.target == .Modus && plan.debug_info) && cache_wanted {
 		cdir, cok := resolve_cache_dir(arena)
 		if cok {
-			use_build_cache = true
 			cache.folder = cdir
-			cache.options = compute_build_options_hash(arena, settings.target, settings.os_minimum, settings.release, settings.no_simd, settings_machine(settings), emit_obj, project_pins, settings.library, settings.collections, settings.defines)
-			cache_hash_u64(&cache.options, 1 if plan.debug_info else 0)
+			cache.options, use_build_cache = compute_build_options_hash(arena, settings.target, settings.os_minimum, settings.release, settings.no_simd, settings_machine(settings), emit_obj, project_pins, settings.library, settings.collections, settings.defines)
+			buildcache.cache_hash_u64(&cache.options, 1 if plan.debug_info else 0)
+			if analyzer_build do buildcache.cache_hash_string(&cache.options, ANALYZER_BUILD_PROJECT)
+			if settings.analysis_disabled do buildcache.cache_hash_string(&cache.options, "--no-analyzers")
+
+			for rule in settings.analysis_pack.rules {
+				buildcache.cache_hash_string(&cache.options, rule.id)
+			}
+
 			if !identity_options_hash(arena, &cache.options, plan.identity) do use_build_cache = false
 			invocation := cache.options
-			cache_hash_string(&invocation, sys_get_cwd(arena))
-			cache_hash_string(&invocation, root_path)
-			cache.manifest = cache_manifest_path(arena, cdir, cache_hash_hex(arena, invocation))
-			if plan.cache != .Verify {
+			buildcache.cache_hash_string(&invocation, sys_get_cwd(arena))
+			buildcache.cache_hash_string(&invocation, root_path)
+			cache.invocation = buildcache.cache_hash_hex(arena, invocation)
+			cache.manifest   = cache_manifest_path(arena, cdir, cache.invocation)
+			if use_build_cache && plan.cache != .Verify {
 				eff_out := default_output_path(arena, plan, settings)
-				hit := false
+				hit     := false
 				hit, manifest_found = cache_try_warm_hit(arena, &cache, project_pins, eff_out, cache_exec)
 				if hit do return build_succeeded(streams, nil, plan, eff_out, 0, started, progress, true)
 			}
@@ -713,31 +755,13 @@ command_build_or_check :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings
 		}
 	}
 
-	build_mark := memory.arena_mark(arena)
+	build_mark  := memory.arena_mark(arena)
 	program, ok := checker.program_create(arena)
 	if !ok do return build_refused(streams, plan, .Load, started, progress, "failed to initialize compiler tables")
 	apply_cli_options(&program, settings)
-	if plan.test {
-		has_test_def := false
-		for define in settings.defines {
-			if define.name == "TEST" {
-				has_test_def = true
-				break
-			}
-		}
-		if !has_test_def do checker.program_add_define(&program, "TEST", "true")
-	}
-	if emit_obj && settings.target == .Linux {
-		has_threads_pthread := false
-		for define in settings.defines {
-			if define.name == "THREADS_PTHREAD" {
-				has_threads_pthread = true
-				break
-			}
-		}
-		if !has_threads_pthread do checker.program_add_define(&program, "THREADS_PTHREAD", "true")
-	}
+	apply_build_defines(&program, settings, plan.test, emit_obj)
 	program.impure_mode = plan.impure
+	if analyzer_build do program.analysis_disabled = true
 	if !plan.check_only && !plan.test {
 		program.demand_driven = true
 	}
@@ -752,39 +776,33 @@ command_build_or_check :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings
 	if progress && trace.reads(streams.trace, .Counter) do program.progress = &counts
 	phase_started := trace.now(streams.trace)
 	if progress do phase_started = phase_begin(streams, .Load, 0, &counts.files_read, &counts.files_known)
-	if !checker.load_program(&program, root_path) do return build_failed(streams, &program, plan, .Load, started, progress)
+	if !checker.load_program(&program, root_path, project_anchor = project_anchor) do return build_failed(streams, &program, plan, .Load, started, progress)
 	if progress do phase_end(streams, .Load, phase_started, loaded_file_count(&program))
 
-	// A program with `#run` is never stored: it gets no key and no lookup, and the manifest that its invocation wrote
-	// before it had one goes, so the next build reads none.
-	if use_build_cache && cache_program_has_run(&program) {
+	// If compile-time code can read untracked inputs, retire the manifest for this invocation.
+	driver_library := checker.path_normalize(arena, settings.library) if analyzer_build else ""
+	if use_build_cache && cache_program_has_run(&program, driver_library) {
 		if manifest_found do _ = os.remove(cache.manifest)
 		use_build_cache = false
 	}
+	// Check the same configuration that the lookups used if the build misses.
+	if use_build_cache && !program.analysis_disabled do program.analysis_configuration = &cache.analysis_configuration
 
-	// Post-load content-hash lookup (catches hits when manifest was missing or moved).
-	// Skip when `#load` is present because loaded resource paths are only known after check_program
-	// (warm manifest hits above already hash `L` entries for `#load` files).
-	cache_key_hex := ""
-	cache_obj_path := ""
-	if use_build_cache && plan.cache != .Verify && !cache_program_has_load(&program) {
-		if options_key, keyed := build_cache_key(arena, &cache); keyed {
-			ckey := compute_program_content_key(arena, options_key, &program)
-			cobj := cache_object_path(arena, cache.folder, ckey)
-			cache_key_hex = ckey
-			cache_obj_path = cobj
-			if cached_bytes, hit := checker.sys_read_file(arena, cobj); hit {
-				eff_out := default_output_path(arena, plan, settings)
-				if checker.sys_write_file(arena, eff_out, cached_bytes, cache_exec) {
-					cache_write_manifest(arena, cache.manifest, options_key, root_path, &program)
-					return build_succeeded(streams, &program, plan, eff_out, 0, started, progress, true)
-				}
-			}
+	// A program with `#load` needs the checker to collect the resources before an object lookup.
+	lookup_cache := use_build_cache && plan.cache != .Verify
+	has_load     := lookup_cache && cache_program_has_load(&program)
+	if lookup_cache && !has_load {
+		checker.modules_mark_warnings(&program)
+		eff_out := default_output_path(arena, plan, settings)
+		if cache_try_program_hit(arena, &cache, &program, root_path, eff_out, cache_exec) {
+			return build_succeeded(streams, &program, plan, eff_out, 0, started, progress, true)
 		}
 	}
 
 	if progress do phase_started = phase_begin(streams, .Check, 0, &counts.procedures_checked, &counts.procedures_known)
-	if !checker.check_program(&program) do return build_failed(streams, &program, plan, .Check, started, progress)
+	closed_executable := plan.emit == .Exe && !plan.test && !plan.impure &&
+	(settings.target == .Linux || settings.target == .Windows)
+	if !checker.check_program(&program, closed_executable = closed_executable) do return build_failed(streams, &program, plan, .Check, started, progress)
 	procedures := 0
 	if progress {
 		procedures = checked_procedure_count(&program)
@@ -794,6 +812,19 @@ command_build_or_check :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings
 	constant_identity, identity_ok := identity_of_program(arena, &program)
 	if !identity_ok do return build_failed(streams, &program, plan, .Check, started, progress)
 	if plan.check_only do return build_succeeded(streams, &program, plan, "", procedures, started, progress)
+	if has_load && program.entry_symbol != 0 && program.diagnostic_count == 0 && !program.explanation_written &&
+	program.load_input_failed.load(.Relaxed) == 0 && program.workspace_count == 0 &&
+	!selection_missing(settings) && (plan.emit != .Module || settings.target == .Modus) &&
+	(!emit_obj || settings.target == .Linux || settings.target == .Windows) {
+		eff_out := default_output_path(arena, plan, settings)
+		identity, problem := program_identity(arena, constant_identity, plan.identity, eff_out)
+		// A Windows identity without an explicit name uses the output path, which the cache key omits.
+		if problem == "" && (settings.target != .Windows || constant_identity.name != "" || identity.name == "") &&
+		cache_try_program_hit(arena, &cache, &program, root_path, eff_out, cache_exec, checked = true) {
+			return build_succeeded(streams, &program, plan, eff_out, procedures, started, progress, true)
+		}
+	}
+
 	// The code of #run counts no procedure of the program.
 	counts.procedures_generated.store(0, .Relaxed)
 	if progress do phase_started = phase_begin(streams, .Generate, procedures, &counts.procedures_generated, nil)
@@ -810,15 +841,16 @@ command_build_or_check :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings
 		if len(harness_raw) > 0 {
 			if hslab, hok := sys_alloc_temp(len(harness_raw) + TEMP_HARNESS_SLACK_BYTES); hok {
 				harness_slab = hslab
-				hslice := hslab[:len(harness_raw)]
-				_ = memory.bytes_copy(hslice, transmute([]u8)harness_raw)
+				hslice      := hslab[:len(harness_raw)]
+				_ = memory.bytes_copy(hslice, transmute([]u8) harness_raw)
 				memory.arena_reset(arena, build_mark)
-				harness_src = transmute(string)hslice
+				harness_src = transmute(string) hslice
 			}
 		}
 		prog2, ok2 := checker.program_create(arena)
 		if !ok2 do return build_refused(streams, plan, .Generate, started, progress, "failed to initialize compiler tables for test harness")
 		apply_cli_options(&prog2, settings)
+		apply_build_defines(&prog2, settings, true, emit_obj)
 		// The harness checks and builds what its entry reaches, as a build does.
 		prog2.demand_driven = true
 		if len(plan.output) > 0 {
@@ -841,40 +873,44 @@ command_build_or_check :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings
 			if !plan.impure do return build_succeeded(streams, &program, plan, "", procedures, started, progress)
 			mod_name := program.modules[0].name
 			if len(mod_name) == 0 do mod_name = "main"
-			ib := strings.builder_make(0, memory.arena_allocator(arena))
+			ib  := strings.builder_make(0, memory.arena_allocator(arena))
 			_, _ = strings.builder_write_string(&ib, "#module ")
 			_, _ = strings.builder_write_string(&ib, mod_name)
 			_, _ = strings.builder_write_string(&ib, "\n__fm_impure_entry :: proc() -> int {\n")
-			for fi in u32(0) ..< program.file_count {
+
+			for fi in u32(0)..<program.file_count {
 				if program.files[fi].module_index != 0 do continue
 				sf := &program.files[fi]
-				d := sf.ast.nodes[sf.ast.root].a
+				d  := sf.ast.nodes[sf.ast.root].a
+
 				for d != parser.NO_NODE {
 					if sf.ast.nodes[d].kind == .Decl_Run {
-						tok := sf.ast.tokens[sf.ast.nodes[d].token]
-						start := int(tok.start + tok.length)
-						src_bytes := transmute([]u8)sf.ast.source
-						end := start
+						tok       := sf.ast.tokens[sf.ast.nodes[d].token]
+						start     := int(tok.start + tok.length)
+						src_bytes := transmute([]u8) sf.ast.source
+						end       := start
+
 						for end < len(src_bytes) && src_bytes[end] != '\n' && src_bytes[end] != '\r' {
 							end += 1
 						}
+
 						stmt_text := strings.trim_space(sf.ast.source[start:end])
 						if len(stmt_text) > 0 {
-							_ = strings.builder_write_byte(&ib, '\t')
+							_    = strings.builder_write_byte(&ib, '\t')
 							_, _ = strings.builder_write_string(&ib, stmt_text)
-							_ = strings.builder_write_byte(&ib, '\n')
+							_    = strings.builder_write_byte(&ib, '\n')
 						}
 					}
 					d = sf.ast.nodes[d].next
 				}
 			}
-			_, _ = strings.builder_write_string(&ib, "\treturn 0\n}\n")
+
+			_, _        = strings.builder_write_string(&ib, "\treturn 0\n}\n")
 			impure_src := strings.to_string(&ib)
 			checker.program_destroy(&program)
 			prog2, ok2 := checker.program_create(arena)
 			if !ok2 {
-				checker.sys_write_fd(STDERR_FD, "error: failed to initialize compiler tables for --impure run\n")
-				return 1
+				return build_refused(streams, plan, .Check, started, progress, "failed to initialize compiler tables for --impure run")
 			}
 			host := settings^
 			host.target, host.architecture = target_resolve(default_target())
@@ -885,8 +921,7 @@ command_build_or_check :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings
 			}
 			entry_sym := checker.lookup_module_symbol(&prog2, 0, "__fm_impure_entry")
 			if entry_sym == 0 {
-				checker.sys_write_fd(STDERR_FD, "error: failed to locate --impure entry procedure\n")
-				return 1
+				return build_refused(streams, plan, .Generate, started, progress, "failed to locate --impure entry procedure")
 			}
 			prog2.entry_symbol = entry_sym
 			tmp_path := make_temp_bin_path(arena, "impure", 0)
@@ -896,8 +931,7 @@ command_build_or_check :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings
 			}
 			rc, exec_ok := exec_and_unlink(arena, tmp_path, nil, process_environment(arena), 0)
 			if !exec_ok {
-				checker.sys_write_fd(STDERR_FD, "error: failed to execute --impure binary\n")
-				return 1
+				return build_refused(streams, plan, .Generate, started, progress, "failed to execute --impure binary")
 			}
 			return rc
 		}
@@ -915,11 +949,24 @@ command_build_or_check :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings
 		}
 		return build_refused(streams, plan, .Generate, started, progress, SELECTION_MISSING, EXIT_CODE_NOT_IMPLEMENTED)
 	}
-	output_path := default_output_path(arena, plan, settings)
+	output_path  := default_output_path(arena, plan, settings)
 	release_mode := settings.release
-	no_simd := settings.no_simd
+	no_simd      := settings.no_simd
 	identity, identity_problem := program_identity(arena, constant_identity, plan.identity, output_path)
 	if len(identity_problem) > 0 do return build_refused(streams, plan, .Generate, started, progress, identity_problem, 2)
+	procedure_cache: buildcache.Procedure_Cache
+	procedure_cache_path: string
+	#if target.OS == .Linux && target.ARCH == .amd64 {
+		if lookup_cache && !analyzer_build && !has_load && plan.emit == .Exe && !plan.debug_info && settings.release &&
+		settings.target == .Linux && program.machine.architecture == .amd64 && program.thread_count >= 2 &&
+		program.entry_symbol != 0 && program.diagnostic_count == 0 && program.workspace_count == 0 && program.stack_budgets == nil &&
+		program.loaded_file_count == 0 && program.load_input_failed.load(.Relaxed) == 0 && !program.explanation_written &&
+		!program.lowering_sweep && !program.list_walks && program.worker_code_bytes == 0 {
+			procedure_cache_path = cache_prepare_procedures(arena, &cache, &procedure_cache)
+			if procedure_cache_path != "" do program.procedure_cache = &procedure_cache
+		}
+	}
+	output: Executable_Output
 	emit_ok := false
 	switch plan.emit {
 	case .Ir:
@@ -938,7 +985,7 @@ command_build_or_check :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings
 		}
 		emit_ok = codegen.compile_to_modus(arena, &program, output_path, release_mode, no_simd, plan.debug_info)
 	case .Exe:
-		emit_ok = emit_executable(arena, &program, settings, output_path, plan.debug_info, identity)
+		emit_ok = emit_executable(arena, &program, settings, output_path, plan.debug_info, identity, &output)
 	}
 	if !emit_ok {
 		// Each refusal of the code generator and of a writer is an error that names its reason (codegen.output_file_write,
@@ -948,31 +995,41 @@ command_build_or_check :: proc(arena: ^memory.Arena, plan: ^Build_Plan, settings
 	if progress {
 		phase_end(streams, .Generate, phase_started, procedures)
 	}
+	if procedure_cache.reused > 0 {
+		event := trace.Procedure_Cache {reused = procedure_cache.reused}
+		trace.event(streams.trace, .Procedure_Cache, &event)
+	}
 
-	options_key, keyed := Cache_Hash{}, false
-	// A build with warnings writes no entry, so each build of it checks the program and shows its warnings again.
-	if use_build_cache && program.entry_symbol != 0 && program_warning_count(&program) == 0 do options_key, keyed = build_cache_key(arena, &cache)
-	if keyed {
-		if len(cache_key_hex) == 0 || program.loaded_file_count > 0 {
-			cache_key_hex = compute_program_content_key(arena, options_key, &program)
-			cache_obj_path = cache_object_path(arena, cache.folder, cache_key_hex)
+	// A cache hit can skip the checker or the optimizer. Repeat requested diagnostics on every build.
+	// The cache key does not cover the system loader or libraries.
+	if use_build_cache && !output.linked && !program.explanation_written && program.entry_symbol != 0 &&
+	program.diagnostic_count == 0 && program.load_input_failed.load(.Relaxed) == 0 &&
+	(!analyzer_build || program.workspace_count == 0) && cache_key_program(arena, &cache, &program) {
+		if procedure_cache_path != "" && program.loaded_file_count == 0 && program.workspace_count == 0 {
+			data := procedure_cache.output
+			if len(data) > 0 do _ = cache_write_file_atomic(arena, procedure_cache_path, data)
 		}
-		if built_bytes, rok := checker.sys_read_file(arena, output_path); rok {
+		built_bytes := output.bytes
+		read_ok     := true
+		if plan.cache == .Verify || len(built_bytes) == 0 {
+			built_bytes, read_ok = checker.sys_read_file(arena, output_path)
+		}
+		if read_ok {
 			if plan.cache == .Verify {
-				if cached_bytes, cok := checker.sys_read_file(arena, cache_obj_path); cok {
+				if cached_bytes, cok := checker.sys_read_file(arena, cache.object_path); cok {
 					if len(cached_bytes) != len(built_bytes) || !memory.bytes_equal(cached_bytes, built_bytes) {
 						message := strings.builder_make(0, memory.arena_allocator(arena))
-						_, _ = strings.builder_write_string(&message, "--cache verify: the build of ")
-						_, _ = strings.builder_write_string(&message, output_path)
-						_, _ = strings.builder_write_string(&message, " differs from the cache (key ")
-						_, _ = strings.builder_write_string(&message, cache_key_hex)
-						_, _ = strings.builder_write_string(&message, ")")
+						_, _     = strings.builder_write_string(&message, "--cache verify: the build of ")
+						_, _     = strings.builder_write_string(&message, output_path)
+						_, _     = strings.builder_write_string(&message, " differs from the cache (key ")
+						_, _     = strings.builder_write_string(&message, cache.object_key)
+						_, _     = strings.builder_write_string(&message, ")")
 						return build_refused(streams, plan, .Generate, started, progress, strings.to_string(&message))
 					}
 				}
 			}
-			_ = cache_write_file_atomic(arena, cache_obj_path, built_bytes)
-			cache_write_manifest(arena, cache.manifest, options_key, root_path, &program)
+			_ = cache_write_file_atomic(arena, cache.object_path, built_bytes)
+			cache_write_manifest(arena, cache.manifest, cache.key, root_path, &program)
 		}
 	}
 	return build_succeeded(streams, &program, plan, output_path, procedures, started, progress)

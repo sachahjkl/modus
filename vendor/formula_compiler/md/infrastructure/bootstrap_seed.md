@@ -4,7 +4,29 @@
 
 The primary Formula compiler in `src/` is self-hosted in pure Formula ([selfhost.md](selfhost.md)). `bootstrap/` is the sole cold-start bootstrap chain for both x86-64 Linux (ELF64) and x86-64 Windows (PE32+), replacing the deleted C11 bootstrap compiler ([bootstrap.md](bootstrap.md)). An auditor inspects plain-text hexadecimal, assembly, and minimal Formula sources and builds the full self-hosted compiler without any pre-existing C compiler, assembler, linker, or external library.
 
+## Syntax used by the compiler
+
+The compiler and its tools enforce the same analysis policy as new code.
+Keep the seed able to read the resulting source. Lower field shorthand to the
+existing named initializer representation. Infer array literals from a known
+element type or homogeneous elements. Reuse slice lowering when a fixed array
+place binds to a slice parameter. Check each change by building the migrated
+compiler through the cold chain and verifying the self-hosted fixed point.
+Bind each type parameter by name. Include all bindings in the instance cache key:
+the style analysis uses a map from names to token indices. A cache keyed only by
+the first type can reuse a map with a different value type. For loop exits inside
+expressions, discard temporary values before transferring control to the loop.
+Do not maintain an expanded copy of the compiler or exempt whole source trees.
+
 ## Architecture of the Seed Chain
+
+The seed checks one queued body at a time. Scope bindings live only until that body finishes.
+Share one binding table across the queue. Each fresh body starts with a count of zero and writes
+each binding before reading it.
+
+The instance table needs room for every queued generic procedure. The old limit of 256 silently
+disabled reuse for later instances. Repeated calls cloned the same bodies until the seed exhausted
+its arena or its node table. Parsing and cloning share one checked node allocator.
 
 ```text
 Plain text    hex0         hex2         m0           proto         bridge       seed         bootstrap      Self-hosted
@@ -44,13 +66,13 @@ hex0.hex  ──► hex0     ──► hex2     ──► m0       ──► pro
 - **Sources**: `linux/m0.hex2` (4,096-byte ELF64), `windows/m0.hex2` (2,560-byte PE32+).
 - **CLI**: `m0 <defs> <input> <output>`.
 - **Role**: single-pass symbolic macro expander written directly in `hex2` using labels and relocations. Records `DEFINE NAME BODY` lines into a 32,768-slot hash table and expands matching tokens into `hex2` output while passing strings, hex bytes, and `hex2` directives through untouched.
-- **Shared instruction set**: `common/x86_64.def` defines human-readable x86-64 macros used by `fm0.m0`.
+- **Shared instruction set**: `common/x86_64.def` defines human-readable x86-64 macros used by `proto.m0`.
 
-### Stage 3: `fm0`
+### Stage 3: `proto`
 
-- **Sources**: `linux/fm0.m0` (16,384-byte ELF64), `windows/fm0.m0` (9,216-byte PE32+).
-- **CLI**: `fm0 [--pe] <input.fm> <output.hex2>`.
-- **Design decision — emit `hex2` text instead of raw ELF/PE bytes**: `fm0` writes symbolic `hex2` text (`:fn_name`, `%fn_name`, `:L<n>`, `%L<n>`, `:S<n>`) and delegates linking, forward-call resolution, branch patching, and padding to Stage 1 `hex2`. Passing `--pe` emits a W^X Windows PE32+ preamble and Win64 `kernel32.dll` IAT call wrapper (`wincall`), so Linux and Windows build `fm1` from the same Formula-0 compiler core.
+- **Sources**: `linux/proto.m0` (16,384-byte ELF64), `windows/proto.m0` (9,216-byte PE32+).
+- **CLI**: `proto [--pe] <input.fm> <output.hex2>`.
+- **Design decision — emit `hex2` text instead of raw ELF/PE bytes**: `proto` writes symbolic `hex2` text (`:fn_name`, `%fn_name`, `:L<n>`, `%L<n>`, `:S<n>`) and delegates linking, forward-call resolution, branch patching, and padding to Stage 1 `hex2`. Passing `--pe` emits a W^X Windows PE32+ preamble and Win64 `kernel32.dll` IAT call wrapper (`wincall`), so Linux and Windows build `bridge` from the same Formula-0 compiler core.
 - **Language surface (Formula-0)**:
   - `#module <name>`, `//` and `/* ... */` comments.
   - Top-level integer constants (`NAME :: 123`, hex `0x...`, char literals `'A'`, negative constants).
@@ -59,26 +81,53 @@ hex0.hex  ──► hex0     ──► hex2     ──► m0       ──► pro
   - Control flow: `if` / `else if` / `else`, `for cond { ... }`, `for { ... }`, `break`, `continue`, `return [expr]`.
   - Full expression precedence: unary `- ! ~`, multiplicative `* / %`, additive `+ -`, shifts `<< >>`, relational `< <= > >=`, equality `== !=`, bitwise `& ^ |`, short-circuit logical `&& ||`, string literals with escapes (`\n`, `\r`, `\t`, `\0`, `\\`, `\"`), `true`/`false`/`nil`.
   - Low-level systems intrinsics: `load8`/`store8`, `load32`/`store32`, `load64`/`store64`, `syscall(num, a1..a6)` on Linux, and `wincall(slot, a1..a7)` on Windows.
-- **Closed-loop proof**: `tests/hex0_fm0.fm` implements a complete `hex0` binary in Formula-0. Compiling it with `fm0` + `hex2` and running it on `linux/hex0.hex0` reproduces Stage 0 `hex0` byte for byte (397 bytes).
+- **Closed-loop proof**: `tests/hex0_proto.fm` implements a complete `hex0` binary in Formula-0. Compiling it with `proto` + `hex2` and running it on `linux/hex0.hex0` reproduces Stage 0 `hex0` byte for byte (397 bytes).
 
-### Stage 4: `fm1`
+### Stage 4: `bridge`
 
-- **Sources**: `fm1/fm1_os_linux.fm` (or `fm1/fm1_os_windows.fm`) concatenated with `fm1/fm1_core.fm` (~4,160 lines of Formula-0).
-- **CLI**: `fm1 [--target linux|windows] -o <output.hex2> <file1.fm> [file2.fm ...]`.
-- **Role**: Formula-1 compiler written in Formula-0 and compiled by `fm0` + `hex2`. Adds multi-file lexing, structs, enums, slices, fixed arrays, strings, typed pointers, compound assignments, and direct ELF64 / PE32+ `hex2` output so `fm2` can be written in structured Formula-1.
+- **Sources**: `bridge/os_linux.fm` (or `bridge/os_windows.fm`) concatenated with `bridge/core.fm` (~4,160 lines of Formula-0).
+- **CLI**: `bridge [--target linux|windows] -o <output.hex2> <file1.fm> [file2.fm ...]`.
+- **Role**: Formula-1 compiler written in Formula-0 and compiled by `proto` + `hex2`. Adds multi-file lexing, structs, enums, slices, fixed arrays, strings, typed pointers, compound assignments, and direct ELF64 / PE32+ `hex2` output so `seed` can be written in structured Formula-1.
 
-### Stage 5: `fm2`
+### Stage 5: `seed`
 
-- **Sources**: `fm2/os_linux.fm` (or `fm2/os_windows.fm`) plus 11 shared compiler modules (`ast.fm`, `lexer.fm`, `parser.fm`, `loader.fm`, `checker.fm`, `checker_body.fm`, `x64.fm`, `codegen.fm`, `codegen_expr.fm`, `output.fm`, `main.fm`).
-- **CLI**: `fm2 [--target linux|windows] build <root> -o <out>`.
+Resolve named types and inferred type bindings in compile-time equality comparisons.
+Compare their type identities. The radix sort uses these comparisons to select an
+insertion sort for small buckets. If the seed drops those branches, the bootstrap
+compiler passes unsorted rebases to the PE writer, which rejects the image.
+
+The seed uses raw integer offsets for array indices. It accepts an enum as an array bound only when its least value is zero.
+The greatest value plus one gives the length, including gaps. Both declaration and body checking use this rule.
+An unresolved bound must fail. Treating it as zero reserves no storage and skips the prefix sum over `[checker.Type_Kind]u32` in the runtime descriptor writer.
+
+- **Sources**: `seed/os_linux.fm` (or `seed/os_windows.fm`) plus 11 shared compiler modules (`ast.fm`, `lexer.fm`, `parser.fm`, `loader.fm`, `checker.fm`, `checker_body.fm`, `x64.fm`, `codegen.fm`, `codegen_expr.fm`, `output.fm`, `main.fm`).
+- **CLI**: `seed [--target linux|windows] build <root> -o <out>`.
+- **Windows imports**: the seed links `kernel32.dll` and `ntdll.dll`. The latter
+  provides the address wait and wake procedures used by `std:sync`. An unqualified
+  foreign block uses `kernel32.dll`. Resolve a named block through its
+  `#foreign` declaration in the same file. The seed accepts the system import
+  library names `system:kernel32.lib` and `system:ntdll.lib` regardless of case.
+  A reached procedure from another library remains an error.
+  Deduplicate names within each DLL. Give each used DLL its
+  own descriptor and terminated lookup and address tables. Keep `kernel32.dll`
+  first, including the entry stub's `ExitProcess`. With no `ntdll.dll` imports,
+  keep the single-descriptor layout byte for byte. The seed runners build
+  `bootstrap/tests/seed_windows_imports` on both hosts and run it on Windows.
+- **Conditional initializers**: the compiler uses braced `if` expressions with one expression per arm.
+  Parse that subset as the existing ternary. Require the closing brace immediately after the value.
+  The seed must reject a statement prefix rather than drop its effects.
 - **`#caller_location` defaults carry the place of the call**: the checker puts a directive node with the token of the call where an argument is left out, and keeps the default in its operand `a`, which the code generator reads. The internal error of a procedure that the IR path refuses names the line of the compiler that refused it from that place; whether a procedure was refused comes from `Lower_Failure.refused`, so a zero place makes only the error poorer.
-- **`#for` is parsed, not compiled**: a module that the compiler imports can hold a polymorphic procedure with `#for` (`hash_any_key` of `std:collections`, the parser of `std:command_line`) that `stage1` never calls. `fm2` parses the header and skips the body into a `Stmt_Comptime_For` node, and its checker refuses that node if a reached body holds it, so `fm2` never drops code in silence. *Refused:* unroll `#for` in `fm2`, a second copy of the field and variant descriptors of the checker in the seed. The command line of `src/driver` needs `#for` and `#run` (2026-12-10), so `fm2` builds `src/stage1` instead (below).
-- **`#load` is a constant string, and a value that `fm2` does not compute is an error** (2026-12-10). `fm2` evaluates `#load(path)` to the bytes of the file, its path relative to the folder of the file that names it, as the compiler does; `string(#load(...))` is then a constant string (the export lists of `std:sys/windows`, which the writer of Windows reads). A constant that `fm2` cannot evaluate (`#run`, a `#load` that it cannot read) and a directive with no value in `fm2` in a reached expression are errors. Before, `fm2` evaluated `#load` to nothing and typed the constant `int` with no value: the `stage1.exe` of the Windows seed read the export list of kernel32.dll at address 0 on its first import and stopped with an access violation and no message, while the `stage1` of Linux, which writes no PE file, did not read it. The seed runners build and run `bootstrap/seed/tests/fm2_load` and check that `fm2` refuses `bootstrap/seed/tests/fm2_refuses`, on Linux and on Windows. *Refused:* keep `#load` out of the modules that `stage1` compiles: a rule that nothing checks, and the next use fails the same way.
-- **A constant aggregate is written element by element, or refused at the element** (2026-12-10). `fm2` writes into `.rodata` each element of a constant array or record: an integer, a boolean, an enumeration, a bit set, a f64 from a float literal, a string (its bytes, then their absolute address and their length; a `cstring` is the address), `nil`, a nested array or record from its literal or from a constant that it names. The address is absolute because `fm2` writes no relocation of its image: an ELF of `ET_EXEC` at 0x400000, and a PE with no `DYNAMIC_BASE`, which loads at its base; the relocation `Rodata_Address` writes it once the place of `.rodata` is known. Each other element is an error at its place: a f32 or an integer as a f64, which `fm2` cannot convert with no arithmetic of floats, a slice, a procedure or a pointer that is not `nil`, and an array or a record from a call. Before, `fm2` wrote the bits of an integer for each element that was not an array or a record, and zeros when it did not evaluate it: a string read as an empty string, so the `stage1.exe` of the seed wrote `stage2.exe` with an import of `.dll`, which Windows refused at its start (step 5 of [../features/windows_availability.md](../features/windows_availability.md)), and each refused form above built with zeros. The seed runners build and run `bootstrap/seed/tests/fm2_constants`, and check that `fm2` refuses each program of `bootstrap/seed/tests/fm2_constants_refused`, on Linux and on Windows. *Refused:* refuse every constant array of strings: `start.PROCEDURES`, the list of the imports of the start, reads best as one.
-- **`#force_inline proc` and `max(T)` in a constant are no Formula-2** (2026-12-10): `fm2` reads `#force_inline proc` as no procedure, so each call of it is "expression is not callable", and it cannot evaluate `max(u32)` as a constant. The code that `stage1` compiles writes `proc` and `u32(0xFFFF_FFFF)`. The release build inlines a small leaf procedure with no directive: three procedures of `src/checker/flow.fm` lost `#force_inline`, and the cost of `check src/driver` stayed the same.
-- **A typed note is parsed and dropped**: `@(command_line.Flag{short = 'o'})` on a field of `formula:commands` is a value that `fm2` parses as an expression and keeps nowhere, as it keeps no other note.
-- **No context defaults**: `fm2` builds the base `Context` with its fields and reads `#add_context` and `#context_default`, but gives no field a default; `base:target` has `DEBUG :: true`. The compiler sets its own allocators, so `stage1` does not need them, and `stage2` is built by `stage1`, which applies them.
-- **Role**: Formula-2 compiler written in Formula-1 and compiled by `fm1` + `hex2`. Implements `#import` / `std:*` / `base:*` loading, `struct`, `enum`, `union`, `bit_set`, `distinct`, `switch`, `defer`, `#if`, `using`, `or_return`/`or_else`/`or_break`, multi-return, `proc{...}` overloading, and direct ELF64 / PE32+ emission without requiring any external linker.
+- **`#for` is parsed, not compiled**: a module that the compiler imports can hold a polymorphic procedure with `#for` (`hash_any_key` of `std:collections`, the parser of `std:command_line`) that `src/bootstrap` never calls. `seed` parses the header and skips the body into a `Stmt_Comptime_For` node, and its checker refuses that node if a reached body holds it, so `seed` never drops code in silence. *Refused:* unroll `#for` in `seed`, a second copy of the field and variant descriptors of the checker in the seed. The command line of `src/driver` needs `#for` and `#run` (2026-12-10), so `seed` builds `src/bootstrap` instead (below).
+- **`#load` is a constant string, and a value that `seed` does not compute is an error** (2026-12-10). `seed` evaluates `#load(path)` to the bytes of the file, its path relative to the folder of the file that names it, as the compiler does; `string(#load(...))` is then a constant string (the export lists of `std:sys/windows`, which the writer of Windows reads). A constant that `seed` cannot evaluate (`#run`, a `#load` that it cannot read) and a directive with no value in `seed` in a reached expression are errors. Before, `seed` evaluated `#load` to nothing and typed the constant `int` with no value: the `bootstrap.exe` of the Windows seed read the export list of kernel32.dll at address 0 on its first import and stopped with an access violation and no message, while the `bootstrap` of Linux, which writes no PE file, did not read it. The seed runners build and run `bootstrap/tests/seed_load` and check that `seed` refuses `bootstrap/tests/seed_refuses`, on Linux and on Windows. *Refused:* keep `#load` out of the modules that `bootstrap` compiles: a rule that nothing checks, and the next use fails the same way.
+- **A constant aggregate is written element by element, or refused at the element** (2026-12-10). `seed` writes into `.rodata` each element of a constant array or record: an integer, a boolean, an enumeration, a bit set, a f64 from a float literal, a string (its bytes, then their absolute address and their length; a `cstring` is the address), `nil`, a nested array or record from its literal or from a constant that it names. The address is absolute because `seed` writes no relocation of its image: an ELF of `ET_EXEC` at 0x400000, and a PE with no `DYNAMIC_BASE`, which loads at its base; the relocation `Rodata_Address` writes it once the place of `.rodata` is known. Each other element is an error at its place: a f32 or an integer as a f64, which `seed` cannot convert with no arithmetic of floats, a slice, a procedure or a pointer that is not `nil`, and an array or a record from a call. Before, `seed` wrote the bits of an integer for each element that was not an array or a record, and zeros when it did not evaluate it: a string read as an empty string, so the `bootstrap.exe` of the seed wrote `debug-1.exe` with an import of `.dll`, which Windows refused at its start (step 5 of [../features/windows_availability.md](../features/windows_availability.md)), and each refused form above built with zeros. The seed runners build and run `bootstrap/tests/seed_constants`, and check that `seed` refuses each program of `bootstrap/tests/seed_constants_refused`, on Linux and on Windows. *Refused:* refuse every constant array of strings: `start.PROCEDURES`, the list of the imports of the start, reads best as one.
+- **`#force_inline proc` and `max(T)` in a constant are no Formula-2** (2026-12-10): `seed` reads `#force_inline proc` as no procedure, so each call of it is "expression is not callable", and it cannot evaluate `max(u32)` as a constant. The code that `bootstrap` compiles writes `proc` and `u32(0xFFFF_FFFF)`. The release build inlines a small leaf procedure with no directive: three procedures of `src/checker/flow.fm` lost `#force_inline`, and the cost of `check src/driver` stayed the same.
+- **A typed note is parsed and dropped**: `@(command_line.Flag{short = 'o'})` on a field of `formula:commands` is a value that `seed` parses as an expression and keeps nowhere, as it keeps no other note.
+- **No context defaults**: `seed` builds the base `Context` with its fields and reads `#add_context` and `#context_default`, but gives no field a default; `base:target` has `DEBUG :: true`. The compiler sets its own allocators, so `bootstrap` does not need them, and `debug-1` is built by `bootstrap`, which applies them.
+- **Role**: Formula-2 compiler written in Formula-1 and compiled by `bridge` + `hex2`. Implements `#import` / `std:*` / `base:*` loading, `struct`, `enum`, `union`, `bit_set`, `distinct`, `switch`, `defer`, `#if`, `using`, `or_return`/`or_else`/`or_break`, multi-return, `proc{...}` overloading, and direct ELF64 / PE32+ emission without requiring any external linker.
+
+The single-argument forms of `min` and `max` name integer limits or enum endpoints. Fold them in the seed before binary comparison lowering.
+Compare enum members using the signedness of the base type. The signed storage slot preserves the bits of a high `u64` member, not its order.
+The descriptor writer checks its allocation against `max(u32)`. Comparing against a missing second operand rejects valid tables.
 
 ### Bootstrap Compiler & Self-Hosted Fixed Points: `bootstrap -> build/formula-debug -> build/formula`
 
@@ -98,7 +147,7 @@ hex0.hex  ──► hex0     ──► hex2     ──► m0       ──► pro
 - Standard `ImageBase = 0x140000000`, `SectionAlignment = 0x1000`, `FileAlignment = 0x200`, `SizeOfHeaders = 0x200`, `Subsystem = 3` (Windows CUI), `DllCharacteristics = 0x0120` (`HIGH_ENTROPY_VA | NX_COMPAT`).
 - Two sections only:
   - `.text` (`0x60000020`: `CNT_CODE | MEM_EXECUTE | MEM_READ`)
-  - `.rdata` (`0x40000040`: `CNT_INITIALIZED_DATA | MEM_READ`, containing IDT, ILT, IAT, Hint/Name entries, and `"kernel32.dll"`). Data Directory 1 points to the IDT and Data Directory 12 points to the IAT so the Windows loader resolves imports and keeps the IAT read-only afterward.
+  - `.rdata` (`0x40000040`: `CNT_INITIALIZED_DATA | MEM_READ`, containing IDT, ILT, IAT, Hint/Name entries, and DLL names). Data Directory 1 points to the IDT and Data Directory 12 points to the IAT so the Windows loader resolves imports and keeps the IAT read-only afterward.
 - Zero RWX sections. All code uses RIP-relative calls (`FF 15 <disp32>`) to IAT slots and preserves Win64 16-byte stack alignment plus 32-byte shadow space.
 - Minimum mathematical size for a 2-section PE32+ with `FileAlignment = 0x200` is 3 sectors (`0x200` headers + `0x200` `.text` + `0x200` `.rdata` = 1,536 bytes).
 
@@ -106,11 +155,5 @@ hex0.hex  ──► hex0     ──► hex2     ──► m0       ──► pro
 
 - **Single RWX segment/section**: triggers W^X violations on Linux and Windows Defender heuristics on PE32+.
 - **Putting `#` comments inside `windows/hex0.hex`**: `certutil -decodehex` rejects comments; keeping commented `hex0.hex0` alongside comment-stripped `hex0.hex` (verified equal by `hex0`) satisfies both `certutil` and human auditing.
-- **Emitting raw binary ELF/PE directly from `fm0`**: duplicates `hex2`'s label and relocation engine inside hand-written assembly and breaks text-level auditability.
+- **Emitting raw binary ELF/PE directly from `proto`**: duplicates `hex2`'s label and relocation engine inside hand-written assembly and breaks text-level auditability.
 - **Using a C compiler in the Windows zero-tool seed**: defeats the zero-installed-tools requirement on stock Windows.
-
-## Seed expressions for the closed compiler
-
-The closed source table joins a folder and a slash with a slice literal. Seed gives its positional elements a separate frame slot. A zero descriptor loses the prefix and makes each path repeat the folder.
-
-The module writer tests overflow with the maximum unsigned integer. It checks the format against the largest enum member. One-argument min and max take a type. They do not compare a value with a missing second operand.

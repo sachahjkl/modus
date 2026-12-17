@@ -1,0 +1,97 @@
+#module icons
+
+#import "std:media/vector"
+#import "std:memory"
+#import "std:strings"
+
+// Google Material Symbols via Iconify. See NOTICE.txt for the source and license.
+LICENSE :: string(#load("LICENSE.txt"))
+NOTICE :: string(#load("NOTICE.txt"))
+@(private)
+SOURCES :: string(#load("symbols.txt"))
+
+Name :: enum {
+	Arrow_Left, Arrow_Right, Arrow_Up, Arrow_Down, Chevron_Left, Chevron_Right,
+	Chevron_Up, Chevron_Down, First, Last, Menu, More,
+	Home, Folder, Folder_Open, New_Folder, File, New_File, Save, Open, Upload, Download, Print, Delete,
+	Add, Remove, Check, Close, Refresh, Undo, Redo, Edit, Copy, Cut, Paste, Select_All,
+	Search, Filter, Sort, Tune, Settings, Build, Link, External_Link, Visible, Hidden, Lock, Unlock,
+	Info, Help, Warning, Error, Success, Cancel, Bell, Favorite, Star, Person, Group, Mail,
+	Play, Pause, Stop, Previous, Next, Volume, Mute, Microphone, Video, Camera, Image, Music,
+	Terminal, Code, Bug, Data, Memory, Database, Storage, Cloud, Language, Wifi, Computer, Phone,
+	Grid, List, Sidebar, Split, Fullscreen, Exit_Fullscreen, Zoom_In, Zoom_Out, Palette, Clock, Calendar, History,
+}
+
+COUNT :: int(Name.History) + 1
+SIZE :: 16
+
+// Borrowed, tightly packed 8-bit coverage. The side length is in pixels.
+Mask :: struct {
+	pixels: []u8,
+	size:   int,
+}
+
+@(private)
+Source :: struct {
+	start, path_start, end: int,
+}
+
+@(private)
+index_sources :: proc() -> [COUNT]Source {
+	result: [COUNT]Source
+	remaining := SOURCES
+
+	for index in 0..<COUNT {
+		start       := len(SOURCES) - len(remaining)
+		line, found := strings.split_iterator(&remaining, "\n")
+		assert(found)
+		name, data, ok := strings.cut_byte(line, ' ')
+		assert(ok && len(name) > 0 && len(data) > 0)
+		result[index] = {start, start + len(name) + 1, start + len(line)}
+	}
+
+	assert(len(remaining) == 0)
+	return result
+}
+
+@(private)
+sources: [COUNT]Source = #run index_sources()
+
+// The original Iconify name without the material-symbols prefix.
+name :: proc(symbol: Name) -> string {
+	source := sources[int(symbol)]
+	return SOURCES[source.start:source.path_start - 1]
+}
+
+// The SVG path data uses a 24 by 24 view box.
+path :: proc(symbol: Name) -> string {
+	source := sources[int(symbol)]
+	return SOURCES[source.path_start:source.end]
+}
+
+// Prepare a custom size in caller storage before the paint pass.
+prepare :: proc(symbol: Name, pixels: []u8, size: int, allocator: Allocator = context.allocator, location := #caller_location) -> bool {
+	return vector.rasterize_path(path(symbol), 24, pixels, size, allocator, location)
+}
+
+@(private)
+build_atlas :: proc() -> [COUNT][SIZE * SIZE]u8 {
+	result: [COUNT][SIZE * SIZE]u8
+	scratch: [65536]u8
+	arena := memory.arena_make(scratch[:])
+
+	for index in 0..<COUNT {
+		memory.arena_clear(&arena)
+		assert(prepare(Name(index), result[index][:], SIZE, memory.arena_allocator(&arena)))
+	}
+
+	return result
+}
+
+@(private)
+atlas: [COUNT][SIZE * SIZE]u8 = #run build_atlas()
+
+// The standard mask lives for the lifetime of the program. Treat it as read-only.
+get :: proc(symbol: Name) -> Mask {
+	return {atlas[int(symbol)][:], SIZE}
+}

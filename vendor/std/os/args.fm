@@ -62,6 +62,11 @@ monotonic_nanoseconds :: proc "contextless" () -> i64 {
 	return platform_monotonic_nanoseconds()
 }
 
+// Returns the calling thread's total CPU time in nanoseconds, or -1 on error or unsupported targets.
+thread_cpu_nanoseconds :: proc "contextless" () -> i64 {
+	return platform_thread_cpu_nanoseconds()
+}
+
 // Returns the absolute path of the running executable allocated using allocator.
 executable_path :: proc(allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: Error) {
 	if allocator.procedure == nil do return "", .Invalid_Argument
@@ -70,8 +75,9 @@ executable_path :: proc(allocator: Allocator = context.allocator, location := #c
 
 @(private = "file")
 executable_base_name :: proc "contextless" (full_path: string) -> string {
-	bytes := transmute([]u8)full_path
-	end := len(bytes)
+	bytes := transmute([]u8) full_path
+	end   := len(bytes)
+
 	for end > 0 {
 		ch := bytes[end - 1]
 		#if target.OS == .Windows {
@@ -81,7 +87,9 @@ executable_base_name :: proc "contextless" (full_path: string) -> string {
 		}
 		end -= 1
 	}
+
 	start := end
+
 	for start > 0 {
 		ch := bytes[start - 1]
 		#if target.OS == .Windows {
@@ -91,14 +99,15 @@ executable_base_name :: proc "contextless" (full_path: string) -> string {
 		}
 		start -= 1
 	}
+
 	name := full_path[start:end]
 	#if target.OS == .Windows {
 		if len(name) > 4 {
-			suffix := transmute([]u8)name[len(name) - 4:]
+			suffix := transmute([]u8) name[len(name) - 4:]
 			if suffix[0] == '.' &&
-				(suffix[1] == 'e' || suffix[1] == 'E') &&
-				(suffix[2] == 'x' || suffix[2] == 'X') &&
-				(suffix[3] == 'e' || suffix[3] == 'E') {
+			(suffix[1] == 'e' || suffix[1] == 'E') &&
+			(suffix[2] == 'x' || suffix[2] == 'X') &&
+			(suffix[3] == 'e' || suffix[3] == 'E') {
 				name = name[:len(name) - 4]
 			}
 		}
@@ -113,8 +122,8 @@ executable_name :: proc(allocator: Allocator = context.allocator, location := #c
 	full_path, path_err := platform_executable_path(heap_allocator(), location)
 	if path_err != .None do return "", path_err
 	defer memory.free(full_path, heap_allocator(), location)
-	base_name := executable_base_name(full_path)
+	base_name         := executable_base_name(full_path)
 	cloned, clone_err := strings.clone(base_name, allocator, location)
 	if clone_err != .None do return "", .Out_Of_Memory
-	return cloned, .None
+	return cloned
 }

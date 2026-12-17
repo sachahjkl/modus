@@ -1,0 +1,712 @@
+#module commands
+
+#import "std:collections"
+#import "std:format"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "../checker"
+
+explain_no_test_image :: proc(run: ^Test_Run) {
+	_, _ = format.writeln_builder(&run.reuse, "{}: not applicable (no runtime image)", target_name(&run.settings))
+}
+
+explain_test_summary :: proc(run: ^Test_Run, tests: int, failed: int, summary: bool) {
+	if summary {
+		_, _ = format.writeln_builder(&run.reuse, "  runner: executed={} failed={}", tests, failed)
+	} else {
+		_, _ = strings.builder_write_string(&run.reuse, "  incomplete: no runner summary\n")
+	}
+}
+
+REUSE_PROCEDURE_LIMIT :: 512
+REUSE_WORK_LIMIT :: 100_000
+REUSE_IMAGE_WORK_LIMIT :: 1_000_000
+REUSE_DETAIL_LIMIT :: 16 * 1024
+
+Reuse_Kind :: enum {
+	Global_Read, Global_Write, Global_Address, Reference_Write, Context,
+	Environment_Read, Environment_Write, Clock, File_Read, Process, Exit, Foreign, Assembly, Syscall,
+	Static_Indirect_Call, Default_Value, No_Source_Initializer, Scalar_Data, Procedure_Relocation,
+	Indirect_Call, Implicit_Trap, Data_Initializer, Unavailable_Body, Generated_Code, Procedure_Limit, Work_Limit, Image_Limit, Allocation,
+}
+
+Reuse_Access :: enum { Read, Write, Read_Write, Address }
+
+Reuse_Node :: struct {
+	index:        u32,
+	access:       Reuse_Access,
+	siblings:     bool,
+	type_cases:   bool,
+	file:         checker.File_Id,
+	default_site: checker.Effect_Place,
+	discarded_call: bool,
+}
+
+Reuse_Procedure :: struct {
+	symbol:    u32,
+	parent:    u32, // One-based queue index of the caller.
+	call_file: checker.File_Id,
+	call:      u32,
+}
+
+Reuse_Source :: struct {
+	procedure: u32, // One-based queue index.
+	file:      checker.File_Id,
+	node:      u32,
+	target:    u32,
+	global:    u32,
+}
+
+Reuse_Evidence :: struct {
+	count:  int,
+	source: Reuse_Source,
+}
+
+Reuse_Witness :: struct {
+	kind:   Reuse_Kind,
+	symbol: u32,
+	file:   checker.File_Id,
+	node:   u32,
+	target: u32,
+	global: u32,
+}
+
+Reuse_Walk :: struct {
+	program:      ^checker.Program,
+	queue:        collections.Stack(Reuse_Procedure),
+	queued:       collections.Map(u32, bool),
+	evidence:     [Reuse_Kind]Reuse_Evidence,
+	bodies:       int,
+	direct_sites: int,
+	nodes:        int,
+	work_remaining:  int,
+	image_remaining: int,
+	defaults:        collections.Stack(checker.Effect_Node),
+	witnesses:       collections.Map(Reuse_Witness, bool),
+}
+
+reuse_note :: proc(walk: ^Reuse_Walk, kind: Reuse_Kind, source: Reuse_Source) {
+	evidence := &walk.evidence[kind]
+	if evidence.count == 0 do evidence.source = source
+	evidence.count += 1
+}
+
+reuse_work_limit :: proc(walk: ^Reuse_Walk) -> Reuse_Kind {
+	return .Image_Limit if walk.image_remaining <= REUSE_WORK_LIMIT else .Work_Limit
+}
+
+reuse_reset_graph :: proc(walk: ^Reuse_Walk) {
+	walk.evidence     = {}
+	walk.bodies       = 0
+	walk.direct_sites = 0
+	walk.nodes        = 0
+	walk.work_remaining = min(walk.image_remaining, REUSE_WORK_LIMIT)
+}
+
+reuse_work_used :: proc(walk: ^Reuse_Walk) -> int {
+	return min(walk.image_remaining, REUSE_WORK_LIMIT) - max(0, walk.work_remaining)
+}
+
+reuse_finish_graph :: proc(walk: ^Reuse_Walk) {
+	walk.image_remaining -= reuse_work_used(walk)
+	collections.map_clear(&walk.queued)
+	walk.queue.count = 0
+}
+
+reuse_body :: proc(program: ^checker.Program, symbol: u32) -> (file: checker.File_Id, body: u32) {
+	if symbol == 0 || symbol >= program.symbol_count do return 0, 0
+	procedure := &program.symbols[symbol]
+	if procedure.kind != .Proc || !procedure.checked || procedure.removed || procedure.is_foreign || procedure.is_asm || procedure.decl_node == 0 do return 0, 0
+	return procedure.file_index, program.files[procedure.file_index].ast.nodes[procedure.decl_node].c
+}
+
+reuse_library_symbol :: proc(program: ^checker.Program, target: u32, module: string, name: string) -> bool {
+	if target == 0 do return false
+	declaration := &program.symbols[target]
+	return program.modules[declaration.module_index].output_path == module &&
+	checker.lookup_module_symbol(program, declaration.module_index, name) == target
+}
+
+// These APIs have documented host semantics. Other calls in std:os are ordinary graph edges.
+reuse_host_fact :: proc(walk: ^Reuse_Walk, source: Reuse_Source) {
+	program := walk.program
+	target  := &program.symbols[source.target]
+	if !reuse_library_symbol(program, source.target, "std:os", target.name) do return
+	switch target.name {
+	case "lookup_env", "environ_list":
+		reuse_note(walk, .Environment_Read, source)
+	case "set_env", "unset_env":
+		reuse_note(walk, .Environment_Write, source)
+	case "monotonic_nanoseconds", "thread_cpu_nanoseconds":
+		reuse_note(walk, .Clock, source)
+	case "read", "read_at", "read_entire_file", "read_link", "stat":
+		reuse_note(walk, .File_Read, source)
+	case "process_run", "process_start", "process_wait", "command_line_arguments":
+		reuse_note(walk, .Process, source)
+	case "exit":
+		reuse_note(walk, .Exit, source)
+	}
+}
+
+// A field index and a module symbol share the same slot. Require the checked
+// import base and confirm the declaration before interpreting a selector's slot.
+reuse_global :: proc(program: ^checker.Program, file: checker.File_Id, index: u32) -> u32 {
+	source := &program.files[file]
+	target := source.node_symbols[index]
+	node   := source.ast.nodes[index]
+	if node.kind == .Expr_Ident && target >= checker.LOCAL_SYMBOL_BASE && target - checker.LOCAL_SYMBOL_BASE < program.local_count {
+		target = program.locals[target - checker.LOCAL_SYMBOL_BASE].static_symbol
+	}
+	if target == 0 || target >= program.symbol_count || program.symbols[target].kind != .Global do return 0
+	if node.kind == .Expr_Selector {
+		if node.a == 0 || source.ast.nodes[node.a].kind != .Expr_Ident || source.node_types[node.a] != checker.TYPE_INVALID do return 0
+		alias         := checker.node_tok_text(program, file, source.ast.nodes[node.a].token)
+		module, found := checker.lookup_import(program, file, alias, false)
+		if !found || module != program.symbols[target].module_index ||
+		checker.lookup_module_symbol(program, module, checker.node_tok_text(program, file, node.token)) != target do return 0
+	}
+	return target
+}
+
+reuse_enqueue :: proc(walk: ^Reuse_Walk, symbol: u32, source: Reuse_Source) {
+	if _, queued := collections.map_get(&walk.queued, symbol); queued do return
+	if walk.queue.count >= REUSE_PROCEDURE_LIMIT {
+		reuse_note(walk, .Procedure_Limit, source)
+		return
+	}
+	if collections.map_set(&walk.queued, symbol, true) != .None {
+		reuse_note(walk, .Allocation, source)
+		return
+	}
+	if collections.stack_push(&walk.queue, { symbol, source.procedure, source.file, source.node }) do return
+	_ = collections.map_remove(&walk.queued, symbol)
+	reuse_note(walk, .Allocation, source)
+}
+
+reuse_follow_call :: proc(walk: ^Reuse_Walk, source: Reuse_Source) {
+	reuse_host_fact(walk, source)
+	callee := &walk.program.symbols[source.target]
+	if callee.is_foreign {
+		reuse_note(walk, .Foreign, source)
+	} else if callee.is_asm {
+		reuse_note(walk, .Assembly, source)
+	} else {
+		reuse_enqueue(walk, source.target, source)
+	}
+}
+
+reuse_initializer :: proc(walk: ^Reuse_Walk, access: Reuse_Source) {
+	program     := walk.program
+	global      := &program.symbols[access.target]
+	initializer := access
+	initializer.global = access.target
+	initializer.file   = global.file_index
+	initializer.node   = global.decl_node
+	if global.is_static_local || global.decl_node == 0 {
+		reuse_note(walk, .Data_Initializer, initializer)
+		return
+	}
+	file  := &program.files[global.file_index]
+	value := file.ast.nodes[global.decl_node].b
+	if value == 0 {
+		reuse_note(walk, .No_Source_Initializer, initializer)
+		return
+	}
+	initializer.node = value
+	kind := file.ast.nodes[value].kind
+	if kind == .Expr_Int || kind == .Expr_Bool {
+		reuse_note(walk, .Scalar_Data, initializer)
+	} else if target := checker.expr_const_proc_symbol(program, global.file_index, value); target != 0 {
+		initializer.target = target
+		reuse_note(walk, .Procedure_Relocation, initializer)
+	} else {
+		reuse_note(walk, .Data_Initializer, initializer)
+	}
+}
+
+reuse_push :: proc(walk: ^Reuse_Walk, pending: ^collections.Stack(Reuse_Node), item: Reuse_Node, source: Reuse_Source) -> bool {
+	if item.index == 0 || collections.stack_push(pending, item) do return true
+	reuse_note(walk, .Allocation, source)
+	return false
+}
+
+reuse_scan :: proc(walk: ^Reuse_Walk, procedure: u32, pending: ^collections.Stack(Reuse_Node)) {
+	program := walk.program
+	symbol  := walk.queue.items[procedure - 1].symbol
+	file_index, body := reuse_body(program, symbol)
+	place := Reuse_Source {.procedure, file = file_index}
+	if body == 0 {
+		place.target = symbol
+		reuse_note(walk, .Unavailable_Body, place)
+		return
+	}
+	walk.bodies += 1
+	bindings: checker.Effect_Bindings
+	checked_bindings := false
+	defer memory.free(bindings.locals, context.allocator)
+	seen_defaults := collections.map_make(checker.Effect_Default, bool, allocator = context.allocator)
+	defer collections.map_destroy(&seen_defaults)
+	pending.count = 0
+	if !reuse_push(walk, pending, { index = body, file = file_index }, place) do return
+
+	for pending.count > 0 {
+		pending.count -= 1
+		work        := pending.items[pending.count]
+		file        := &program.files[work.file]
+		node        := file.ast.nodes[work.index]
+		place.file   = work.file
+		place.node   = work.index
+		place.target = 0
+		if !checker.effect_spend_work(&walk.work_remaining) {
+			reuse_note(walk, reuse_work_limit(walk), place)
+			return
+		}
+		walk.nodes += 1
+		if work.siblings && !reuse_push(walk, pending, { index = node.next, access = work.access, siblings = true,
+				type_cases = work.type_cases, file = work.file, default_site = work.default_site}, place) do return
+
+		mask        := parser.node_child_mask(node.kind)
+		base_access := Reuse_Access.Read
+		type_cases  := false
+		binding     := file.node_symbols[work.index]
+		#partial switch node.kind {
+		case .Stmt_When:
+			if binding != 1 && binding != 2 {
+				reuse_note(walk, .Generated_Code, place)
+				continue
+			}
+			branch := node.b if binding == 1 else node.c
+			if !reuse_push(walk, pending, { index = branch, file = work.file }, place) do return
+			continue
+		case .Expr_Run, .Expr_Code, .Expr_Proc_Lit, .Expr_Directive, .Stmt_Const_Decl, .Type_Of:
+			continue
+		case .Stmt_Insert, .Stmt_Comptime_For, .Expr_Insert, .Expr_Bake_Arguments:
+			reuse_note(walk, .Generated_Code, place)
+			continue
+		case .Expr_Call:
+			if checker.node_sym_is_comptime(binding) do continue
+			if checker.node_sym_is_type(binding) || checker.node_sym_is_pattern_tag(binding) {
+				mask = parser.AST_CHILD_B
+			} else if binding >= checker.EXPAND_SYMBOL_BASE && binding - checker.EXPAND_SYMBOL_BASE < program.expand_instance_count {
+				reuse_note(walk, .Generated_Code, place)
+				continue
+			} else if binding >= checker.BUILTIN_SYMBOL_BASE && binding < checker.LOCAL_SYMBOL_BASE {
+				operation := binding - checker.BUILTIN_SYMBOL_BASE
+				if operation == checker.BUILTIN_SYSCALL do reuse_note(walk, .Syscall, place)
+				if operation == checker.BUILTIN_READ_CYCLE_COUNTER do reuse_note(walk, .Clock, place)
+				if operation == checker.BUILTIN_ASSERT || operation == checker.BUILTIN_PANIC do reuse_note(walk, .Implicit_Trap, place)
+				if operation == checker.BUILTIN_SIZE_OF || operation == checker.BUILTIN_ALIGN_OF ||
+				operation == checker.BUILTIN_OFFSET_OF || operation == checker.BUILTIN_TYPEID_OF do continue
+				mask = parser.AST_CHILD_B
+			} else {
+				call       := place
+				call_place := checker.Effect_Place {work.file, work.index}
+				resolution := checker.effect_call_target(program, call_place, bindings)
+				if resolution.indirect && resolution.symbol == 0 && !checked_bindings {
+					failure: memory.Allocator_Error
+					bindings, failure = checker.effect_bindings(program, symbol, context.allocator, &walk.work_remaining)
+					if walk.work_remaining < 0 {
+						reuse_note(walk, .Indirect_Call, place)
+						reuse_note(walk, reuse_work_limit(walk), place)
+						return
+					}
+					if failure != .None do reuse_note(walk, .Allocation, place)
+					checked_bindings = true
+					resolution       = checker.effect_call_target(program, call_place, bindings)
+				}
+				call.target = resolution.symbol
+				if call.target != 0 {
+					if resolution.indirect {
+						reuse_note(walk, .Static_Indirect_Call, call)
+					} else {
+						walk.direct_sites += 1
+						mask = parser.AST_CHILD_B
+					}
+					reuse_follow_call(walk, call)
+				} else {
+					reuse_note(walk, .Indirect_Call, place)
+				}
+
+				// The call signature supplies defaults even when the target is indirect or unknown.
+				walk.defaults.count = 0
+				if !checker.effect_call_defaults(program, { work.file, work.index, work.default_site }, &walk.defaults, &seen_defaults, &walk.work_remaining) {
+					reuse_note(walk, reuse_work_limit(walk) if walk.work_remaining < 0 else .Allocation, place)
+					return
+				}
+
+				for remaining := walk.defaults.count; remaining > 0; remaining -= 1 {
+					item  := walk.defaults.items[remaining - 1]
+					value := program.files[item.file].ast.nodes[item.node]
+					if value.kind == .Expr_Int || value.kind == .Expr_Bool || value.kind == .Expr_String || value.kind == .Expr_Nil do continue
+					reuse_note(walk, .Default_Value, call)
+					if !reuse_push(walk, pending, { index = item.node, file = item.file, default_site = item.default_site }, place) do return
+				}
+			}
+		case .Expr_Ident, .Expr_Selector, .Expr_Type_Assert:
+			if node.kind != .Expr_Type_Assert {
+				target := reuse_global(program, work.file, work.index)
+				if target != 0 {
+					access       := place
+					access.target = target
+					if work.access == .Read || work.access == .Read_Write do reuse_note(walk, .Global_Read, access)
+					if work.access == .Write || work.access == .Read_Write do reuse_note(walk, .Global_Write, access)
+					if work.access == .Address do reuse_note(walk, .Global_Address, access)
+					reuse_initializer(walk, access)
+					continue
+				}
+			}
+			if node.kind != .Expr_Ident {
+				mask = parser.AST_CHILD_A
+				if node.a != 0 && work.access != .Read {
+					base := &program.types[checker.type_unwrap_distinct(program, file.node_types[node.a])]
+					promoted_pointer := base.kind == .Struct && binding < program.field_count &&
+					len(checker.field_derefs(&program.fields[binding])) > 0
+					if base.kind == .Pointer || base.kind == .Rel_Pointer || (base.kind == .Slice && base.is_soa) || promoted_pointer {
+						if work.access != .Address do reuse_note(walk, .Reference_Write, place)
+					} else {
+						base_access = work.access
+					}
+				}
+			}
+		case .Expr_Deref, .Expr_Index:
+			if node.kind == .Expr_Index do reuse_note(walk, .Implicit_Trap, place)
+			if work.access != .Read {
+				base := program.types[checker.type_unwrap_distinct(program, file.node_types[node.a])].kind
+				if node.kind == .Expr_Index && (base == .Array || base == .Simd) {
+					base_access = work.access
+				} else if work.access != .Address {
+					reuse_note(walk, .Reference_Write, place)
+				}
+			}
+		case .Stmt_Assign:
+			base_access = .Write if file.ast.tokens[node.token].kind == .Assign else .Read_Write
+		case .Stmt_Var_Decl:
+			mask = parser.AST_CHILD_C
+		case .Stmt_Switch, .Expr_Switch:
+			type_cases = node.flags & parser.NODE_FLAG_TYPE_SWITCH != 0
+		case .Switch_Case:
+			// A type case stores a union tag in the slot used by value bindings.
+			if work.type_cases do mask &= ~parser.AST_CHILD_A
+		case .Expr_Cast, .Expr_Transmute, .Expr_Compound:
+			mask &= ~parser.AST_CHILD_A
+		case .Expr_Unary:
+			if file.ast.tokens[node.token].kind == .Ampersand do base_access = .Address
+		case .Expr_Binary:
+			token := file.ast.tokens[node.token].kind
+			if token == .Slash || token == .Percent || token == .Percent_Percent do reuse_note(walk, .Implicit_Trap, place)
+		case .Expr_Slice:
+			reuse_note(walk, .Implicit_Trap, place)
+		case .Expr_Context, .Stmt_Push_Context:
+			reuse_note(walk, .Context, place)
+		}
+		children := [4]u32 {node.a, node.b, node.c, node.d}
+
+		for position := 3; position >= 0; position -= 1 {
+			if mask & (parser.AST_CHILD_A << u32(position)) == 0 do continue
+			access := base_access if position == 0 else Reuse_Access.Read
+			if !reuse_push(walk, pending, { index = children[position], .access, siblings = true, type_cases = type_cases && position == 1,
+					file = work.file, default_site = work.default_site}, place) do return
+		}
+	}
+}
+
+// The generated entry returns one call. A generated wrapper invokes one test.
+reuse_harness_edge :: proc(program: ^checker.Program, symbol: u32, entry: bool) -> Reuse_Source {
+	file_index, body := reuse_body(program, symbol)
+	if body == 0 do return {}
+	file := &program.files[file_index]
+	if file.ast.nodes[body].kind != .Stmt_Block do return {}
+	statement := file.ast.nodes[body].a
+	if statement == 0 || file.ast.nodes[statement].next != 0 do return {}
+	node := file.ast.nodes[statement]
+	call := node.a
+	if !entry && node.kind == .Stmt_Assign {
+		call = node.b
+	} else if (entry && node.kind != .Stmt_Return) || (!entry && node.kind != .Stmt_Expr) {
+		return {}
+	}
+	resolution := checker.effect_call_target(program, {file_index, call})
+	target     := resolution.symbol if !resolution.indirect else 0
+	return {file = file_index, node = call, .target}
+}
+
+reuse_write_symbol :: proc(output: ^strings.Builder, program: ^checker.Program, symbol: u32) {
+	declaration := &program.symbols[symbol]
+	checker.append_declaration_scope(program, output, declaration.module_index, declaration.file_index, declaration.is_private_file)
+	_    = strings.builder_write_byte(output, '.')
+	_, _ = strings.builder_write_string(output, declaration.name)
+}
+
+reuse_write_place :: proc(output: ^strings.Builder, program: ^checker.Program, source_file: checker.File_Id, source_token: u32) {
+	file  := source_file
+	token := source_token
+
+	for _ in 0..<checker.LITERAL_PLACE_LIMIT {
+		origin, origin_token := checker.source_place_next(program, file) or_break
+		file  = origin
+		token = origin_token
+	}
+
+	source     := &program.files[file]
+	_, failure := strings.builder_write_string(output, source.output_path)
+	if failure != .None do return
+	offset := source.ast.tokens[token].start
+	if len(source.line_offsets) == 0 {
+		_, _ = format.write_builder(output, ":byte {}", offset)
+		return
+	}
+	location := lexer.location_of_lines(source.line_offsets, int(offset))
+	_, _      = format.write_builder(output, ":{}:{}", location.line, location.column)
+}
+
+reuse_write_declaration :: proc(output: ^strings.Builder, program: ^checker.Program, symbol: u32) {
+	declaration := &program.symbols[symbol]
+	reuse_write_symbol(output, program, symbol)
+	_ = strings.builder_write_byte(output, '@')
+	reuse_write_place(output, program, declaration.file_index, program.files[declaration.file_index].ast.nodes[declaration.decl_node].token)
+}
+
+reuse_write_evidence :: proc(output: ^strings.Builder, walk: ^Reuse_Walk, first, last: Reuse_Kind, heading: string) {
+	labels := [Reuse_Kind]string {
+		"global read", "global write", "global address", "reference write", "context",
+		"environment read", "environment write", "clock", "file read", "process", "exit", "foreign", "assembly", "syscall",
+		"static indirect call", "evaluated default", "no source initializer", "scalar data", "procedure relocation",
+		"indirect call", "implicit trap handler", "unclassified initial data", "unavailable body", "generated code",
+		"procedure limit", "graph work limit", "image work limit", "allocation",
+	}
+	_, _   = format.write_builder(output, "    {}:", heading)
+	found := false
+
+	for index in int(first)..=int(last) {
+		if output.length == len(output.buffer) do return
+		evidence := &walk.evidence[Reuse_Kind(index)]
+		if evidence.count == 0 do continue
+		kind := Reuse_Kind(index)
+		_, _  = format.write_builder(output, "\n      {}", labels[kind])
+		#partial switch kind {
+		case .Procedure_Limit: _, _ = format.write_builder(output, " ({})", REUSE_PROCEDURE_LIMIT)
+		case .Work_Limit: _, _ = format.write_builder(output, " ({})", REUSE_WORK_LIMIT)
+		case .Image_Limit: _, _ = format.write_builder(output, " ({})", REUSE_IMAGE_WORK_LIMIT)
+		}
+		_, _    = format.write_builder(output, "={}", evidence.count)
+		found   = true
+		source := evidence.source
+		if source.procedure == 0 do continue
+		symbol  := walk.queue.items[source.procedure - 1].symbol
+		witness := Reuse_Witness {kind, symbol, source.file, source.node, source.target, source.global}
+		if _, shared := collections.map_get(&walk.witnesses, witness); shared {
+			_, _ = strings.builder_write_string(output, " (witness above)")
+			continue
+		}
+		_    = collections.map_set(&walk.witnesses, witness, true)
+		_, _ = strings.builder_write_string(output, " (")
+		reuse_write_path(output, walk, source)
+		if source.global != 0 {
+			_, _ = strings.builder_write_string(output, " -> declaration " if kind == .No_Source_Initializer else " -> initial data ")
+			reuse_write_witness(output, walk.program, source.global, source.file, source.node)
+			if kind == .Scalar_Data {
+				node := walk.program.files[source.file].ast.nodes[source.node]
+				_, _  = strings.builder_write_string(output, " = ")
+				_, _  = strings.builder_write_string(output, checker.node_tok_text(walk.program, source.file, node.token))
+			}
+		}
+		if source.target != 0 && source.target != source.global {
+			_, _ = strings.builder_write_string(output, " -> ")
+			reuse_write_symbol(output, walk.program, source.target)
+			if (kind == .Environment_Read || kind == .Environment_Write) && source.node != 0 {
+				nodes := walk.program.files[source.file].ast.nodes
+				key   := nodes[nodes[source.node].b]
+				if key.kind == .Expr_String {
+					_    = strings.builder_write_byte(output, ' ')
+					_, _ = strings.builder_write_string(output, checker.node_tok_text(walk.program, source.file, key.token))
+				}
+			}
+		}
+		_ = strings.builder_write_byte(output, ')')
+	}
+
+	if !found do _, _ = strings.builder_write_string(output, " none found")
+	_ = strings.builder_write_byte(output, '\n')
+}
+
+reuse_write_path :: proc(output: ^strings.Builder, walk: ^Reuse_Walk, source: Reuse_Source) {
+	parents: [REUSE_PROCEDURE_LIMIT]u32 = ---
+	length := 0
+
+	for current := source.procedure; walk.queue.items[current - 1].parent != 0; current = walk.queue.items[current - 1].parent {
+		parents[length] = current
+		length         += 1
+	}
+
+	for step := length - 1; step >= 0; step -= 1 {
+		if step == length - 2 && step >= 3 {
+			_, _ = format.write_builder(output, "... (calls omitted: {}) -> ", step - 2)
+			step = 2
+		}
+		edge   := walk.queue.items[parents[step] - 1]
+		caller := walk.queue.items[edge.parent - 1].symbol
+		reuse_write_witness(output, walk.program, caller, edge.call_file, edge.call)
+		_, _ = strings.builder_write_string(output, " -> ")
+	}
+
+	symbol := walk.queue.items[source.procedure - 1].symbol
+	reuse_write_witness(output, walk.program, symbol, source.file, source.node if source.global == 0 else 0)
+}
+
+reuse_write_witness :: proc(output: ^strings.Builder, program: ^checker.Program, symbol: u32, file: checker.File_Id, index: u32) {
+	reuse_write_symbol(output, program, symbol)
+	if index == 0 do return
+	nodes := program.files[file].ast.nodes
+	node  := nodes[index]
+	token := nodes[node.a].token if node.kind == .Expr_Call else node.token
+	_      = strings.builder_write_byte(output, '@')
+	reuse_write_place(output, program, file, token)
+}
+
+reuse_report_graph :: proc(output: ^strings.Builder, walk: ^Reuse_Walk, pending: ^collections.Stack(Reuse_Node), symbol: u32) {
+	if output.length == len(output.buffer) do return
+	reuse_reset_graph(walk)
+	defer reuse_finish_graph(walk)
+	reuse_enqueue(walk, symbol, {})
+
+	for index := u32(0); index < walk.queue.count; index += 1 {
+		reuse_scan(walk, index + 1, pending)
+		if walk.work_remaining < 0 do break
+	}
+
+	_, _ = format.writeln_builder(output, "    graph: bodies={} direct sites={} nodes={} work={}", walk.bodies, walk.direct_sites, walk.nodes, reuse_work_used(walk))
+	reuse_write_evidence(output, walk, .Global_Read, .Procedure_Relocation, "facts")
+	reuse_write_evidence(output, walk, .Indirect_Call, .Allocation, "coverage gaps")
+}
+
+// Keep a sentinel byte so an exact fit is distinguishable from a truncated section.
+reuse_flush_detail :: proc(output, detail: ^strings.Builder) -> bool {
+	if detail.length == len(detail.buffer) do return false
+	_, failure   := strings.builder_write_bytes(output, detail.buffer[:detail.length])
+	detail.buffer = detail.buffer[detail.length:]
+	detail.length = 0
+	return failure == .None
+}
+
+// Read the generated table, not a second enumeration of the source declarations.
+explain_test_image :: proc(run: ^Test_Run, program: ^checker.Program) {
+	output := &run.reuse
+	_, _    = format.writeln_builder(output, "{}: dependency report", target_name(&run.settings))
+	if run.image_note != "" do _, _ = strings.builder_write_string(output, run.image_note)
+	buffer: [REUSE_DETAIL_LIMIT + 1]u8 = ---
+	detail := strings.builder_from_bytes(buffer)
+	details_omitted := false
+	pending         := collections.stack_make([]Reuse_Node {}, context.allocator)
+	defer collections.stack_release(&pending)
+	walk       := Reuse_Walk {.program, image_remaining = REUSE_IMAGE_WORK_LIMIT}
+	walk.queued = collections.map_make(u32, bool, allocator = context.allocator)
+	defer collections.map_destroy(&walk.queued)
+	walk.queue = collections.stack_make([]Reuse_Procedure {}, context.allocator)
+	defer collections.stack_release(&walk.queue)
+	walk.defaults = collections.stack_make([]checker.Effect_Node {}, context.allocator)
+	defer collections.stack_release(&walk.defaults)
+	walk.witnesses = collections.map_make(Reuse_Witness, bool, allocator = context.allocator)
+	defer collections.map_destroy(&walk.witnesses)
+	entry := reuse_harness_edge(program, program.entry_symbol, true)
+	_, _   = strings.builder_write_string(output, "  image closure: unproved (native startup, implicit operations and relocated image outside proof)\n")
+	_, _   = strings.builder_write_string(output, "  fact and gap counts: observations in each graph's visited portion; only witnesses are shared\n")
+	if reuse_library_symbol(program, entry.target, "std:testing", "run_tests") {
+		_, _ = strings.builder_write_string(&detail, "  harness: ")
+		reuse_write_declaration(&detail, program, entry.target)
+		_, _ = strings.builder_write_string(&detail, "\n")
+		reuse_report_graph(&detail, &walk, &pending, entry.target)
+		details_omitted = !reuse_flush_detail(output, &detail)
+	} else {
+		_, _ = strings.builder_write_string(output, "  harness: runner unresolved\n")
+	}
+	init_count := 0
+
+	for symbol := u32(1); symbol < program.symbol_count; symbol += 1 {
+		declaration := &program.symbols[symbol]
+		if declaration.kind != .Proc || !declaration.is_init || declaration.is_foreign ||
+		declaration.removed || declaration.is_polymorphic || declaration.alias_target != 0 do continue
+		init_count += 1
+		if details_omitted do continue
+		_, _ = strings.builder_write_string(&detail, "  init declaration: ")
+		reuse_write_declaration(&detail, program, symbol)
+		_, _ = strings.builder_write_string(&detail, "\n")
+		reuse_report_graph(&detail, &walk, &pending, symbol)
+		details_omitted = !reuse_flush_detail(output, &detail)
+	}
+
+	_, _   = format.writeln_builder(output, "  init declarations: {} (startup order unproved)", init_count)
+	table := checker.lookup_module_symbol(program, 0, "__fm_tests")
+	if reuse_test_table(program, entry, table) {
+		filter := run.reuse_filter
+		if len(filter) > 0 do _, _ = format.writeln_builder(output, "  test row details: filtered by {}", testing.TEST_FILTER_VARIABLE)
+		global := &program.symbols[table]
+		file   := &program.files[global.file_index]
+		nodes  := file.ast.nodes
+		array  := nodes[global.decl_node].b
+
+		row_number := 0
+
+		for row := nodes[array].b; row != 0; row = nodes[row].next {
+			row_number += 1
+			if details_omitted do continue
+			target := u32(0)
+			name   := ""
+
+			for field := nodes[row].b; field != 0; field = nodes[field].next {
+				if nodes[field].kind != .Field_Init do continue
+				key   := checker.node_tok_text(program, global.file_index, nodes[field].token)
+				value := nodes[field].a
+				if key == "run" && nodes[value].kind == .Expr_Ident do target = file.node_symbols[value]
+				if len(filter) > 0 && key == "name" && nodes[value].kind == .Expr_String {
+					// The generator quotes the identifier without escapes.
+					literal := checker.node_tok_text(program, global.file_index, nodes[value].token)
+					name     = literal[1:len(literal) - 1]
+				}
+			}
+
+			if len(filter) > 0 && !strings.contains(name, filter) do continue
+			wrapper := u32(0)
+			if target > 0 && target < program.symbol_count && !program.symbols[target].is_test && program.symbols[target].file_index == entry.file {
+				wrapper = target
+				target  = reuse_harness_edge(program, target, false).target
+			}
+			if target == 0 || target >= program.symbol_count || !program.symbols[target].is_test || program.symbols[target].module_index != 0 {
+				_, _ = format.writeln_builder(&detail, "  listed test row {}: unresolved", row_number)
+			} else {
+				_, _ = format.write_builder(&detail, "  listed test row {}: ", row_number)
+				if wrapper != 0 {
+					reuse_write_declaration(&detail, program, wrapper)
+					_, _ = strings.builder_write_string(&detail, " -> ")
+				}
+				reuse_write_declaration(&detail, program, target)
+				_, _ = strings.builder_write_string(&detail, "\n")
+				reuse_report_graph(&detail, &walk, &pending, target)
+				reuse_report_scalar(&detail, &walk, &pending, target, entry.target)
+			}
+			details_omitted = !reuse_flush_detail(output, &detail)
+		}
+
+		_, _ = format.writeln_builder(output, "  tests listed: {}", row_number)
+	} else {
+		_, _ = strings.builder_write_string(output, "  harness: test table unresolved\n")
+	}
+	if details_omitted {
+		_, _ = format.writeln_builder(output, "  details omitted: image report limit ({} bytes)", REUSE_DETAIL_LIMIT)
+		_, _ = format.writeln_builder(output, "  To focus on a missing test, set {} to its name and run the command again.", testing.TEST_FILTER_VARIABLE)
+	}
+}
+
+reuse_test_table :: proc(program: ^checker.Program, entry: Reuse_Source, table: u32) -> bool {
+	if !reuse_library_symbol(program, entry.target, "std:testing", "run_tests") || table == 0 do return false
+	global := &program.symbols[table]
+	if global.kind != .Global || global.file_index != entry.file do return false
+	file  := &program.files[entry.file]
+	nodes := file.ast.nodes
+	slice := nodes[nodes[entry.node].b]
+	array := nodes[nodes[global.decl_node].b]
+	return slice.kind == .Expr_Slice && slice.b == 0 && slice.c == 0 && nodes[slice.a].kind == .Expr_Ident &&
+	file.node_symbols[slice.a] == table && array.kind == .Expr_Compound
+}

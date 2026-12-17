@@ -20,9 +20,9 @@ tries_text :: proc(text: ^Number_Text, tries: int) {
 @(private)
 reduction_start :: proc(display: ^Display, start: trace.Reduction) {
 	sync.mutex_lock(&display.lock)
-	display.reduction = start
+	display.reduction     = start
 	display.reduced_lines = start.lines
-	display.reduce_tries = 0
+	display.reduce_tries  = 0
 	sync.mutex_unlock(&display.lock)
 	if display.form == .Terminal {
 		region_begin(display, reduction_render)
@@ -46,7 +46,7 @@ reduction_progress :: proc(display: ^Display, progress: trace.Reduction_Try) {
 	sync.mutex_lock(&display.lock)
 	defer sync.mutex_unlock(&display.lock)
 	display.reduced_lines = progress.lines
-	display.reduce_tries = progress.tries
+	display.reduce_tries  = progress.tries
 }
 
 // ⠋ Reducing long_fill.fm  ·  120 lines → 12  ·  85 tries
@@ -55,8 +55,8 @@ reduction_render :: proc(data: rawptr, elapsed: temporal.Duration, capabilities:
 	display := (^Display)(data)
 	sync.mutex_lock(&display.lock)
 	defer sync.mutex_unlock(&display.lock)
-	theme := display.theme
-	output := style.Output{writer = writer}
+	theme  := display.theme
+	output := style.Output {.writer}
 	style.output_write(&output, " ")
 	style.output_span(&output, theme.accent, widgets.spinner_frame(widgets.SPINNER_BRAILLE_SIX, elapsed), capabilities)
 	style.output_write(&output, " ")
@@ -102,7 +102,7 @@ reduction_end :: proc(display: ^Display, end: trace.Reduction_Result, nanosecond
 	}
 	// ✓ Wrote long_fill.report.fm  9 lines, from 120  in 1.3 s
 	capabilities := display.capabilities
-	theme := display.theme
+	theme        := display.theme
 	style.output_write(&output, " ")
 	style.output_span(&output, theme.success, "✓", capabilities)
 	style.output_write(&output, " Wrote ")
@@ -114,14 +114,14 @@ reduction_end :: proc(display: ^Display, end: trace.Reduction_Result, nanosecond
 	// The procedure, what formula can't compile in the words of the error (src/md/features/diagnostics.md, "Internal
 	// errors"), the line of the compiler and the tries. A builder, not a Number_Text: the words of an operation and its
 	// processors can pass its 160 bytes, which would cut the line.
-	failure := trace.Internal_Error{procedure = end.procedure, construct = end.construct, construct_name = end.construct_name, conversion = end.conversion, operation = end.operation, operation_type = end.operation_type, machine = end.machine, machine_choice = end.machine_choice, local_name = end.local_name, local_type = end.local_type}
+	failure := trace.Internal_Error {procedure = end.procedure, construct = end.construct, construct_name = end.construct_name, conversion = end.conversion, operation = end.operation, operation_type = end.operation_type, machine = end.machine, machine_choice = end.machine_choice, local_name = end.local_name, local_type = end.local_type}
 	refusal := strings.builder_make(0, context.temp_allocator)
-	_, _ = strings.builder_write_string(&refusal, end.procedure)
-	_, _ = strings.builder_write_string(&refusal, " · ")
+	_, _     = strings.builder_write_string(&refusal, end.procedure)
+	_, _     = strings.builder_write_string(&refusal, " · ")
 	trace.internal_error_object(&refusal, &failure, false)
 	_, _ = strings.builder_write_string(&refusal, " · stopped at ")
 	_, _ = strings.builder_write_string(&refusal, end.compiler_file)
-	_ = strings.builder_write_byte(&refusal, ':')
+	_    = strings.builder_write_byte(&refusal, ':')
 	_, _ = strings.builder_write_i64(&refusal, i64(end.compiler_line))
 	_, _ = strings.builder_write_string(&refusal, " · ")
 	tries: Number_Text

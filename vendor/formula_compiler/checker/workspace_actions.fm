@@ -1,0 +1,111 @@
+#module checker
+
+#import "std:memory"
+#import "std:slice"
+#import "std:strings"
+
+// The zero value means the current document. An explicit file can have ID zero.
+Edit_Target :: union {
+	File_Id,
+}
+
+Document_Edit :: struct {
+	target: Edit_Target,
+	edits:  []Action_Edit,
+}
+
+Edit_Plan :: struct {
+	documents: []Document_Edit,
+}
+
+Document_Plan :: struct {
+	file:   File_Id,
+	edits:  []Action_Edit,
+	result: string,
+}
+
+@(private)
+Targeted_Edit :: struct {
+	file: File_Id,
+	edit: Action_Edit,
+}
+
+@(private)
+plan_action_documents :: proc(program: ^Program, proposed: []Targeted_Edit, temporary, allocator: Allocator,
+	outer_first: bool, require_warnings: bool = true) -> ([]Document_Plan, bool) {
+	if len(proposed) == 0 do return nil, false
+	slice.sort_by(proposed, proc(left, right: Targeted_Edit) -> bool { return left.file < right.file })
+
+	count    := 0
+	previous := NO_FILE
+
+	for item in proposed {
+		if u32(item.file) >= program.file_count do return nil, false
+		if item.file == previous do continue
+		source := &program.files[item.file]
+		if require_warnings && (!file_gets_warnings(program, item.file) || source.path == "" ||
+			analysis_generated(source.ast.source, source.ast.tokens)) do return nil, false
+		count   += 1
+		previous = item.file
+	}
+
+	edits, edit_error := memory.make_slice_non_zeroed(Action_Edit, len(proposed), temporary)
+	if edit_error != .None do return nil, false
+	plans, plan_error := memory.make_slice(Document_Plan, count, allocator)
+	if plan_error != .None do return nil, false
+	complete := false
+	defer if !complete {
+		for plan in plans {
+			for edit in plan.edits do memory.free_string(edit.replacement, allocator)
+
+			memory.free_slice(plan.edits, allocator)
+			memory.free_string(plan.result, allocator)
+		}
+
+		memory.free_slice(plans, allocator)
+	}
+
+	first      := 0
+	plan_count := 0
+
+	for first < len(proposed) {
+		file := proposed[first].file
+		last := first
+
+		for last < len(proposed) && proposed[last].file == file {
+			edits[last] = proposed[last].edit
+			last       += 1
+		}
+
+		ordered, result, valid := action_plan(program.files[file].ast.source, edits[first:last], temporary, outer_first)
+		if !valid || u64(len(result)) > U32_MAX do return nil, false
+		first = last
+		if len(ordered) == 0 do continue
+
+		plan     := &plans[plan_count]
+		plan.file = file
+		allocation_error: memory.Allocator_Error
+		plan.result, allocation_error = strings.clone(result, allocator)
+		if allocation_error != .None do return nil, false
+		plan.edits, allocation_error = memory.make_slice(Action_Edit, len(ordered), allocator)
+		if allocation_error != .None do return nil, false
+
+		for edit, index in ordered {
+			replacement, replacement_error := strings.clone(edit.replacement, allocator)
+			if replacement_error != .None do return nil, false
+			plan.edits[index] = {offset = edit.offset, length = edit.length, .replacement}
+		}
+
+		plan_count += 1
+	}
+
+	if plan_count == 0 do return nil, false
+	if plan_count < len(plans) {
+		trimmed, allocation_error := slice.clone(plans[:plan_count], allocator)
+		if allocation_error != .None do return nil, false
+		memory.free_slice(plans, allocator)
+		plans = trimmed
+	}
+	complete = true
+	return plans, true
+}

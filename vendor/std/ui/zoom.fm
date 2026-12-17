@@ -1,0 +1,33 @@
+#module ui
+
+#import "std:math"
+
+// Return the new percentage and whether the shortcut belongs to interface zoom.
+zoom_input :: proc(percent: int, event: Event) -> (int, bool) {
+	if .Ctrl not_in event.modifiers || .Alt in event.modifiers || .Super in event.modifiers do return percent, false
+	delta := 0
+	if event.kind == .Wheel {
+		delta = math.clamp(event.wheel, -50, 50)
+	} else if event.kind == .Key_Down {
+		#partial switch event.key {
+		case .Zoom_In: delta = 1
+		case .Zoom_Out: delta = -1
+		case .Zoom_Reset: return 100, true
+		}
+	}
+	if delta == 0 do return percent, false
+	return math.clamp(percent + delta * 5, 50, 300), true
+}
+
+// Rebase the pointer on the new logical grid. Old drag and menu anchors
+// refer to controls that can now be in a different row or overflow menu.
+change_scale :: proc(state: ^Context, scale_120: int) {
+	previous := state.scale_120
+	if scale_120 <= 0 || previous == scale_120 do return
+	state.scale_120 = scale_120
+	if previous <= 0 do return
+	state.x      = int(math.floor_f64(f64(state.x) * f64(previous) / f64(scale_120)))
+	state.y      = int(math.floor_f64(f64(state.y) * f64(previous) / f64(scale_120)))
+	state.active = 0
+	close_popup(state)
+}

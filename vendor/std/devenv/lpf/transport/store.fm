@@ -11,15 +11,15 @@
 wire :: #import "../wire"
 
 Document :: struct {
-	active:         bool,
-	complete:       bool,
-	doc_id:         u32,
-	rev:            u64,
+	active:   bool,
+	complete: bool,
+	doc_id:   u32,
+	rev:      u64,
 	expected_bytes: u32,
 	received_bytes: u32,
-	lang:           string, // heap owned
-	path:           string, // heap owned
-	buf:            collections.Array(u8),
+	lang: string, // heap owned
+	path: string, // heap owned
+	buf:  collections.Array(u8),
 }
 
 Store :: struct {
@@ -28,20 +28,21 @@ Store :: struct {
 }
 
 store_init :: proc(s: ^Store, allocator: Allocator = os.heap_allocator()) {
-	s^ = Store{allocator = allocator}
+	s^ = Store {allocator = allocator}
 }
 
 store_destroy :: proc(s: ^Store, location := #caller_location) {
 	if s == nil do return
-	for i in 0 ..< int(wire.MAX_DOCS) {
+
+	for i in 0..<int(wire.MAX_DOCS) {
 		doc_clear(&s.docs[i], s.allocator, location)
 	}
 }
 
 @(private = "file")
 doc_clear :: proc(d: ^Document, alloc: Allocator, location: Source_Place) {
-	if len(d.lang) > 0 do memory.free(transmute([]u8)d.lang, alloc, location)
-	if len(d.path) > 0 do memory.free(transmute([]u8)d.path, alloc, location)
+	if len(d.lang) > 0 do memory.free(transmute([]u8) d.lang, alloc, location)
+	if len(d.path) > 0 do memory.free(transmute([]u8) d.path, alloc, location)
 	collections.destroy(&d.buf, location)
 	d^ = {}
 }
@@ -49,7 +50,7 @@ doc_clear :: proc(d: ^Document, alloc: Allocator, location: Source_Place) {
 store_get :: proc(s: ^Store, doc_id: u32) -> ^Document {
 	if s == nil do return nil
 	slot := wire.doc_id_slot(doc_id)
-	d := &s.docs[slot]
+	d    := &s.docs[slot]
 	if !d.active || d.doc_id != doc_id do return nil
 	return d
 }
@@ -62,7 +63,7 @@ store_text :: proc(d: ^Document) -> []u8 {
 store_close :: proc(s: ^Store, doc_id: u32, location := #caller_location) {
 	if s == nil do return
 	slot := wire.doc_id_slot(doc_id)
-	d := &s.docs[slot]
+	d    := &s.docs[slot]
 	if d.active && d.doc_id == doc_id {
 		doc_clear(d, s.allocator, location)
 	}
@@ -71,23 +72,23 @@ store_close :: proc(s: ^Store, doc_id: u32, location := #caller_location) {
 // Applies a single-frame or chunked Doc_Open / Doc_Sync transfer.
 // Returns (complete, ok): complete is true when FLAG_FINAL finishes the document.
 store_apply_transfer :: proc(
-	s:      ^Store,
+	s: ^Store,
 	doc_id: u32,
-	rev:    u64,
-	flags:  u16,
-	xfer:   wire.Decoded_Doc_Transfer,
+	rev: u64,
+	flags: u16,
+	xfer: wire.Decoded_Doc_Transfer,
 	location := #caller_location,
 ) -> (complete: bool, ok: bool) {
 	if s == nil do return false, false
 	slot := wire.doc_id_slot(doc_id)
-	d := &s.docs[slot]
+	d    := &s.docs[slot]
 
 	if xfer.chunk_offset == 0 {
 		doc_clear(d, s.allocator, location)
-		d.active = true
+		d.active   = true
 		d.complete = false
-		d.doc_id = doc_id
-		d.rev = rev
+		d.doc_id   = doc_id
+		d.rev      = rev
 		d.expected_bytes = xfer.total_bytes
 		d.received_bytes = 0
 		if len(xfer.lang) > 0 {
@@ -105,8 +106,12 @@ store_apply_transfer :: proc(
 
 	if len(xfer.chunk) > 0 {
 		for b in xfer.chunk {
-			collections.append(&d.buf, b, location)
+			if collections.append(&d.buf, b, location) != .None {
+				doc_clear(d, s.allocator, location)
+				return false, false
+			}
 		}
+
 		d.received_bytes += u32(len(xfer.chunk))
 	}
 
@@ -133,6 +138,7 @@ store_apply_edits :: proc(s: ^Store, doc_id: u32, new_rev: u64, decoded: wire.De
 
 	// Validate every edit against the current document byte length before mutating.
 	new_len := old_len
+
 	for e in decoded.edits {
 		end := u64(e.start) + u64(e.old_len)
 		if end > old_len do return false
@@ -141,61 +147,69 @@ store_apply_edits :: proc(s: ^Store, doc_id: u32, new_rev: u64, decoded: wire.De
 
 	// Fast in-place path for a single edit (the 99% typing case: zero heap alloc when capacity suffices).
 	if len(decoded.edits) == 1 {
-		e := decoded.edits[0]
-		start := int(e.start)
-		del_len := int(e.old_len)
-		ins_len := int(e.new_len)
-		old_n := d.buf.count
+		e        := decoded.edits[0]
+		start    := int(e.start)
+		del_len  := int(e.old_len)
+		ins_len  := int(e.new_len)
+		old_n    := d.buf.count
 		tail_len := old_n - (start + del_len)
-		new_n := int(new_len)
+		new_n    := int(new_len)
 
 		if ins_len > del_len {
 			// Grow backing array before shifting the tail rightward.
-			collections.resize(&d.buf, new_n, location)
+			if collections.resize(&d.buf, new_n, location) != .None do return false
+
 			for i := tail_len - 1; i >= 0; i -= 1 {
 				d.buf.data[start + ins_len + i] = d.buf.data[start + del_len + i]
 			}
 		} else if ins_len < del_len {
-			for i in 0 ..< tail_len {
+			for i in 0..<tail_len {
 				d.buf.data[start + ins_len + i] = d.buf.data[start + del_len + i]
 			}
+
 			d.buf.count = new_n
 		}
 
-		for i in 0 ..< ins_len {
+		for i in 0..<ins_len {
 			d.buf.data[start + i] = decoded.pool[int(e.new_off) + i]
 		}
+
 		d.rev = new_rev
 		return true
 	}
 
 	// Multi-caret / batch path: single O(N) rebuild into a fresh array.
 	next := collections.array_make(u8, int(new_len), s.allocator, location)
-	src := collections.to_slice(&d.buf)
+	defer collections.destroy(&next, location)
+	src    := collections.to_slice(&d.buf)
 	cursor := 0
+
 	for e in decoded.edits {
 		start := int(e.start)
 		if start > cursor {
 			for b in src[cursor:start] {
-				collections.append(&next, b, location)
+				if collections.append(&next, b, location) != .None do return false
 			}
 		}
 		if e.new_len > 0 {
-			ins := decoded.pool[e.new_off : e.new_off + e.new_len]
+			ins := decoded.pool[e.new_off:e.new_off + e.new_len]
+
 			for b in ins {
-				collections.append(&next, b, location)
+				if collections.append(&next, b, location) != .None do return false
 			}
 		}
 		cursor = start + int(e.old_len)
 	}
+
 	if cursor < len(src) {
 		for b in src[cursor:] {
-			collections.append(&next, b, location)
+			if collections.append(&next, b, location) != .None do return false
 		}
 	}
 
 	collections.destroy(&d.buf, location)
 	d.buf = next
+	next  = {}
 	d.rev = new_rev
 	return true
 }

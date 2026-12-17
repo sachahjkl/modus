@@ -1,0 +1,26 @@
+#module build_profile
+
+#import "std:arch/amd64"
+
+Call_Observation :: enum u8 { None, Indirect, Target }
+
+// An indirect call has no recorded target. A jump inside the procedure is local control flow.
+// The caller must match a target to a procedure entry before it adds an edge.
+call_instruction :: proc(instruction: ^amd64.Decoded_Instruction, next, start, end: i64) ->
+(observation: Call_Observation, target: i64, kind: Call_Kind) {
+	switch instruction.mnemonic {
+	case "call", "jmp":
+		call    := instruction.mnemonic == "call"
+		operand := instruction.operands[0]
+		if operand.kind != .Target do return (.Indirect if call else .None), 0, .Direct
+		target = operand.immediate
+		if !call && target >= start && target < end do return .None, 0, .Direct
+		return .Target, target, (.Direct if call else .Tail_Jump)
+	case "lea":
+		operand := instruction.operands[1]
+		if operand.kind == .Memory && operand.base == amd64.RIP_BASE {
+			return .Target, next + operand.displacement, .Address
+		}
+	}
+	return .None, 0, .Direct
+}

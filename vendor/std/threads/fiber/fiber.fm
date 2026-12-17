@@ -22,10 +22,10 @@ GUARD_PAGE_BYTES :: 4096
 
 // Lifecycle state of a single fiber.
 Fiber_State :: enum u8 {
-	Idle          = 0,
-	Ready         = 1,
-	Running       = 2,
-	Waiting_Read  = 3,
+	Idle         = 0,
+	Ready        = 1,
+	Running      = 2,
+	Waiting_Read = 3,
 	Waiting_Write = 4,
 	Sleeping      = 5,
 	Finished      = 6,
@@ -34,7 +34,7 @@ Fiber_State :: enum u8 {
 
 // Category of fault captured by fiber isolation.
 Fiber_Fault_Kind :: enum u8 {
-	None             = 0,
+	None = 0,
 	Assertion_Failed = 1, // panic, assert, or bounds check failure via context.assertion_failed
 	Access_Violation = 2, // null pointer or invalid memory dereference (SIGSEGV / EXCEPTION_ACCESS_VIOLATION)
 	Stack_Overflow   = 3, // fiber guard page hit (SIGSEGV on guard page / EXCEPTION_STACK_OVERFLOW)
@@ -44,9 +44,9 @@ Fiber_Fault_Kind :: enum u8 {
 
 // Fault details captured when a fiber terminates abnormally without crashing the host process.
 Fiber_Fault :: struct {
-	kind:          Fiber_Fault_Kind,
-	message:       string,
-	place:         Source_Place,
+	kind:    Fiber_Fault_Kind,
+	message: string,
+	place:   Source_Place,
 	fault_address: uintptr,
 }
 
@@ -74,18 +74,18 @@ Fiber_Frame :: struct {
 	rdi:        u64, // offset 80
 	rsi:        u64, // offset 88
 }
-#assert(offset_of(Fiber_Frame, rsp)        == 0)
-#assert(offset_of(Fiber_Frame, rbp)        == 8)
+#assert(offset_of(Fiber_Frame, rsp) == 0)
+#assert(offset_of(Fiber_Frame, rbp) == 8)
 #assert(offset_of(Fiber_Frame, caller_rip) == 16)
 #assert(offset_of(Fiber_Frame, caller_rsp) == 24)
 #assert(offset_of(Fiber_Frame, caller_rbp) == 32)
-#assert(offset_of(Fiber_Frame, rbx)        == 40)
-#assert(offset_of(Fiber_Frame, r12)        == 48)
-#assert(offset_of(Fiber_Frame, r13)        == 56)
-#assert(offset_of(Fiber_Frame, r14)        == 64)
-#assert(offset_of(Fiber_Frame, r15)        == 72)
-#assert(offset_of(Fiber_Frame, rdi)        == 80)
-#assert(offset_of(Fiber_Frame, rsi)        == 88)
+#assert(offset_of(Fiber_Frame, rbx) == 40)
+#assert(offset_of(Fiber_Frame, r12) == 48)
+#assert(offset_of(Fiber_Frame, r13) == 56)
+#assert(offset_of(Fiber_Frame, r14) == 64)
+#assert(offset_of(Fiber_Frame, r15) == 72)
+#assert(offset_of(Fiber_Frame, rdi) == 80)
+#assert(offset_of(Fiber_Frame, rsi) == 88)
 
 // Entry procedure executed inside a fiber.
 Fiber_Proc :: #type proc(user_data: rawptr)
@@ -95,29 +95,29 @@ Fault_Callback :: #type proc(fault: Fiber_Fault, user_data: rawptr)
 
 // Single stackful fiber owned by a `Scheduler`.
 Fiber :: struct {
-	identifier:       u64,
-	state:            Fiber_State,
-	frame:            Fiber_Frame,
-	scheduler:        ^Scheduler,
-	entry:            Fiber_Proc,
-	user_data:        rawptr,
-	on_fault:         Fault_Callback,
-	fault:            Fiber_Fault,
-	stack_base:       rawptr,    // base of guard page + usable stack mapping
-	stack_total_size: int,       // guard page + usable stack bytes
-	guard_page_end:   uintptr,   // stack_base + GUARD_PAGE_BYTES (faults below this are stack overflow)
-	wait_descriptor:  uintptr,   // OS descriptor waited on in Waiting_Read / Waiting_Write
-	armed_descriptor: uintptr,   // OS descriptor currently registered in the platform reactor
-	wait_deadline_ns: i64,       // monotonic deadline in nanoseconds (0 = no deadline)
+	identifier: u64,
+	state:      Fiber_State,
+	frame:      Fiber_Frame,
+	scheduler:  ^Scheduler,
+	entry:      Fiber_Proc,
+	user_data:  rawptr,
+	on_fault:   Fault_Callback,
+	fault:      Fiber_Fault,
+	stack_base: rawptr, // base of guard page + usable stack mapping
+	stack_total_size: int, // guard page + usable stack bytes
+	guard_page_end:   uintptr, // stack_base + GUARD_PAGE_BYTES (faults below this are stack overflow)
+	wait_descriptor:  uintptr, // OS descriptor waited on in Waiting_Read / Waiting_Write
+	armed_descriptor: uintptr, // OS descriptor currently registered in the platform reactor
+	wait_deadline_ns: i64, // monotonic deadline in nanoseconds (0 = no deadline)
 	wait_status:      Wait_Status,
 	fiber_context:    Context,
 }
 
 // Configuration for `scheduler_init`.
 Scheduler_Options :: struct {
-	stack_bytes:  int, // usable stack size per fiber (<= 0 defaults to DEFAULT_STACK_BYTES)
-	max_fibers:   int, // upper bound on live fibers (<= 0 defaults to 4096)
-	isolate_hw:   bool, // when true (default when zero-initialized via helper), install hardware fault handlers
+	stack_bytes: int, // usable stack size per fiber (<= 0 defaults to DEFAULT_STACK_BYTES)
+	max_fibers:  int, // upper bound on live fibers (<= 0 defaults to 4096)
+	isolate_hw:  bool, // when true (default when zero-initialized via helper), install hardware fault handlers
 }
 
 // Single-threaded cooperative fiber scheduler with integrated OS readiness poller.
@@ -128,10 +128,10 @@ Scheduler :: struct {
 	stack_bytes:     int,
 	max_fibers:      int,
 	scheduler_frame: Fiber_Frame,
-	fibers:          collections.Array(^Fiber),
-	ready_queue:     collections.Array(^Fiber),
-	ready_head:      int,
-	free_stacks:     collections.Array(rawptr),
+	fibers:      collections.Array(^Fiber),
+	ready_queue: collections.Array(^Fiber),
+	ready_head:  int,
+	free_stacks: collections.Array(rawptr),
 	next_identifier: u64,
 	active_count:    int,
 	stopping:        Atomic(bool),
@@ -154,13 +154,13 @@ current_fiber :: proc "contextless" () -> ^Fiber {
 fiber_assertion_failed :: proc "contextless" (message: string, place: Source_Place) {
 	active := current_fiber_tls
 	if active == nil || active.scheduler == nil do return
-	active.fault = Fiber_Fault{
+	active.fault = Fiber_Fault {
 		kind    = .Assertion_Failed,
 		message = message,
 		place   = place,
 	}
-	active.state = .Faulted
-	scheduler := active.scheduler
+	active.state      = .Faulted
+	scheduler        := active.scheduler
 	current_fiber_tls = nil
 	fiber_swap_context(&active.frame, &scheduler.scheduler_frame)
 }
@@ -170,13 +170,13 @@ fiber_assertion_failed :: proc "contextless" (message: string, place: Source_Pla
 fiber_entry_trampoline :: proc "c" () {
 	active := current_fiber_tls
 	if active == nil || active.scheduler == nil do return
-	entry := active.entry
+	entry     := active.entry
 	user_data := active.user_data
-	ctx := active.fiber_context
-	push_context() {
-		push_context(
-			allocator        = ctx.allocator,
-			temp_allocator   = ctx.temp_allocator,
+	ctx       := active.fiber_context
+	push_context () {
+		push_context (
+			allocator = ctx.allocator,
+			temp_allocator = ctx.temp_allocator,
 			assertion_failed = fiber_assertion_failed,
 		) {
 			if entry != nil {
@@ -184,8 +184,8 @@ fiber_entry_trampoline :: proc "c" () {
 			}
 		}
 	}
-	active.state = .Finished
-	scheduler := active.scheduler
+	active.state      = .Finished
+	scheduler        := active.scheduler
 	current_fiber_tls = nil
 	fiber_swap_context(&active.frame, &scheduler.scheduler_frame)
 }
@@ -194,21 +194,21 @@ fiber_entry_trampoline :: proc "c" () {
 @(require_results)
 scheduler_init :: proc(
 	scheduler: ^Scheduler,
-	options:   Scheduler_Options = {},
+	options: Scheduler_Options = {},
 	allocator: Allocator = context.allocator,
 	location := #caller_location,
 ) -> bool {
 	if scheduler == nil do return false
 	scheduler^ = {}
 	scheduler.allocator = allocator
-	scheduler.location = location
-	stack_bytes := options.stack_bytes > 0 ? options.stack_bytes : DEFAULT_STACK_BYTES
+	scheduler.location  = location
+	stack_bytes        := options.stack_bytes > 0 ?options.stack_bytes: DEFAULT_STACK_BYTES
 	if stack_bytes < MINIMUM_STACK_BYTES do stack_bytes = MINIMUM_STACK_BYTES
 	// Align usable stack size to a multiple of GUARD_PAGE_BYTES.
 	stack_bytes = (stack_bytes + GUARD_PAGE_BYTES - 1) & ~(GUARD_PAGE_BYTES - 1)
 	scheduler.stack_bytes = stack_bytes
-	scheduler.max_fibers = options.max_fibers > 0 ? options.max_fibers : 4096
-	scheduler.fibers = collections.array_make(^Fiber, 32, allocator, location)
+	scheduler.max_fibers  = options.max_fibers > 0 ?options.max_fibers: 4096
+	scheduler.fibers      = collections.array_make(^Fiber, 32, allocator, location)
 	scheduler.ready_queue = collections.array_make(^Fiber, 32, allocator, location)
 	scheduler.free_stacks = collections.array_make(rawptr, 32, allocator, location)
 	if !platform_reactor_init(&scheduler.reactor) {
@@ -222,6 +222,7 @@ scheduler_init :: proc(
 scheduler_destroy :: proc(scheduler: ^Scheduler, location := #caller_location) {
 	if scheduler == nil do return
 	total_stack := scheduler.stack_bytes + GUARD_PAGE_BYTES
+
 	for item in collections.to_slice(&scheduler.fibers) {
 		if item == nil do continue
 		if item.stack_base != nil {
@@ -229,11 +230,13 @@ scheduler_destroy :: proc(scheduler: ^Scheduler, location := #caller_location) {
 		}
 		memory.free(item, scheduler.allocator, location)
 	}
+
 	for stack_base in collections.to_slice(&scheduler.free_stacks) {
 		if stack_base != nil {
 			platform_stack_free(stack_base, total_stack)
 		}
 	}
+
 	collections.destroy(&scheduler.fibers, location)
 	collections.destroy(&scheduler.ready_queue, location)
 	collections.destroy(&scheduler.free_stacks, location)
@@ -253,15 +256,15 @@ scheduler_stop :: proc(scheduler: ^Scheduler) {
 @(require_results)
 scheduler_spawn :: proc(
 	scheduler: ^Scheduler,
-	entry:     Fiber_Proc,
+	entry: Fiber_Proc,
 	user_data: rawptr = nil,
-	on_fault:  Fault_Callback = nil,
+	on_fault: Fault_Callback = nil,
 	location := #caller_location,
 ) -> ^Fiber {
 	if scheduler == nil || entry == nil do return nil
 	if scheduler.active_count >= scheduler.max_fibers do return nil
 
-	total_size := scheduler.stack_bytes + GUARD_PAGE_BYTES
+	total_size        := scheduler.stack_bytes + GUARD_PAGE_BYTES
 	stack_base: rawptr = nil
 	if scheduler.free_stacks.count > 0 {
 		popped, ok := collections.pop(&scheduler.free_stacks)
@@ -278,14 +281,14 @@ scheduler_spawn :: proc(
 		return nil
 	}
 	scheduler.next_identifier += 1
-	item^ = Fiber{
-		identifier       = scheduler.next_identifier,
-		state            = .Ready,
-		scheduler        = scheduler,
-		entry            = entry,
-		user_data        = user_data,
-		on_fault         = on_fault,
-		stack_base       = stack_base,
+	item^ = Fiber {
+		identifier = scheduler.next_identifier,
+		state      = .Ready,
+		scheduler  = scheduler,
+		entry      = entry,
+		user_data  = user_data,
+		on_fault   = on_fault,
+		stack_base = stack_base,
 		stack_total_size = total_size,
 		guard_page_end   = uintptr(stack_base) + uintptr(GUARD_PAGE_BYTES),
 		fiber_context    = context,
@@ -298,12 +301,12 @@ scheduler_spawn :: proc(
 	#if FIBER_ENTRY_SHADOW_BYTES > 0 {
 		stack_top -= uintptr(FIBER_ENTRY_SHADOW_BYTES)
 	}
-	return_slot := (^u64)(rawptr(stack_top - 16))
+	return_slot    := (^u64)(rawptr(stack_top - 16))
 	saved_rbp_slot := (^u64)(rawptr(stack_top - 24))
-	return_slot^ = u64(uintptr(rawptr(fiber_entry_trampoline)))
+	return_slot^    = u64(uintptr(rawptr(fiber_entry_trampoline)))
 	saved_rbp_slot^ = 0
-	item.frame.rbp = u64(stack_top - 24)
-	item.frame.rsp = u64(stack_top - 24 - 256)
+	item.frame.rbp  = u64(stack_top - 24)
+	item.frame.rsp  = u64(stack_top - 24 - 256)
 
 	_ = collections.append(&scheduler.fibers, item, location)
 	_ = collections.append(&scheduler.ready_queue, item, location)
@@ -315,7 +318,7 @@ scheduler_spawn :: proc(
 fiber_yield :: proc() {
 	active := current_fiber_tls
 	if active == nil || active.scheduler == nil do return
-	scheduler := active.scheduler
+	scheduler   := active.scheduler
 	active.state = .Ready
 	_ = collections.append(&scheduler.ready_queue, active, scheduler.location)
 	current_fiber_tls = nil
@@ -332,9 +335,9 @@ fiber_sleep :: proc(duration: temporal.Duration) {
 	}
 	scheduler := active.scheduler
 	active.wait_deadline_ns = os.monotonic_nanoseconds() + i64(duration)
-	active.wait_descriptor = 0
-	active.wait_status = .Ready
-	active.state = .Sleeping
+	active.wait_descriptor  = 0
+	active.wait_status      = .Ready
+	active.state      = .Sleeping
 	current_fiber_tls = nil
 	fiber_swap_context(&active.frame, &scheduler.scheduler_frame)
 }
@@ -356,11 +359,11 @@ fiber_wait_io :: proc(descriptor: uintptr, state: Fiber_State, timeout: temporal
 	active := current_fiber_tls
 	if active == nil || active.scheduler == nil do return .Error
 	scheduler := active.scheduler
-	active.wait_descriptor = descriptor
-	active.wait_deadline_ns = i64(timeout) > 0 ? (os.monotonic_nanoseconds() + i64(timeout)) : 0
-	active.wait_status = .Error
+	active.wait_descriptor  = descriptor
+	active.wait_deadline_ns = i64(timeout) > 0 ? (os.monotonic_nanoseconds() + i64(timeout)): 0
+	active.wait_status      = .Error
 	active.state = state
-	writable := state == .Waiting_Write
+	writable    := state == .Waiting_Write
 	if !platform_reactor_arm(&scheduler.reactor, descriptor, writable, active) {
 		active.state = .Running
 		return .Error
@@ -377,6 +380,7 @@ scheduler_run :: proc(scheduler: ^Scheduler) {
 	if !scheduler.fault_guard.installed {
 		_ = platform_fault_guard_install(&scheduler.fault_guard)
 	}
+
 	for !scheduler.stopping.load(.Acquire) && scheduler.active_count > 0 {
 		// 1. Drain all immediately runnable fibers (O(1) FIFO ring cursor).
 		for scheduler.ready_head < scheduler.ready_queue.count && !scheduler.stopping.load(.Acquire) {
@@ -388,7 +392,7 @@ scheduler_run :: proc(scheduler: ^Scheduler) {
 			}
 			if next == nil || next.state != .Ready do continue
 
-			next.state = .Running
+			next.state        = .Running
 			current_fiber_tls = next
 			fiber_swap_context(&scheduler.scheduler_frame, &next.frame)
 			current_fiber_tls = nil
@@ -407,8 +411,9 @@ scheduler_run :: proc(scheduler: ^Scheduler) {
 		if scheduler.ready_head < scheduler.ready_queue.count do continue
 
 		// 2. Compute nearest deadline among sleeping / I/O-waiting fibers.
-		now_ns := os.monotonic_nanoseconds()
+		now_ns     := os.monotonic_nanoseconds()
 		timeout_ms := i32(-1)
+
 		for item in collections.to_slice(&scheduler.fibers) {
 			if item == nil do continue
 			if item.state != .Sleeping && item.state != .Waiting_Read && item.state != .Waiting_Write do continue
@@ -427,18 +432,19 @@ scheduler_run :: proc(scheduler: ^Scheduler) {
 
 		// 4. Wake expired timers and timed-out I/O waits.
 		after_ns := os.monotonic_nanoseconds()
+
 		for item in collections.to_slice(&scheduler.fibers) {
 			if item == nil do continue
 			if item.state == .Sleeping && item.wait_deadline_ns > 0 && after_ns >= item.wait_deadline_ns {
 				item.wait_deadline_ns = 0
-				item.wait_status = .Ready
+				item.wait_status      = .Ready
 				item.state = .Ready
 				_ = collections.append(&scheduler.ready_queue, item, scheduler.location)
 			} else if (item.state == .Waiting_Read || item.state == .Waiting_Write) && item.wait_deadline_ns > 0 && after_ns >= item.wait_deadline_ns {
 				platform_reactor_disarm(&scheduler.reactor, item.wait_descriptor)
-				item.wait_descriptor = 0
+				item.wait_descriptor  = 0
 				item.wait_deadline_ns = 0
-				item.wait_status = .Timed_Out
+				item.wait_status      = .Timed_Out
 				item.state = .Ready
 				_ = collections.append(&scheduler.ready_queue, item, scheduler.location)
 			}
@@ -450,9 +456,9 @@ scheduler_run :: proc(scheduler: ^Scheduler) {
 scheduler_wake_fiber_io :: proc(scheduler: ^Scheduler, item: ^Fiber, status: Wait_Status) {
 	if scheduler == nil || item == nil do return
 	if item.state != .Waiting_Read && item.state != .Waiting_Write do return
-	item.wait_descriptor = 0
+	item.wait_descriptor  = 0
 	item.wait_deadline_ns = 0
-	item.wait_status = status
+	item.wait_status      = status
 	item.state = .Ready
 	_ = collections.append(&scheduler.ready_queue, item, scheduler.location)
 }
@@ -477,12 +483,14 @@ scheduler_reclaim_fiber :: proc(scheduler: ^Scheduler, item: ^Fiber, discard_sta
 		}
 		item.stack_base = nil
 	}
+
 	for existing, index in collections.to_slice(&scheduler.fibers) {
 		if existing == item {
 			collections.unordered_remove(&scheduler.fibers, index)
 			break
 		}
 	}
+
 	if scheduler.active_count > 0 do scheduler.active_count -= 1
 	memory.free(item, scheduler.allocator, scheduler.location)
 }

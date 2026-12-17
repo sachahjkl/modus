@@ -1,0 +1,51 @@
+#module migration
+
+#import "../checker"
+#import "std:lang/parser"
+
+@(private = "file")
+field_kinds := [3]parser.Node_Kind {.Decl_Var, .Decl_Const, .Expr_Compound}
+
+@(private = "file")
+typeid_kinds := [1]parser.Node_Kind {.Expr_Call}
+
+@(private = "file")
+array_kinds := [4]parser.Node_Kind {.Stmt_Var_Decl, .Stmt_Assign, .Decl_Var, .Decl_Const}
+
+@(private = "file")
+borrow_kinds := [6]parser.Node_Kind {.Expr_Call, .Stmt_Block, .Stmt_For, .Stmt_For_Range, .Stmt_For_In, .Stmt_For_Zip}
+
+@(private = "file")
+loop_yield_kinds := [1]parser.Node_Kind {.Stmt_Var_Decl}
+
+@(private = "file")
+element_yield_kinds := [1]parser.Node_Kind {.Expr_Compound}
+
+@(private = "file")
+simplification_rules := [6]checker.Rule {
+	{id = "A1001", name = "field-shorthand", trigger = {kinds = field_kinds[:]}, check = check_field_shorthand},
+	{id = "A1002", name = "value-typeid", trigger = {kinds = typeid_kinds[:]}, check = check_value_typeid},
+	{id = "A1003", name = "inferred-array", trigger = {kinds = array_kinds[:]}, check = check_inferred_array},
+	{id = "A1004", name = "full-slice-borrow", trigger = {kinds = borrow_kinds[:]}, check = check_full_slice_borrow},
+	{id = "A1005", name = "loop-to-yield", trigger = {kinds = loop_yield_kinds[:]}, check = check_loop_yield},
+	{id = "A1006", name = "direct-element-yield", trigger = {kinds = element_yield_kinds[:]}, check = check_element_yield},
+}
+
+rules :: proc() -> []checker.Rule {
+	return simplification_rules[:]
+}
+
+@(private = "file")
+check_field_shorthand :: proc(batch: ^checker.Batch) {
+	for node in batch.nodes do simplify_record_node(batch, node)
+}
+
+@(private = "file")
+check_value_typeid :: proc(batch: ^checker.Batch) {
+	for node in batch.nodes do simplify_value_typeid(batch, node)
+}
+
+@(private = "file")
+check_inferred_array :: proc(batch: ^checker.Batch) {
+	for node in batch.nodes do simplify_array_node(batch, node)
+}

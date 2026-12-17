@@ -1,0 +1,190 @@
+#module ir
+
+PERIODIC_MAX_COPIES :: 288
+PERIODIC_MAX_SCAN :: 4096
+
+@(private = "file")
+periodic_sole_predecessor :: proc(function: ^Ir_Function, block, predecessor: Block_Id) -> bool #no_bounds_check {
+	return block != predecessor && u32(block) < function.block_count &&
+	function.block_predecessors[block].count == 1 && function.block_predecessors[block].items[0] == predecessor
+}
+
+@(private = "file")
+periodic_phi_input :: proc(function: ^Ir_Function, phi: Value_Id, index: u32) -> Value_Id #no_bounds_check {
+	list := function.operand_c[phi]
+	return ir_operand(function, Value_Id(function.extra.items[list + 1 + index]))
+}
+
+@(private = "file")
+periodic_group :: proc(function: ^Ir_Function, header: Block_Id, branch: Value_Id, remaining: ^u32) -> bool #no_bounds_check {
+	body := Block_Id(function.operand_b[branch])
+	if !periodic_sole_predecessor(function, body, header) do return false
+	body_branch := ir_terminator(function, body)
+	if body_branch == NO_VALUE || function.ops[body_branch] != .Branch || function.flags[body_branch] != 0 do return false
+	active := Block_Id(function.operand_b[body_branch])
+	latch  := Block_Id(function.operand_c[body_branch])
+	if !periodic_sole_predecessor(function, active, body) || active == header || u32(latch) >= function.block_count ||
+	latch == active || latch == body || latch == header do return false
+	active_jump := ir_terminator(function, active)
+	latch_jump  := ir_terminator(function, latch)
+	if active_jump == NO_VALUE || function.ops[active_jump] != .Jump || Block_Id(function.operand_a[active_jump]) != latch ||
+	latch_jump == NO_VALUE || function.ops[latch_jump] != .Jump || Block_Id(function.operand_a[latch_jump]) != header do return false
+	if function.block_predecessors[latch].count != 2 || function.block_predecessors[header].count != 2 do return false
+	exit := Block_Id(function.operand_c[branch])
+	if exit == header || exit == body || exit == active || exit == latch do return false
+
+	comparison := ir_operand(function, Value_Id(function.operand_a[branch]))
+	if u32(comparison) >= function.value_count || function.ops[comparison] != .Less || function.blocks[comparison] != header do return false
+	induction := ir_operand(function, Value_Id(function.operand_a[comparison]))
+	limit     := ir_operand(function, Value_Id(function.operand_b[comparison]))
+	if u32(induction) >= function.value_count || function.ops[induction] != .Phi ||
+	function.blocks[induction] != header || function.types[induction] != .Integer_64 ||
+	!ir_is_constant(function, limit) || function.types[limit] != .Integer_64 do return false
+
+	condition := ir_operand(function, Value_Id(function.operand_a[body_branch]))
+	if u32(condition) >= function.value_count || function.ops[condition] != .Equal do return false
+	mask := ir_operand(function, Value_Id(function.operand_a[condition]))
+	zero := ir_operand(function, Value_Id(function.operand_b[condition]))
+	if ir_is_constant(function, mask) do mask, zero = zero, mask
+	if !ir_is_constant(function, zero) || function.constants[zero] != 0 ||
+	u32(mask) >= function.value_count || function.ops[mask] != .Bit_And || function.types[mask] != .Integer_64 do return false
+	masked := ir_operand(function, Value_Id(function.operand_a[mask]))
+	bits   := ir_operand(function, Value_Id(function.operand_b[mask]))
+	if ir_is_constant(function, masked) do masked, bits = bits, masked
+	if masked != induction || !ir_is_constant(function, bits) do return false
+	low_bits := function.constants[bits]
+	if low_bits != 1 && low_bits != 3 && low_bits != 7 do return false
+	period := u32(low_bits + 1)
+
+	back_index := u32(0) if function.block_predecessors[header].items[0] == latch else u32(1)
+	start      := periodic_phi_input(function, induction, 1 - back_index)
+	next       := periodic_phi_input(function, induction, back_index)
+	if !ir_is_constant(function, start) || function.types[start] != .Integer_64 ||
+	u32(next) >= function.value_count || function.types[next] != .Integer_64 || function.blocks[next] != latch do return false
+	base, step := bce_peel_add_const(function, next)
+	if base != induction || step != 1 do return false
+	first     := function.constants[start]
+	past_last := function.constants[limit]
+	if first < 0 || past_last <= first || ((first | past_last) & low_bits) != 0 ||
+	past_last - first < i64(period) * 2 do return false
+
+	phis: [UNROLL_MAX_PHIS]Value_Id
+	back_values: [UNROLL_MAX_PHIS]Value_Id
+	current_values: [UNROLL_MAX_PHIS]Value_Id
+	phi_count   := u32(0)
+	header_list := function.block_instructions[header]
+	skip_index  := u32(0) if function.block_predecessors[latch].items[0] == body else u32(1)
+
+	for position in u32(0)..<header_list.count {
+		value := header_list.items[position]
+		if function.ops[value] == .Nop || value == comparison || value == branch do continue
+		if function.ops[value] != .Phi || phi_count == UNROLL_MAX_PHIS do return false
+		back_value := periodic_phi_input(function, value, back_index)
+		current_values[phi_count] = back_value
+		if u32(back_value) < function.value_count && function.blocks[back_value] == latch && function.ops[back_value] == .Phi {
+			back_value = periodic_phi_input(function, back_value, skip_index)
+		}
+		if u32(back_value) >= function.value_count || function.blocks[back_value] == active ||
+		(function.ops[back_value] == .Phi && (function.blocks[back_value] == body || function.blocks[back_value] == latch)) do return false
+		phis[phi_count]        = value
+		back_values[phi_count] = back_value
+		phi_count += 1
+	}
+
+	body_values: [UNROLL_MAX_BODY]Value_Id
+	copy_positions: [PERIODIC_MAX_SCAN]u8
+	#assert(UNROLL_MAX_BODY <= 255)
+	body_count  := u32(0)
+	copy_blocks := [body, latch]
+
+	for block in copy_blocks {
+		list := function.block_instructions[block]
+
+		for position in u32(0)..<list.count {
+			value := list.items[position]
+			op    := function.ops[value]
+			if op == .Nop || value == body_branch || value == latch_jump do continue
+			if op == .Phi {
+				if block == body do return false
+				continue
+			}
+			#partial switch op {
+			case .Load, .Store:
+				if (function.flags[value] & FLAG_VOLATILE) != 0 do return false
+			case .Add, .Subtract, .Multiply, .Shift_Left, .Shift_Right,
+				.Bit_And, .Bit_Or, .Bit_Xor, .Equal, .Not_Equal, .Less, .Less_Equal, .Greater, .Greater_Equal,
+				.Convert, .Select, .Negate, .Bit_Not:
+			case: return false
+			}
+			if ir_type_is_vector(function.types[value]) || body_count == UNROLL_MAX_BODY ||
+			function.blocks[value] != block || copy_positions[value] != 0 do return false
+			body_values[body_count] = value
+			body_count += 1
+			copy_positions[value] = u8(body_count)
+		}
+	}
+
+	if body_count * (period - 1) > PERIODIC_MAX_COPIES do return false
+
+	// Only header phis can carry an iteration's results beyond the group.
+	storage: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &storage)
+	defer ir_operand_buffer_end(function)
+
+	for raw_block in u32(0)..<function.block_count {
+		block := Block_Id(raw_block)
+		if block == active do continue
+		list := function.block_instructions[block]
+
+		for position in u32(0)..<list.count {
+			value := list.items[position]
+			if function.ops[value] == .Nop || function.ops[value] == .Phi && (block == header || block == latch) do continue
+			count := ir_value_operands(function, value, operands)
+			if count >= remaining^ {
+				remaining^ = 0
+				return false
+			}
+			remaining^ -= count + 1
+
+			for index in u32(0)..<count {
+				operand := operands[index]
+				if u32(operand) >= function.value_count do continue
+				// The clone map contains only definitions that precede this use.
+				if copy_positions[value] != 0 && copy_positions[operand] >= copy_positions[value] do return false
+				definition := function.blocks[operand]
+				if definition == active || definition == latch && function.ops[operand] == .Phi do return false
+				if block != body && block != latch && (definition == body || definition == latch) &&
+				function.ops[operand] != .Constant do return false
+			}
+		}
+	}
+
+	for _ in u32(1)..<period {
+		opt_unroll_clone_body(function, latch, true, &body_values, body_count, &phis, &back_values, &current_values, phi_count)
+	}
+
+	for index in u32(0)..<phi_count {
+		list := function.operand_c[phis[index]]
+		function.extra.items[list + 1 + back_index] = u32(current_values[index])
+	}
+
+	always := ir_constant_new(function, function.types[condition], 1)
+	function.operand_a[body_branch] = u32(always)
+	return true
+}
+
+opt_periodic_loops :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	if function.value_count > PERIODIC_MAX_SCAN do return false
+	remaining := u32(PERIODIC_MAX_SCAN * 4)
+
+	for raw_block in u32(1)..<function.block_count {
+		header := Block_Id(raw_block)
+		if function.block_predecessors[header].count != 2 do continue
+		branch := ir_terminator(function, header)
+		if branch == NO_VALUE || function.ops[branch] != .Branch || function.flags[branch] != 0 do continue
+		if periodic_group(function, header, branch, &remaining) do return true
+		if remaining == 0 do return false
+	}
+
+	return false
+}

@@ -1,0 +1,38 @@
+#module checker
+
+#import "std:lang/lexer"
+
+profile_run_finish :: proc(profile: ^Native_Profile, p: ^Program, sample: ^Profile_Run, file_index: File_Id, node, callee: u32, start, end: i64, outcome: Run_On_Ir_Outcome) {
+	file     := &p.files[file_index]
+	offset   := file.ast.tokens[file.ast.nodes[node].token].start
+	location := lexer.location_of_lines(file.line_offsets, int(offset)) if len(file.line_offsets) != 0 else
+	lexer.location_of(file.ast.source, int(offset))
+	sample.file        = file.path
+	sample.module      = p.modules[file.module_index].path
+	sample.offset      = offset
+	sample.line        = location.line
+	sample.column      = location.column
+	sample.nanoseconds = end - start if start >= 0 && end >= start else -1
+	sample.outcome     = outcome
+	if callee != 0 {
+		symbol       := &p.symbols[callee]
+		sample.callee = symbol.name
+		sample.callee_module = p.modules[symbol.module_index].path
+	}
+	profile.receive_run(profile.run_data, sample)
+}
+
+profile_run_dependency :: proc(sample: ^Profile_Run, dependency: Profile_Run_Dependency) {
+	if sample.dependencies_truncated do return
+
+	for existing in sample.dependencies[:sample.dependency_count] {
+		if existing.kind == dependency.kind && existing.module == dependency.module && existing.name == dependency.name do return
+	}
+
+	if sample.dependency_count == len(sample.dependencies) {
+		sample.dependencies_truncated = true
+		return
+	}
+	sample.dependencies[sample.dependency_count] = dependency
+	sample.dependency_count += 1
+}

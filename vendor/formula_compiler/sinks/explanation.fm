@@ -1,0 +1,63 @@
+#module sinks
+
+#import "std:term/style"
+#import "std:term/widgets"
+#import "../trace"
+
+@(private = "file")
+explanation_number :: proc(output: ^style.Output, display: ^Display, value: u64) {
+	buffer: [20]u8
+	style.output_span(output, display.theme.number, widgets.format_unsigned(buffer, value), text_capabilities(display))
+}
+
+@(private)
+explanation_write :: proc(display: ^Display, value: ^trace.Explanation) {
+	output       := line_begin(display)
+	capabilities := text_capabilities(display)
+	style.output_span(&output, display.theme.path, value.path, capabilities)
+	style.output_write(&output, ":")
+	explanation_number(&output, display, u64(value.line))
+	style.output_write(&output, ":")
+	explanation_number(&output, display, u64(value.column))
+	style.output_write(&output, ": ")
+	style.output_span(&output, display.theme.flag, "#explain", capabilities)
+	style.output_write(&output, " ")
+	style.output_span(&output, display.theme.strong, value.procedure, capabilities)
+	style.output_write(&output, " on ")
+	style.output_span(&output, display.theme.accent, value.target_arch, capabilities)
+	style.output_write(&output, ": vectorized loops=")
+	explanation_number(&output, display, u64(value.vectorized_loops))
+	if value.vectorized_loops > 0 {
+		style.output_write(&output, ", width=")
+		explanation_number(&output, display, value.vector_width_bits)
+		style.output_write(&output, " bits")
+		if value.tail == .Scalar do style.output_write(&output, ", tail=scalar")
+	}
+	style.output_write(&output, "; IR bounds checks=")
+	explanation_number(&output, display, u64(value.bounds_checks_before))
+	style.output_write(&output, "->")
+	explanation_number(&output, display, u64(value.bounds_checks_after))
+	style.output_write(&output, ", copies=")
+	explanation_number(&output, display, u64(value.copies_before))
+	style.output_write(&output, "->")
+	explanation_number(&output, display, u64(value.copies_after))
+	style.output_write(&output, "\n")
+	line_emit(display, .Error)
+}
+
+@(private)
+json_explanation :: proc(line: ^Json_Line, value: ^trace.Explanation) {
+	json_field_string(line, "event", "explanation")
+	json_field_string(line, "procedure", value.procedure)
+	json_field_string(line, "target_arch", value.target_arch)
+	json_place(line, value.path, value.line, value.column, value.length)
+	json_field_int(line, "vectorized_loops", i64(value.vectorized_loops))
+	if value.vectorized_loops > 0 {
+		json_field_int(line, "vector_width_bits", i64(value.vector_width_bits))
+		if value.tail == .Scalar do json_field_string(line, "tail", "scalar")
+	}
+	json_field_int(line, "bounds_checks_before", i64(value.bounds_checks_before))
+	json_field_int(line, "bounds_checks_after", i64(value.bounds_checks_after))
+	json_field_int(line, "copies_before", i64(value.copies_before))
+	json_field_int(line, "copies_after", i64(value.copies_after))
+}

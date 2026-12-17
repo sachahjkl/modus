@@ -1,5 +1,6 @@
 #module collections
 
+#import "base:intrinsics"
 #import "std:memory"
 
 // Slot state in an open-addressing `Map`.
@@ -10,7 +11,7 @@ Slot_State :: enum u8 {
 }
 
 // One entry inside a `Map` bucket array.
-Map_Entry :: struct($Key: typeid, $Value: typeid) {
+Map_Entry :: struct ($Key: typeid, $Value: typeid) {
 	hash_value: u64,
 	state:      Slot_State,
 	key:        Key,
@@ -20,13 +21,32 @@ Map_Entry :: struct($Key: typeid, $Value: typeid) {
 // Allocator-backed open-addressing hash map with linear probing and power-of-two growth.
 // Zero-initialized value is valid and lazily adopts `context.allocator`.
 // When `hash_key` or `equal_key` is nil, `hash_any_key` and `equal_any_key` are used automatically.
-Map :: struct($Key: typeid, $Value: typeid) {
+Map :: struct ($Key: typeid, $Value: typeid) {
 	allocator: Allocator,
 	entries:   []Map_Entry(Key, Value),
 	count:     int, // live occupied entries
 	used:      int, // occupied plus tombstone slots
 	hash_key:  proc(key: Key) -> u64,
 	equal_key: proc(left: Key, right: Key) -> bool,
+	@(private) controls: [1 if size_of(Key) == 8 && intrinsics.type_is_integer(Key) else 0][]u8,
+}
+
+@(private)
+MAP_GROUP_WIDTH :: 8
+@(private)
+MAP_GROUP_HIGH :: u64(0x8080_8080_8080_8080)
+@(private)
+MAP_GROUP_LOW :: u64(0x7f7f_7f7f_7f7f_7f7f)
+@(private)
+MAP_GROUP_ONES :: u64(0x0101_0101_0101_0101)
+@(private)
+MAP_CONTROL_TOMBSTONE :: u8(0x40)
+
+@(private)
+Map_Probe :: enum {
+	Lookup,
+	Insert,
+	Rehash,
 }
 
 @(private)
@@ -42,35 +62,165 @@ map_equal_key :: proc(table: ^Map($Key, $Value), left: Key, right: Key) -> bool 
 }
 
 @(private)
-map_rehash :: proc(table: ^Map($Key, $Value), new_slot_count: int, location: Source_Place) -> memory.Allocator_Error {
-	new_entries, alloc_err := memory.make_slice(Map_Entry(Key, Value), new_slot_count, table.allocator, location)
-	if alloc_err != .None do return alloc_err
+map_control_tag :: proc "contextless" (key_hash: u64) -> u8 {
+	return 0x80 | u8(key_hash >> 57)
+}
 
-	mask := u64(new_slot_count - 1)
-	new_count := 0
-	for old_entry in table.entries {
-		if old_entry.state != .Occupied do continue
-		slot := int(old_entry.hash_value & mask)
-		for new_entries[slot].state == .Occupied {
-			slot = (slot + 1) & int(mask)
+@(private)
+map_write_control :: proc "contextless" (controls: []u8, slot: int, control: u8) {
+	controls[slot] = control
+	// Mirror the prefix so a group at the end can read across the wrap.
+	if slot < MAP_GROUP_WIDTH - 1 {
+		controls[len(controls) - (MAP_GROUP_WIDTH - 1) + slot] = control
+	}
+}
+
+@(private)
+map_entry_matches :: #force_inline proc(table: ^Map($Key, $Value), slot: int, key: Key, key_hash: u64) -> bool {
+	entry := &table.entries[slot]
+	return entry.hash_value == key_hash && map_equal_key(table, entry.key, key)
+}
+
+@(private)
+map_probe_grouped :: #force_inline proc(table: ^Map($Key, $Value), key: Key, key_hash: u64, $mode: Map_Probe) -> (slot: int, found: bool) {
+	mask        := len(table.entries) - 1
+	first_slot  := int(key_hash & u64(mask))
+	destination := -1
+	tag         := map_control_tag(key_hash)
+	controls    := raw_data(table.controls[0])
+	first       := controls[first_slot]
+	if first == 0 {
+		#if mode == Map_Probe.Lookup {
+			return -1, false
+		} else {
+			return first_slot, false
 		}
-		new_entries[slot] = old_entry
-		new_count += 1
+	}
+	#if mode != Map_Probe.Rehash {
+		if first == tag && map_entry_matches(table, first_slot, key, key_hash) do return first_slot, true
+	}
+	#if mode == Map_Probe.Insert {
+		if first == MAP_CONTROL_TOMBSTONE do destination = first_slot
+	}
+	start       := (first_slot + 1) & mask
+	fingerprint := u64(tag) * MAP_GROUP_ONES
+
+	for _ in 0..<(len(table.entries) / MAP_GROUP_WIDTH) {
+		group := u64(intrinsics.unaligned_load((^u64le)(&controls[start])))
+		#if mode != Map_Probe.Rehash {
+			difference := group ~ fingerprint
+			// Adding within the low seven bits sets the high bit for every nonzero byte.
+			candidates := MAP_GROUP_HIGH &~ (((difference & MAP_GROUP_LOW) + MAP_GROUP_LOW) | difference)
+
+			for candidates != 0 {
+				candidate := (start + int(intrinsics.count_trailing_zeros(candidates) >> 3)) & mask
+				// An entry with this full hash cannot have passed an empty slot.
+				if candidate != first_slot && map_entry_matches(table, candidate, key, key_hash) {
+					return candidate, true
+				}
+				candidates &= candidates - 1
+			}
+		}
+
+		#if mode != Map_Probe.Lookup {
+			available := MAP_GROUP_HIGH &~ group
+			if destination < 0 && available != 0 {
+				destination = (start + int(intrinsics.count_trailing_zeros(available) >> 3)) & mask
+			}
+		}
+		// Only empty slots have both of the top bits clear.
+		if (MAP_GROUP_HIGH &~ (group | (group << 1))) != 0 do break
+		start = (start + MAP_GROUP_WIDTH) & mask
 	}
 
-	old_entries := table.entries
-	table.entries = new_entries
-	table.count = new_count
-	table.used = new_count
-	if len(old_entries) > 0 {
-		memory.free(old_entries, table.allocator, location)
+	return destination, false
+}
+
+@(private)
+map_probe :: proc(table: ^Map($Key, $Value), key: Key, key_hash: u64, $mode: Map_Probe) -> (slot: int, found: bool) {
+	#if len(table.controls) != 0 {
+		return map_probe_grouped(table, key, key_hash, mode)
+	} else {
+		mask        := len(table.entries) - 1
+		slot        := int(key_hash & u64(mask))
+		destination := -1
+
+		for _ in 0..<len(table.entries) {
+			entry := &table.entries[slot]
+			if entry.state == .Empty {
+				if destination < 0 do destination = slot
+				break
+			}
+			if entry.state == .Occupied {
+				if entry.hash_value == key_hash && map_equal_key(table, entry.key, key) do return slot, true
+			} else if destination < 0 {
+				destination = slot
+			}
+			slot = (slot + 1) & mask
+		}
+
+		return destination, false
+	}
+}
+
+@(private)
+map_find_slot :: #force_inline proc(table: ^Map($Key, $Value), key: Key) -> int {
+	if table == nil || len(table.entries) == 0 do return -1
+	slot, found := map_probe(table, key, map_hash_key(table, key), Map_Probe.Lookup)
+	if !found do return -1
+	return slot
+}
+
+@(private)
+map_rehash :: proc(table: ^Map($Key, $Value), new_slot_count: int, location: Source_Place) -> memory.Allocator_Error {
+	new_table: Map(Key, Value)
+	#if len(table.controls) != 0 {
+		controls, control_error := memory.make_slice(u8, new_slot_count + MAP_GROUP_WIDTH - 1, table.allocator, location)
+		if control_error != .None do return control_error
+		new_table.controls[0] = controls
+	}
+	new_entries, entry_error := memory.make_slice(Map_Entry(Key, Value), new_slot_count, table.allocator, location)
+	if entry_error != .None {
+		#if len(table.controls) != 0 {
+			memory.free(new_table.controls[0], table.allocator, location)
+		}
+		return entry_error
+	}
+	new_table.entries = new_entries
+
+	for old_entry in table.entries {
+		if old_entry.state != .Occupied do continue
+		#if len(table.controls) != 0 {
+			slot, _ := map_probe_grouped(&new_table, old_entry.key, old_entry.hash_value, Map_Probe.Rehash)
+			new_entries[slot] = old_entry
+			map_write_control(new_table.controls[0], slot, map_control_tag(old_entry.hash_value))
+		} else {
+			mask := new_slot_count - 1
+			slot := int(old_entry.hash_value & u64(mask))
+
+			for new_entries[slot].state == .Occupied {
+				slot = (slot + 1) & mask
+			}
+
+			new_entries[slot] = old_entry
+		}
+	}
+
+	old_entries   := table.entries
+	old_controls  := table.controls
+	table.entries  = new_entries
+	table.controls = new_table.controls
+	table.used     = table.count
+	memory.free(old_entries, table.allocator, location)
+	#if len(table.controls) != 0 {
+		memory.free(old_controls[0], table.allocator, location)
 	}
 	return .None
 }
 
 // Creates a `Map` backed by allocator, optionally reserving capacity live entries.
 map_make :: proc($Key: typeid, $Value: typeid, capacity: int = 0, allocator: Allocator = context.allocator, location := #caller_location) -> Map(Key, Value) {
-	result := Map(Key, Value){allocator = allocator}
+	result := Map(Key, Value) {allocator = allocator}
 	if capacity > 0 {
 		_ = map_reserve(&result, capacity, location)
 	}
@@ -79,15 +229,15 @@ map_make :: proc($Key: typeid, $Value: typeid, capacity: int = 0, allocator: All
 
 // Creates a `Map` backed by allocator with explicit key hash and equality callbacks.
 map_make_with_hash :: proc(
-	$Key:      typeid,
-	$Value:    typeid,
-	hash_key:  proc(key: Key) -> u64,
+	$Key: typeid,
+	$Value: typeid,
+	hash_key: proc(key: Key) -> u64,
 	equal_key: proc(left: Key, right: Key) -> bool,
-	capacity:  int = 0,
+	capacity: int = 0,
 	allocator: Allocator = context.allocator,
 	location := #caller_location,
 ) -> Map(Key, Value) {
-	result := Map(Key, Value){
+	result := Map(Key, Value) {
 		allocator = allocator,
 		hash_key  = hash_key,
 		equal_key = equal_key,
@@ -109,7 +259,7 @@ map_reserve :: proc(table: ^Map($Key, $Value), minimum_capacity: int, location :
 
 	if minimum_capacity > int(0x7FFF_FFFF_FFFF_FFFF) / 10 do return .Out_Of_Memory
 	needed_slots := (minimum_capacity * 10 + 6) / 7
-	additional := minimum_capacity - table.count
+	additional   := minimum_capacity - table.count
 	if additional < 0 do additional = 0
 	if needed_slots <= len(table.entries) && (table.used + additional) * 10 < len(table.entries) * 7 {
 		return .None
@@ -117,10 +267,12 @@ map_reserve :: proc(table: ^Map($Key, $Value), minimum_capacity: int, location :
 
 	new_slot_count := len(table.entries)
 	if new_slot_count < 16 do new_slot_count = 16
+
 	for new_slot_count < needed_slots {
 		if new_slot_count > int(0x3FFF_FFFF_FFFF_FFFF) do return .Out_Of_Memory
 		new_slot_count *= 2
 	}
+
 	return map_rehash(table, new_slot_count, location)
 }
 
@@ -145,36 +297,25 @@ map_set :: proc(table: ^Map($Key, $Value), key: Key, value: Value, location := #
 		if err := map_rehash(table, target_slots, location); err != .None do return err
 	}
 
-	key_hash := map_hash_key(table, key)
-	mask := len(table.entries) - 1
-	slot := int(key_hash & u64(mask))
-	first_tombstone := -1
-	for {
-		entry := &table.entries[slot]
-		if entry.state == .Empty {
-			destination := slot
-			if first_tombstone >= 0 {
-				destination = first_tombstone
-			} else {
-				table.used += 1
-			}
-			table.entries[destination] = Map_Entry(Key, Value){
-				hash_value = key_hash,
-				state      = .Occupied,
-				key        = key,
-				value      = value,
-			}
-			table.count += 1
-			return .None
-		}
-		if entry.state == .Tombstone {
-			if first_tombstone < 0 do first_tombstone = slot
-		} else if entry.hash_value == key_hash && map_equal_key(table, entry.key, key) {
-			entry.value = value
-			return .None
-		}
-		slot = (slot + 1) & mask
+	key_hash    := map_hash_key(table, key)
+	slot, found := map_probe(table, key, key_hash, Map_Probe.Insert)
+	entry       := &table.entries[slot]
+	if found {
+		entry.value = value
+		return .None
 	}
+	if entry.state == .Empty do table.used += 1
+	entry^ = Map_Entry(Key, Value) {
+		hash_value = key_hash,
+		state      = .Occupied,
+		key        = key,
+		value      = value,
+	}
+	#if len(table.controls) != 0 {
+		map_write_control(table.controls[0], slot, map_control_tag(key_hash))
+	}
+	table.count += 1
+	return .None
 }
 
 // Looks up key in table, returning its value and whether it was found.
@@ -182,40 +323,38 @@ map_get :: proc(table: ^Map($Key, $Value), key: Key) -> (value: Value, found: bo
 	zero: Value
 	if table == nil || len(table.entries) == 0 do return zero, false
 	key_hash := map_hash_key(table, key)
-	mask := len(table.entries) - 1
-	slot := int(key_hash & u64(mask))
-	for _ in 0 ..< len(table.entries) {
-		entry := &table.entries[slot]
-		if entry.state == .Empty do return zero, false
-		if entry.state == .Occupied && entry.hash_value == key_hash && map_equal_key(table, entry.key, key) {
-			return entry.value, true
+	#if len(table.controls) != 0 {
+		slot, found := map_probe_grouped(table, key, key_hash, Map_Probe.Lookup)
+		if !found do return zero, false
+		return table.entries[slot].value, true
+	} else {
+		// Return the value directly while the matching entry is in hand.
+		mask := len(table.entries) - 1
+		slot := int(key_hash & u64(mask))
+
+		for _ in 0..<len(table.entries) {
+			entry := &table.entries[slot]
+			if entry.state == .Empty do return zero, false
+			if entry.state == .Occupied && entry.hash_value == key_hash && map_equal_key(table, entry.key, key) {
+				return entry.value, true
+			}
+			slot = (slot + 1) & mask
 		}
-		slot = (slot + 1) & mask
+
+		return zero, false
 	}
-	return zero, false
 }
 
 // Looks up key in table, returning a pointer to its stored value slot or nil when absent.
 get_ptr :: proc(table: ^Map($Key, $Value), key: Key) -> ^Value {
-	if table == nil || len(table.entries) == 0 do return nil
-	key_hash := map_hash_key(table, key)
-	mask := len(table.entries) - 1
-	slot := int(key_hash & u64(mask))
-	for _ in 0 ..< len(table.entries) {
-		entry := &table.entries[slot]
-		if entry.state == .Empty do return nil
-		if entry.state == .Occupied && entry.hash_value == key_hash && map_equal_key(table, entry.key, key) {
-			return &entry.value
-		}
-		slot = (slot + 1) & mask
-	}
-	return nil
+	slot := map_find_slot(table, key)
+	if slot < 0 do return nil
+	return &table.entries[slot].value
 }
 
 // Reports whether key is currently stored in table.
 map_has :: proc(table: ^Map($Key, $Value), key: Key) -> bool {
-	_, found := map_get(table, key)
-	return found
+	return map_find_slot(table, key) >= 0
 }
 
 // Removes key from table, returning true if an occupied entry was removed.
@@ -228,36 +367,35 @@ map_remove :: proc(table: ^Map($Key, $Value), key: Key) -> bool {
 remove_kv :: proc(table: ^Map($Key, $Value), key: Key) -> (removed_key: Key, removed_value: Value, found: bool) {
 	zero_key: Key
 	zero_value: Value
-	if table == nil || len(table.entries) == 0 do return zero_key, zero_value, false
-	key_hash := map_hash_key(table, key)
-	mask := len(table.entries) - 1
-	slot := int(key_hash & u64(mask))
-	for _ in 0 ..< len(table.entries) {
-		entry := &table.entries[slot]
-		if entry.state == .Empty do return zero_key, zero_value, false
-		if entry.state == .Occupied && entry.hash_value == key_hash && map_equal_key(table, entry.key, key) {
-			removed_key = entry.key
-			removed_value = entry.value
-			entry.key = zero_key
-			entry.value = zero_value
-			entry.state = .Tombstone
-			table.count -= 1
-			return removed_key, removed_value, true
-		}
-		slot = (slot + 1) & mask
+	slot := map_find_slot(table, key)
+	if slot < 0 do return zero_key, zero_value, false
+	entry        := &table.entries[slot]
+	removed_key   = entry.key
+	removed_value = entry.value
+	entry.key     = zero_key
+	entry.value   = zero_value
+	entry.state   = .Tombstone
+	#if len(table.controls) != 0 {
+		map_write_control(table.controls[0], slot, MAP_CONTROL_TOMBSTONE)
 	}
-	return zero_key, zero_value, false
+	table.count -= 1
+	return removed_key, removed_value, true
 }
 
 // Removes all entries from table while keeping its allocated bucket array.
 map_clear :: proc "contextless" (table: ^Map($Key, $Value)) {
 	if table == nil do return
 	zero_entry: Map_Entry(Key, Value)
-	for index in 0 ..< len(table.entries) {
+
+	for index in 0..<len(table.entries) {
 		table.entries[index] = zero_entry
 	}
+
+	#if len(table.controls) != 0 {
+		memory.bytes_zero(table.controls[0])
+	}
 	table.count = 0
-	table.used = 0
+	table.used  = 0
 }
 
 // Returns the number of live entries in table.
@@ -269,10 +407,12 @@ map_len :: proc "contextless" (table: ^Map($Key, $Value)) -> int {
 // Releases the bucket array of table through its Allocator and resets it to empty.
 map_destroy :: proc(table: ^Map($Key, $Value), location := #caller_location) {
 	if table == nil do return
-	if len(table.entries) > 0 {
-		memory.free(table.entries, table.allocator, location)
+	memory.free(table.entries, table.allocator, location)
+	#if len(table.controls) != 0 {
+		memory.free(table.controls[0], table.allocator, location)
+		table.controls[0] = nil
 	}
 	table.entries = nil
-	table.count = 0
-	table.used = 0
+	table.count   = 0
+	table.used    = 0
 }

@@ -31,7 +31,7 @@ Each case builds the program in each way that the host allows, all at the same t
 | `--release --threads 1` | the same bytes as `--release` |
 | `--release --list-walks` | the same bytes as `--release` |
 | `-D FUZZ_COMPILE_TIME=true` (`#run entry()`) | the same checksum |
-| `--release --cpu x86-64-v3`, `x86-64-v4` | the same checksum, when the processor runs the level and the system saves its registers: `cpuid` and `xgetbv` (`fuzz.host_levels`), on Linux and on Windows. Until 2026-12-11 the tool read `/proc/cpuinfo`, which Windows has not: the job `fuzz-windows` printed `cannot read /proc/cpuinfo` and built for no level (`tests/fuzz_host_levels.fm`) |
+| `--release --cpu x86-64-v3`, `x86-64-v4` | the same checksum, when the processor runs the level and the system saves its registers: `cpuid` and `xgetbv` (`std:simd.host_levels`), on Linux and on Windows (`tests/fuzz_host_levels.fm`) |
 | `--release --target windows` under Wine | the same checksum, when `wine` is on the path of a Linux host |
 
 A build that exits with 1 and says "Your code is not the cause" is an internal error; another exit code is a crash; a build past `FUZZ_BUILD_SECONDS` is a hang. A generated program that the compiler refuses is a finding too (class `refusal`): the generator or the checker is wrong.
@@ -74,3 +74,12 @@ On the machine of the owner (16 threads, avx512f), with stage3_release:
 - **One mix of parts.** Measured above: a single fault of one part stopped two thirds of the programs.
 - **A compiler to compare with.** The fuzzer of before compared clang and chibicc builds of the C compiler; the compiler is in formula now, and each way of one compiler to build a program is an oracle.
 - **A reduction of each finding.** A run on a fault that most programs meet would spend its time in reductions of one cause.
+
+## Standard library fuzzing (`fuzz-stdlib`)
+
+`./build/formulatool fuzz-stdlib [--count N] [--seed S] [--only <target>] [--list] [--release]` tests the untrusted-input boundaries of `library/` (`std:encoding/*`, `std:compress/*`, `std:archive/*`, `std:media/*`, `std:binary/*`, `std:net/*`, `std:text/*`, `std:lang/*`, `std:crypto/minisign2`, and `std:devenv/lpf/wire`) against crashes, traps, out-of-bounds accesses, memory bombs, and round-trip mismatches.
+
+- **Isolated child runner.** `formulatool` compiles `tools/formulatool/src/fuzz_stdlib_runner` into `build/fuzz_stdlib/runner[.exe]` (debug mode by default so all runtime checks fire, plus `runner-release[.exe]` with `--release`) and runs each target in a separate child process with a monotonic timeout. A trap or timeout cannot abort `formulatool` or hide later targets.
+- **Deterministic per-case PRNG and bounded arenas.** Each `(target_index, seed)` initializes a SplitMix64 state so `--only <target> --seed S --count 1` replays the exact byte sequence independently of batch size. Each case runs inside a fixed 512 KiB `memory.Arena` reset between cases, which bounds decompression and allocation bombs while exercising out-of-memory error paths.
+- **Four input strategies (`seed % 4`).** Strategy 0 produces uniform random bytes biased toward short and power-of-two boundary lengths; Strategy 1 emits delimiter- and nesting-heavy UTF-8/ASCII structures; Strategy 2 prefixes real per-format magic headers with mutated payloads; Strategy 3 builds valid inputs or format skeletons, verifies round-trip invariants (`decode(encode(x)) == x`), and then mutates the valid bytes.
+- **Bisection and findings.** When a batch fails or times out, `formulatool` binary-searches `[low, high)` to isolate the exact failing seed, replays that seed with `--dump` (writing the raw bytes before invoking the parser), and records `build/fuzz_stdlib/findings/<target>-<seed>.bin` and `.txt` with the replay command.

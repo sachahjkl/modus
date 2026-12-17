@@ -1,0 +1,91 @@
+#module build_profile
+
+#import "std:math"
+#import "std:sort"
+#import "std:text/fuzzy"
+
+// A borrowed label with a qualifier and a caller-defined navigation target.
+Search_Item :: struct {
+	label, qualifier: fuzzy.Text,
+	group: int,
+	index: int,
+}
+
+Search_Mode :: enum { All, Contiguous, Exact }
+
+Search_Filter :: struct {
+	group: int, // -1: all, -2: views, otherwise a group of records
+	mode:  Search_Mode,
+}
+
+// Eight classes: exact, prefix and substring for labels, then qualifiers,
+// then fuzzy labels and fuzzy qualifiers. Lower keys sort first.
+@(private)
+search_key :: proc(match: fuzzy.Match, qualifier: bool, index: int) -> u64 {
+	rank := int(fuzzy.Kind.Exact) - int(match.kind)
+	if match.kind == .Fuzzy {
+		rank = 6 if !qualifier else 7
+	} else if qualifier {
+		rank += 3
+	}
+	// Reserve 29 bits for the signed score. Extreme lengths saturate
+	// inside a class rather than spilling into the next one.
+	limit :: 1 << 28
+	score := limit - 1 - math.clamp(match.score, -limit, limit - 1)
+	return u64(rank) << 61 | u64(score) << 32 | u64(index)
+}
+
+search_item_destroy :: proc(item: ^Search_Item, allocator: Allocator) {
+	fuzzy.destroy(&item.label, allocator)
+	fuzzy.destroy(&item.qualifier, allocator)
+}
+
+// Borrow the source strings for the lifetime of the index. Use search_item_destroy
+// with the same allocator or release the entire report arena.
+search_item_make :: proc(label, qualifier: string, group, index: int, allocator: Allocator) -> (Search_Item, bool) {
+	name := fuzzy.prepare(label, allocator) or { return {}, false }
+	context_name := fuzzy.prepare(qualifier, allocator) or {
+		fuzzy.destroy(&name, allocator)
+		return {}, false
+	}
+	return {name, context_name, group, index}, true
+}
+
+// Supply two scratch words per item and at most 2^32 items.
+// Limit the result only after ranking.
+search :: proc(items: []Search_Item, query: fuzzy.Text, scratch: []u64, storage: []int, filter: Search_Filter = { group = -1 }) -> []int {
+	if len(items) > 1 << 32 || len(scratch) / 2 < len(items) || len(storage) == 0 do return nil
+	count := 0
+
+	for &item, index in items {
+		if filter.group == -2 && item.index >= 0 do continue
+		if filter.group >= 0 && (item.index < 0 || item.group != filter.group) do continue
+		if len(query.original) == 0 {
+			storage[count] = index
+			count         += 1
+			if count == len(storage) do break
+			continue
+		}
+		match     := fuzzy.match(query, item.label)
+		qualifier := false
+		if match.kind == .None || match.kind == .Fuzzy || (filter.mode == .Exact && match.kind != .Exact) {
+			context_match := fuzzy.match(query, item.qualifier)
+			if context_match.kind > match.kind {
+				match     = context_match
+				qualifier = true
+			}
+		}
+		if match.kind == .None || (filter.mode == .Exact && match.kind != .Exact) do continue
+		if filter.mode == .Contiguous && match.kind == .Fuzzy do continue
+		scratch[count] = search_key(match, qualifier, index)
+		count         += 1
+	}
+
+	if len(query.original) == 0 do return storage[:count]
+	sort.radix_sort(scratch[:count], scratch[count:2 * count])
+	count = min(count, len(storage))
+
+	for key, index in scratch[:count] do storage[index] = int(key & 0xffffffff)
+
+	return storage[:count]
+}

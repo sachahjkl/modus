@@ -15,6 +15,12 @@ Level :: enum u8 {
 	X86_64_V4 = 4,
 }
 
+machine_for_width :: proc "contextless" (width: u8) -> backend.Machine {
+	if width == 64 do return machine_make(.X86_64_V4)
+	if width == 32 do return machine_make(.X86_64_V3)
+	return machine_make(.X86_64)
+}
+
 // The name of the processors of the machine as a report gives it to the user: the level of `--cpu` (`x86-64`, `x86-64-v3`).
 level_name :: proc "contextless" (machine: ^backend.Machine) -> string {
 	switch Level(machine.level) {
@@ -42,33 +48,33 @@ level_v3 :: proc "contextless" (machine: ^backend.Machine) -> bool {
 // default convention is the one of SysV, where a callee keeps rbx, rbp and r12 to r15, and no float register. Win64
 // keeps the low 16 bytes of xmm6 to xmm15.
 registers_make :: proc "contextless" () -> backend.Registers {
-	return backend.Registers{
-		general_unsaved            = {encoder.R10, encoder.R11, encoder.R8, encoder.R9, encoder.RSI, encoder.RDI, encoder.RDX, encoder.RBX, encoder.R12, encoder.R13, encoder.R14, encoder.R15, 0, 0, 0, 0},
-		general_saved              = {encoder.RBX, encoder.R12, encoder.R13, encoder.R14, encoder.RSI, encoder.RDI, encoder.R10, encoder.R11, encoder.R8, encoder.R9, encoder.RDX, encoder.R15, 0, 0, 0, 0},
-		general_count              = 12,
-		float_order                = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 0},
-		float_count                = 14,
-		save_order                 = {encoder.RBX, encoder.RSI, encoder.RDI, encoder.R12, encoder.R13, encoder.R14, encoder.R15, encoder.RAX, encoder.RCX, encoder.RDX, encoder.R8, encoder.R9, encoder.R10, encoder.R11, 0, 0},
-		save_count                 = 14,
-		context_register           = encoder.R15,
-		general_all                = 0xFFFF,
-		float_all                  = 0xFFFF,
-		general_scratch            = (u32(1) << encoder.RAX) | (u32(1) << encoder.RCX) | (u32(1) << encoder.RDX),
-		float_scratch              = (u32(1) << encoder.XMM0) | (u32(1) << encoder.XMM1),
-		general_frame              = (u32(1) << encoder.RSP) | (u32(1) << encoder.RBP),
-		general_wide_result        = u32(1) << encoder.RDX,
-		general_block              = (u32(1) << encoder.RSI) | (u32(1) << encoder.RDI),
-		block_inline_bytes         = 64,
-		general_call_preserved     = (u32(1) << encoder.RBX) | (u32(1) << encoder.RBP) | (u32(1) << encoder.R12) | (u32(1) << encoder.R13) | (u32(1) << encoder.R14) | (u32(1) << encoder.R15),
-		general_return             = u32(1) << encoder.RAX,
-		float_return               = u32(1) << encoder.XMM0,
+	return backend.Registers {
+		general_unsaved  = {encoder.R10, encoder.R11, encoder.R8, encoder.R9, encoder.RSI, encoder.RDI, encoder.RDX, encoder.RBX, encoder.R12, encoder.R13, encoder.R14, encoder.R15, 0, 0, 0, 0},
+		general_saved    = {encoder.RBX, encoder.R12, encoder.R13, encoder.R14, encoder.RSI, encoder.RDI, encoder.R10, encoder.R11, encoder.R8, encoder.R9, encoder.RDX, encoder.R15, 0, 0, 0, 0},
+		general_count    = 12,
+		float_order      = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 0},
+		float_count      = 14,
+		save_order       = {encoder.RBX, encoder.RSI, encoder.RDI, encoder.R12, encoder.R13, encoder.R14, encoder.R15, encoder.RAX, encoder.RCX, encoder.RDX, encoder.R8, encoder.R9, encoder.R10, encoder.R11, 0, 0},
+		save_count       = 14,
+		context_register = encoder.R15,
+		general_all      = 0xFFFF,
+		float_all        = 0xFFFF,
+		general_scratch  = (u32(1) << encoder.RAX) | (u32(1) << encoder.RCX) | (u32(1) << encoder.RDX),
+		float_scratch    = (u32(1) << encoder.XMM0) | (u32(1) << encoder.XMM1),
+		general_frame    = (u32(1) << encoder.RSP) | (u32(1) << encoder.RBP),
+		general_wide_result = u32(1) << encoder.RDX,
+		general_block       = (u32(1) << encoder.RSI) | (u32(1) << encoder.RDI),
+		block_inline_bytes  = 64,
+		general_call_preserved = (u32(1) << encoder.RBX) | (u32(1) << encoder.RBP) | (u32(1) << encoder.R12) | (u32(1) << encoder.R13) | (u32(1) << encoder.R14) | (u32(1) << encoder.R15),
+		general_return         = u32(1) << encoder.RAX,
+		float_return = u32(1) << encoder.XMM0,
 		float_call_preserved_bytes = 16,
 	}
 }
 
-LANES_INTEGER :: backend.Lanes{.Signed_8, .Unsigned_8, .Signed_16, .Unsigned_16, .Signed_32, .Unsigned_32, .Integer_64}
-LANES_FLOAT :: backend.Lanes{.Float_32, .Float_64}
-LANES_WORD_32 :: backend.Lanes{.Signed_32, .Unsigned_32}
+LANES_INTEGER :: backend.Lanes {.Signed_8, .Unsigned_8, .Signed_16, .Unsigned_16, .Signed_32, .Unsigned_32, .Integer_64}
+LANES_FLOAT :: backend.Lanes {.Float_32, .Float_64}
+LANES_WORD_32 :: backend.Lanes {.Signed_32, .Unsigned_32}
 
 // The machine of one level. SSE2 is the baseline: one instruction adds, subtracts and compares the integer lanes (no
 // 64-bit compare), multiplies the 16-bit lanes (`pmullw`), and computes the four float operations. The selection
@@ -77,45 +83,50 @@ LANES_WORD_32 :: backend.Lanes{.Signed_32, .Unsigned_32}
 // amd64"). x86-64-v3 adds the 32-byte registers of AVX2 and the 32-bit product in one instruction (`vpmulld`);
 // x86-64-v4 adds the 64-byte registers of AVX-512, where the selection has no compare, no `And_Not` and no 16-bit lanes.
 machine_make :: proc "contextless" (level: Level) -> backend.Machine {
-	machine := backend.Machine{
+	machine := backend.Machine {
 		architecture = .amd64,
 		level        = u8(level),
 		vector_bytes = 16,
+		packed_words = true,
 		features     = "sse sse2",
 		registers    = registers_make(),
 	}
-	machine.vector_operations[0][int(ir.Vector_Op.Add)] = LANES_INTEGER | LANES_FLOAT
-	machine.vector_operations[0][int(ir.Vector_Op.Subtract)] = LANES_INTEGER | LANES_FLOAT
-	machine.vector_operations[0][int(ir.Vector_Op.Multiply)] = backend.Lanes{.Signed_16, .Unsigned_16} | LANES_WORD_32 | LANES_FLOAT
-	machine.vector_operations[0][int(ir.Vector_Op.Divide)] = LANES_FLOAT
-	machine.vector_operations[0][int(ir.Vector_Op.Bit_And)] = LANES_INTEGER
-	machine.vector_operations[0][int(ir.Vector_Op.Bit_Or)] = LANES_INTEGER
-	machine.vector_operations[0][int(ir.Vector_Op.Bit_Xor)] = LANES_INTEGER
-	machine.vector_operations[0][int(ir.Vector_Op.And_Not)] = LANES_INTEGER
-	machine.vector_operations[0][int(ir.Vector_Op.Equal)] = backend.Lanes{.Signed_8, .Unsigned_8, .Signed_16, .Unsigned_16, .Signed_32, .Unsigned_32}
-	machine.vectorizer_lanes = LANES_FLOAT | backend.Lanes{.Signed_32, .Unsigned_32, .Integer_64}
+	machine.vector_operations[0][int(ir.Vector_Op.Add)]       = LANES_INTEGER | LANES_FLOAT
+	machine.vector_operations[0][int(ir.Vector_Op.Subtract)]  = LANES_INTEGER | LANES_FLOAT
+	machine.vector_operations[0][int(ir.Vector_Op.Multiply)]  = backend.Lanes {.Signed_16, .Unsigned_16} | LANES_WORD_32 | LANES_FLOAT
+	machine.vector_operations[0][int(ir.Vector_Op.Divide)]    = LANES_FLOAT
+	machine.vector_operations[0][int(ir.Vector_Op.Float_Min)] = LANES_FLOAT
+	machine.vector_operations[0][int(ir.Vector_Op.Float_Max)] = LANES_FLOAT
+	machine.vector_operations[0][int(ir.Vector_Op.Bit_And)]   = LANES_INTEGER
+	machine.vector_operations[0][int(ir.Vector_Op.Bit_Or)]    = LANES_INTEGER
+	machine.vector_operations[0][int(ir.Vector_Op.Bit_Xor)]   = LANES_INTEGER
+	machine.vector_operations[0][int(ir.Vector_Op.And_Not)]   = LANES_INTEGER
+	machine.vector_operations[0][int(ir.Vector_Op.Equal)]     = backend.Lanes {.Signed_8, .Unsigned_8, .Signed_16, .Unsigned_16, .Signed_32, .Unsigned_32}
+	machine.vectorizer_lanes = LANES_FLOAT | backend.Lanes {.Signed_32, .Unsigned_32, .Integer_64}
 	if level == .X86_64 do return machine
 
-	machine.vector_bytes = 32
-	machine.features = "sse sse2 sse3 ssse3 sse4.1 sse4.2 popcnt lzcnt bmi1 bmi2 fma avx avx2 f16c"
-	machine.operations = backend.Operations{.Count_Ones, .Fused_Multiply_Add, .And_Not}
-	machine.vectorizer_lanes = machine.vectorizer_lanes | backend.Lanes{.Signed_8, .Unsigned_8}
-	for operation in 0 ..< backend.VECTOR_OPERATION_COUNT {
+	machine.vector_bytes     = 32
+	machine.features         = "sse sse2 sse3 ssse3 sse4.1 sse4.2 popcnt lzcnt bmi1 bmi2 fma avx avx2 f16c"
+	machine.operations       = backend.Operations {.Count_Ones, .Fused_Multiply_Add, .And_Not}
+	machine.vectorizer_lanes = machine.vectorizer_lanes | backend.Lanes {.Signed_8, .Unsigned_8}
+
+	for operation in 0..<backend.VECTOR_OPERATION_COUNT {
 		machine.vector_operations[1][operation] = machine.vector_operations[0][operation]
 	}
+
 	// A 32-byte vector of 16-bit lanes has no IR type, so the 32-byte product stays the one of 32-bit lanes.
 	machine.vector_operations[1][int(ir.Vector_Op.Multiply)] = LANES_WORD_32 | LANES_FLOAT
 	if level == .X86_64_V3 do return machine
 
 	machine.vector_bytes = 64
-	machine.features = "sse sse2 sse3 ssse3 sse4.1 sse4.2 popcnt lzcnt bmi1 bmi2 fma avx avx2 f16c avx512f avx512bw avx512dq avx512vl avx512cd"
-	widest_add := backend.Lanes{.Signed_8, .Unsigned_8, .Signed_32, .Unsigned_32, .Integer_64} | LANES_FLOAT
-	machine.vector_operations[2][int(ir.Vector_Op.Add)] = widest_add
+	machine.features     = "sse sse2 sse3 ssse3 sse4.1 sse4.2 popcnt lzcnt bmi1 bmi2 fma avx avx2 f16c avx512f avx512bw avx512dq avx512vl avx512cd"
+	widest_add := backend.Lanes {.Signed_8, .Unsigned_8, .Signed_32, .Unsigned_32, .Integer_64} | LANES_FLOAT
+	machine.vector_operations[2][int(ir.Vector_Op.Add)]      = widest_add
 	machine.vector_operations[2][int(ir.Vector_Op.Subtract)] = widest_add
 	machine.vector_operations[2][int(ir.Vector_Op.Multiply)] = LANES_WORD_32 | LANES_FLOAT
-	machine.vector_operations[2][int(ir.Vector_Op.Divide)] = LANES_FLOAT
-	machine.vector_operations[2][int(ir.Vector_Op.Bit_And)] = LANES_INTEGER
-	machine.vector_operations[2][int(ir.Vector_Op.Bit_Or)] = LANES_INTEGER
-	machine.vector_operations[2][int(ir.Vector_Op.Bit_Xor)] = LANES_INTEGER
+	machine.vector_operations[2][int(ir.Vector_Op.Divide)]   = LANES_FLOAT
+	machine.vector_operations[2][int(ir.Vector_Op.Bit_And)]  = LANES_INTEGER
+	machine.vector_operations[2][int(ir.Vector_Op.Bit_Or)]   = LANES_INTEGER
+	machine.vector_operations[2][int(ir.Vector_Op.Bit_Xor)]  = LANES_INTEGER
 	return machine
 }

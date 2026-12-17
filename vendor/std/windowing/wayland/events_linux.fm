@@ -1,0 +1,303 @@
+#module wayland
+
+#import "std:sys/linux"
+
+@(private)
+milliseconds :: proc() -> int {
+	return int(linux.monotonic_nanoseconds() / 1000000)
+}
+
+@(private)
+capabilities :: proc(connection: ^Connection, flags: u32) -> bool {
+	stream := &connection.stream
+	// Input objects stop receiving events when their capability disappears.
+	if connection.seat_version >= 3 && flags & 1 == 0 && connection.pointer != 0 {
+		if connection.cursor != 0 && !request(stream, connection.cursor, 0) do return false
+		if !request(stream, connection.pointer, 1) do return false
+		connection.cursor        = 0
+		connection.pointer       = 0
+		connection.pointer_focus = nil
+	}
+	if connection.seat_version >= 3 && flags & 2 == 0 && connection.keyboard != 0 {
+		if !request(stream, connection.keyboard, 0) do return false
+		connection.keyboard  = 0
+		connection.repeat_at = 0
+		connection.modifiers = 0
+	}
+	if flags & 1 != 0 && connection.pointer == 0 {
+		connection.pointer = allocate_id(stream)
+		if !request(stream, connection.seat, 0, { connection.pointer }) do return false
+	}
+	if flags & 2 != 0 && connection.keyboard == 0 {
+		connection.keyboard = allocate_id(stream)
+		if !request(stream, connection.seat, 1, { connection.keyboard }) do return false
+	}
+	return true
+}
+
+@(private)
+surface_window :: proc(connection: ^Connection, surface: u32) -> ^Window {
+	window := connection.root
+
+	for window != nil {
+		if window.surface == surface do return window
+		window = window.child
+	}
+
+	return nil
+}
+
+@(private)
+pointer_event :: proc(connection: ^Connection, opcode: u32, arguments: []u32, event: ^Event) -> bool {
+	if opcode == 0 {
+		if len(arguments) < 4 do return false
+		connection.pointer_focus        = surface_window(connection, arguments[1])
+		connection.pointer_enter_serial = arguments[0]
+		connection.cursor_shape         = 0
+	}
+	window := connection.pointer_focus
+	if window == nil do return true
+	event.target = window
+	switch opcode {
+	case 0, 2:
+		first := 2 if opcode == 0 else 1
+		if len(arguments) < first + 2 do return false
+		if opcode == 0 && !set_cursor(window, .Default) do return false
+		// Signed 24.8 surface coordinates round down even just outside the window.
+		window.x   = int(i32(arguments[first]) >> 8)
+		window.y   = int(i32(arguments[first + 1]) >> 8)
+		event.kind = .Move
+	case 1:
+		connection.pointer_focus = nil
+		window.x   = -window.width
+		window.y   = -window.height
+		event.kind = .Move
+	case 3:
+		if len(arguments) < 4 do return false
+		connection.serial = arguments[0]
+		event.kind        = .Button
+		event.time        = arguments[1]
+		event.button      = arguments[2]
+		event.pressed     = arguments[3] != 0
+	case 4:
+		if len(arguments) < 3 do return false
+		if arguments[1] != 0 || arguments[2] == 0 do return true
+		event.kind  = .Axis
+		event.wheel = 1 if i32(arguments[2]) < 0 else -1
+	}
+	event.x         = window.x
+	event.y         = window.y
+	event.modifiers = connection.modifiers
+	return true
+}
+
+@(private)
+key_press :: proc(connection: ^Connection, code: u32, repeated: bool) -> Event {
+	symbol := keysym(&connection.mapping, code, connection.modifiers, connection.group)
+	return {kind = .Key, target = connection.keyboard_focus, symbol = symbol, modifiers = connection.modifiers, repeated = repeated}
+}
+
+@(private)
+lose_focus :: proc(connection: ^Connection, event: ^Event) {
+	connection.repeat_at = 0
+	connection.modifiers = 0
+	connection.serial    = 0
+	if connection.keyboard_focus != nil {
+		event.target = connection.keyboard_focus
+		event.kind   = .Blur
+		connection.keyboard_focus = nil
+	}
+}
+
+@(private)
+keyboard_event :: proc(connection: ^Connection, opcode: u32, arguments: []u32, event: ^Event) -> bool {
+	switch opcode {
+	case 0:
+		descriptor := take_descriptor(&connection.stream)
+		if descriptor < 0 do return false
+		defer _ = linux.file_close(descriptor)
+		if len(arguments) < 2 do return false
+		if arguments[0] == 1 do load_keymap(&connection.mapping, descriptor, int(arguments[1]))
+	case 1:
+		if len(arguments) < 2 do return false
+		connection.keyboard_focus = surface_window(connection, arguments[1])
+		connection.repeat_at      = 0
+		connection.serial         = arguments[0]
+	case 2:
+		if len(arguments) < 2 do return false
+		if connection.keyboard_focus == nil || connection.keyboard_focus.surface != arguments[1] do return true
+		lose_focus(connection, event)
+	case 3:
+		if len(arguments) < 4 do return false
+		connection.serial = arguments[0]
+		if connection.keyboard_focus == nil || connection.keyboard_focus.child != nil do return true
+		code := arguments[2]
+		if arguments[3] == 0 {
+			if code == connection.repeat_code do connection.repeat_at = 0
+			return true
+		}
+		event^  = key_press(connection, code, false)
+		symbol := event.symbol
+		if connection.repeat_interval > 0 && symbol != 0 && (symbol < 0xfe00 || symbol == 0xff08 || (symbol >= 0xff50 && symbol <= 0xff57) || symbol == 0xffff || symbol >= 0x01000000) {
+			connection.repeat_code = code
+			connection.repeat_at   = milliseconds() + connection.repeat_delay
+		}
+	case 4:
+		if len(arguments) < 5 do return false
+		connection.modifiers = arguments[1] | arguments[2] | arguments[3]
+		connection.group     = arguments[4]
+	case 5:
+		if len(arguments) < 2 do return false
+		connection.repeat_at       = 0
+		connection.repeat_interval = 0
+		if arguments[0] > 0 && arguments[0] <= 1000 {
+			connection.repeat_interval = 1000 / int(arguments[0])
+			connection.repeat_delay    = int(arguments[1])
+		}
+	}
+	return true
+}
+
+@(private)
+handle :: proc(connection: ^Connection, words: []u32, event: ^Event) -> bool {
+	stream    := &connection.stream
+	object    := words[0]
+	opcode    := words[1] & 65535
+	arguments := words[2:]
+	if object == 0 do return false
+	switch object {
+	case 1:
+		if opcode != 1 || len(arguments) != 1 do return false
+		if arguments[0] > 3 && stream.free_count < len(stream.free_ids) {
+			stream.free_ids[stream.free_count] = arguments[0]
+			stream.free_count += 1
+		}
+	case 2:
+		if opcode == 0 do return global(connection, arguments)
+	case 3:
+		return create_surface(connection.root)
+	case connection.shell:
+		return len(arguments) == 1 && request(stream, object, 3, arguments)
+	case connection.seat:
+		if opcode == 0 {
+			if len(arguments) != 1 do return false
+			if arguments[0] & 2 == 0 do lose_focus(connection, event)
+			return capabilities(connection, arguments[0])
+		}
+	case connection.pointer:
+		return pointer_event(connection, opcode, arguments, event)
+	case connection.keyboard:
+		return keyboard_event(connection, opcode, arguments, event)
+	case:
+		window := connection.root
+
+		for window != nil {
+			if object == window.surface || object == window.fractional_scale || object == window.decoration ||
+			object == window.toplevel || object == window.shell_surface || object == window.buffers[0] || object == window.buffers[1] {
+				event.target = window
+				return surface_event(window, object, opcode, arguments, event)
+			}
+			window = window.child
+		}
+
+		return clipboard_event(connection, object, opcode, arguments)
+	}
+	return true
+}
+
+@(private)
+preferred_scale :: proc(window: ^Window, scale_120: int, event: ^Event) -> bool {
+	if scale_120 == window.scale_120 do return true
+	if scale_120 <= 0 || scale_120 > 0xffffffff do return false
+	width  := (window.width * scale_120 + 60) / 120
+	height := (window.height * scale_120 + 60) / 120
+	if !valid_size(width, height) || !destroy_buffers(window) do return false
+	if window.viewport == 0 && !request(&window.connection.stream, window.surface, 8, { u32(scale_120 / 120) }) do return false
+	window.scale_120    = scale_120
+	window.pixel_width  = width
+	window.pixel_height = height
+	// A later scale change does not require another xdg_surface.configure.
+	if window.configured do event.kind = .Configure
+	return true
+}
+
+@(private)
+surface_event :: proc(window: ^Window, object, opcode: u32, arguments: []u32, event: ^Event) -> bool {
+	stream := &window.connection.stream
+	switch object {
+	case window.surface:
+		if opcode == 2 && window.fractional_scale == 0 {
+			return len(arguments) == 1 && preferred_scale(window, int(i32(arguments[0])) * 120, event)
+		}
+	case window.fractional_scale:
+		return opcode == 0 && len(arguments) == 1 && preferred_scale(window, int(arguments[0]), event)
+	case window.decoration:
+		if opcode != 0 || len(arguments) != 1 do return false
+		window.pending_server_decoration = arguments[0] == 2
+	case window.toplevel:
+		// The compositor's suggested tile size cannot resize a fixed layout.
+		if opcode == 1 do event.kind = .Close
+		if opcode == 0 && len(arguments) < 3 do return false
+	case window.shell_surface:
+		if len(arguments) != 1 || !request(stream, object, 4, arguments) do return false
+		window.server_decoration = window.pending_server_decoration
+		window.configured        = true
+		event.kind = .Configure
+	case window.buffers[0], window.buffers[1]:
+		index := 0 if object == window.buffers[0] else 1
+		window.busy[index] = false
+		event.kind         = .Release
+	}
+	return true
+}
+
+// Return None on a timeout. Negative timeouts wait for input indefinitely.
+next :: proc(window: ^Window, timeout_milliseconds: int = -1) -> (event: Event, ok: bool) {
+	connection := window.connection
+	stream     := &connection.stream
+	deadline   := milliseconds() + timeout_milliseconds
+
+	for {
+		now  := milliseconds()
+		wait := -1
+		if timeout_milliseconds >= 0 {
+			wait = deadline - now
+			if wait < 0 do wait = 0
+		}
+		if connection.repeat_at != 0 {
+			if now >= connection.repeat_at {
+				connection.repeat_at = now + connection.repeat_interval
+				return key_press(connection, connection.repeat_code, true), true
+			}
+			if wait < 0 || connection.repeat_at - now < wait do wait = connection.repeat_at - now
+		}
+		words, valid := packet(stream)
+		if !valid do return {}, false
+		if len(words) > 0 {
+			result: Event
+			if !handle(connection, words, &result) do return {}, false
+			if result.kind != .None do return result, true
+			continue
+		}
+		if wait > 2147483647 do wait = 2147483647
+		descriptors := [3]linux.Poll_Descriptor {
+			{descriptor = stream.socket, events = linux.POLLIN},
+			{descriptor = connection.clipboard.input, events = linux.POLLIN},
+			{descriptor = connection.clipboard.output, events = linux.POLLOUT},
+		}
+		ready := linux.poll_wait(descriptors[:], i32(wait))
+		if ready == linux.EINTR do continue
+		if ready == 0 {
+			if timeout_milliseconds >= 0 && milliseconds() >= deadline do return {}, true
+			continue
+		}
+		if ready < 0 do return {}, false
+		if descriptors[2].returned_events != 0 do write_selection(&connection.clipboard)
+		if descriptors[1].returned_events != 0 {
+			result: Event
+			read_paste(&connection.clipboard, &result)
+			if result.kind == .Paste do return result, true
+		}
+		if descriptors[0].returned_events != 0 && !receive(stream) do return {}, false
+	}
+}

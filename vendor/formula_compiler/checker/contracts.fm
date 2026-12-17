@@ -1,0 +1,107 @@
+#module checker
+
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+#import "std:text/strconv"
+
+contract_flags :: proc(p: ^Program, sid: u32) -> u32 {
+	if sid == 0 || sid >= p.symbol_count do return 0
+	symbol := &p.symbols[sid]
+	if symbol.removed || u32(symbol.file_index) >= p.file_count || symbol.decl_node == parser.NO_NODE do return 0
+	nodes := p.files[symbol.file_index].ast.nodes
+	return parser.attribute_contracts(nodes, nodes[symbol.decl_node].attribute_metadata)
+}
+
+contract_error :: proc(p: ^Program, file: File_Id, node: u32, message: string, declaration: u32, id: string) {
+	program_error(p, file, error_place_node(node), message, id)
+	if !program_notes_wanted(p) do return
+	name       := p.symbols[declaration].name
+	path, line := name_declaration_place(p, name, file)
+	text       := strings.builder_make(0, context.temp_allocator)
+	_, _        = strings.builder_write_string(&text, "contract on ")
+	_, _        = strings.builder_write_string(&text, name)
+	program_note(p, .Note, strings.to_string(&text), "", path, line)
+	strings.destroy(&text)
+}
+
+check_scoped_contracts :: proc(p: ^Program) {
+	for index in u32(0)..<p.file_count {
+		file := &p.files[index]
+		if len(file.node_symbols) == 0 do continue
+		// Checked calls carry the resolved symbol, including through an import alias.
+		conditions, failure := memory.make_slice(bool, int(file.ast.node_count), context.temp_allocator)
+		if failure != .None {
+			p.table_full = true
+			return
+		}
+		defer memory.free(conditions, context.temp_allocator)
+
+		for node in u32(1)..<file.ast.node_count {
+			statement := file.ast.nodes[node]
+			if (statement.kind == .Stmt_If || statement.kind == .If_Clause) && file.ast.nodes[statement.b].kind == .Stmt_Block {
+				conditions[statement.a] = true
+			}
+		}
+
+		for node in u32(1)..<file.ast.node_count {
+			if file.ast.nodes[node].kind != .Expr_Call || conditions[node] || int(node) >= len(file.node_symbols) do continue
+			target := file.node_symbols[node]
+			if target >= EXPAND_SYMBOL_BASE && target - EXPAND_SYMBOL_BASE < p.expand_instance_count {
+				target = p.expand_instances[target - EXPAND_SYMBOL_BASE].macro_sym
+			}
+			if contract_flags(p, target) & parser.CONTRACT_SCOPED != 0 {
+				contract_error(p, File_Id(index), node, "the scoped call must be the whole condition of an if block", target, "E5401")
+			}
+		}
+	}
+}
+
+check_contracts :: proc(p: ^Program, closed_executable := false) {
+	flags := u32(0)
+
+	plain := &p.plain_procedures
+
+	for sid := skip_procedures(plain, 1); sid < p.symbol_count; sid = skip_procedures(plain, sid + 1) {
+		flags |= contract_flags(p, sid)
+	}
+
+	if p.replacement_roots != nil {
+		check_replacements(p)
+		if p.error_count != 0 || p.table_full do return
+	}
+	if flags & parser.CONTRACT_SCOPED != 0 do check_scoped_contracts(p)
+	if flags & parser.CONTRACT_NO_FILESYSTEM != 0 do check_filesystem_contracts(p)
+	if flags & (parser.CONTRACT_UNIQUE | parser.CONTRACT_RETAINED | parser.CONTRACT_CONSUME) != 0 do check_resource_contracts(p)
+	if flags & EFFECT_CONTRACTS != 0 {
+		// Codegen contracts observe the lowered code, including effect guards.
+		codegen_contracts := parser.CONTRACT_STACK | parser.CONTRACT_EXPLAIN |
+		parser.CONTRACT_VECTOR_AMD64 | parser.CONTRACT_VECTOR_ARM64
+		check_effect_contracts(p, allow_frontier = closed_executable && flags & codegen_contracts == 0)
+	}
+	if flags & parser.CONTRACT_STACK != 0 do check_stack_declarations(p)
+}
+
+check_stack_declarations :: proc(p: ^Program) {
+	budgets, failure := memory.make_slice(u64, int(p.symbol_count), memory.arena_allocator(p.arena))
+	if failure != .None {
+		p.table_full = true
+		return
+	}
+	p.stack_budgets = budgets
+
+	for sid in u32(1)..<p.symbol_count {
+		if contract_flags(p, sid) & parser.CONTRACT_STACK == 0 do continue
+		symbol    := &p.symbols[sid]
+		nodes     := p.files[symbol.file_index].ast.nodes
+		token     := parser.attribute_tokens(nodes, nodes[symbol.decl_node].attribute_metadata).stack_bytes
+		limit, ok := strconv.parse_u64(node_tok_text(p, symbol.file_index, token))
+		if !ok {
+			program_error_named(p, symbol.file_index, token, "the stack budget of ", symbol.name, " must fit in u64", "E5402")
+		} else if (len(p.target_arch) != 0 && p.target_arch != "amd64") || symbol.is_expand || symbol.is_asm || symbol.is_foreign {
+			program_error_named(p, symbol.file_index, token, "the stack budget of ", symbol.name, " needs a native amd64 procedure body", "E5403")
+		} else {
+			budgets[sid] = limit
+		}
+	}
+}

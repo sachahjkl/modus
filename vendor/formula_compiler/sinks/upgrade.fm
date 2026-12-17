@@ -1,0 +1,177 @@
+#module sinks
+
+#import "std:io"
+#import "std:sync"
+#import "std:temporal"
+#import "std:term/style"
+#import "std:term/widgets"
+#import "../trace"
+
+@(private)
+upgrade_render :: proc(data: rawptr, elapsed: temporal.Duration, capabilities: style.Capabilities, writer: io.Writer) {
+	display := (^Display)(data)
+	sync.mutex_lock(&display.lock)
+	value := display.upgrade
+	sync.mutex_unlock(&display.lock)
+
+	output := style.Output {.writer}
+	label  := ""
+	#partial switch value.step {
+	case .Discovering: label = "Checking latest release…"
+	case .Loading: label = "Loading"
+	case .Downloading: label = "Downloading"
+	case .Verifying: label = "Verifying Minisign 2 signature…"
+	case .Staging: label = "Extracting and testing staged compiler…"
+	case .Installing: label = "Installing binary and library/…"
+	case: return
+	}
+	style.output_write(&output, " ")
+	_ = widgets.spinner_line(widgets.SPINNER_BRAILLE_SIX, elapsed, label, display.theme, capabilities, writer)
+	if value.step == .Loading {
+		style.output_write(&output, " ")
+		style.output_write(&output, value.asset)
+	}
+	if value.step == .Downloading && (value.bytes > 0 || value.total_bytes > 0) {
+		style.output_write(&output, "\n ")
+		progress := widgets.Progress {
+			done  = i64(value.bytes),
+			total = i64(value.total_bytes),
+			unit  = .Bytes,
+			width = clamp(capabilities.width - 44, 1, widgets.BAR_WIDTH),
+		}
+		if value.nanoseconds > 0 do progress.rate = f64(value.bytes) * 1_000_000_000 / f64(value.nanoseconds)
+		_ = widgets.progress_bar(progress, display.theme, capabilities, writer)
+	}
+}
+
+@(private)
+upgrade_write :: proc(display: ^Display, value: ^trace.Upgrade) {
+	if display.quiet do return
+	#partial switch value.step {
+	case .Discovering, .Loading, .Downloading, .Verifying, .Staging, .Installing:
+		if display.form == .Terminal {
+			sync.mutex_lock(&display.lock)
+			display.upgrade = value^
+			sync.mutex_unlock(&display.lock)
+			region_begin(display, upgrade_render)
+		}
+		return
+	case .Download_Progress:
+		if display.region_live {
+			sync.mutex_lock(&display.lock)
+			display.upgrade.bytes       = value.bytes
+			display.upgrade.total_bytes = value.total_bytes
+			display.upgrade.nanoseconds = value.nanoseconds
+			sync.mutex_unlock(&display.lock)
+		}
+		return
+	}
+	if display.region_live {
+		sync.mutex_lock(&display.lock)
+		display.upgrade = {}
+		sync.mutex_unlock(&display.lock)
+		region_end(display)
+	}
+	if value.step == .Aborted do return
+
+	output       := line_begin(display)
+	capabilities := text_capabilities(display)
+	terminal     := display.form == .Terminal
+	if value.step == .Begin {
+		if !terminal do style.output_write(&output, "Formula Upgrade\n")
+		line_emit(display, .Output)
+		return
+	}
+	if value.step == .Release_Found {
+		if terminal do style.output_write(&output, " ")
+		style.output_span(&output, display.theme.strong, "Upgrading formula ", capabilities)
+		upgrade_versions(&output, value)
+		style.output_write(&output, "\n")
+	}
+	if terminal {
+		mark       := "✓"
+		mark_style := display.theme.success
+		if value.step == .Update_Available {
+			mark       = "●"
+			mark_style = display.theme.accent
+		}
+		style.output_write(&output, " ")
+		style.output_span(&output, mark_style, mark, capabilities)
+		style.output_write(&output, " ")
+	}
+	#partial switch value.step {
+	case .Release_Found:
+		style.output_write(&output, "Release found: ")
+		style.output_write(&output, value.asset)
+	case .Loaded, .Downloaded:
+		style.output_write(&output, "Loaded " if value.step == .Loaded else "Downloaded ")
+		style.output_write(&output, value.asset)
+		style.output_write(&output, " (")
+		buffer: [32]u8
+		style.output_write(&output, widgets.format_size(buffer, i64(value.bytes)))
+		if value.step == .Downloaded {
+			style.output_write(&output, " in ")
+			style.output_write(&output, widgets.format_duration(buffer, temporal.Duration(value.nanoseconds)))
+		}
+		style.output_write(&output, ")")
+	case .Verified:
+		style.output_write(&output, "Verified Minisign 2 signature (SLH-DSA-SHA2-128s, ")
+		buffer: [32]u8
+		style.output_write(&output, widgets.format_duration(buffer, temporal.Duration(value.nanoseconds)))
+		style.output_write(&output, ")")
+	case .Staged:
+		style.output_write(&output, "Staged compiler and library/ verified")
+	case .Installed:
+		style.output_write(&output, "Updated formula ")
+		upgrade_versions(&output, value)
+		style.output_write(&output, "\n\n")
+		if terminal do style.output_write(&output, " ")
+		style.output_write(&output, "What changed: ")
+		style.output_write(&output, value.changelog)
+	case .Update_Available:
+		style.output_write(&output, "Update available: ")
+		upgrade_versions(&output, value)
+	case .Up_To_Date:
+		style.output_write(&output, "Up to date (")
+		style.output_write(&output, value.current_version)
+		if value.version != value.current_version {
+			style.output_write(&output, "; latest release is ")
+			style.output_write(&output, value.version)
+		}
+		style.output_write(&output, ")")
+	}
+	style.output_write(&output, "\n")
+	line_emit(display, .Output)
+}
+
+@(private)
+upgrade_versions :: proc(output: ^style.Output, value: ^trace.Upgrade) {
+	style.output_write(output, value.current_version)
+	style.output_write(output, " → ")
+	style.output_write(output, value.version)
+}
+
+@(private)
+json_upgrade :: proc(line: ^Json_Line, value: ^trace.Upgrade) -> bool {
+	step := ""
+	#partial switch value.step {
+	case .Release_Found: step = "release_found"
+	case .Loaded: step = "loaded"
+	case .Downloaded: step = "downloaded"
+	case .Verified: step = "verified"
+	case .Staged: step = "staged"
+	case .Installed: step = "installed"
+	case .Update_Available: step = "update_available"
+	case .Up_To_Date: step = "up_to_date"
+	case: return false
+	}
+	json_field_string(line, "event", "upgrade")
+	json_field_string(line, "step", step)
+	if value.current_version != "" do json_field_string(line, "current_version", value.current_version)
+	if value.version != "" do json_field_string(line, "version", value.version)
+	if value.asset != "" do json_field_string(line, "asset", value.asset)
+	if value.changelog != "" do json_field_string(line, "changelog", value.changelog)
+	if value.step == .Loaded || value.step == .Downloaded do json_field_int(line, "bytes", i64(value.bytes))
+	if value.step == .Downloaded || value.step == .Verified do json_field_milliseconds(line, "ms", value.nanoseconds)
+	return true
+}

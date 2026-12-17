@@ -8,15 +8,17 @@
 @(private)
 nss_octets :: proc "contextless" (input: ^string, buffer: []u8) -> (data: []u8, ok: bool) {
 	count := 0
+
 	for {
 		line := strings.split_iterator(input, "\n") or { return nil, false }
 		if line == "END" do return buffer[:count], count > 0
 		if len(line) == 0 || len(line) % 4 != 0 || len(line) / 4 > len(buffer) - count do return nil, false
+
 		for i := 0; i < len(line); i += 4 {
-			if line[i] != '\\' || line[i+1] < '0' || line[i+1] > '3' ||
-			   line[i+2] < '0' || line[i+2] > '7' || line[i+3] < '0' || line[i+3] > '7' do return nil, false
-			buffer[count] = ((line[i+1] - '0') << 6) | ((line[i+2] - '0') << 3) | (line[i+3] - '0')
-			count += 1
+			if line[i] != '\\' || line[i + 1] < '0' || line[i + 1] > '3' ||
+			line[i + 2] < '0' || line[i + 2] > '7' || line[i + 3] < '0' || line[i + 3] > '7' do return nil, false
+			buffer[count] = ((line[i + 1] - '0') << 6) | ((line[i + 2] - '0') << 3) | (line[i + 3] - '0')
+			count        += 1
 		}
 	}
 }
@@ -31,12 +33,13 @@ trust_store_from_nss :: proc(data: []u8, allocator: Allocator = context.allocato
 	defer memory.free_slice(scratch, allocator, location)
 	pending := trust_store_init(allocator)
 	defer if err != .None do trust_store_destroy(&pending, location)
-	input := transmute(string)data
+	input := transmute(string) data
 	der: []u8
 	cutoff: i64
 	has_date, paired, trusted, decision := false, false, false, false
 	Phase :: enum { Header, Certificate, Trust }
 	phase: Phase
+
 	for {
 		line, more := strings.split_iterator(&input, "\n")
 		if !more || strings.has_prefix(line, "CKA_CLASS ") {
@@ -46,19 +49,19 @@ trust_store_from_nss :: proc(data: []u8, allocator: Allocator = context.allocato
 					if !has_date do return {}, .Bad_Certificate
 					status := trust_store_copy_der(&pending, der, true, location)
 					if status != .None do return {}, status
-					pending.certificates[pending.count-1].server_distrust_after_unix = cutoff
+					pending.certificates[pending.count - 1].server_distrust_after_unix = cutoff
 				}
 			}
 			if !more {
 				if phase != .Trust || pending.count == 0 do return {}, .Bad_Certificate
-				return pending, .None
+				return pending
 			}
 			switch line {
 			case "CKA_CLASS CK_OBJECT_CLASS CKO_NSS_BUILTIN_ROOT_LIST":
 				if phase != .Header do return {}, .Bad_Certificate
 			case "CKA_CLASS CK_OBJECT_CLASS CKO_CERTIFICATE":
 				if phase == .Certificate do return {}, .Bad_Certificate
-				phase = .Certificate
+				phase       = .Certificate
 				der, cutoff = nil, 0
 				has_date, paired, trusted, decision = false, false, false, false
 			case "CKA_CLASS CK_OBJECT_CLASS CKO_NSS_TRUST":
@@ -78,8 +81,8 @@ trust_store_from_nss :: proc(data: []u8, allocator: Allocator = context.allocato
 			if line == "CKA_NSS_SERVER_DISTRUST_AFTER CK_BBOOL CK_FALSE" do continue
 			if line != "CKA_NSS_SERVER_DISTRUST_AFTER MULTILINE_OCTAL" do return {}, .Bad_Certificate
 			date: [13]u8 // NSS stores YYMMDDhhmmssZ.
-			utc := nss_octets(&input, date[:]) or { return {}, .Bad_Certificate }
-			cutoff = x509_parse_time({tag = 0x17, value = utc}) or { return {}, .Bad_Certificate }
+			utc   := nss_octets(&input, date[:]) or { return {}, .Bad_Certificate }
+			cutoff = x509_parse_time({ tag = 0x17, value = utc }) or { return {}, .Bad_Certificate }
 			if cutoff <= 0 do return {}, .Bad_Certificate
 		} else if strings.has_prefix(line, "CKA_CERT_SHA1_HASH ") {
 			if phase != .Trust || paired || line != "CKA_CERT_SHA1_HASH MULTILINE_OCTAL" do return {}, .Bad_Certificate
@@ -93,7 +96,7 @@ trust_store_from_nss :: proc(data: []u8, allocator: Allocator = context.allocato
 			switch line {
 			case "CKA_TRUST_SERVER_AUTH CK_TRUST CKT_NSS_TRUSTED_DELEGATOR": trusted = true
 			case "CKA_TRUST_SERVER_AUTH CK_TRUST CKT_NSS_MUST_VERIFY_TRUST",
-			     "CKA_TRUST_SERVER_AUTH CK_TRUST CKT_NSS_NOT_TRUSTED":
+				"CKA_TRUST_SERVER_AUTH CK_TRUST CKT_NSS_NOT_TRUSTED":
 			case: return {}, .Bad_Certificate
 			}
 		}

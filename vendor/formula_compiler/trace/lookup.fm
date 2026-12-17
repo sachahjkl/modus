@@ -1,0 +1,32 @@
+#module trace
+
+#import "std:vendor"
+
+Symbol_Match :: struct {
+	module:    string,
+	name:      string,
+	signature: string,
+	doc:       string,
+	path:      string,
+	line:      int,
+}
+
+Match_Count :: struct {
+	shown: int,
+	total: int,
+}
+
+Lookup_Kind :: enum u8 {
+	Symbol,
+	Match_Count,
+	Vendor_List,
+	Vendor_Note,
+}
+
+Lookup :: struct {
+	kind:    Lookup_Kind,
+	symbol:  Symbol_Match,
+	matches: Match_Count,
+	inputs:  []vendor.List_Entry,
+	note:    string,
+}

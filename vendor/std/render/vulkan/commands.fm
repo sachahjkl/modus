@@ -1,0 +1,151 @@
+#module vulkan
+
+vk :: #import "bindings"
+#import "std:sys/dynlib"
+
+@(private)
+Commands :: struct {
+	CreateInstance:  vk.ProcCreateInstance,
+	DestroyInstance: vk.ProcDestroyInstance,
+	EnumeratePhysicalDevices: vk.ProcEnumeratePhysicalDevices,
+	GetPhysicalDeviceQueueFamilyProperties: vk.ProcGetPhysicalDeviceQueueFamilyProperties,
+	GetPhysicalDeviceMemoryProperties:      vk.ProcGetPhysicalDeviceMemoryProperties,
+	GetPhysicalDeviceProperties: vk.ProcGetPhysicalDeviceProperties,
+	GetPhysicalDeviceFeatures2:  vk.ProcGetPhysicalDeviceFeatures2,
+	CreateDevice:       vk.ProcCreateDevice,
+	DestroyDevice:      vk.ProcDestroyDevice,
+	GetDeviceQueue:     vk.ProcGetDeviceQueue,
+	CreateCommandPool:  vk.ProcCreateCommandPool,
+	DestroyCommandPool: vk.ProcDestroyCommandPool,
+	AllocateCommandBuffers: vk.ProcAllocateCommandBuffers,
+	ResetCommandPool:       vk.ProcResetCommandPool,
+	BeginCommandBuffer:     vk.ProcBeginCommandBuffer,
+	EndCommandBuffer:       vk.ProcEndCommandBuffer,
+	QueueSubmit:    vk.ProcQueueSubmit,
+	DeviceWaitIdle: vk.ProcDeviceWaitIdle,
+	CreateBuffer:   vk.ProcCreateBuffer,
+	DestroyBuffer:  vk.ProcDestroyBuffer,
+	GetBufferMemoryRequirements: vk.ProcGetBufferMemoryRequirements,
+	BindBufferMemory: vk.ProcBindBufferMemory,
+	AllocateMemory:   vk.ProcAllocateMemory,
+	FreeMemory:       vk.ProcFreeMemory,
+	MapMemory:        vk.ProcMapMemory,
+	UnmapMemory:      vk.ProcUnmapMemory,
+	CreateImage:      vk.ProcCreateImage,
+	DestroyImage:     vk.ProcDestroyImage,
+	GetImageMemoryRequirements: vk.ProcGetImageMemoryRequirements,
+	BindImageMemory:     vk.ProcBindImageMemory,
+	CreateImageView:     vk.ProcCreateImageView,
+	DestroyImageView:    vk.ProcDestroyImageView,
+	CreateShaderModule:  vk.ProcCreateShaderModule,
+	DestroyShaderModule: vk.ProcDestroyShaderModule,
+	CreateDescriptorSetLayout:  vk.ProcCreateDescriptorSetLayout,
+	DestroyDescriptorSetLayout: vk.ProcDestroyDescriptorSetLayout,
+	CreateDescriptorPool:       vk.ProcCreateDescriptorPool,
+	DestroyDescriptorPool:      vk.ProcDestroyDescriptorPool,
+	AllocateDescriptorSets:     vk.ProcAllocateDescriptorSets,
+	UpdateDescriptorSets:       vk.ProcUpdateDescriptorSets,
+	CreatePipelineLayout:       vk.ProcCreatePipelineLayout,
+	DestroyPipelineLayout:      vk.ProcDestroyPipelineLayout,
+	CreateGraphicsPipelines:    vk.ProcCreateGraphicsPipelines,
+	DestroyPipeline:       vk.ProcDestroyPipeline,
+	CmdPipelineBarrier:    vk.ProcCmdPipelineBarrier,
+	CmdBeginRendering:     vk.ProcCmdBeginRendering,
+	CmdEndRendering:       vk.ProcCmdEndRendering,
+	CmdBindPipeline:       vk.ProcCmdBindPipeline,
+	CmdBindDescriptorSets: vk.ProcCmdBindDescriptorSets,
+	CmdDraw: vk.ProcCmdDraw,
+	CmdCopyImageToBuffer: vk.ProcCmdCopyImageToBuffer,
+	CreateFence:       vk.ProcCreateFence,
+	DestroyFence:      vk.ProcDestroyFence,
+	WaitForFences:     vk.ProcWaitForFences,
+	ResetFences:       vk.ProcResetFences,
+	DestroySurfaceKHR: vk.ProcDestroySurfaceKHR,
+	GetPhysicalDeviceSurfaceSupportKHR:      vk.ProcGetPhysicalDeviceSurfaceSupportKHR,
+	GetPhysicalDeviceSurfaceCapabilitiesKHR: vk.ProcGetPhysicalDeviceSurfaceCapabilitiesKHR,
+	GetPhysicalDeviceSurfaceFormatsKHR:      vk.ProcGetPhysicalDeviceSurfaceFormatsKHR,
+	CreateSwapchainKHR:    vk.ProcCreateSwapchainKHR,
+	DestroySwapchainKHR:   vk.ProcDestroySwapchainKHR,
+	GetSwapchainImagesKHR: vk.ProcGetSwapchainImagesKHR,
+	AcquireNextImageKHR:   vk.ProcAcquireNextImageKHR,
+	QueuePresentKHR:       vk.ProcQueuePresentKHR,
+}
+
+@(private)
+resolve :: proc(library: dynlib.Library, name: string, address: ^$T) -> bool {
+	pointer, found := dynlib.symbol_address(library, name)
+	address^        = transmute(T) pointer
+	return found
+}
+
+@(private)
+load_commands :: proc(library: dynlib.Library, commands: ^Commands) -> bool {
+	return resolve(library, "vkCreateInstance", &commands.CreateInstance) &&
+	resolve(library, "vkDestroyInstance", &commands.DestroyInstance) &&
+	resolve(library, "vkEnumeratePhysicalDevices", &commands.EnumeratePhysicalDevices) &&
+	resolve(library, "vkGetPhysicalDeviceQueueFamilyProperties", &commands.GetPhysicalDeviceQueueFamilyProperties) &&
+	resolve(library, "vkGetPhysicalDeviceMemoryProperties", &commands.GetPhysicalDeviceMemoryProperties) &&
+	resolve(library, "vkGetPhysicalDeviceProperties", &commands.GetPhysicalDeviceProperties) &&
+	resolve(library, "vkGetPhysicalDeviceFeatures2", &commands.GetPhysicalDeviceFeatures2) &&
+	resolve(library, "vkCreateDevice", &commands.CreateDevice) &&
+	resolve(library, "vkDestroyDevice", &commands.DestroyDevice) &&
+	resolve(library, "vkGetDeviceQueue", &commands.GetDeviceQueue) &&
+	resolve(library, "vkCreateCommandPool", &commands.CreateCommandPool) &&
+	resolve(library, "vkDestroyCommandPool", &commands.DestroyCommandPool) &&
+	resolve(library, "vkAllocateCommandBuffers", &commands.AllocateCommandBuffers) &&
+	resolve(library, "vkResetCommandPool", &commands.ResetCommandPool) &&
+	resolve(library, "vkBeginCommandBuffer", &commands.BeginCommandBuffer) &&
+	resolve(library, "vkEndCommandBuffer", &commands.EndCommandBuffer) &&
+	resolve(library, "vkQueueSubmit", &commands.QueueSubmit) &&
+	resolve(library, "vkDeviceWaitIdle", &commands.DeviceWaitIdle) &&
+	resolve(library, "vkCreateBuffer", &commands.CreateBuffer) &&
+	resolve(library, "vkDestroyBuffer", &commands.DestroyBuffer) &&
+	resolve(library, "vkGetBufferMemoryRequirements", &commands.GetBufferMemoryRequirements) &&
+	resolve(library, "vkBindBufferMemory", &commands.BindBufferMemory) &&
+	resolve(library, "vkAllocateMemory", &commands.AllocateMemory) &&
+	resolve(library, "vkFreeMemory", &commands.FreeMemory) &&
+	resolve(library, "vkMapMemory", &commands.MapMemory) &&
+	resolve(library, "vkUnmapMemory", &commands.UnmapMemory) &&
+	resolve(library, "vkCreateImage", &commands.CreateImage) &&
+	resolve(library, "vkDestroyImage", &commands.DestroyImage) &&
+	resolve(library, "vkGetImageMemoryRequirements", &commands.GetImageMemoryRequirements) &&
+	resolve(library, "vkBindImageMemory", &commands.BindImageMemory) &&
+	resolve(library, "vkCreateImageView", &commands.CreateImageView) &&
+	resolve(library, "vkDestroyImageView", &commands.DestroyImageView) &&
+	resolve(library, "vkCreateShaderModule", &commands.CreateShaderModule) &&
+	resolve(library, "vkDestroyShaderModule", &commands.DestroyShaderModule) &&
+	resolve(library, "vkCreateDescriptorSetLayout", &commands.CreateDescriptorSetLayout) &&
+	resolve(library, "vkDestroyDescriptorSetLayout", &commands.DestroyDescriptorSetLayout) &&
+	resolve(library, "vkCreateDescriptorPool", &commands.CreateDescriptorPool) &&
+	resolve(library, "vkDestroyDescriptorPool", &commands.DestroyDescriptorPool) &&
+	resolve(library, "vkAllocateDescriptorSets", &commands.AllocateDescriptorSets) &&
+	resolve(library, "vkUpdateDescriptorSets", &commands.UpdateDescriptorSets) &&
+	resolve(library, "vkCreatePipelineLayout", &commands.CreatePipelineLayout) &&
+	resolve(library, "vkDestroyPipelineLayout", &commands.DestroyPipelineLayout) &&
+	resolve(library, "vkCreateGraphicsPipelines", &commands.CreateGraphicsPipelines) &&
+	resolve(library, "vkDestroyPipeline", &commands.DestroyPipeline) &&
+	resolve(library, "vkCmdPipelineBarrier", &commands.CmdPipelineBarrier) &&
+	resolve(library, "vkCmdBeginRendering", &commands.CmdBeginRendering) &&
+	resolve(library, "vkCmdEndRendering", &commands.CmdEndRendering) &&
+	resolve(library, "vkCmdBindPipeline", &commands.CmdBindPipeline) &&
+	resolve(library, "vkCmdBindDescriptorSets", &commands.CmdBindDescriptorSets) &&
+	resolve(library, "vkCmdDraw", &commands.CmdDraw) &&
+	resolve(library, "vkCmdCopyImageToBuffer", &commands.CmdCopyImageToBuffer) &&
+	resolve(library, "vkCreateFence", &commands.CreateFence) &&
+	resolve(library, "vkDestroyFence", &commands.DestroyFence) &&
+	resolve(library, "vkWaitForFences", &commands.WaitForFences) &&
+	resolve(library, "vkResetFences", &commands.ResetFences)
+}
+
+@(private)
+load_presentation :: proc(library: dynlib.Library, commands: ^Commands) -> bool {
+	return resolve(library, "vkDestroySurfaceKHR", &commands.DestroySurfaceKHR) &&
+	resolve(library, "vkGetPhysicalDeviceSurfaceSupportKHR", &commands.GetPhysicalDeviceSurfaceSupportKHR) &&
+	resolve(library, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR", &commands.GetPhysicalDeviceSurfaceCapabilitiesKHR) &&
+	resolve(library, "vkGetPhysicalDeviceSurfaceFormatsKHR", &commands.GetPhysicalDeviceSurfaceFormatsKHR) &&
+	resolve(library, "vkCreateSwapchainKHR", &commands.CreateSwapchainKHR) &&
+	resolve(library, "vkDestroySwapchainKHR", &commands.DestroySwapchainKHR) &&
+	resolve(library, "vkGetSwapchainImagesKHR", &commands.GetSwapchainImagesKHR) &&
+	resolve(library, "vkAcquireNextImageKHR", &commands.AcquireNextImageKHR) &&
+	resolve(library, "vkQueuePresentKHR", &commands.QueuePresentKHR)
+}

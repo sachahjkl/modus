@@ -1,0 +1,19 @@
+#+build !linux !windows
+#module commands
+
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+
+@(private)
+init_paths :: proc "contextless" (directory: string) -> (destination, parent: string) {
+	return directory, path.parent(directory)
+}
+
+@(private)
+init_publish :: proc(arena: ^memory.Arena, stage, destination: string) -> os.Error {
+	_ = arena
+	_ = stage
+	_ = destination
+	return .Unsupported
+}

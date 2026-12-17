@@ -10,8 +10,8 @@
 // One line of text as a block shows it.
 Line :: struct {
 	text:    string, // the visible part
-	width:   int,    // its columns, the ellipsis included when the line is cut
-	cut:     bool,   // the line was wider than its limit: `…` follows the visible part
+	width:   int, // its columns, the ellipsis included when the line is cut
+	cut:     bool, // the line was wider than its limit: `…` follows the visible part
 	dropped: string, // the part that a cut drops; it can hold escape sequences
 }
 
@@ -28,7 +28,7 @@ Line_Iterator :: struct {
 
 // Returns an iterator over the lines of text inside limit columns (0 for no limit).
 line_iterator_make :: proc "contextless" (text: string, limit: int = 0, overflow: Overflow = .Wrap) -> Line_Iterator {
-	return Line_Iterator{text = text, limit = limit, overflow = overflow}
+	return Line_Iterator {text = text, limit = limit, overflow = overflow}
 }
 
 @(private = "file")
@@ -40,9 +40,11 @@ is_space_unit :: proc "contextless" (text: string, index: int, unit: Unit) -> bo
 // newline right after them belongs to the wrapped line, so it gives no empty line.
 @(private = "file")
 continue_after_wrap :: proc "contextless" (iterator: ^Line_Iterator, resume: int) {
-	text := iterator.text
+	text     := iterator.text
 	position := resume
+
 	for position < len(text) && (text[position] == ' ' || text[position] == '\t') do position += 1
+
 	if position < len(text) && text[position] == '\n' {
 		position += 1
 	} else if position >= len(text) {
@@ -54,24 +56,25 @@ continue_after_wrap :: proc "contextless" (iterator: ^Line_Iterator, resume: int
 // Returns the next line, or ok false after the last one.
 line_next :: proc "contextless" (iterator: ^Line_Iterator) -> (line: Line, ok: bool) {
 	if iterator.done do return {}, false
-	text := iterator.text
-	start := iterator.position
-	limit := iterator.limit
+	text   := iterator.text
+	start  := iterator.position
+	limit  := iterator.limit
 	column := 0
-	index := start
+	index  := start
 	// Wrap: the last run of spaces after some text, where the line can end.
-	break_start := -1
-	break_width := 0
+	break_start  := -1
+	break_width  := 0
 	break_resume := 0
-	in_spaces := false
+	in_spaces    := false
 	// Cut: the end of the longest start that leaves one column for the ellipsis.
-	cut_end := start
+	cut_end   := start
 	cut_width := 0
+
 	for index < len(text) {
 		unit := next_unit(text, index)
 		if unit.kind == .Newline {
 			iterator.position = unit.end
-			return Line{text = text[start:index], width = column}, true
+			return Line {text = text[start:index], width = column}, true
 		}
 		width := unit.width
 		if unit.kind == .Tab do width = tab_width_at(column)
@@ -79,32 +82,34 @@ line_next :: proc "contextless" (iterator: ^Line_Iterator) -> (line: Line, ok: b
 		if limit > 0 && column + width > limit {
 			if iterator.overflow == .Cut {
 				line_end := index
+
 				for line_end < len(text) && text[line_end] != '\n' do line_end += 1
+
 				if line_end < len(text) {
 					iterator.position = line_end + 1
 				} else {
 					iterator.position = len(text)
-					iterator.done = true
+					iterator.done     = true
 				}
-				return Line{text = text[start:cut_end], width = cut_width + 1, cut = true, dropped = text[cut_end:line_end]}, true
+				return Line {text = text[start:cut_end], width = cut_width + 1, cut = true, dropped = text[cut_end:line_end]}, true
 			}
 			if is_space {
-				line_end := index
+				line_end   := index
 				line_width := column
 				if in_spaces {
-					line_end = break_start
+					line_end   = break_start
 					line_width = break_width
 				}
 				continue_after_wrap(iterator, index)
-				return Line{text = text[start:line_end], width = line_width}, true
+				return Line {text = text[start:line_end], width = line_width}, true
 			}
 			if break_start >= 0 {
 				iterator.position = break_resume
-				return Line{text = text[start:break_start], width = break_width}, true
+				return Line {text = text[start:break_start], width = break_width}, true
 			}
 			if column > 0 {
 				iterator.position = index
-				return Line{text = text[start:index], width = column}, true
+				return Line {text = text[start:index], width = column}, true
 			}
 			// A unit wider than the limit on its own takes a line of its own.
 		}
@@ -112,22 +117,23 @@ line_next :: proc "contextless" (iterator: ^Line_Iterator) -> (line: Line, ok: b
 			if !in_spaces && column > 0 {
 				break_start = index
 				break_width = column
-				in_spaces = true
+				in_spaces   = true
 			}
 			if in_spaces do break_resume = unit.end
 		} else if unit.kind == .Character {
 			in_spaces = false
 		}
 		column += width
-		index = unit.end
+		index   = unit.end
 		if column <= limit - 1 {
-			cut_end = index
+			cut_end   = index
 			cut_width = column
 		}
 	}
+
 	iterator.position = len(text)
-	iterator.done = true
-	return Line{text = text[start:], width = column}, true
+	iterator.done     = true
+	return Line {text = text[start:], width = column}, true
 }
 
 // Reports whether a sequence is an SGR reset: `ESC [ m` or `ESC [ 0 m`.
@@ -144,9 +150,10 @@ is_graphics_sequence :: proc "contextless" (sequence: string) -> bool {
 // `TAB_WIDTH` from the start of the line, and restore after each reset
 // sequence, so the style around the line goes on after an inner span ends.
 output_line_text :: proc(output: ^Output, text: string, restore: string) {
-	column := 0
+	column    := 0
 	run_start := 0
-	index := 0
+	index     := 0
+
 	for index < len(text) {
 		unit := next_unit(text, index)
 		switch unit.kind {
@@ -154,7 +161,7 @@ output_line_text :: proc(output: ^Output, text: string, restore: string) {
 			output_write(output, text[run_start:index])
 			width := tab_width_at(column)
 			output_spaces(output, width)
-			column += width
+			column   += width
 			run_start = unit.end
 		case .Sequence:
 			if len(restore) > 0 && is_reset_sequence(text[index:unit.end]) {
@@ -168,6 +175,7 @@ output_line_text :: proc(output: ^Output, text: string, restore: string) {
 		}
 		index = unit.end
 	}
+
 	output_write(output, text[run_start:])
 }
 
@@ -198,7 +206,7 @@ output_line :: proc(output: ^Output, line: Line, width: int, alignment: Alignmen
 
 // Writes line inside width columns, with spaces before and after it by alignment.
 write_line :: proc(line: Line, width: int, alignment: Alignment, writer: io.Writer) -> io.Error {
-	output := Output{writer = writer}
+	output := Output {writer = writer}
 	output_line(&output, line, width, alignment, "")
 	return output.error
 }
@@ -206,7 +214,7 @@ write_line :: proc(line: Line, width: int, alignment: Alignment, writer: io.Writ
 // Writes text cut to limit columns with `…` (all of it when it fits or limit is 0), first line only.
 write_cut :: proc(text: string, limit: int, writer: io.Writer) -> io.Error {
 	iterator := line_iterator_make(text, limit, .Cut)
-	line, _ := line_next(&iterator)
+	line, _  := line_next(&iterator)
 	return write_line(line, 0, .Left, writer)
 }
 
@@ -216,13 +224,13 @@ write_cut :: proc(text: string, limit: int, writer: io.Writer) -> io.Error {
 
 // The glyphs of a border, the joints of a table included.
 Border_Glyphs :: struct {
-	top:          string,
-	bottom:       string,
-	left:         string,
-	right:        string,
-	top_left:     string,
-	top_right:    string,
-	bottom_left:  string,
+	top:         string,
+	bottom:      string,
+	left:        string,
+	right:       string,
+	top_left:    string,
+	top_right:   string,
+	bottom_left: string,
 	bottom_right: string,
 	left_joint:   string, // ├: a horizontal rule meets the left side
 	right_joint:  string, // ┤
@@ -237,15 +245,15 @@ border_glyphs :: proc "contextless" (kind: Border_Kind) -> Border_Glyphs {
 	case .None:
 		return {}
 	case .Rounded:
-		return Border_Glyphs{"─", "─", "│", "│", "╭", "╮", "╰", "╯", "├", "┤", "┬", "┴", "┼"}
+		return Border_Glyphs {"─", "─", "│", "│", "╭", "╮", "╰", "╯", "├", "┤", "┬", "┴", "┼"}
 	case .Normal:
-		return Border_Glyphs{"─", "─", "│", "│", "┌", "┐", "└", "┘", "├", "┤", "┬", "┴", "┼"}
+		return Border_Glyphs {"─", "─", "│", "│", "┌", "┐", "└", "┘", "├", "┤", "┬", "┴", "┼"}
 	case .Thick:
-		return Border_Glyphs{"━", "━", "┃", "┃", "┏", "┓", "┗", "┛", "┣", "┫", "┳", "┻", "╋"}
+		return Border_Glyphs {"━", "━", "┃", "┃", "┏", "┓", "┗", "┛", "┣", "┫", "┳", "┻", "╋"}
 	case .Double:
-		return Border_Glyphs{"═", "═", "║", "║", "╔", "╗", "╚", "╝", "╠", "╣", "╦", "╩", "╬"}
+		return Border_Glyphs {"═", "═", "║", "║", "╔", "╗", "╚", "╝", "╠", "╣", "╦", "╩", "╬"}
 	case .Hidden:
-		return Border_Glyphs{" ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " "}
+		return Border_Glyphs {" ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " "}
 	}
 	return {}
 }
@@ -265,6 +273,7 @@ Open_Sequences :: struct {
 @(private = "file")
 open_sequences_read :: proc "contextless" (open: ^Open_Sequences, text: string) {
 	index := 0
+
 	for index < len(text) {
 		unit := next_unit(text, index)
 		if unit.kind == .Sequence {
@@ -273,7 +282,8 @@ open_sequences_read :: proc "contextless" (open: ^Open_Sequences, text: string) 
 				open.count = 0
 			} else if is_graphics_sequence(sequence) {
 				if open.count == len(open.sequences) {
-					for slot in 1 ..< len(open.sequences) do open.sequences[slot - 1] = open.sequences[slot]
+					for slot in 1..<len(open.sequences) do open.sequences[slot - 1] = open.sequences[slot]
+
 					open.count -= 1
 				}
 				open.sequences[open.count] = sequence
@@ -315,7 +325,7 @@ output_bordered_rule :: proc(output: ^Output, left: string, middle: string, righ
 // width, aligned and padded to one width, inside the padding, the border and
 // the margins. The lines end with no newline after the last one.
 render :: proc(block_style: Style, text: string, capabilities: Capabilities, writer: io.Writer) -> io.Error {
-	output := Output{writer = writer}
+	output := Output {writer = writer}
 	output_block(&output, block_style, text, capabilities)
 	return output.error
 }
@@ -323,21 +333,21 @@ render :: proc(block_style: Style, text: string, capabilities: Capabilities, wri
 // Returns text as a block of block_style; see `render`.
 render_string :: proc(block_style: Style, text: string, capabilities: Capabilities, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: io.Error) {
 	builder := strings.builder_make(0, allocator, location)
-	err = render(block_style, text, capabilities, strings.builder_to_writer(&builder))
+	err      = render(block_style, text, capabilities, strings.builder_to_writer(&builder))
 	return strings.to_string(&builder), err
 }
 
 // Writes a block into output; see `render`.
 output_block :: proc(output: ^Output, block_style: Style, text: string, capabilities: Capabilities) {
 	sides := block_style.border_sides
-	if sides == {} do sides = {.Top, .Right, .Bottom, .Left}
+	if sides == {} do sides = { .Top, .Right, .Bottom, .Left }
 	if block_style.border == .None do sides = {}
-	glyphs := border_glyphs(block_style.border)
-	border_left := 1 if .Left in sides else 0
+	glyphs       := border_glyphs(block_style.border)
+	border_left  := 1 if .Left in sides else 0
 	border_right := 1 if .Right in sides else 0
-	padding := block_style.padding
-	margin := block_style.margin
-	frame_width := margin.left + border_left + padding.left + padding.right + border_right + margin.right
+	padding      := block_style.padding
+	margin       := block_style.margin
+	frame_width  := margin.left + border_left + padding.left + padding.right + border_right + margin.right
 
 	content_limit := block_style.width
 	if block_style.maximum_width > 0 {
@@ -348,7 +358,8 @@ output_block :: proc(output: ^Output, block_style: Style, text: string, capabili
 	content_width := content_limit
 	if block_style.width == 0 {
 		content_width = 0
-		measure := line_iterator_make(text, content_limit, block_style.overflow)
+		measure      := line_iterator_make(text, content_limit, block_style.overflow)
+
 		for {
 			line, ok := line_next(&measure)
 			if !ok do break
@@ -365,17 +376,20 @@ output_block :: proc(output: ^Output, block_style: Style, text: string, capabili
 	restore := sequence_text(&text_sequence)
 
 	first := true
-	for _ in 0 ..< margin.top {
+
+	for _ in 0..<margin.top {
 		output_separator(output, &first)
 		output_spaces(output, total_width)
 	}
+
 	if .Top in sides {
 		output_separator(output, &first)
 		output_spaces(output, margin.left)
 		output_bordered_rule(output, glyphs.top_left if border_left > 0 else "", glyphs.top, glyphs.top_right if border_right > 0 else "", inner_width, &border_sequence)
 		output_spaces(output, margin.right)
 	}
-	for _ in 0 ..< padding.top {
+
+	for _ in 0..<padding.top {
 		output_separator(output, &first)
 		output_spaces(output, margin.left)
 		if border_left > 0 do output_bordered(output, glyphs.left, &border_sequence)
@@ -385,8 +399,10 @@ output_block :: proc(output: ^Output, block_style: Style, text: string, capabili
 		if border_right > 0 do output_bordered(output, glyphs.right, &border_sequence)
 		output_spaces(output, margin.right)
 	}
+
 	open: Open_Sequences
 	iterator := line_iterator_make(text, content_limit, block_style.overflow)
+
 	for {
 		line, ok := line_next(&iterator)
 		if !ok do break
@@ -395,7 +411,9 @@ output_block :: proc(output: ^Output, block_style: Style, text: string, capabili
 		if border_left > 0 do output_bordered(output, glyphs.left, &border_sequence)
 		output_write(output, restore)
 		output_spaces(output, padding.left)
-		for slot in 0 ..< open.count do output_write(output, open.sequences[slot])
+
+		for slot in 0..<open.count do output_write(output, open.sequences[slot])
+
 		output_line(output, line, content_width, block_style.alignment, restore)
 		open_sequences_read(&open, line.text)
 		open_sequences_read(&open, line.dropped)
@@ -405,7 +423,8 @@ output_block :: proc(output: ^Output, block_style: Style, text: string, capabili
 		if border_right > 0 do output_bordered(output, glyphs.right, &border_sequence)
 		output_spaces(output, margin.right)
 	}
-	for _ in 0 ..< padding.bottom {
+
+	for _ in 0..<padding.bottom {
 		output_separator(output, &first)
 		output_spaces(output, margin.left)
 		if border_left > 0 do output_bordered(output, glyphs.left, &border_sequence)
@@ -415,13 +434,15 @@ output_block :: proc(output: ^Output, block_style: Style, text: string, capabili
 		if border_right > 0 do output_bordered(output, glyphs.right, &border_sequence)
 		output_spaces(output, margin.right)
 	}
+
 	if .Bottom in sides {
 		output_separator(output, &first)
 		output_spaces(output, margin.left)
 		output_bordered_rule(output, glyphs.bottom_left if border_left > 0 else "", glyphs.bottom, glyphs.bottom_right if border_right > 0 else "", inner_width, &border_sequence)
 		output_spaces(output, margin.right)
 	}
-	for _ in 0 ..< margin.bottom {
+
+	for _ in 0..<margin.bottom {
 		output_separator(output, &first)
 		output_spaces(output, total_width)
 	}
@@ -437,8 +458,10 @@ MAXIMUM_JOINED_BLOCKS :: 32
 @(private = "file")
 next_raw_line :: proc "contextless" (text: string, position: ^int) -> string {
 	start := position^
-	end := start
+	end   := start
+
 	for end < len(text) && text[end] != '\n' do end += 1
+
 	position^ = end + 1
 	return text[start:end]
 }
@@ -452,12 +475,14 @@ join_horizontal :: proc(blocks: []string, alignment: Vertical_Alignment, writer:
 	counts: [MAXIMUM_JOINED_BLOCKS]int
 	positions: [MAXIMUM_JOINED_BLOCKS]int
 	height := 0
+
 	for block, index in blocks {
 		widths[index] = display_width(block)
 		counts[index] = line_count(block)
 		if counts[index] > height do height = counts[index]
 	}
-	for index in 0 ..< len(blocks) {
+
+	for index in 0..<len(blocks) {
 		switch alignment {
 		case .Top:
 		case .Middle:
@@ -466,9 +491,12 @@ join_horizontal :: proc(blocks: []string, alignment: Vertical_Alignment, writer:
 			tops[index] = height - counts[index]
 		}
 	}
-	output := Output{writer = writer}
-	for row in 0 ..< height {
+
+	output := Output {writer = writer}
+
+	for row in 0..<height {
 		if row > 0 do output_write(&output, "\n")
+
 		for block, index in blocks {
 			if row < tops[index] || row >= tops[index] + counts[index] {
 				output_spaces(&output, widths[index])
@@ -479,25 +507,31 @@ join_horizontal :: proc(blocks: []string, alignment: Vertical_Alignment, writer:
 			output_spaces(&output, widths[index] - display_width(line_text))
 		}
 	}
+
 	return output.error
 }
 
 // Writes blocks one under the other, each line aligned inside the width of the widest block.
 join_vertical :: proc(blocks: []string, alignment: Alignment, writer: io.Writer) -> io.Error {
 	width := 0
+
 	for block in blocks {
 		block_width := display_width(block)
 		if block_width > width do width = block_width
 	}
-	output := Output{writer = writer}
-	first := true
+
+	output := Output {writer = writer}
+	first  := true
+
 	for block in blocks {
 		position := 0
+
 		for position <= len(block) {
 			line_text := next_raw_line(block, &position)
 			output_separator(&output, &first)
-			output_line(&output, Line{text = line_text, width = display_width(line_text)}, width, alignment, "")
+			output_line(&output, Line {text = line_text, width = display_width(line_text)}, width, alignment, "")
 		}
 	}
+
 	return output.error
 }

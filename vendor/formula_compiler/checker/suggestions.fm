@@ -12,7 +12,7 @@
 // The names of the language that a suggestion proposes after the names in scope: the builtins of `builtin_lookup`, the
 // basic types of `primitive_type_lookup` and the types of the prelude of `prelude_type_lookup`. A test checks that each
 // one resolves (`tests/checker_suggestions.fm`).
-LANGUAGE_NAMES :: [?]string{
+LANGUAGE_NAMES :: [
 	"len", "raw_data", "size_of", "align_of", "offset_of", "assert", "ensure", "assert_contextless", "ensure_contextless",
 	"panic", "panic_contextless", "unreachable", "copy", "copy_slice", "copy_from_string", "card", "bits", "read",
 	"write", "typeid_of", "context_default", "reduce", "enum_valid", "min", "max", "clamp", "abs", "select",
@@ -20,7 +20,7 @@ LANGUAGE_NAMES :: [?]string{
 	"string", "rawptr", "f32", "f64", "typeid", "u16le", "u16be", "u32le", "u32be", "u64le", "u64be", "i16le", "i16be",
 	"i32le", "i32be", "i64le", "i64be", "rune", "Atomic_Memory_Order", "b8", "b16", "b32", "b64", "cstring", "any",
 	"Code", "Scope", "Context", "Source_Place", "Allocator", "Logger", "cstring16",
-}
+]
 
 // The most fields that a note lists when no field is close to the name that a record does not have.
 SUGGESTION_FIELDS_LISTED :: 8
@@ -39,7 +39,7 @@ Suggestion :: struct {
 }
 
 suggestion_make :: proc "contextless" (written: string) -> Suggestion {
-	return Suggestion{written = written, distance = strings.name_distance_limit(len(written)) + 1}
+	return Suggestion {.written, distance = strings.name_distance_limit(len(written)) + 1}
 }
 
 suggestion_consider :: proc "contextless" (suggestion: ^Suggestion, candidate: string) {
@@ -49,7 +49,7 @@ suggestion_consider :: proc "contextless" (suggestion: ^Suggestion, candidate: s
 	distance := strings.name_distance(suggestion.written, candidate)
 	if distance < suggestion.distance {
 		suggestion.distance = distance
-		suggestion.best = candidate
+		suggestion.best     = candidate
 	}
 }
 
@@ -57,11 +57,13 @@ suggestion_consider :: proc "contextless" (suggestion: ^Suggestion, candidate: s
 // the compiler makes (an instance, a lifted procedure literal) have other bytes.
 name_is_written :: proc "contextless" (name: string) -> bool {
 	if len(name) == 0 do return false
-	for index in 0 ..< len(name) {
-		c := name[index]
+
+	for index in 0..<len(name) {
+		c      := name[index]
 		letter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 0x80
 		if !letter && (index == 0 || c < '0' || c > '9') do return false
 	}
+
 	return true
 }
 
@@ -74,6 +76,7 @@ suggestion_consider_body :: proc(bc: ^Body_Checker, suggestion: ^Suggestion) {
 			for index := int(bc.scope_count) - 1; index >= 0; index -= 1 do suggestion_consider(suggestion, bindings[index].name)
 		} else {
 			scopes := body_lex_scopes(bc)
+
 			for scope := bc.current_scope; scope != NO_SCOPE; scope = scopes[scope].parent {
 				for index := int(bc.scope_count) - 1; index >= 0; index -= 1 {
 					if bindings[index].scope_id == scope do suggestion_consider(suggestion, bindings[index].name)
@@ -81,7 +84,9 @@ suggestion_consider_body :: proc(bc: ^Body_Checker, suggestion: ^Suggestion) {
 			}
 		}
 	}
+
 	for index := int(bc.local_const_count) - 1; index >= 0; index -= 1 do suggestion_consider(suggestion, bc.local_consts[index].name)
+
 	suggestion_consider_file(bc.program, bc.module_index, bc.file_index, suggestion)
 }
 
@@ -90,10 +95,13 @@ suggestion_consider_body :: proc(bc: ^Body_Checker, suggestion: ^Suggestion) {
 suggestion_consider_file :: proc(p: ^Program, module_index: Module_Id, file_index: File_Id, suggestion: ^Suggestion) {
 	if int(file_index) < int(p.file_count) {
 		origin := p.files[file_index].origin_file
-		of := &p.files[origin]
+		of     := &p.files[origin]
+
 		for index := of.first_import; index < of.first_import + of.import_count; index += 1 do suggestion_consider(suggestion, p.imports[index].alias)
+
 		suggestion_consider_declarations(p, module_index, origin, false, false, suggestion)
 	}
+
 	for name in LANGUAGE_NAMES do suggestion_consider(suggestion, name)
 }
 
@@ -101,6 +109,7 @@ suggestion_consider_file :: proc(p: ^Program, module_index: Module_Id, file_inde
 // its constants only (`constants_only`).
 suggestion_consider_declarations :: proc(p: ^Program, module_index: Module_Id, origin: File_Id, public_only: bool, constants_only: bool, suggestion: ^Suggestion) {
 	if int(module_index) >= int(p.module_count) do return
+
 	for symbol_id := p.modules[module_index].first_symbol; symbol_id != 0; symbol_id = p.symbols[symbol_id].next_module_sym {
 		symbol := &p.symbols[symbol_id]
 		if symbol.removed || !name_is_written(symbol.name) do continue
@@ -116,17 +125,19 @@ suggestion_consider_declarations :: proc(p: ^Program, module_index: Module_Id, o
 // compiler wrote, or a name of the language.
 name_declaration_place :: proc(p: ^Program, name: string, error_file: File_Id) -> (path: string, line: int) {
 	at := uintptr(raw_data(name))
-	for index in u32(0) ..< p.file_count {
-		file := &p.files[index]
+
+	for index in u32(0)..<p.file_count {
+		file   := &p.files[index]
 		source := file.ast.source
 		if len(source) == 0 do continue
 		start := uintptr(raw_data(source))
 		if at < start || at + uintptr(len(name)) > start + uintptr(len(source)) do continue
-		line = file_location_of(p, File_Id(index), u32(at - start)).line
+		line       = file_location_of(p, File_Id(index), u32(at - start)).line
 		same_file := int(error_file) < int(p.file_count) && p.files[error_file].path == file.path
 		if !same_file do path = file.output_path if len(file.output_path) > 0 else file.path
 		return path, line
 	}
+
 	return "", 0
 }
 
@@ -136,9 +147,9 @@ suggestion_note :: proc(p: ^Program, suggestion: ^Suggestion, error_file: File_I
 	if len(suggestion.best) == 0 do return
 	declared_path, declared_line := name_declaration_place(p, suggestion.best, error_file)
 	message := strings.builder_make(0, context.temp_allocator)
-	_, _ = strings.builder_write_string(&message, "did you mean `")
-	_, _ = strings.builder_write_string(&message, suggestion.best)
-	_, _ = strings.builder_write_string(&message, "`?")
+	_, _     = strings.builder_write_string(&message, "did you mean `")
+	_, _     = strings.builder_write_string(&message, suggestion.best)
+	_, _     = strings.builder_write_string(&message, "`?")
 	program_note(p, .Help, strings.to_string(&message), suggestion.best, declared_path, declared_line)
 	strings.destroy(&message)
 }
@@ -173,7 +184,9 @@ suggest_constant :: proc(bc: ^Body_Checker, name: string) {
 	p := bc.program
 	if !program_notes_wanted(p) do return
 	suggestion := suggestion_make(name)
+
 	for index := int(bc.local_const_count) - 1; index >= 0; index -= 1 do suggestion_consider(&suggestion, bc.local_consts[index].name)
+
 	origin := p.files[bc.file_index].origin_file
 	suggestion_consider_declarations(p, bc.module_index, origin, false, true, &suggestion)
 	suggestion_note(p, &suggestion, bc.file_index)
@@ -183,22 +196,26 @@ suggest_constant :: proc(bc: ^Body_Checker, name: string) {
 // lists them.
 suggest_field :: proc(p: ^Program, record_type: Type_Id, name: string, error_file: File_Id) {
 	if !program_notes_wanted(p) || record_type == TYPE_INVALID || u32(record_type) >= p.type_count do return
-	record := &p.types[type_unwrap_distinct(p, record_type)]
+	record     := &p.types[type_unwrap_distinct(p, record_type)]
 	suggestion := suggestion_make(name)
-	for index in 0 ..< record.field_count do suggestion_consider(&suggestion, p.fields[record.first_field + index].name)
+
+	for index in 0..<record.field_count do suggestion_consider(&suggestion, p.fields[record.first_field + index].name)
+
 	if len(suggestion.best) > 0 {
 		suggestion_note(p, &suggestion, error_file)
 		return
 	}
 	if record.field_count == 0 || record.field_count > SUGGESTION_FIELDS_LISTED do return
 	message := strings.builder_make(0, context.temp_allocator)
-	_, _ = strings.builder_write_string(&message, "the fields are ")
-	for index in 0 ..< record.field_count {
+	_, _     = strings.builder_write_string(&message, "the fields are ")
+
+	for index in 0..<record.field_count {
 		if index > 0 do _, _ = strings.builder_write_string(&message, " and " if index + 1 == record.field_count else ", ")
-		_ = strings.builder_write_byte(&message, '`')
+		_    = strings.builder_write_byte(&message, '`')
 		_, _ = strings.builder_write_string(&message, p.fields[record.first_field + index].name)
-		_ = strings.builder_write_byte(&message, '`')
+		_    = strings.builder_write_byte(&message, '`')
 	}
+
 	program_note(p, .Note, strings.to_string(&message))
 	strings.destroy(&message)
 }
@@ -215,7 +232,7 @@ integer_range_note :: proc(p: ^Program, type_id: Type_Id) {
 	if !program_notes_wanted(p) || type_id == TYPE_INVALID do return
 	integer := p.types[type_unwrap_distinct(p, type_id)]
 	if integer.kind != .Int || integer.size == 0 || integer.size > 8 do return
-	bits := u64(integer.size) * 8
+	bits    := u64(integer.size) * 8
 	message := strings.builder_make(0, context.temp_allocator)
 	type_name_marked(p, &message, type_id)
 	_, _ = strings.builder_write_string(&message, " holds ")
@@ -236,15 +253,15 @@ integer_range_note :: proc(p: ^Program, type_id: Type_Id) {
 program_error_type :: proc(p: ^Program, file_index: File_Id, token: u32, what: string, value_type: Type_Id, wanted: Type_Id) {
 	if !program_error_shown(p) {
 		// The error counts, and no reader sees its text.
-		program_error(p, file_index, token, "a value has another type")
+		program_error(p, file_index, token, "a value has another type", "E8001")
 		return
 	}
 	message := strings.builder_make(0, context.temp_allocator)
-	_, _ = strings.builder_write_string(&message, "the ")
-	_, _ = strings.builder_write_string(&message, what)
-	_, _ = strings.builder_write_string(&message, " has the type ")
+	_, _     = strings.builder_write_string(&message, "the ")
+	_, _     = strings.builder_write_string(&message, what)
+	_, _     = strings.builder_write_string(&message, " has the type ")
 	type_name_marked(p, &message, value_type)
-	program_error(p, file_index, token, strings.to_string(&message))
+	program_error(p, file_index, token, strings.to_string(&message), "E8001")
 	strings.destroy(&message)
 	if !program_notes_wanted(p) do return
 	expected := strings.builder_make(0, context.temp_allocator)
@@ -254,44 +271,50 @@ program_error_type :: proc(p: ^Program, file_index: File_Id, token: u32, what: s
 }
 
 // The bytes of `node` in the source of its file: from the first byte of its first token to the end of its last, with
-// the closing brackets that its tokens leave open (the `)` of a call, the `]` of an index, the `}` of a literal), cut
-// at the end of the line of its first token: `-40000`, `a + b * c`, `len(a, b)`. Only an error asks it: the parser
-// keeps no span of an expression, which cost 1.6% of the check (src/md/features/diagnostics.md, "The form"). The walk
-// keeps its pending nodes on a stack, as a chain of operators can be long.
-node_span :: proc(p: ^Program, file_index: File_Id, node: u32) -> (start: int, end: int) {
+// the closing brackets that its tokens leave open (the `)` of a call, the `]` of an index, the `}` of a literal).
+// Diagnostics cut the span at the end of its first line. An action can request the complete span.
+// The parser keeps no span of an expression, which cost 1.6% of the check (src/md/features/diagnostics.md, "The form").
+// The walk keeps its pending nodes on a stack, as a chain of operators can be long.
+node_span :: proc(p: ^Program, file_index: File_Id, node: u32, first_line_only: bool = true) -> (start: int, end: int) {
 	f := &p.files[file_index]
 	token_count := u32(len(f.ast.tokens))
-	node_count := u32(len(f.ast.nodes))
+	node_count  := u32(len(f.ast.nodes))
 	if node == parser.NO_NODE || node >= node_count || f.ast.nodes[node].token >= token_count do return -1, -1
 	first := f.ast.nodes[node].token
-	last := first
+	last  := first
 	inline_nodes: [16]u32
-	stack := walk_stack_make(inline_nodes[:])
+	stack := walk_stack_make(inline_nodes)
 	walk_push(&stack, node)
+
 	for stack.count > 0 {
 		stack.count -= 1
-		current := &f.ast.nodes[stack.items[stack.count]]
+		current     := &f.ast.nodes[stack.items[stack.count]]
 		// A node that the compiler made has token 0, the first token of the file: it widens no span.
 		if current.token != 0 && current.token < token_count {
 			first = min(first, current.token)
-			last = max(last, current.token)
+			last  = max(last, current.token)
 		}
-		mask := parser.node_child_mask(current.kind)
-		fields := [4]u32{current.a, current.b, current.c, current.d}
+		mask   := parser.node_child_mask(current.kind)
+		fields := [4]u32 {current.a, current.b, current.c, current.d}
+
 		for field, index in fields {
 			if (mask & (u8(1) << u8(index))) == 0 do continue
+
 			for child := field; child != parser.NO_NODE && child < node_count; child = f.ast.nodes[child].next do walk_push(&stack, child)
 		}
 	}
+
 	collections.stack_release(&stack)
 	// The brackets that the tokens open and do not close end after the last token of the node.
 	open := 0
-	for index in first ..= last {
+
+	for index in first..=last {
 		#partial switch f.ast.tokens[index].kind {
-		case .Left_Paren, .Left_Bracket, .Left_Brace:    open += 1
+		case .Left_Paren, .Left_Bracket, .Left_Brace: open += 1
 		case .Right_Paren, .Right_Bracket, .Right_Brace: open -= 1
 		}
 	}
+
 	for open > 0 && last + 1 < token_count {
 		#partial switch f.ast.tokens[last + 1].kind {
 		case .Right_Paren, .Right_Bracket, .Right_Brace:
@@ -301,17 +324,23 @@ node_span :: proc(p: ^Program, file_index: File_Id, node: u32) -> (start: int, e
 		}
 		break
 	}
+
 	start = int(f.ast.tokens[first].start)
-	end = int(f.ast.tokens[last].start) + int(f.ast.tokens[last].length)
+	end   = int(f.ast.tokens[last].start) + int(f.ast.tokens[last].length)
+	if !first_line_only do return start, end
+
 	// A node on more than one line: the end of its last token on its first line, not a comment after it.
-	for index in start ..< end {
+	for index in start..<end {
 		if f.ast.source[index] != '\n' do continue
 		end = int(f.ast.tokens[first].start) + int(f.ast.tokens[first].length)
-		for token in first ..= last {
+
+		for token in first..=last {
 			token_start := int(f.ast.tokens[token].start)
 			if token_start < index do end = max(end, min(token_start + int(f.ast.tokens[token].length), index))
 		}
+
 		break
 	}
+
 	return start, max(end, start + 1)
 }

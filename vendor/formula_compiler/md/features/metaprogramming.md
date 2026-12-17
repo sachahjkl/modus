@@ -39,7 +39,7 @@ CRC_TABLE :: #run crc_table_make() // 1 KiB of constant data
 `#insert` takes a compile-time string or a `Code` value and puts its declarations or statements at its place.
 
 ```
-Fields :: [?]string{"x", "y", "z", "w"}
+Fields :: string.["x", "y", "z", "w"]
 
 Vector4 :: struct {
 	#insert #run fields_text(Fields, "f32") // "x: f32, y: f32, z: f32, w: f32,"
@@ -58,7 +58,9 @@ swap_all :: proc(a, b: ^Vector4) {
 
 The build program is the `#run` of a procedure that creates a workspace, gives its options and inputs, and reads its messages.
 
-```
+An incremental build program can change a declaration before the compiler checks it.
+
+```formula
 #module build
 
 #import "base:compiler"
@@ -66,44 +68,70 @@ The build program is the `#run` of a procedure that creates a workspace, gives i
 #run build()
 
 build :: proc() {
-	// One workspace for the whole system: a shared source module is typechecked once.
-	w := compiler.workspace_create("modus")
-	options := compiler.options_default()
-	options.target_features = {.AVX2}
-	compiler.options_set(w, options)
-	compiler.collection_set(w, "modus", compiler.input_folder("src/library/sys/modus"))
-	compiler.intercept(w, {.Typechecked, .Phase, .Output})
+	workspace := compiler.workspace_create({mode = .Modify})
+	assert(compiler.workspace_begin(workspace, "program.fm"))
 
-	// Each output names its root source module; it gets what its root reaches.
-	compiler.output_add(w, "kernel", .Modus_Module, compiler.input_folder("src/kernel"))
-	compiler.output_add(w, "console", .Modus_Module, compiler.input_folder("src/modules/system/console"))
-
-	exports: Export_Table
-	for message in compiler.messages(w) {
-		switch m in message {
-		case compiler.Typechecked:
-			// One message holds a wave of declarations, in a stable order.
-			for declaration in m.declarations {
-				if declaration.kind == .Procedure && .Export in declaration.attributes {
-					export_add(&exports, declaration) // the description, from the types
-				}
+	for {
+		message := compiler.message_next(workspace)
+		switch message.kind {
+		case .Parsed:
+			declaration := message.declaration
+			if declaration.name == "BUILD_LABEL" {
+				assert(compiler.declaration_replace(declaration, "BUILD_LABEL :: \"instrumented\""))
 			}
-		case compiler.Phase:
-			if m.phase == .Typechecked_All && !exports.written {
-				// New code: parsed and typechecked in the next wave.
-				compiler.text_add(w, exports_source(&exports))
-				exports.written = true
-			}
-		case compiler.Output:
-			// One message for each output, in the order of output_add.
-			// The writer of modus makes the file: one writer of the format.
-			module_file_write(m, &exports, compiler.output_place(w, m.name))
+		case .Complete:
+			assert(message.result.ok)
+			return
+		case .Typechecked, .Phase, .Output:
 		}
 	}
 }
 ```
 
+## Workspace data in a build program
+
+`global_place` reports a location only for a global retained in the output. A declaration alone does not reserve storage. Otherwise a discarded runtime global such as `linux_slots` can create a spurious module import.
+
+The public snapshot carries deterministic type sizes, alignment, procedure
+ownership, source spans and resolved imports. A type without a finished layout
+does not force layout during a parsed message. Native profiling and inspection
+use the same symbol indices; timing never changes a build result.
+
+The same build program can check several roots. Creation takes optional settings for the system, mode and collections.
+Keep the short call for the default configuration. A check or compilation returns a Build_Result. Its ok flag reports
+success. Diagnostics survive failure. A build program reads typed records, never the rendering for a terminal or JSON.
+Keep the diagnostic severity, rule, source span and related notes, including the distinction between deletion and no edit.
+
+Each message carries its own payload. A later call cannot change the previous message. The final message carries the
+result. An edit still requires the declaration of the current wave. A reference identifies the workspace and the run;
+reusing a workspace must not silently redirect an old reference. A type in the child is not a typeid of the parent.
+Copy only the public data into the build program. Keep type fields and output bytes available on demand. A result must
+not borrow strings from a cleared child arena. Use the existing constant object and interpreter machinery for records.
+
+```formula
+#module build
+
+#import "base:compiler"
+#import "std:binary/elf"
+
+#run build()
+
+build :: proc() {
+	workspace := compiler.workspace_create()
+	result := compiler.workspace_compile(workspace, "program.fm")
+	assert(result.ok)
+	assert(elf.write(workspace, "main", "app"))
+}
+```
+
+Use `workspace_check` if the build program needs declarations and diagnostics without machine code. Iterate over
+`result.declarations` to read each declaration. Use `compiler.fields(declaration.type)` to inspect a checked
+struct's fields. Output metadata is in `result.output`, `result.procedures`, and `result.foreign_imports`.
+Binary writers can still read image bytes and relocations from the workspace.
+
 ## The messages
+
+This table describes the messages planned for the multi-output API. See [The state of the compiler](#the-state-of-the-compiler) for the current payloads.
 
 | Message | When | What the build program reads |
 |---|---|---|
@@ -149,7 +177,7 @@ Jai does the same: it writes each string to `.build/.added_strings_w<N>.jai` wit
 
 ## The modification mode
 
-The build program has two modes, which the workspace option `declarations` selects:
+The build program has two modes, which `Workspace_Options.mode` selects:
 
 | Mode | Option | What the build program can do |
 |---|---|---|
@@ -167,8 +195,8 @@ A declaration has two windows of modification. Outside them, the compiler refuse
 | Before its typecheck | `Parsed`: a wave of declarations that are parsed and not typechecked yet. The compiler sends it in the modification mode only | Everything: the type, the fields of a record, the value of a constant, the body, the attributes. It can also remove the declaration. No other declaration was checked against it yet |
 | After its typecheck | `Typechecked`, in the wave that holds the declaration | The body of a procedure, and the attributes that change the code only (`#force_inline`, `#no_bounds_check`, `@(cold)`). Never its type: the callers were checked against it |
 
-- **The procedures:** `declaration_replace(w, declaration, code)` and `declaration_remove(w, declaration)` in the window `Parsed`; `body_replace(w, procedure, code)` and `attributes_set(w, declaration, attributes)` in both windows.
-- **The old body is a value.** The `Code` tree of the declaration is in its message, so the build program wraps it and does not write it again.
+- **The procedures:** `declaration_replace(declaration, source)` and `declaration_remove(declaration)` in the `Parsed` window; `body_replace(declaration, source)` in both windows. `declaration_body_source(declaration)` reads the current body.
+- **The old body can be read as source.** The planned `Code` payload lets a build program wrap the tree while preserving its source locations.
 - **A new body is typechecked again**, against the type that the declaration keeps. A fault in it names its place by the rule of "The place of generated code".
 - **Two modifications of one declaration in one wave** apply in the order of the calls. The build program runs on one thread, so that order is fixed.
 
@@ -220,6 +248,8 @@ The test that breaks the design on its first day: compile the same workspace wit
 
 ## The interpreter
 
+An expression `#insert` has two parts: the source operand and the expression parsed from that source. Both count towards the nesting limit. Constant folding follows the checked expression in its generated file. Running the original insert again would ask the interpreter to fold the same node indefinitely.
+
 - **It runs the SSA IR of the compiler** ([../infrastructure/compiler_architecture.md](../infrastructure/compiler_architecture.md), "The IR"), after the same front end and the same lowering as the machine code. So a procedure has one meaning: there is no second front end for compile-time code.
 - **Its memory model is the target:** x86-64, 64-bit addresses, little-endian, the layout of the types of the target. Its float operations are the operations of SSE, on the host processor, which gives the same bits.
 - **A load or a store through a pointer reads the place as bytes of the layout when the place holds a value of another type**: a byte of a buffer, a field. `unaligned_*`, `volatile_*`, `atomic_*` and `read`/`write` take this one path (`ct_pointer_load`, `ct_pointer_store`). A place of the type of the pointer keeps its value whole, with the addresses that it holds. A union is its variant, then the tag of its layout. Until 2026-12-10 `volatile_*` and `atomic_*` took the cell as a value of the type of the pointer, so through bytes they read and wrote one byte, and a union went to bytes as nil.
@@ -236,20 +266,22 @@ The test that breaks the design on its first day: compile the same workspace wit
 
 ## The state of the compiler
 
+Field validators pass `type_info(T).fields[index].location` to `compiler.error`. See [field metadata](field_metadata.md).
+
 - **`#run` works on one thread, during the typecheck.** A `#run` that calls a procedure checks the body of that procedure at once, then lowers it. The waves and the build program come next.
 - **A polymorphic procedure runs its checked instance in `#run`.** Only the checker unrolls `#for` and runs `#modify`, so the interpreter runs the instance that compiled code runs. Before a `#run` expression runs, the checker checks each of its calls that names a polymorphic procedure, as callee or as argument, as a body checks a call (`ct_check_polymorphic_calls`): this makes the instance. In a body, that check sees the local constants and adds no call to the procedure. A procedure that the expression calls is checked before it runs, so its own calls hold instances. A call in a generic body that the interpreter runs holds none, so the interpreter takes the instance from the cache of the checker by the bindings of the call (`ct_checked_poly_instance`); a procedure with `#modify` runs its instance only when the call holds it, as the clause rewrites the key of the cache. If no instance exists, the generic body runs, except when it holds a `#for`: then the `#run` fails at its place, with the name of the procedure. *Refused:* a second unrolling of `#for` in the interpreter, which would have to give the same nodes and facts as the checker. *Refused:* run a generic body with its `#for` skipped, which gave a wrong value with no error.
 - **`#insert` of a string works at the level of the file and in a body.** At the level of the file, the inserts run after the collection of the declarations, in the order of the files. Their declarations join the source module, and a generated file can insert again. In a body, the statements share the scope and the defers of the insert. Each check of the body parses the text again, so each instance of a polymorphic procedure has its own nodes. Generated code sees the imports of the file of its insert, and imports nothing itself. `#insert` inside a record comes later.
 - **`#insert` of a `Code` parses the tokens of its block again** at each insert, as new nodes with the places of the source: a fault names the line of the `#code` block, and two inserts, or two instances of a polymorphic procedure, have their own nodes. `Code` is `distinct u32` in the prelude; its value is the node of the block, a value of the compile only. The procedures that take a `Code` apart and build one (`compiler.code_*`) come with the build program.
-- **`base:compiler` has its first procedures**, which the interpreter runs and the code of a program refuses (a trap): `workspace_create`, `workspace_compile(w, root)`, `output_image`, `output_rebases`, `procedure_place`, `output_rodata_start`, `output_data_start`, `output_context_place`, `bytes_new` and `output_write(name, bytes, executable)`. A workspace is a whole compile of its own, inside the run, with no messages yet: the waves come with the parallel compiler. `output_write` writes only inside the folder of `--out` of `formula build` (`build/out` with no `--out`), and a name with `..` is refused. A command with no output folder (`formula check`, the language provider, `formula measure`, `formula ir`) runs the build program as a build does, so it gives the same errors, but `output_write` writes nothing and returns true.
-- **The declarations before the waves.** Until the parallel compiler sends messages in waves, a build program reads the declarations of a workspace in two steps. `workspace_check(w, root)` typechecks the root and its imports and makes no code. `declaration_count`, `declaration_name`, `declaration_kind` (a `compiler.Declaration_Kind`: `.Constant`, `.Variable`, `.Procedure`, `.Type`), `declaration_type` (the type, printed) and `declaration_attribute(w, i, name)` read the declarations of the root source module, in the order of the source. `code_add(w, text)` adds text to the root source module, and `workspace_compile` compiles the root with all of the added text. Each compile starts from the sources again, so the result is a function of the root and of the texts, in their order. This is the round of `Typechecked_All` with one wave.
-- **The messages on one thread.** `workspace_begin(w, root)`, then `message_next(w)` until `.Complete`: a `compiler.Message`, `.Typechecked` (`message_declaration` gives the declaration for the `declaration_*` procedures), `.Phase` (`message_phase` gives a `compiler.Phase`, `.Typechecked_All` or `.Generated_All`), `.Output`. A workspace is a `compiler.Workspace`. These types are a text of the compiler in `base:compiler`, beside its procedures, so a build program names the members and never a number. The wave of Typechecked is the declarations of the source modules (not the prelude) in the order of the files and of the source, so it is the same at each compile. Text that `code_add` adds before the next message after Typechecked_All starts a new round on the same check, and the next wave holds only the declarations that no earlier wave gave. The 16th round stops the build. `message_checked(w)` gives the count of units (declarations, bodies and directive statements) that the last round checked. The code is made once, after the last round. `workspace_failed` tells whether a check or the code failed. The waves of the parallel compiler keep this order. A workspace checks the declarations with the procedures of a build (`register_declarations`, `prepare_declarations`, `resolve_declarations`, `check_defaults_and_global_values` of `checker/pass4.fm`), so it expands each top-level `#if` block, each `#insert` declaration and each `#if` block that waits for `#run`, as a build does (`tests/workspace_expansions.fm`); before 2026-12-09 it had a copy of these steps without the last two, and a program that declared a procedure in them failed in a workspace.
+- **`base:compiler` runs at compile time.** A workspace compiles a root inside the build program. `output_write` writes only in the `--out` folder (`build/out` by default) and refuses names with `..`. A command without an output folder runs the build program and reports the same errors. In that case `output_write` returns `true` without writing.
+- **Direct checks and compilation.** `workspace_check(w, root)` checks the root and its imports without emitting code. Both direct calls return a `Build_Result`. `code_add(w, source)` adds text to the root module. Each direct compile starts again from the sources and the added text in order.
+- **Incremental messages.** After `workspace_begin(w, root)` succeeds, call `message_next(w)` until `message.kind == .Complete`. Read `message.declaration` on `.Parsed` and `.Typechecked`, and `message.phase` on `.Phase`. At `Phase.Typechecked_All`, `message.checked` counts the units checked in the last round. Read `message.result` only on `.Complete`, and use `message.result.ok` to test success. If `code_add` adds text at `Typechecked_All`, the next round delivers only declarations that no previous round delivered. The 16th round stops the build. Code generation runs once after the last round. A workspace uses the same declaration passes as a build, so it expands top-level `#if` and `#insert`.
 - **A missing name waits.** In a workspace that gives messages, a name that no scope has makes its unit wait on it instead of a diagnostic: a declaration of a file, a body, or a directive statement ([../infrastructure/units.md](../infrastructure/units.md)). A unit that reads a waiting declaration, or runs a procedure whose body waits, waits on it. A declaration whose text holds a wait (from its first token to the next declaration of its file) gets its Typechecked message in the round where its units check with no wait. If the build program adds code at Typechecked_All, the next round parses it into the same source, declares its names, and checks its units and the units whose waits it satisfies: no other unit checks again. If it adds nothing, the waiting units check again with no waits, so their missing names give the diagnostics of a plain compile, with their suggestions, and the workspace fails. `examples/commands` is one loop over one workspace: `main` names `COMMANDS` and `run_command`, which the build program writes from the `@(command)` procedures that the messages give.
 - **The wait is a unit that checks again from its start, not a suspended unit.** A unit that waits keeps nothing: its diagnostics go nowhere, and when it checks again its node facts are written again, its entities and constants of the first check are abandoned, a record declaration keeps its type, and a procedure literal takes back its procedure. The rounds run on one thread in the order of the units, so the result stays a function of the root and of the added texts. A checker that suspends a unit in place is layer 4 of [../infrastructure/units.md](../infrastructure/units.md).
-- **Parallel waves, declared inputs by BLAKE3 hash, and `--schedule-seed`.** `workspace_begin` / `message_next` runs speculative parallel body waves across worker threads (`sub.thread_count`) and defers waiting units cleanly to deterministic serial checking while delivering declarations in canonical file/source order. `compiler.input_file` and `compiler.input_folder` restrict pure workspace `#load` reads to declared paths; `compiler.input_count`, `compiler.input_path`, and `compiler.input_hash` expose sorted normalized paths and 64-hex BLAKE3 digests of all source and `#load` files read by the workspace. `--cache` manifests (`V2`) track `#load` files (`L` entries) and invalidate automatically on resource edits. `--schedule-seed=<N>` shuffles parallel worker queues deterministically to verify byte-identical outputs across schedules.
-- **The system of a workspace.** `compiler.workspace_set_system(w, .Freestanding)`, before `workspace_begin` or `workspace_compile`, compiles the workspace for that system (a `compiler.Workspace_System`: `.Linux`, `.Windows`, `.Modus` or `.Freestanding`): its `target.OS`, and its `TARGET_OS` for `#config`. With none, a workspace compiles for the system of its build program. `compiler.workspace_system(w)` gives it to a writer. Reason: the build program knows what it writes. An EFI application that a build program of Linux compiled with no system got the handler of the system of Linux ([context.md](context.md), "The handler of the system"), which calls `write` of Linux in the firmware. Before 2026-12-11 a build program could not say it: `examples/modus_boot` gave `--define TARGET_OS=Freestanding` to the command, which set the system of the build program and of each of its workspaces.
+- **Parallel waves and declared inputs.** An incremental workspace checks speculative body waves in parallel and checks waiting units in deterministic order. `compiler.input_file` and `compiler.input_folder` restrict pure workspace `#load` reads to declared paths. The built-in standard library can read its own bundled resources by relative path, including the export lists that the default Windows allocators need. Both the source and the resource must stay inside the built-in library. A project that replaces `std:` must declare its inputs. `result.inputs` lists the normalized paths and 64-character BLAKE3 hashes for source and `#load` files in path order. Cache manifests track `#load` files and invalidate the cache on edits. `--schedule-seed=<N>` changes the worker queue order to verify that outputs remain byte-identical.
+- **The system of a workspace.** `compiler.workspace_create({system = .Freestanding})` sets the target system for the child, including `target.OS` and `TARGET_OS` for `#config`. With `.Default`, the child uses the system of the build program. `compiler.workspace_system(w)` reports the system to writers. Set `.Freestanding` for an EFI application so it does not use a hosted system's failure handler.
 - **A build program reports an error with `compiler.error(place, message, help)`**: an error of the compile at `place`, a `Source_Place` that a writer takes with `#caller_location`, in the form of [diagnostics.md](diagnostics.md), with `help` as its `help:` note (none when it is empty). The run stops there, so the `assert` around the writer gives no second error. It returns `false`, so a writer writes `return compiler.error(...)`. Before, a writer returned `false` with no reason, and the build program stopped on its `assert`. A `Source_Place` of the call of a writer comes from its parameter `place := #caller_location`: in a run, as in compiled code, it is the place of the call. Before 2026-12-11 the interpreter evaluated `#caller_location` where the parameter declares it, so a writer named its own declaration. The head of the error moves from the `(` of the call to the start of its callee, as a diagnostic places its head.
 - **A workspace of rounds checks the defaults of the context** in its first round, as pass 3.5 of `check_program` does (`check_context_default_values`), because the start of its program lowers them. Before 2026-12-11 a workspace of `workspace_begin` never checked them, so a start that wrote a default refused `main`. The default of `assertion_failed` of the system, which each workspace of Linux holds, showed it in the mode of modification of the step `cli`.
-- **Modification mode (`Parsed` and `Typechecked` windows).** `compiler.workspace_set_mode(w, .Modify)` enables `Message.Parsed` (`Phase.Parsed_All`) and `Message.Typechecked` modification windows via `declaration_remove`, `declaration_replace`, `body_replace`, `declaration_body_source`, `modification_count`, `modification_record` (with before/after BLAKE3 hashes), and `modification_refusal`. In `.Modify` mode, `#run` waits until any called procedure's `Typechecked` wave closes so compile-time evaluation always sees replaced bodies regardless of thread count or `--schedule-seed`.
+- **Modification mode.** Create the workspace with `compiler.workspace_create({mode = .Modify})`. Pass the current message's declaration to the edit procedure. If an edit fails, read `compiler.modification_refusal(w)`. `result.modifications` describes applied edits and their before and after BLAKE3 hashes. In this mode, `#run` waits for a called procedure's `Typechecked` wave to close so it always sees the replacement body.
 - **The generated file is not written yet**, because the compiler has no output folder yet. Its path names the place and the hash of the text, and a diagnostic names it. The hash is FNV-1a on 64 bits until the compiler has BLAKE3.
 - **The addresses of a run are virtual.** The memory of the run is at `1 << 32`, rodata at `2 << 32`, data at `3 << 32`, and procedure `i` at `(4 << 32) + 16 i`. A pointer that data holds is written with its address of the interpreter, and the image replaces it later with its rebase. So the interpreter reads a constant string as the code reads it.
 - **A run writes a copy of data.** The variables of the file in the image keep their initial values whatever a run does.

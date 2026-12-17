@@ -1,0 +1,20 @@
+#module editorconfig
+
+#import "std:collections"
+
+// Returns properties from matching sections in source order, including duplicates and unset.
+// relative_path uses slash separators and starts at the configuration directory.
+// The slice uses allocator. Its strings keep the lifetime of the configuration.
+matching_properties :: proc(configuration: Configuration, relative_path: string, allocator: Allocator = context.allocator) -> []Property {
+	properties := collections.array_make(Property, 0, allocator)
+
+	for section in configuration.sections {
+		if len(section.properties) == 0 || !matches(section.pattern, relative_path, allocator) do continue
+		if collections.append_slice(&properties, section.properties) != .None {
+			collections.destroy(&properties)
+			return nil
+		}
+	}
+
+	return collections.to_slice(&properties)
+}

@@ -1,0 +1,67 @@
+#module image
+
+#import "std:hash/fnv"
+
+// ELF and COFF allocate each table once. The writers reserve different names and use different symbol indices.
+Symbol_Slot :: struct {
+	name:  string,
+	value: int,
+	used:  bool,
+}
+
+// Returns a power of two with room for an empty slot after all insertions.
+symbol_capacity :: proc "contextless" (item_count: int) -> int {
+	capacity := 16
+	minimum  := item_count * 2 + 16
+
+	for capacity < minimum do capacity *= 2
+
+	return capacity
+}
+
+@(private)
+symbol_slot :: proc "contextless" (slots: []Symbol_Slot, name: string) -> int {
+	mask := len(slots) - 1
+	slot := int(fnv.fnv1a_64_string(name) & u64(mask))
+
+	for slots[slot].used && slots[slot].name != name {
+		slot = (slot + 1) & mask
+	}
+
+	return slot
+}
+
+// Looks up a symbol in a zero-initialized table sized by `symbol_capacity`.
+symbol_find :: proc "contextless" (slots: []Symbol_Slot, name: string) -> (value: int, found: bool) {
+	entry := slots[symbol_slot(slots, name)]
+	return entry.value, entry.used
+}
+
+// Claims an object symbol for its first definition. Foreign names take precedence.
+claim_global :: proc "contextless" (globals, foreign_names: []Symbol_Slot, name: string, index: int) -> bool {
+	if len(foreign_names) != 0 {
+		_, reserved := symbol_find(foreign_names, name)
+		if reserved do return false
+	}
+	slot := &globals[symbol_slot(globals, name)]
+	if slot.used do return false
+	slot^ = Symbol_Slot {.name, value = index, used = true}
+	return true
+}
+
+// Inserts or updates a symbol without allocating memory.
+symbol_set :: proc "contextless" (slots: []Symbol_Slot, name: string, value: int) {
+	slot       := symbol_slot(slots, name)
+	slots[slot] = Symbol_Slot {name = name, value = value, used = true}
+}
+
+// The startup code defines `main`. An exported entry with another name keeps its symbol.
+LOCAL_ENTRY_NAME :: "__formula_main"
+
+// The object symbol and its debug record must use the same name.
+object_symbol_name :: proc "contextless" (program: Image, procedure: Procedure) -> string {
+	if program.entry >= 0 && procedure.place == program.entry && (!procedure.exported || procedure.name == "main") {
+		return LOCAL_ENTRY_NAME
+	}
+	return procedure.name
+}

@@ -25,7 +25,7 @@
 // 	return 0
 // }
 // ```
-Stack :: struct($Item: typeid) {
+Stack :: struct ($Item: typeid) {
 	items:     [^]Item,
 	count:     u32,
 	capacity:  u32,
@@ -37,8 +37,8 @@ Stack :: struct($Item: typeid) {
 STACK_FIRST_CAPACITY :: u32(16)
 
 // A stack whose first items live in `buffer`, which may be empty, then in memory of `allocator`.
-stack_make :: proc(buffer: []$Item, allocator: Allocator) -> Stack(Item) {
-	return Stack(Item){items = raw_data(buffer), capacity = u32(len(buffer)), allocator = allocator}
+stack_make :: proc(buffer: [] $Item, allocator: Allocator) -> Stack(Item) {
+	return Stack(Item) {items = raw_data(buffer), capacity = u32(len(buffer)), allocator = allocator}
 }
 
 // Puts `item` on the top of `stack`. False when the stack cannot grow: it is then as it was.
@@ -60,9 +60,9 @@ stack_grow :: proc(stack: ^Stack($Item), location := #caller_location) -> bool {
 	grown := ([^]Item)(raw_data(raw))
 	elements_copy(grown, stack.items, int(stack.count))
 	if stack.grown do memory.free_slice(stack.items[:stack.capacity], stack.allocator, location)
-	stack.items = grown
+	stack.items    = grown
 	stack.capacity = capacity
-	stack.grown = true
+	stack.grown    = true
 	return true
 }
 
@@ -70,8 +70,8 @@ stack_grow :: proc(stack: ^Stack($Item), location := #caller_location) -> bool {
 // it faults at once instead of reading freed memory; a push takes new memory. The owner calls it when its walk ends.
 stack_release :: proc(stack: ^Stack($Item), location := #caller_location) {
 	if stack.grown do memory.free_slice(stack.items[:stack.capacity], stack.allocator, location)
-	stack.items = nil
-	stack.count = 0
+	stack.items    = nil
+	stack.count    = 0
 	stack.capacity = 0
-	stack.grown = false
+	stack.grown    = false
 }

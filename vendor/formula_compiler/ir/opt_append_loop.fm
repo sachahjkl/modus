@@ -1,0 +1,478 @@
+#module ir
+
+#import "std:slice"
+
+APPEND_LOOP_LIMIT :: 4
+APPEND_LOOP_BLOCKS :: 6
+APPEND_LOOP_VALUES :: 28
+
+Append_Loop_Arm :: struct {
+	guard, append, join: Block_Id,
+	count, increment, store, element: Value_Id,
+	append_edge: u32,
+}
+
+Append_Loop :: struct {
+	header, entry, latch, preheader, exit: Block_Id,
+	index, advance, limit, carry, initial, back, compare, branch, read, slot, zero: Value_Id,
+	arms:        [APPEND_LOOP_LIMIT]Append_Loop_Arm,
+	arm_count:   u32,
+	blocks:      [APPEND_LOOP_BLOCKS]Block_Id,
+	block_count: u32,
+	values:      [APPEND_LOOP_VALUES]Value_Id,
+	value_count: u32,
+}
+
+@(private = "file")
+append_phi_input :: proc(function: ^Ir_Function, phi: Value_Id, edge: u32) -> Value_Id #no_bounds_check {
+	return ir_operand(function, Value_Id(function.extra.items[function.operand_c[phi] + 1 + edge]))
+}
+
+@(private = "file")
+append_integer_operation :: proc(function: ^Ir_Function, value: Value_Id) -> bool #no_bounds_check {
+	kind := function.types[value]
+	if kind == .Void || kind > .Integer_64 do return false
+	switch function.ops[value] {
+	case .Add, .Subtract, .Multiply, .Bit_And, .Bit_Or, .Bit_Xor, .Negate, .Bit_Not:
+		return true
+	case .Equal, .Not_Equal, .Less, .Less_Equal, .Greater, .Greater_Equal:
+		return function.types[Value_Id(function.operand_a[value])] <= .Integer_64 &&
+		function.types[Value_Id(function.operand_b[value])] <= .Integer_64
+	case:
+		return false
+	}
+}
+
+@(private = "file")
+append_loop_body :: proc(function: ^Ir_Function, loop: ^Append_Loop) -> bool #no_bounds_check {
+	loop.blocks[0]   = loop.entry
+	loop.block_count = 1
+	loop.read        = NO_VALUE
+	successors: [IR_MAX_SUCCESSORS]Block_Id = ---
+
+	for cursor := u32(0); cursor < loop.block_count; cursor += 1 {
+		block := loop.blocks[cursor]
+		term  := ir_terminator(function, block)
+		if term == NO_VALUE || (function.ops[term] != .Jump && function.ops[term] != .Branch) do return false
+		successor_count := ir_block_successors(function, block, &successors)
+
+		for position in u32(0)..<successor_count {
+			target := successors[position]
+			if target == loop.header {
+				if block != loop.latch || successor_count != 1 do return false
+				continue
+			}
+			if target == loop.entry || target == loop.exit || target == loop.preheader do return false
+			if slice.contains(loop.blocks[:loop.block_count], target) do continue
+			if loop.block_count == APPEND_LOOP_BLOCKS do return false
+			loop.blocks[loop.block_count] = target
+			loop.block_count += 1
+		}
+	}
+
+	if !slice.contains(loop.blocks[:loop.block_count], loop.latch) do return false
+
+	// A topological walk also proves that the body has no second entry or back edge.
+	for cursor in u32(0)..<loop.block_count {
+		ready := false
+
+		for candidate in cursor..<loop.block_count {
+			block        := loop.blocks[candidate]
+			predecessors := function.block_predecessors[block]
+			ready         = true
+
+			for position in u32(0)..<predecessors.count {
+				source := predecessors.items[position]
+				if (cursor == 0 && source == loop.header) || slice.contains(loop.blocks[:cursor], source) do continue
+				ready = false
+				break
+			}
+
+			if ready {
+				loop.blocks[cursor], loop.blocks[candidate] = loop.blocks[candidate], loop.blocks[cursor]
+				break
+			}
+		}
+
+		if !ready do return false
+
+		block := loop.blocks[cursor]
+		list  := function.block_instructions[block]
+
+		for position in u32(0)..<list.count {
+			value := list.items[position]
+			op    := function.ops[value]
+			if op == .Nop || value == loop.advance do continue
+			if op == .Load && Value_Id(function.operand_c[value]) == loop.index {
+				if loop.read != NO_VALUE || block != loop.entry || function.constants[value] != 0 do return false
+				loop.read = value
+				loop.slot = Value_Id(function.operand_a[value])
+				if function.ops[loop.slot] != .Slot || function.flags[loop.slot] != 0 do return false
+				width := ir_type_size(function.types[value])
+				scale := (function.flags[value] >> ADDRESS_SCALE_SHIFT) & ADDRESS_SCALE_MASK
+				if function.flags[value] != scale << ADDRESS_SCALE_SHIFT || width != u32(1) << scale do return false
+				continue
+			}
+			switch op {
+			case .Phi, .Branch, .Jump, .Load, .Store, .Convert, .Bounds:
+			case:
+				if !append_integer_operation(function, value) do return false
+			}
+			if loop.value_count == APPEND_LOOP_VALUES do return false
+			loop.values[loop.value_count] = value
+			loop.value_count += 1
+		}
+	}
+
+	return loop.read != NO_VALUE && loop.blocks[loop.block_count - 1] == loop.latch
+}
+
+@(private = "file")
+append_loop_producer :: proc(function: ^Ir_Function, loop: ^Append_Loop) -> bool #no_bounds_check {
+	join, count := loop.preheader, loop.limit
+	width       := ir_type_size(function.types[loop.read])
+
+	for {
+		if loop.arm_count == APPEND_LOOP_LIMIT || function.ops[count] != .Phi || function.blocks[count] != join ||
+		function.types[count] != .Integer_64 do return false
+		predecessors := function.block_predecessors[join]
+		if predecessors.count != 2 do return false
+		arm := &loop.arms[loop.arm_count]
+		arm.join, arm.count = join, count
+		found := false
+
+		for edge in u32(0)..<2 {
+			increment  := append_phi_input(function, count, edge)
+			append     := predecessors.items[edge]
+			guard      := predecessors.items[1 - edge]
+			previous   := append_phi_input(function, count, 1 - edge)
+			base, step := bce_peel_add_const(function, increment)
+			if ir_is_constant(function, previous) && function.constants[previous] == 0 &&
+			ir_is_constant(function, increment) && function.constants[increment] == 1 {
+				base      = previous
+				increment = NO_VALUE
+			} else if base != previous || step != 1 || function.blocks[increment] != append ||
+			function.types[increment] != .Integer_64 do continue
+			append_predecessors := function.block_predecessors[append]
+			if append_predecessors.count != 1 || append_predecessors.items[0] != guard do continue
+			append_term := ir_terminator(function, append)
+			guard_term  := ir_terminator(function, guard)
+			if append_term == NO_VALUE || guard_term == NO_VALUE || function.ops[append_term] != .Jump ||
+			function.ops[guard_term] != .Branch do continue
+			left, right := Block_Id(function.operand_b[guard_term]), Block_Id(function.operand_c[guard_term])
+			if !((left == append && right == join) || (left == join && right == append)) do continue
+			arm.guard, arm.append, arm.increment, arm.append_edge = guard, append, increment, edge
+			count = base
+			found = true
+			break
+		}
+
+		if !found do return false
+
+		arm.store = NO_VALUE
+		list     := function.block_instructions[arm.append]
+
+		for position in u32(0)..<list.count - 1 {
+			value := list.items[position]
+			if function.ops[value] == .Nop || value == arm.increment do continue
+			if function.ops[value] != .Store {
+				if !append_integer_operation(function, value) do return false
+				continue
+			}
+			if arm.store != NO_VALUE || Value_Id(function.operand_a[value]) != loop.slot || function.constants[value] != 0 do return false
+			index := Value_Id(function.operand_c[value])
+			if index == NO_VALUE {
+				if function.flags[value] != 0 || !ir_is_constant(function, count) || function.constants[count] != 0 do return false
+			} else if index != count || function.flags[value] != function.flags[loop.read] do return false
+			arm.store   = value
+			arm.element = Value_Id(function.operand_b[value])
+			if function.types[arm.element] != function.types[loop.read] do return false
+		}
+
+		if arm.store == NO_VALUE do return false
+		loop.arm_count += 1
+		if ir_is_constant(function, count) {
+			if function.constants[count] != 0 do return false
+			break
+		}
+		join = arm.guard
+	}
+
+	if loop.arm_count < 2 || width * loop.arm_count > function.operand_a[loop.slot] do return false
+
+	for arm, position in loop.arms[:loop.arm_count] {
+		if arm.join == loop.header || arm.append == loop.header || arm.guard == loop.header ||
+		arm.join == loop.exit || arm.append == loop.exit || arm.guard == loop.exit ||
+		slice.contains(loop.blocks[:loop.block_count], arm.join) ||
+		slice.contains(loop.blocks[:loop.block_count], arm.append) ||
+		slice.contains(loop.blocks[:loop.block_count], arm.guard) do return false
+		list := function.block_instructions[arm.join]
+
+		for instruction in u32(0)..<list.count - 1 {
+			value := list.items[instruction]
+			if function.ops[value] == .Nop || value == arm.count do continue
+			if position == 0 || !append_integer_operation(function, value) do return false
+		}
+	}
+
+	return true
+}
+
+@(private = "file")
+append_definition_moves :: proc(function: ^Ir_Function, loop: ^Append_Loop, value: Value_Id) -> bool #no_bounds_check {
+	if u32(value) >= function.value_count || ir_is_constant(function, value) do return false
+	block := function.blocks[value]
+
+	for arm in loop.arms[:loop.arm_count] {
+		if block == arm.join || block == arm.append do return true
+	}
+
+	return false
+}
+
+@(private = "file")
+append_loop_uses :: proc(function: ^Ir_Function, loop: ^Append_Loop) -> bool #no_bounds_check {
+	if append_definition_moves(function, loop, loop.initial) || append_definition_moves(function, loop, loop.back) do return false
+	// The zero must precede all append edges. The slot cannot escape.
+	loop.zero = NO_VALUE
+	first    := loop.arms[loop.arm_count - 1].guard
+	storage: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &storage)
+	defer ir_operand_buffer_end(function)
+
+	for block_index in u32(0)..<function.block_count {
+		block  := Block_Id(block_index)
+		inside := slice.contains(loop.blocks[:loop.block_count], block)
+		list   := function.block_instructions[block]
+
+		for position in u32(0)..<list.count {
+			value := list.items[position]
+			if function.ops[value] == .Nop do continue
+			operand_count := ir_value_operands(function, value, operands)
+
+			for operand_index in u32(0)..<operand_count {
+				operand := operands[operand_index]
+				if operand == loop.index && value != loop.read && value != loop.compare && value != loop.advance do return false
+				if operand == loop.advance && value != loop.index do return false
+				if operand == loop.compare && value != loop.branch do return false
+				if operand == loop.slot {
+					if value == loop.read do continue
+					if function.ops[value] == .Zero && block == first && loop.zero == NO_VALUE &&
+					function.operand_c[value] == function.operand_a[loop.slot] {
+						loop.zero = value
+						continue
+					}
+					if function.ops[value] == .Slot_End && block == loop.exit do continue
+					allowed := false
+
+					for arm in loop.arms[:loop.arm_count] {
+						// A slot used as both the base and the stored value still escapes.
+						if value == arm.store && arm.element != loop.slot do allowed = true
+					}
+
+					if !allowed do return false
+				}
+				if u32(operand) >= function.value_count do continue
+				if inside && append_definition_moves(function, loop, operand) do return false
+				if !inside && slice.contains(loop.blocks[:loop.block_count], function.blocks[operand]) && value != loop.carry && value != loop.index do return false
+
+				for arm, arm_index in loop.arms[:loop.arm_count] {
+					if operand == arm.increment && value != arm.count do return false
+					if operand != arm.count do continue
+					if arm_index == 0 {
+						if value != loop.compare do return false
+					} else {
+						next := &loop.arms[arm_index - 1]
+						if value != next.count && value != next.increment && value != next.store do return false
+						if value == next.store && next.element == operand do return false
+					}
+				}
+			}
+		}
+	}
+
+	return true
+}
+
+@(private = "file")
+append_clone_operand :: proc(loop: ^Append_Loop, raw: u32, element, carry: Value_Id, copies: ^[APPEND_LOOP_VALUES]Value_Id) -> u32 #no_bounds_check {
+	value := Value_Id(raw)
+	if value == loop.read do return u32(element)
+	if value == loop.carry do return u32(carry)
+
+	for original, position in loop.values[:loop.value_count] {
+		if value == original do return u32(copies[position])
+	}
+
+	return raw
+}
+
+@(private = "file")
+append_clone_iteration :: proc(function: ^Ir_Function, loop: ^Append_Loop, arm: Append_Loop_Arm, carry: Value_Id) -> (Block_Id, Value_Id) #no_bounds_check {
+	blocks: [APPEND_LOOP_BLOCKS]Block_Id
+	blocks[0] = arm.append
+
+	for position in u32(1)..<loop.block_count do blocks[position] = ir_block_add(function)
+
+	copies: [APPEND_LOOP_VALUES]Value_Id
+
+	for original, position in loop.values[:loop.value_count] {
+		block_index := u32(0)
+
+		for loop.blocks[block_index] != function.blocks[original] do block_index += 1
+
+		copies[position] = ir_value_new(function, function.ops[original], function.types[original], blocks[block_index])
+	}
+
+	for original, position in loop.values[:loop.value_count] {
+		value := copies[position]
+		block := function.blocks[value]
+		info  := ir_op_info(function.ops[original])
+		function.constants[value] = function.constants[original]
+		function.flags[value]     = function.flags[original]
+		if function.source_places != nil do function.source_places[value] = function.source_places[original]
+		fields := [3]Ir_Field_Kind {info.field_a, info.field_b, info.field_c}
+		inputs := [3]u32 {function.operand_a[original], function.operand_b[original], function.operand_c[original]}
+
+		for field, field_index in fields {
+			raw := inputs[field_index]
+			switch field {
+			case .Value:
+				inputs[field_index] = append_clone_operand(loop, raw, arm.element, carry, &copies)
+			case .Block:
+				if Block_Id(raw) == loop.header {
+					inputs[field_index] = u32(arm.join)
+				} else {
+					for source, index in loop.blocks[:loop.block_count] {
+						if u32(source) == raw do inputs[field_index] = u32(blocks[index])
+					}
+				}
+			case .List:
+				count := function.extra.items[raw]
+				list  := ir_list_add(function, count)
+
+				for index in u32(0)..<count {
+					function.extra.items[list + 1 + index] = append_clone_operand(loop, function.extra.items[raw + 1 + index], arm.element, carry, &copies)
+				}
+
+				inputs[field_index] = list
+			case:
+			}
+		}
+
+		function.operand_a[value], function.operand_b[value], function.operand_c[value] = inputs[0], inputs[1], inputs[2]
+		if function.ops[value] == .Load && ir_type_size(function.types[value]) == 1 && Value_Id(inputs[2]) == NO_VALUE {
+			address := Value_Id(function.operand_a[original])
+			if function.ops[address] == .Add && function.blocks[address] == function.blocks[original] &&
+			function.types[address] == .Integer_64 {
+				base, index := function.operand_a[address], function.operand_b[address]
+				if function.types[Value_Id(base)] == .Integer_64 && function.types[Value_Id(index)] == .Integer_64 {
+					function.operand_a[value] = append_clone_operand(loop, base, arm.element, carry, &copies)
+					function.operand_c[value] = append_clone_operand(loop, index, arm.element, carry, &copies)
+					function.flags[value]    &= ~(ADDRESS_SCALE_MASK << ADDRESS_SCALE_SHIFT)
+				}
+			}
+		}
+		ir_block_append(function, block, value)
+	}
+
+	for source, position in loop.blocks[1:loop.block_count] {
+		target       := blocks[position + 1]
+		predecessors := function.block_predecessors[source]
+
+		for edge in u32(0)..<predecessors.count {
+			for original, index in loop.blocks[:loop.block_count] {
+				if original == predecessors.items[edge] do block_list_push(function.arena, &function.block_predecessors[target], blocks[index])
+			}
+		}
+	}
+
+	return blocks[loop.block_count - 1], Value_Id(append_clone_operand(loop, u32(loop.back), arm.element, carry, &copies))
+}
+
+@(private = "file")
+append_loop_rewrite :: proc(function: ^Ir_Function, loop: ^Append_Loop) #no_bounds_check {
+	carry := loop.initial
+
+	for position := loop.arm_count; position > 0; position -= 1 {
+		arm := loop.arms[position - 1]
+		function.block_instructions[arm.append].count -= 1
+		ir_nop(function, arm.store)
+		if arm.increment != NO_VALUE do ir_nop(function, arm.increment)
+		latch, back := append_clone_iteration(function, loop, arm, carry)
+		function.block_predecessors[arm.join].items[arm.append_edge] = latch
+		incoming := ir_list_add(function, 2)
+		function.extra.items[incoming + 1 + arm.append_edge] = u32(back)
+		function.extra.items[incoming + 2 - arm.append_edge] = u32(carry)
+		next_carry := ir_value_new(function, .Phi, function.types[loop.carry], arm.join)
+		function.operand_c[next_carry] = incoming
+		ir_insert_before(function, arm.join, 0, next_carry)
+		ir_nop(function, arm.count)
+		carry = next_carry
+	}
+
+	if loop.zero != NO_VALUE do ir_nop(function, loop.zero)
+	exit_list := function.block_instructions[loop.exit]
+
+	for position in u32(0)..<exit_list.count {
+		value := exit_list.items[position]
+		if function.ops[value] == .Slot_End && Value_Id(function.operand_a[value]) == loop.slot do ir_nop(function, value)
+	}
+
+	ir_replace_with(function, loop.carry, carry)
+	function.operand_a[ir_terminator(function, loop.preheader)] = u32(loop.exit)
+	function.block_predecessors[loop.exit].items[0] = loop.preheader
+}
+
+opt_append_loops_fuse :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	attempts := 0
+
+	for index in u32(1)..<function.block_count {
+		header       := Block_Id(index)
+		branch       := ir_terminator(function, header)
+		predecessors := function.block_predecessors[header]
+		if branch == NO_VALUE || function.ops[branch] != .Branch || predecessors.count != 2 do continue
+		compare := Value_Id(function.operand_a[branch])
+		if function.ops[compare] != .Less || function.blocks[compare] != header do continue
+		induction, limit := Value_Id(function.operand_a[compare]), Value_Id(function.operand_b[compare])
+		if function.ops[induction] != .Phi || function.ops[limit] != .Phi || function.types[induction] != .Integer_64 ||
+		function.blocks[induction] != header do continue
+		preheader := function.blocks[limit]
+		edge      := u32(0) if predecessors.items[0] == preheader else u32(1)
+		if predecessors.items[edge] != preheader do continue
+		term := ir_terminator(function, preheader)
+		if term == NO_VALUE || function.ops[term] != .Jump do continue
+		initial, advance := append_phi_input(function, induction, edge), append_phi_input(function, induction, 1 - edge)
+		base, step       := bce_peel_add_const(function, advance)
+		if !ir_is_constant(function, initial) || function.constants[initial] != 0 || base != induction || step != 1 ||
+		function.types[advance] != .Integer_64 do continue
+		entry, exit := Block_Id(function.operand_b[branch]), Block_Id(function.operand_c[branch])
+		if entry == exit || entry == header || exit == header || entry == preheader || exit == preheader ||
+		function.block_predecessors[entry].count != 1 || function.block_predecessors[exit].count != 1 do continue
+		loop := Append_Loop {
+			.header, .entry, latch = predecessors.items[1 - edge], .preheader, .exit,
+			index = induction, .advance, .compare, .limit, .branch, carry = NO_VALUE,
+		}
+		list  := function.block_instructions[header]
+		legal := true
+
+		for position in u32(0)..<list.count {
+			value := list.items[position]
+			if function.ops[value] == .Nop || value == induction || value == compare || value == branch do continue
+			if function.ops[value] != .Phi || loop.carry != NO_VALUE { legal = false; break }
+			loop.carry = value
+		}
+
+		if !legal || loop.carry == NO_VALUE do continue
+		loop.initial = append_phi_input(function, loop.carry, edge)
+		loop.back    = append_phi_input(function, loop.carry, 1 - edge)
+		if !append_loop_body(function, &loop) || !append_loop_producer(function, &loop) do continue
+		if attempts == 2 do break
+		attempts += 1
+		if !append_loop_uses(function, &loop) do continue
+		append_loop_rewrite(function, &loop)
+		return true
+	}
+
+	return false
+}

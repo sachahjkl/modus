@@ -1,0 +1,112 @@
+#module checker
+
+#import "std:memory"
+#import "std:lang/parser"
+
+// Recursion needs the instance while its body is checked. Publishing it in
+// the normal cache lets a later call reuse a body whose errors we suppressed.
+Probe_Instance :: struct {
+	previous:  ^Probe_Instance,
+	template:  u32,
+	arguments: []Type_Id,
+	symbol:    u32,
+}
+
+cache_procedure :: proc(p: ^Program, instance: ^Probe_Instance, template: u32, arguments: []Type_Id, symbol: u32) {
+	if p.checking_probe {
+		instance^        = Probe_Instance {previous = p.probe_instance, .template, .arguments, .symbol}
+		p.probe_instance = instance
+	} else {
+		_ = poly_cache_insert(p, template, true, arguments, symbol)
+	}
+}
+
+// A probe takes the lexical scope of its caller. Its reads and calls do not
+// contribute to the flow or context requirements of the enclosing procedure.
+eval_compiles :: proc(p: ^Program, file_index: File_Id, node: u32, body: ^Body_Checker) -> (i64, bool) {
+	file := &p.files[file_index]
+	call := file.ast.nodes[node]
+	if call.b == parser.NO_NODE || file.ast.nodes[call.b].next != parser.NO_NODE {
+		program_error(p, file_index, call.token, "compiles takes exactly one expression", "E7008")
+		return 0, false
+	}
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return 0, false
+	}
+	if p.in_codegen do return 0, false
+	raw, allocated := memory.arena_allocate_bytes_uninitialized(p.arena, size_of(Body_Checker), align_of(Body_Checker))
+	if !allocated {
+		program_error(p, file_index, call.token, "compiles exhausted the checker arena", "E5004")
+		return 0, false
+	}
+	checker := (^Body_Checker)(raw_data(raw))
+	if body != nil && body.file_index == file_index {
+		checker^ = body^
+		flow_stop(checker)
+	} else {
+		body_checker_init(checker, p, file_index, file.module_index)
+		body_ensure_root_scope(checker)
+	}
+	checker.statement_call = call.b
+	previous      := p.active_bc
+	probing       := p.checking_probe
+	errors        := p.error_count
+	refusals      := p.refusal_count
+	place_file    := p.place_file
+	place_token   := p.place_token
+	cycles        := p.cycle_error_count
+	note_open     := p.note_open
+	context_calls := p.context_call_count
+	context_use   := p.has_context_use
+	locals        := p.local_count
+	symbols       := p.symbol_count
+	files         := p.file_count
+	closures      := p.closure_count
+	captures      := p.closure_capture_count
+	baked         := p.bake_instance_count
+	expansions    := p.expand_instance_count
+	arguments     := p.expand_arg_count
+	bindings      := p.poly_bindings
+	binding_count := p.poly_binding_count
+	constants     := p.local_const_count
+	owner         := checker.proc_symbol
+	symbol        := p.symbols[owner]
+	suppressed    := suppress_begin(p)
+	p.active_bc    = checker
+	p.checking_probe = true
+	result := check_expr(checker, call.b, TYPE_INVALID)
+	valid  := result != TYPE_INVALID && p.error_count == errors
+	suppress_end(p, suppressed)
+	p.active_bc         = previous
+	p.checking_probe    = probing
+	p.place_file        = place_file
+	p.place_token       = place_token
+	p.error_count       = errors
+	p.cycle_error_count = cycles
+	p.note_open         = note_open
+	p.context_call_count = context_calls
+	p.has_context_use    = context_use
+	p.local_count        = locals
+	p.symbol_count       = symbols
+	p.file_count         = files
+	p.closure_count      = closures
+	p.closure_capture_count = captures
+	p.bake_instance_count   = baked
+	p.expand_instance_count = expansions
+	p.expand_arg_count      = arguments
+	p.poly_bindings         = bindings
+	p.poly_binding_count    = binding_count
+	p.local_const_count     = constants
+	if owner != 0 do p.symbols[owner] = symbol
+	clear_ast_node_annotations(file, call.b)
+	if p.table_full {
+		program_error(p, file_index, call.token, "the compiler could not finish the compiles check", "E8002")
+		return 0, false
+	}
+	if p.refusal_count != refusals {
+		program_error(p, file_index, call.token, "the compiler could not finish the compiles check", "E7009")
+		return 0, false
+	}
+	return 1 if valid else 0, !p.waiting_hit
+}

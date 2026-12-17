@@ -1,0 +1,13 @@
+#module allocators
+
+#import "std:sys/windows"
+
+@(private)
+platform_memory_allocate :: proc(size: int) -> (bytes: []u8, ok: bool) {
+	return windows.memory_allocate(size)
+}
+
+@(private)
+platform_memory_free :: proc(bytes: []u8) -> bool {
+	return windows.memory_free(bytes)
+}

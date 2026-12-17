@@ -1,58 +1,88 @@
 #module assembler
 
+// Assembles a subset of NASM syntax into an AMD64 ELF64 object.
+// Use global to export a label and extern to refer to a symbol in another object.
+// Use an arena. The result and temporary storage share its lifetime.
+//
+// ```formula
+// #module example
+//
+// #import "std:arch/amd64/assembler"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	storage: [65536]u8
+// 	arena := memory.arena_make(storage[:])
+// 	allocator := memory.arena_allocator(&arena)
+// 	object, issue := assembler.assemble("section .text\nglobal entry\nentry: ret\n", allocator)
+// 	assert(len(issue) == 0 && len(object) > 0)
+// 	return 0
+// }
+// ```
+
 #import "std:arch/amd64"
 #import "std:collections"
-#import "std:memory"
 #import "std:strings"
 
+@(private)
 Label :: struct {
-	name: string,
+	name:   string,
 	offset: int,
-	data: bool,
+	data:   bool,
 }
 
+@(private)
 Reference_Kind :: enum { Branch, Address, Pointer, Physical, Physical_16 }
 
+@(private)
 Reference :: struct {
-	name: string,
+	name:   string,
 	offset: int,
-	kind: Reference_Kind,
+	kind:   Reference_Kind,
 }
 
+@(private)
 Constant :: struct { name: string, value: int }
 
+@(private)
 Assembly :: struct {
 	allocator: Allocator,
+	location:  Source_Place,
 	externals: collections.Array(string),
 	address_macro, address_base, address_start: string,
 	text, data: amd64.Byte_Buffer,
-	in_data: bool,
-	bits: int,
-	scope: string,
-	labels: collections.Array(Label),
+	in_data:    bool,
+	bits:       int,
+	scope:      string,
+	labels:     collections.Array(Label),
 	references: collections.Array(Reference),
-	globals: collections.Array(string),
-	constants: collections.Array(Constant),
+	globals:    collections.Array(string),
+	constants:  collections.Array(Constant),
 }
 
+@(private)
 find :: proc(a: ^Assembly, name: string) -> (Label, bool) {
 	for label in collections.to_slice(&a.labels) {
 		if label.name == name do return label, true
 	}
+
 	return {}, false
 }
 
+@(private)
 qualified :: proc(a: ^Assembly, name: string) -> (string, bool) {
 	if !strings.has_prefix(name, ".") do return name, len(name) > 0
-	parts := [2]string{a.scope, name}
-	full, err := strings.join(parts[:], "", a.allocator)
+	parts     := [2]string {a.scope, name}
+	full, err := strings.join(parts, "", a.allocator, a.location)
 	return full, err == .None
 }
 
+@(private)
 number :: proc(a: ^Assembly, text: string) -> (int, bool) {
 	for item in collections.to_slice(&a.constants) {
 		if text == item.name do return item.value, true
 	}
+
 	if left, right, ok := strings.cut(text, " + "); ok {
 		x := number(a, left) or { return 0, false }
 		y := number(a, right) or { return 0, false }
@@ -69,84 +99,101 @@ number :: proc(a: ^Assembly, text: string) -> (int, bool) {
 		return x * y, true
 	}
 	if text == "-1" do return -1, true
-	base := 16 if strings.has_prefix(text, "0x") else 10
+	base   := 16 if strings.has_prefix(text, "0x") else 10
 	digits := strings.trim_prefix(text, "0x")
-	value := 0
-	for c in transmute([]u8)digits {
+	value  := 0
+
+	for c in transmute([]u8) digits {
 		digit := int(c) - '0'
 		if c >= 'A' && c <= 'F' do digit = int(c) - 'A' + 10
 		else if c < '0' || c > '9' do return 0, false
 		if digit >= base || value > (0x7fff_ffff_ffff_ffff - digit) / base do return 0, false
 		value = value * base + digit
 	}
+
 	return value, len(digits) > 0
 }
 
 // The processor source uses argument-free macros and counted repetitions.
 // Expand once, before placing labels. No include directive reads the host.
+@(private)
 Macro :: struct { name: string, body: []string }
 
+@(private)
 expand :: proc(a: ^Assembly, source: string) -> ([]string, string) {
-	alloc := a.allocator
-	lines, err := strings.split(source, "\n", alloc)
+	allocator  := a.allocator
+	location   := a.location
+	lines, err := strings.split(source, "\n", allocator, location)
 	if err != .None do return nil, "cannot split the processor source"
+
 	for line, index in lines {
-		code, _, _ := strings.cut_byte(line, ';')
+		code, _, _  := strings.cut_byte(line, ';')
 		lines[index] = strings.trim_space(code)
 	}
-	output := collections.array_make(string, 0, alloc)
-	macros := collections.array_make(Macro, 0, alloc)
+
+	output := collections.array_make(string, 0, allocator, location)
+	macros := collections.array_make(Macro, 0, allocator, location)
+
 	for i := 0; i < len(lines); i += 1 {
 		line := lines[i]
 		if len(line) == 0 do continue
 		if key, value, ok := strings.cut(line, " equ "); ok {
 			n := number(a, strings.trim_space(value)) or { return nil, line }
-			if collections.append(&a.constants, Constant{strings.trim_space(key), n}) != .None do return nil, line
+			if collections.append(&a.constants, Constant { strings.trim_space(key), n }, a.location) != .None do return nil, line
 			continue
 		}
 		if strings.has_prefix(line, "%macro ") && strings.has_suffix(line, " 0") {
 			if len(line) <= 9 do return nil, line
 			first := i + 1
+
 			for i < len(lines) && lines[i] != "%endmacro" do i += 1
+
 			if i == len(lines) do return nil, line
-			if collections.append(&macros, Macro{line[7:len(line)-2], lines[first:i]}) != .None do return nil, line
+			if collections.append(&macros, Macro { line[7:len(line) - 2], lines[first:i] }, a.location) != .None do return nil, line
 			continue
 		}
 		if strings.has_prefix(line, "%assign ") && strings.has_suffix(line, " 0") {
 			if len(line) <= 10 do return nil, line
-			key := line[8:len(line)-2]
-			i += 1
+			key := line[8:len(line) - 2]
+			i   += 1
 			if i >= len(lines) || !strings.has_prefix(lines[i], "%rep ") do return nil, line
 			count := number(a, lines[i][5:]) or { return nil, line }
 			first := i + 1
+
 			for i < len(lines) && lines[i] != "%endrep" do i += 1
+
 			if i <= first || i == len(lines) do return nil, line
-			increment := lines[i-1]
+			increment := lines[i - 1]
 			variable, expression, _ := strings.cut_byte(strings.trim_prefix(increment, "%assign "), ' ')
 			if !strings.has_prefix(increment, "%assign ") || variable != key || !strings.has_suffix(expression, " + 1") || strings.trim_suffix(expression, " + 1") != key do return nil, increment
-			for iteration in 0 ..< count {
-				b := strings.builder_make(0, alloc)
-				_, _ = strings.builder_write_i64(&b, i64(iteration))
+
+			for iteration in 0..<count {
+				b := strings.builder_make(0, allocator, location)
+				_, write_error := strings.builder_write_i64(&b, i64(iteration), location = location)
+				if write_error != .None do return nil, line
 				decimal := strings.to_string(&b)
 				include := true
-				for body in lines[first:i-1] {
+
+				for body in lines[first:i - 1] {
 					if body == "%endif" {
 						include = true
 						continue
 					}
 					if strings.has_prefix(body, "%if !(") && strings.has_suffix(body, ")") {
-						include = true
-						expression := body[6:len(body)-1]
-						for len(expression) > 0 {
-							term, rest, _ := strings.cut(expression, " || ")
-							expression = rest
+						include     = true
+						conditions := body[6:len(body) - 1]
+
+						for len(conditions) > 0 {
+							term, rest, _ := strings.cut(conditions, " || ")
+							conditions     = rest
 							all := true
 							term = strings.trim_suffix(strings.trim_prefix(term, "("), ")")
+
 							for len(term) > 0 {
 								test, next, _ := strings.cut(term, " && ")
 								term = next
 								name, condition, _ := strings.cut_byte(test, ' ')
-								op, value, _ := strings.cut_byte(condition, ' ')
+								op, value, _       := strings.cut_byte(condition, ' ')
 								limit := number(a, value) or { return nil, body }
 								if name != key do return nil, body
 								switch op {
@@ -156,46 +203,55 @@ expand :: proc(a: ^Assembly, source: string) -> ([]string, string) {
 								case: return nil, body
 								}
 							}
+
 							if all do include = false
 						}
+
 						continue
 					}
 					if !include do continue
-					expanded, issue := strings.replace_all(body, key, decimal, alloc)
+					expanded, issue := strings.replace_all(body, key, decimal, allocator, location)
 					if issue != .None do return nil, body
-					joined, problem := strings.replace_all(expanded, " %+ ", "", alloc)
-					if problem != .None || collections.append(&output, joined) != .None do return nil, body
+					joined, problem := strings.replace_all(expanded, " %+ ", "", allocator, location)
+					if problem != .None || collections.append(&output, joined, a.location) != .None do return nil, body
 				}
 			}
+
 			continue
 		}
 		found := false
+
 		for macro in collections.to_slice(&macros) {
 			if macro.name != line do continue
+
 			for body in macro.body {
-				if collections.append(&output, body) != .None do return nil, line
+				if collections.append(&output, body, a.location) != .None do return nil, line
 			}
+
 			found = true
 		}
-		if !found && collections.append(&output, line) != .None do return nil, line
+
+		if !found && collections.append(&output, line, a.location) != .None do return nil, line
 	}
+
 	return collections.to_slice(&output), ""
 }
 
-// Assembles a NASM subset into an AMD64 ELF64 object. The scratch allocator owns the result and all temporary storage.
-assemble :: proc(source: string, alloc: Allocator) -> ([]u8, string) {
-	a := Assembly{allocator = alloc, bits = 64}
-	a.externals = collections.array_make(string, 0, alloc)
-	a.labels = collections.array_make(Label, 0, alloc)
-	a.globals = collections.array_make(string, 0, alloc)
-	a.constants = collections.array_make(Constant, 0, alloc)
-	a.references = collections.array_make(Reference, 0, alloc)
+// Returns the object and an empty string on success. On failure, returns nil and the rejected line or a diagnostic.
+assemble :: proc(source: string, allocator: Allocator = context.allocator, location := #caller_location) -> ([]u8, string) {
+	a := Assembly {.allocator, .location, bits = 64}
+	a.externals    = collections.array_make(string, 0, allocator, location)
+	a.labels       = collections.array_make(Label, 0, allocator, location)
+	a.globals      = collections.array_make(string, 0, allocator, location)
+	a.constants    = collections.array_make(Constant, 0, allocator, location)
+	a.references   = collections.array_make(Reference, 0, allocator, location)
 	lines, reason := expand(&a, source)
 	if len(reason) > 0 do return nil, reason
 	// An x86 instruction has at most 15 bytes. Each line emits at most
 	// one instruction or an eight-byte data word, apart from alignment.
-	a.text = amd64.buffer_make(u32(len(lines) * 15), alloc) or { return nil, "cannot reserve the code" }
-	a.data = amd64.buffer_make(u32(len(lines) * 15), alloc) or { return nil, "cannot reserve the data" }
+	a.text = amd64.buffer_make(u32(len(lines) * 15), allocator, location) or { return nil, "cannot reserve the code" }
+	a.data = amd64.buffer_make(u32(len(lines) * 15), allocator, location) or { return nil, "cannot reserve the data" }
+
 	for raw in lines {
 		line := raw
 		if len(line) == 0 do continue
@@ -210,21 +266,21 @@ assemble :: proc(source: string, alloc: Allocator) -> ([]u8, string) {
 		if strings.has_prefix(line, "extern ") {
 			name := line[7:]
 			if _, found := external_index(&a, name); found do return nil, line
-			if collections.append(&a.externals, name) != .None do return nil, line
+			if collections.append(&a.externals, name, a.location) != .None do return nil, line
 			continue
 		}
 		// A copied block uses base + label - origin instead of a load-time relocation.
 		if strings.has_prefix(line, "%define ") {
 			key, body, ok := strings.cut(line[8:], "(label) (")
 			if !ok || len(key) == 0 || !strings.has_suffix(body, ")") || len(a.address_macro) != 0 do return nil, line
-			base, origin, valid := strings.cut(body[:len(body)-1], " + label - ")
+			base, origin, valid := strings.cut(body[:len(body) - 1], " + label - ")
 			if !valid || len(base) == 0 || len(origin) == 0 do return nil, line
-			a.address_macro = line[8:9+len(key)]
+			a.address_macro = line[8:9 + len(key)]
 			a.address_base, a.address_start = base, origin
 			continue
 		}
 		if strings.has_prefix(line, "global ") {
-			if collections.append(&a.globals, line[7:]) != .None do return nil, line
+			if collections.append(&a.globals, line[7:], a.location) != .None do return nil, line
 			continue
 		}
 		b := &a.data if a.in_data else &a.text
@@ -233,11 +289,12 @@ assemble :: proc(source: string, alloc: Allocator) -> ([]u8, string) {
 			name := qualified(&a, strings.trim_suffix(first, ":")) or { return nil, line }
 			if _, found := find(&a, name); found do return nil, line
 			if first[0] != '.' do a.scope = name
-			if collections.append(&a.labels, Label{name, int(b.length), a.in_data}) != .None do return nil, line
+			if collections.append(&a.labels, Label { name, int(b.length), a.in_data }, a.location) != .None do return nil, line
 			line = strings.trim_space(rest)
 			if len(line) == 0 do continue
 		}
 		if !emit(&a, b, line) || b.overflowed do return nil, line
 	}
+
 	return object_file(&a)
 }

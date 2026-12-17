@@ -1,0 +1,433 @@
+#module commands
+
+#import "std:memory"
+#import "std:strings"
+#import "../backend"
+#import "../ir"
+
+// The caps also bound the shared CFG walk and the block-by-value live table.
+COST_VALUES :: 8192
+COST_BLOCKS :: 256
+COST_VISITS :: 2000000
+COST_EDGES :: 512
+
+Cost_Edge :: struct {
+	previous:   ir.Block_Id,
+	phi, input: ir.Value_Id,
+	evidence:   string,
+}
+
+Cost_Pair :: struct {
+	first, second: ir.Value_Id,
+	swapped:       int,
+	found:         bool,
+}
+
+Cost_Block :: struct {
+	work, depth: u32,
+	end:         ir.Value_Id,
+	calls, loads, stores, bulk, checks, intrinsics, branches: u32,
+	peak:  [2]int,
+	pair:  Cost_Pair,
+	edges: []Cost_Edge,
+}
+
+Cost_Value :: struct {
+	inputs: []ir.Value_Id,
+	parent: ir.Value_Id,
+	depth:  u32,
+	seen:   u32,
+	ready:  bool,
+}
+
+Cost_State :: struct {
+	function: ^ir.Ir_Function,
+	cfg:      ir.Ir_Cfg,
+	values:   []Cost_Value,
+	blocks:   []Cost_Block,
+	exits:    []bool,
+	visits, search: u32,
+	pending:        [COST_VALUES]ir.Value_Id,
+	stack: [COST_BLOCKS]ir.Block_Id,
+	edges: [COST_EDGES]Cost_Edge,
+}
+
+// The seed reaches this report through print_procedure_ir and has no type information for any.
+cost_number :: proc(builder: ^strings.Builder, prefix: string, value: i64) {
+	_, _ = strings.builder_write_string(builder, prefix)
+	_, _ = strings.builder_write_i64(builder, value)
+}
+
+print_ir_cost :: proc(builder: ^strings.Builder, function: ^ir.Ir_Function) {
+	cost_number(builder, "  release SSA before allocation; observation only; limits: ", COST_VALUES)
+	cost_number(builder, " values, ", COST_BLOCKS)
+	cost_number(builder, " blocks, ", ir.IR_MAX_OPERANDS - 3)
+	cost_number(builder, " list items, ", COST_EDGES)
+	cost_number(builder, " back-edge inputs, ", COST_VISITS)
+	_, _ = strings.builder_write_string(builder, " graph visits\n")
+	if function.value_count > COST_VALUES || function.block_count > COST_BLOCKS || function.longest_list > ir.IR_MAX_OPERANDS - 3 {
+		_, _ = strings.builder_write_string(builder, "  abstain: SSA input limit exceeded\n")
+		return
+	}
+	state, allocated := memory.arena_allocate(function.arena, Cost_State)
+	if !allocated {
+		_, _ = strings.builder_write_string(builder, "  abstain: no scratch memory\n")
+		return
+	}
+	state.function = function
+	if reason := cost_analyze(state); len(reason) != 0 {
+		_, _ = strings.builder_write_string(builder, "  abstain: ")
+		_, _ = strings.builder_write_string(builder, reason)
+		_    = strings.builder_write_byte(builder, '\n')
+		return
+	}
+	_, _ = strings.builder_write_string(builder, "  per reachable block: static SSA operations, local operand depth, peak live values (integer/float+vector)\n  no machine timing, spill, size or branch prediction estimate\n")
+	cost_number(builder, "  natural loops=", i64(state.cfg.loop_count))
+	_, _ = strings.builder_write_string(builder, " trip counts unknown\n")
+
+	for block in state.cfg.order[:state.cfg.reachable_count] {
+		cost_print_block(builder, state, block)
+	}
+}
+
+// A phi reads its inputs at the exits of the corresponding predecessors.
+// Ordinary uses start before their block unless the definition is local.
+cost_live :: proc(state: ^Cost_State, value: ir.Value_Id, block: ir.Block_Id, edge: bool) -> bool {
+	function := state.function
+	if !backend.ra_value_needs_home(function, value) do return true
+	origin := function.blocks[value]
+	if !edge && block == origin do return true
+	count         := 1
+	state.stack[0] = block
+	if edge {
+		index := u32(block) * function.value_count + u32(value)
+		if state.exits[index] do return true
+		state.exits[index] = true
+		if block == origin do return true
+	}
+
+	for count > 0 {
+		count        -= 1
+		preds        := function.block_predecessors[state.stack[count]]
+		state.visits += preds.count
+		if state.visits > COST_VISITS do return false
+
+		for previous in preds.items[:preds.count] {
+			if state.cfg.rpo[previous] == u32(ir.NO_BLOCK) do continue
+			index := u32(previous) * function.value_count + u32(value)
+			if state.exits[index] do continue
+			state.exits[index] = true
+			if previous != origin {
+				state.stack[count] = previous
+				count += 1
+			}
+		}
+	}
+
+	return true
+}
+
+// Stop at the header inputs of this iteration. A different phi is not
+// evidence of a direct recurrence through the phi under examination.
+cost_recurrence :: proc(state: ^Cost_State, loop: u32, phi, input: ir.Value_Id) -> bool {
+	header       := state.cfg.loop_headers[loop]
+	state.search += 1
+	state.pending[0]         = input
+	state.values[input].seen = state.search
+	count := 1
+
+	for count > 0 {
+		count -= 1
+		value := state.pending[count]
+		if value == phi do return true
+		function := state.function
+		if !ir.ir_cfg_in_loop(&state.cfg, loop, function.blocks[value]) do continue
+		if function.ops[value] == .Phi && function.blocks[value] == header do continue
+		inputs       := state.values[value].inputs
+		state.visits += u32(len(inputs))
+		if state.visits > COST_VISITS do return false
+
+		for operand in inputs {
+			if state.values[operand].seen == state.search do continue
+			state.values[operand].seen = state.search
+			state.pending[count]       = operand
+			count += 1
+		}
+	}
+
+	return false
+}
+
+cost_loops :: proc(state: ^Cost_State) -> string {
+	function := state.function
+	count    := 0
+
+	for header, loop in state.cfg.loop_headers[:state.cfg.loop_count] {
+		first := count
+		list  := function.block_instructions[header]
+
+		for phi in list.items[:list.count] {
+			if function.ops[phi] != .Phi do continue
+
+			for input, index in state.values[phi].inputs {
+				previous := function.block_predecessors[header].items[index]
+				if !ir.ir_cfg_in_loop(&state.cfg, u32(loop), previous) do continue
+				if count == COST_EDGES do return "back-edge input limit exceeded"
+				evidence := "recurrence not established"
+				if input == phi do evidence = "unchanged input"
+				else if cost_recurrence(state, u32(loop), phi, input) do evidence = "operand recurrence"
+				if state.visits > COST_VISITS do return "graph visit limit exceeded"
+				state.edges[count] = Cost_Edge {.previous, .phi, .input, .evidence}
+				count += 1
+			}
+		}
+
+		state.blocks[header].edges = state.edges[first:count]
+	}
+
+	return ""
+}
+
+cost_analyze :: proc(state: ^Cost_State) -> string {
+	function := state.function
+	arena    := function.arena
+	cfg, ok  := ir.ir_cfg_compute(function, arena)
+	if !ok do return "CFG unavailable"
+	state.cfg        = cfg
+	state.values, ok = memory.arena_allocate_slice(arena, Cost_Value, int(function.value_count))
+	if !ok do return "no value storage"
+	state.blocks, ok = memory.arena_allocate_slice(arena, Cost_Block, int(function.block_count))
+	if !ok do return "no block storage"
+	state.exits, ok = memory.arena_allocate_slice(arena, bool, int(function.block_count * function.value_count))
+	if !ok do return "no live set storage"
+	buffer: [ir.IR_MAX_OPERANDS]ir.Value_Id = ---
+
+	for block in cfg.order[:cfg.reachable_count] {
+		preds := function.block_predecessors[block]
+
+		for previous in preds.items[:preds.count] {
+			if cfg.rpo[previous] == u32(ir.NO_BLOCK) do continue
+			if cfg.rpo[previous] >= cfg.rpo[block] && !ir.ir_cfg_dominates(&cfg, block, previous) do return "irreducible control flow"
+		}
+
+		list := function.block_instructions[block]
+		info := &state.blocks[block]
+
+		for value in list.items[:list.count] {
+			op := function.ops[value]
+			if op == .Nop do continue
+			node         := &state.values[value]
+			count        := ir.ir_value_operands(function, value, raw_data(buffer[:]))
+			state.visits += count
+			if state.visits > COST_VISITS do return "graph visit limit exceeded"
+			if op == .Phi && count != preds.count do return "incomplete phi edge mapping"
+			node.inputs, ok = memory.arena_allocate_slice_uninitialized(arena, ir.Value_Id, int(count))
+			if !ok do return "no operand storage"
+			node.parent = ir.NO_VALUE
+
+			for index in u32(0)..<count {
+				operand := buffer[index]
+				node.inputs[index] = operand
+				if function.ops[operand] == .Nop do return "unresolved operand"
+				if op == .Phi {
+					if !cost_live(state, operand, preds.items[index], true) do return "graph visit limit exceeded"
+					continue
+				}
+				if !cost_live(state, operand, block, false) do return "graph visit limit exceeded"
+				if function.blocks[operand] != block || !backend.ra_value_needs_home(function, operand) do continue
+				source := &state.values[operand]
+				if !source.ready && function.ops[operand] != .Phi do return "local operand cycle or forward reference"
+				if source.depth > node.depth {
+					node.depth  = source.depth
+					node.parent = operand
+				}
+			}
+
+			node.ready = true
+			#partial switch op {
+			case .Phi, .Parameter, .Constant, .Slot, .Global_Address, .Rodata_Address, .Procedure_Address, .Slot_End, .Return, .Jump: continue
+			case .Branch, .Switch: info.branches += 1
+				continue
+			case .Load, .Vector_Load: info.loads += 1
+			case .Store, .Vector_Store: info.stores += 1
+			case .Copy, .Zero, .Move_Memory, .Fill_Zero: info.bulk += 1
+			case .Bounds, .Trap: info.checks += 1
+			case .Divide, .Remainder: if ir.ir_has_effect(function, value) do info.checks += 1
+			case .Call: info.calls += 1
+			case .Intrinsic: info.intrinsics += 1
+			}
+			info.work  += 1
+			node.depth += 1
+			if node.depth > info.depth {
+				info.depth = node.depth
+				info.end   = value
+			}
+		}
+	}
+
+	if reason := cost_loops(state); len(reason) > 0 do return reason
+
+	for block in cfg.order[:cfg.reachable_count] do cost_pressure(state, block)
+
+	return ""
+}
+
+cost_integer :: proc(function: ^ir.Ir_Function, value: ir.Value_Id) -> bool {
+	#partial switch function.ops[value] {
+	case .Add, .Subtract, .Multiply, .Bit_And, .Bit_Or, .Bit_Xor:
+		return function.types[value] != .Void && !ir.ir_type_in_float_register(function.types[value])
+	}
+	return false
+}
+
+// Evaluate the middle boundary without modifying the live set after the pair.
+cost_middle :: proc(state: ^Cost_State, live: []bool, after: int, value: ir.Value_Id) -> int {
+	result   := after - int(live[value])
+	previous := ir.NO_VALUE
+
+	for operand in state.values[value].inputs {
+		if operand != previous && !live[operand] && backend.ra_value_needs_home(state.function, operand) do result += 1
+		previous = operand
+	}
+
+	return result
+}
+
+cost_pressure :: proc(state: ^Cost_State, block: ir.Block_Id) {
+	function := state.function
+	info     := &state.blocks[block]
+	start    := u32(block) * function.value_count
+	live     := state.exits[start:start + function.value_count]
+	current: [2]int
+
+	for index in u32(0)..<function.value_count {
+		if live[index] do current[int(ir.ir_type_in_float_register(function.types[index]))] += 1
+	}
+
+	info.peak   = current
+	peak_count := 1 // The exit is a boundary even in an empty block.
+	next_peak  := 0
+	peak_pair: Cost_Pair
+	list := function.block_instructions[block]
+
+	for position := list.count; position > 0; position -= 1 {
+		value := list.items[position - 1]
+		op    := function.ops[value]
+		if op == .Nop do continue
+
+		for position >= 2 && function.ops[list.items[position - 2]] == .Nop do position -= 1
+
+		trial: Cost_Pair
+		if position >= 2 && cost_integer(function, value) {
+			first  := list.items[position - 2]
+			inputs := state.values[value].inputs
+			if cost_integer(function, first) && len(inputs) == 2 && inputs[0] != first && inputs[1] != first {
+				trial = Cost_Pair {
+					.first, second = value, found = true,
+					swapped = cost_middle(state, live, current[0], first),
+				}
+				if !info.pair.found || trial.swapped < info.pair.swapped do info.pair = trial
+			}
+		}
+		if live[value] {
+			live[value] = false
+			current[int(ir.ir_type_in_float_register(function.types[value]))] -= 1
+		}
+		if op != .Phi {
+			for operand in state.values[value].inputs {
+				if !live[operand] && backend.ra_value_needs_home(function, operand) {
+					live[operand] = true
+					current[int(ir.ir_type_in_float_register(function.types[operand]))] += 1
+				}
+			}
+		}
+
+		info.peak[1] = max(info.peak[1], current[1])
+		if current[0] > info.peak[0] {
+			next_peak    = info.peak[0]
+			info.peak[0] = current[0]
+			peak_count   = 1
+			peak_pair    = trial
+		} else if current[0] == info.peak[0] {
+			peak_count += 1
+		} else {
+			next_peak = max(next_peak, current[0])
+		}
+	}
+
+	// Only the middle boundary changes. Preserve the unique winner even when another
+	// pair has fewer live values in the middle but leaves the block peak intact.
+	if !info.pair.found do return
+	if peak_count == 1 && peak_pair.found && peak_pair.swapped < info.peak[0] {
+		info.pair         = peak_pair
+		info.pair.swapped = max(next_peak, peak_pair.swapped)
+	} else {
+		info.pair.swapped = max(info.peak[0], info.pair.swapped)
+	}
+}
+
+cost_print_block :: proc(builder: ^strings.Builder, state: ^Cost_State, block: ir.Block_Id) {
+	info := &state.blocks[block]
+	cost_number(builder, "  b", i64(block))
+	cost_number(builder, " loop-depth=", i64(state.cfg.block_depths[block]))
+	cost_number(builder, " work=", i64(info.work))
+	cost_number(builder, " depth=", i64(info.depth))
+	cost_number(builder, " peak=", i64(info.peak[0]))
+	cost_number(builder, "/", i64(info.peak[1]))
+	if info.depth > 0 {
+		_, _   = strings.builder_write_string(builder, " path (consumer first):")
+		value := info.end
+
+		for value != ir.NO_VALUE {
+			cost_number(builder, " v", i64(value))
+			value = state.values[value].parent
+		}
+	}
+	_ = strings.builder_write_byte(builder, '\n')
+	if info.calls > 0 {
+		cost_number(builder, "    calls=", i64(info.calls))
+		_, _ = strings.builder_write_string(builder, "; effects unknown\n")
+	}
+	if info.loads + info.stores + info.bulk > 0 {
+		cost_number(builder, "    loads=", i64(info.loads))
+		cost_number(builder, " stores=", i64(info.stores))
+		cost_number(builder, " bulk=", i64(info.bulk))
+		_, _ = strings.builder_write_string(builder, "; no disjointness proof used\n")
+	}
+	if info.checks > 0 {
+		cost_number(builder, "    checks or possible traps=", i64(info.checks))
+		_, _ = strings.builder_write_string(builder, "; no speculation proof used\n")
+	}
+	if info.intrinsics > 0 {
+		cost_number(builder, "    intrinsics=", i64(info.intrinsics))
+		_, _ = strings.builder_write_string(builder, "; effects and constraints unmodeled\n")
+	}
+	if info.branches > 0 {
+		cost_number(builder, "    branches=", i64(info.branches))
+		_, _ = strings.builder_write_string(builder, "; edge frequencies unknown\n")
+	}
+
+	for edge in info.edges {
+		cost_number(builder, "    back edge b", i64(edge.previous))
+		cost_number(builder, ": phi v", i64(edge.phi))
+		cost_number(builder, " <- v", i64(edge.input))
+		_, _ = strings.builder_write_string(builder, "; ")
+		_, _ = strings.builder_write_string(builder, edge.evidence)
+		_    = strings.builder_write_byte(builder, '\n')
+	}
+
+	pair := info.pair
+	if !pair.found {
+		_, _ = strings.builder_write_string(builder, "    abstain: no proven independent adjacent integer pair\n")
+		return
+	}
+	choice := "keep (no lower peak)"
+	if pair.swapped < info.peak[0] do choice = "prefer swap (lower peak)"
+	cost_number(builder, "    independent integer v", i64(pair.first))
+	cost_number(builder, ",v", i64(pair.second))
+	cost_number(builder, ": block integer peak current=", i64(info.peak[0]))
+	cost_number(builder, " swapped=", i64(pair.swapped))
+	_, _ = strings.builder_write_string(builder, "; ")
+	_, _ = strings.builder_write_string(builder, choice)
+	_, _ = strings.builder_write_string(builder, "; same work and depth\n")
+}

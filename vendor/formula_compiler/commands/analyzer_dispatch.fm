@@ -1,0 +1,50 @@
+#module commands
+
+#import "std:memory"
+#import "std:vendor"
+
+// Only explicit roots select code to execute. The linked driver already owns its registry.
+analyzer_dispatch :: proc(arena: ^memory.Arena, args: []string, options: ^Commands, streams: Streams) -> (int, bool) {
+	root: string
+	settings: Analyzer_Options
+	modules: Module_Options
+	remaining: []string
+	if options.build.root != "" {
+		root     = options.build.root
+		settings = options.build.analyzers
+		modules  = options.build.modules
+	} else if len(options.migrate.paths) > 0 {
+		root      = options.migrate.paths[0]
+		remaining = options.migrate.paths[1:]
+		settings  = options.migrate.analyzers
+		modules   = options.migrate.modules
+	} else if options.check.root != "" || options.check.list_rules {
+		if options.check.list_errors || options.check.explain != "" do return 0, false
+		root     = options.check.root
+		settings = options.check.analyzers
+		modules  = options.check.modules
+	} else {
+		return 0, false
+	}
+	if options.build.no_analyzers || options.check.no_analyzers {
+		if len(settings.analyzer) == 0 && len(options.build.warning) == 0 && len(options.check.warning) == 0 &&
+		!options.check.list_rules && options.build.warnings != .Error && options.check.warnings != .Error do return 0, false
+		command_error(streams, {problem = .Analyzer, detail = "--no-analyzers cannot be combined with --analyzer, -W, --warnings error or --list-rules"})
+		return 2, true
+	}
+	if settings.no_analyzer_packs {
+		if len(settings.analyzer) == 0 do return 0, false
+		command_error(streams, {problem = .Analyzer, detail = "--analyzer and --no-analyzer-packs cannot be combined"})
+		return 2, true
+	}
+	paths, message, ok := vendor.analyzer_paths_for_roots(root, remaining, settings.analyzer, memory.arena_allocator(arena))
+	if !ok {
+		command_error(streams, {problem = .Analyzer, detail = message})
+		return 2, true
+	}
+
+	if len(paths) == 0 do return 0, false
+	collections, valid := module_collections(arena, modules, streams)
+	if !valid do return 2, true
+	return analyzer_run(arena, args, paths, streams, root, collections), true
+}

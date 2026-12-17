@@ -20,7 +20,7 @@ packet :: proc "contextless" (remaining: ^[]u8) -> (kind: Packet_Kind, payload: 
 	}
 	if length > len(body) do return .Data, "", "truncated Git packet"
 	remaining^ = body[length:]
-	payload = transmute(string)body[4:length]
+	payload    = transmute(string) body[4:length]
 	if strings.has_prefix(payload, "ERR ") do return .Data, "", "Git server refused the request"
 	return .Data, payload, ""
 }
@@ -29,17 +29,19 @@ packet :: proc "contextless" (remaining: ^[]u8) -> (kind: Packet_Kind, payload: 
 text_packet :: proc "contextless" (remaining: ^[]u8) -> (kind: Packet_Kind, line: string, problem: string) {
 	kind, line, problem = packet(remaining)
 	if problem != "" || kind != .Data do return kind, line, problem
-	if strings.has_suffix(line, "\n") do line = line[:len(line)-1]
+	if strings.has_suffix(line, "\n") do line = line[:len(line) - 1]
 	if line == "" do return kind, "", "empty Git protocol line"
-	for character in transmute([]u8)line {
+
+	for character in transmute([]u8) line {
 		if character < 32 || character == 127 do return kind, "", "control byte in Git protocol line"
 	}
+
 	return kind, line, ""
 }
 
 @(private)
 response_end :: proc "contextless" (remaining: []u8) -> bool {
-	return len(remaining) == 0 || transmute(string)remaining == "0002"
+	return len(remaining) == 0 || transmute(string) remaining == "0002"
 }
 
 // Checks the discovery body for the commands and object format used by the depth-one client.
@@ -56,6 +58,7 @@ parse_v2_capabilities :: proc "contextless" (body: []u8, max_body_bytes: int) ->
 	}
 	if first != .Data || version != "version 2" do return "expected Git protocol version 2", false
 	listed, fetch, shallow, format := false, false, false, false
+
 	for {
 		kind, line, failure := text_packet(&remaining)
 		if failure != "" do return failure, false
@@ -63,12 +66,14 @@ parse_v2_capabilities :: proc "contextless" (body: []u8, max_body_bytes: int) ->
 		if kind != .Data do return "unexpected Git discovery separator", false
 		key, value, _ := strings.cut_byte(line, '=')
 		if key == "" do return "empty Git capability name", false
-		for character in transmute([]u8)key {
+
+		for character in transmute([]u8) key {
 			if character >= 'a' && character <= 'z' do continue
 			if character >= 'A' && character <= 'Z' do continue
 			if character >= '0' && character <= '9' do continue
 			if character != '-' && character != '_' do return "bad Git capability name", false
 		}
+
 		if key == "ls-refs" {
 			if listed do return "duplicate Git ls-refs capability", false
 			listed = true
@@ -80,6 +85,7 @@ parse_v2_capabilities :: proc "contextless" (body: []u8, max_body_bytes: int) ->
 		if key == "fetch" {
 			if fetch do return "duplicate Git fetch capability", false
 			fetch = true
+
 			for value != "" {
 				feature, rest, _ := strings.cut_byte(value, ' ')
 				if feature == "shallow" do shallow = true
@@ -87,6 +93,7 @@ parse_v2_capabilities :: proc "contextless" (body: []u8, max_body_bytes: int) ->
 			}
 		}
 	}
+
 	if !response_end(remaining) do return "trailing Git discovery data", false
 	if !listed || !shallow do return "Git server lacks ls-refs or shallow fetch", false
 	return "", true
@@ -100,14 +107,17 @@ valid_reference :: proc "contextless" (name: string, prefix := false) -> bool {
 	if name == "HEAD" do return true
 	if !strings.has_prefix(name, "refs/") || !prefix && strings.has_suffix(name, ".") do return false
 	remaining := name
+
 	for {
 		part, rest, more := strings.cut_byte(remaining, '/')
 		if part == "" do return prefix && !more
 		if part[0] == '.' || (more || !prefix) && strings.has_suffix(part, ".lock") do return false
 		if strings.index_string(part, "..") >= 0 || strings.index_string(part, "@{") >= 0 do return false
-		for character in transmute([]u8)part {
+
+		for character in transmute([]u8) part {
 			if character <= 32 || character == 127 || strings.index_byte("~^:?*[\\", character) >= 0 do return false
 		}
+
 		if !more do return true
 		remaining = rest
 	}
@@ -121,43 +131,45 @@ ls_refs_request :: proc(prefix: string, allocator: Allocator) -> (body: []u8, pr
 	if !valid_reference(prefix, true) {
 		return nil, "bad Git reference prefix", false
 	}
-	length := 5 + len(argument) + len(prefix)
+	length         := 5 + len(argument) + len(prefix)
 	storage, fault := memory.allocate_bytes(len(LS_REFS_REQUEST) + length, 1, allocator)
 	if fault != .None do return nil, "cannot allocate Git reference request", false
 	builder := strings.builder_from_bytes(storage)
-	_, _ = strings.builder_write_string(&builder, LS_REFS_REQUEST[:len(LS_REFS_REQUEST)-4])
-	_, _ = strings.builder_write_hex(&builder, u64(length), 4)
-	_, _ = strings.builder_write_string(&builder, argument)
-	_, _ = strings.builder_write_string(&builder, prefix)
-	_, _ = strings.builder_write_string(&builder, "\n0000")
+	_, _     = strings.builder_write_string(&builder, LS_REFS_REQUEST[:len(LS_REFS_REQUEST) - 4])
+	_, _     = strings.builder_write_hex(&builder, u64(length), 4)
+	_, _     = strings.builder_write_string(&builder, argument)
+	_, _     = strings.builder_write_string(&builder, prefix)
+	_, _     = strings.builder_write_string(&builder, "\n0000")
 	return storage, "", true
 }
 
 @(private)
 valid_object_id :: proc "contextless" (value: string) -> bool {
-	return is_hex40(value) && value != "0000000000000000000000000000000000000000"
+	return object_id_valid(value) && value != "0000000000000000000000000000000000000000"
 }
 
 @(private)
 Listed_Reference :: struct {
 	reference: Ref,
-	target: string,
-	walk: int,
+	target:    string,
+	walk:      int,
 }
 
 @(private)
 read_references :: proc "contextless" (body: []u8, output: []Listed_Reference) -> (advertisement: Advertisement, count: int, problem: string) {
 	remaining := body
+
 	for {
 		kind, line, failure := text_packet(&remaining)
 		if failure != "" do return {}, 0, failure
 		if kind == .Flush do break
 		if kind != .Data do return {}, 0, "unexpected Git reference separator"
-		commit, fields, _ := strings.cut_byte(line, ' ')
+		commit, fields, _      := strings.cut_byte(line, ' ')
 		name, attributes, more := strings.cut_byte(fields, ' ')
 		if !valid_object_id(commit) || !valid_reference(name) do return {}, 0, "bad Git reference"
-		reference := Ref{name = name, commit = commit}
-		target := ""
+		reference := Ref {name = name, commit = commit}
+		target    := ""
+
 		for more {
 			attribute, rest, another := strings.cut_byte(attributes, ' ')
 			key, value, _ := strings.cut_byte(attribute, ':')
@@ -172,13 +184,15 @@ read_references :: proc "contextless" (body: []u8, output: []Listed_Reference) -
 			}
 			attributes, more = rest, another
 		}
+
 		if name == "HEAD" {
 			if advertisement.head_commit != "" do return {}, 0, "duplicate Git HEAD"
 			advertisement.head_commit, advertisement.head_target = commit, target
 		}
-		if len(output) != 0 do output[count] = Listed_Reference{reference = reference, target = target}
+		if len(output) != 0 do output[count] = Listed_Reference { reference = reference, target = target }
 		count += 1
 	}
+
 	if !response_end(remaining) do return {}, 0, "trailing Git reference data"
 	return advertisement, count, ""
 }
@@ -191,17 +205,20 @@ reference_less :: proc(left: Listed_Reference, right: Listed_Reference) -> bool 
 @(private)
 check_targets :: proc(listed: []Listed_Reference) -> string {
 	sort.sort_slice(listed, reference_less)
+
 	for index in 1..<len(listed) {
-		if listed[index-1].reference.name == listed[index].reference.name do return "duplicate Git reference"
+		if listed[index - 1].reference.name == listed[index].reference.name do return "duplicate Git reference"
 	}
+
 	for start in 0..<len(listed) {
 		current := start
+
 		// Zero means unvisited. An earlier walk already checked its entire suffix.
 		for listed[current].walk == 0 {
 			listed[current].walk = start + 1
 			target := listed[current].target
 			if target == "" do break
-			key := Listed_Reference{reference = Ref{name = target}}
+			key  := Listed_Reference {reference = Ref {name = target}}
 			next := sort.lower_bound(listed, key, reference_less)
 			if next == len(listed) || listed[next].reference.name != target do break
 			if listed[next].reference.commit != listed[current].reference.commit do return "Git symbolic reference disagrees with its target"
@@ -209,6 +226,7 @@ check_targets :: proc(listed: []Listed_Reference) -> string {
 			current = next
 		}
 	}
+
 	return ""
 }
 
@@ -232,7 +250,7 @@ parse_ls_refs :: proc(body: []u8, max_body_bytes: int, allocator: Allocator) -> 
 	if count > max(int) / size_of(Listed_Reference) do return {}, "Git reference table exceeds address space", false
 	storage, fault := memory.allocate_bytes(reference_count * size_of(Ref), align_of(Ref), allocator)
 	if fault != .None do return {}, "cannot allocate Git references", false
-	references := ([^]Ref)(raw_data(storage))[:reference_count]
+	references       := ([^]Ref)(raw_data(storage))[:reference_count]
 	work, work_fault := memory.allocate_bytes(count * size_of(Listed_Reference), align_of(Listed_Reference), allocator)
 	if work_fault != .None {
 		memory.free(references, allocator)
@@ -246,8 +264,10 @@ parse_ls_refs :: proc(body: []u8, max_body_bytes: int, allocator: Allocator) -> 
 		memory.free(references, allocator)
 		return {}, problem, false
 	}
+
 	// HEAD sorts before every refs/ name.
-	for entry, index in listed[count-reference_count:] do references[index] = entry.reference
+	for entry, index in listed[count - reference_count:] do references[index] = entry.reference
+
 	advertisement.refs = references
 	return advertisement, "", true
 }
@@ -259,9 +279,9 @@ fetch_request :: proc(commit: string, allocator: Allocator) -> (body: []u8, prob
 	suffix :: "\n0009done\n0000"
 	storage, fault := memory.allocate_bytes(len(prefix) + 40 + len(suffix), 1, allocator)
 	if fault != .None do return nil, "cannot allocate Git fetch request", false
-	copy(storage, transmute([]u8)prefix)
-	copy(storage[len(prefix):], transmute([]u8)commit)
-	copy(storage[len(prefix)+40:], transmute([]u8)suffix)
+	copy(storage, transmute([]u8) prefix)
+	copy(storage[len(prefix):], transmute([]u8) commit)
+	copy(storage[len(prefix) + 40:], transmute([]u8) suffix)
 	return storage, "", true
 }
 
@@ -279,6 +299,7 @@ pack_section :: proc "contextless" (body: []u8) -> (section: []u8, problem: stri
 				return nil, "bad Git shallow boundary"
 			}
 		}
+
 		kind, line, failure = text_packet(&remaining)
 		if failure != "" do return nil, failure
 	}
@@ -289,6 +310,7 @@ pack_section :: proc "contextless" (body: []u8) -> (section: []u8, problem: stri
 @(private)
 read_sideband :: proc "contextless" (section: []u8, output: []u8) -> (size: int, problem: string) {
 	remaining := section
+
 	for {
 		kind, payload, failure := packet(&remaining)
 		if failure != "" do return 0, failure
@@ -300,12 +322,13 @@ read_sideband :: proc "contextless" (section: []u8, output: []u8) -> (size: int,
 		data := payload[1:]
 		if size < 4 {
 			signature :: "PACK"
-			part := min(len(data), 4-size)
-			if data[:part] != signature[size:size+part] do return 0, "bad Git pack signature"
+			part := min(len(data), 4 - size)
+			if data[:part] != signature[size:size + part] do return 0, "bad Git pack signature"
 		}
-		if len(output) > 0 do copy(output[size:], transmute([]u8)data)
+		if len(output) > 0 do copy(output[size:], transmute([]u8) data)
 		size += len(data)
 	}
+
 	if !response_end(remaining) do return 0, "trailing Git fetch data"
 	// Even an empty SHA-1 pack has a 12-byte header and a 20-byte checksum.
 	if size < 32 do return 0, "truncated Git pack"

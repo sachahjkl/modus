@@ -1,0 +1,158 @@
+#module commands
+
+#import "base:target"
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "../buildcache"
+#import "../checker"
+
+// Resolve once before the workers start. Only the job owns the checked program.
+@(private)
+test_cache_start :: proc(arena: ^memory.Arena, run: ^Test_Run) -> bool {
+	folder   := resolve_cache_dir(arena) or_return
+	identity := compiler_identity(arena, folder) or_return
+	run.compiler_key = buildcache.cache_hash_hex(arena, identity)
+	run.cache_folder = folder
+	return len(run.compiler_key) == buildcache.CACHE_HEX_LEN
+}
+
+@(private)
+test_image_eligible :: proc(program: ^checker.Program) -> bool {
+	return program.diagnostic_count == 0 && !program.explanation_written && program.workspace_count == 0 &&
+	program.load_input_failed.load(.Relaxed) == 0 && program.loaded_file_count == 0
+}
+
+@(private = "file")
+test_image_path :: proc(arena: ^memory.Arena, program: ^checker.Program, run: ^Test_Run, root, harness: string) -> string {
+	settings := &run.settings
+	if len(run.compiler_key) != buildcache.CACHE_HEX_LEN || run.write_ir || settings.list_walks ||
+	settings.worker_code_bytes != 0 || settings.schedule_seed != 0 || settings.lowering_sweep ||
+	!test_image_eligible(program) do return ""
+
+	for &file, index in program.files[:program.file_count] {
+		if file.source_input && file.origin_file == checker.File_Id(index) && source_has_generation(&file) do return ""
+	}
+
+	for collection in program.collections[:program.collection_count] {
+		if collection.origin == .Vendor && collection.vendor_used do return ""
+	}
+
+	options, ok := compute_build_options_hash(arena, settings.target, settings.os_minimum, settings.release,
+		settings.no_simd, settings_machine(settings), false, "", settings.library, settings.collections, settings.defines)
+	if !ok do return ""
+	buildcache.cache_hash_string(&options, run.compiler_key)
+	buildcache.cache_hash_string(&options, sys_get_cwd(arena))
+	buildcache.cache_hash_string(&options, root)
+	// Synthetic files do not appear in the ordinary source hash.
+	buildcache.cache_hash_string(&options, harness)
+	key := compute_program_content_key(arena, options, program)
+	if len(key) != buildcache.CACHE_HEX_LEN do return ""
+	if run.closed.count > 0 {
+		// Fixed-width digests frame the complete checked inputs, including
+		// compiler-supplied source and the ordered runner.
+		hash := blake3.init()
+		blake3.update(&hash, transmute([]u8) key)
+
+		for &file in program.files[:program.file_count] {
+			path_digest   := blake3.hash(file.path)
+			source_digest := blake3.hash(file.ast.source)
+			blake3.update(&hash, path_digest)
+			blake3.update(&hash, source_digest)
+		}
+
+		hex := blake3.digest_hex(blake3.final(&hash))
+		return strings.concatenate({run.cache_folder, "/test_", transmute(string) hex[:], ".bin"}, memory.arena_allocator(arena)) or_else ""
+	}
+	return strings.concatenate({run.cache_folder, "/test_", key, ".bin"}, memory.arena_allocator(arena)) or_else ""
+}
+
+@(private = "file")
+test_image_digest :: proc(path: string, bytes: []u8) -> blake3.Digest {
+	hash := blake3.init()
+	blake3.update(&hash, transmute([]u8) path)
+	blake3.update(&hash, bytes)
+	return blake3.final(&hash)
+}
+
+@(private = "file")
+test_image_note :: proc(run: ^Test_Run, message: string) {
+	if run.explain_reuse && run.cache != .Auto && run.cache != .Never {
+		run.image_note = message
+	}
+}
+
+@(private)
+test_prepare_image :: proc(arena: ^memory.Arena, program: ^checker.Program, run: ^Test_Run, root, harness, output: string) -> bool {
+	start := os.monotonic_nanoseconds() if run.closed.count > 0 else i64(0)
+	path  := test_image_path(arena, program, run, root, harness)
+	if run.closed.count > 0 do run.suite.key_ns = os.monotonic_nanoseconds() - start
+	if path == "" {
+		test_image_note(run, "  executable: not cached\n")
+		return emit_host_executable(arena, program, output, run.settings.release, run.settings.no_simd)
+	}
+	header :: size_of(blake3.Digest)
+	record, failure := os.read_entire_file(path, memory.arena_allocator(arena))
+	found := failure == .None
+	if run.cache == .Verify && !found && failure != .Not_Found {
+		test_write(run, "--cache verify: cannot read the cached test executable\n")
+		return false
+	}
+	previous: []u8
+	if found && len(record) > header {
+		image := record[header:]
+		if run.closed.count > 0 do start = os.monotonic_nanoseconds()
+		digest := test_image_digest(path, image)
+		if run.closed.count > 0 {
+			run.suite.key_ns += os.monotonic_nanoseconds() - start
+			run.closed.digest = digest
+		}
+		if memory.bytes_equal(record[:header], digest) do previous = image
+	}
+	if run.cache == .Always && len(previous) != 0 && checker.sys_write_file(arena, output, previous, target.OS == .Linux) {
+		if run.closed.count > 0 {
+			run.closed.storable = true
+			run.closed.restored = true
+		}
+		test_image_note(run, "  executable: reused after checking\n")
+		return true
+	}
+	emitted: Executable_Output
+	if !emit_host_executable(arena, program, output, run.settings.release, run.settings.no_simd, &emitted) do return false
+	if emitted.linked || len(emitted.bytes) == 0 || !test_image_eligible(program) {
+		test_image_note(run, "  executable: not cached\n")
+		return true
+	}
+	if run.cache == .Verify && found {
+		if !memory.bytes_equal(previous, emitted.bytes) {
+			test_write(run, "--cache verify: the test executable differs from the cache\n")
+			return false
+		}
+		test_image_note(run, "  executable: verified\n")
+		if run.closed.count > 0 do run.closed.storable = true
+		return true
+	}
+	if run.closed.count > 0 do start = os.monotonic_nanoseconds()
+	digest := test_image_digest(path, emitted.bytes)
+	if run.closed.count > 0 do run.suite.key_ns += os.monotonic_nanoseconds() - start
+	data, allocated := memory.arena_allocate_bytes_uninitialized(arena, header + len(emitted.bytes), 1)
+	if allocated {
+		copy(data[:header], digest[:])
+		copy(data[header:], emitted.bytes)
+		if cache_write_file_atomic(arena, path, data) {
+			if run.closed.count > 0 && failure == .Not_Found {
+				run.closed.digest   = digest
+				run.closed.storable = true
+			}
+			test_image_note(run, "  executable: stored\n")
+			return true
+		}
+	}
+	test_image_note(run, "  executable: not stored\n")
+	if run.cache == .Verify {
+		test_write(run, "--cache verify: cannot store the test executable\n")
+		return false
+	}
+	return true
+}

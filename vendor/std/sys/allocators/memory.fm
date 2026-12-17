@@ -1,0 +1,11 @@
+#module allocators
+
+// Allocates size bytes of zero-initialized read-write virtual memory from the OS.
+memory_allocate :: proc(size: int) -> (bytes: []u8, ok: bool) {
+	return platform_memory_allocate(size)
+}
+
+// Releases a memory region previously returned by `memory_allocate`.
+memory_free :: proc(bytes: []u8) -> bool {
+	return platform_memory_free(bytes)
+}

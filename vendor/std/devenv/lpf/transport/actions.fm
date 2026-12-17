@@ -1,0 +1,46 @@
+#module transport
+
+#import "std:devenv/actions"
+wire :: #import "../wire"
+
+// Choose the first request for a selected action and scope.
+action_resolution_kind :: proc "contextless" (
+	action: wire.Action_Item, scope: actions.Action_Scope, negotiated_caps: u32,
+) -> (wire.Msg_Kind, bool) {
+	if negotiated_caps & wire.CAP_ACTIONS == 0 || !(scope in action.scopes) do return .Resolve_Action, false
+	if scope == .Occurrence && action.requires_targets {
+		return .Discover_Action_Targets, wire.action_targets_enabled(negotiated_caps)
+	}
+	return .Resolve_Action, true
+}
+
+@(private = "file")
+action_query_slot :: proc "contextless" (kind: wire.Msg_Kind) -> (wire.Query_Slot, bool) {
+	if kind == .Query_Actions do return .Actions, true
+	if kind == .Resolve_Action || kind == .Discover_Action_Targets || kind == .Resolve_Targeted_Action do return .Resolve_Action, true
+	return .Actions, false
+}
+
+// Call before computing a result and again before publication. Check the full document ID and revision in the document store.
+action_request_status :: proc "contextless" (channel: ^Channel, request: wire.Msg_Header, negotiated_caps: u32) -> wire.Status_Code {
+	slot, known := action_query_slot(request.kind)
+	if !known || channel == nil || channel.ctrl == nil || request.flags != 0 || request.req_id == 0 ||
+	request.doc_id & 0x0000_fc00 != 0 do return .Bad_Request
+	if negotiated_caps & wire.CAP_ACTIONS == 0 do return .Unsupported
+	if (request.kind == .Discover_Action_Targets || request.kind == .Resolve_Targeted_Action) &&
+	!wire.action_targets_enabled(negotiated_caps) do return .Unsupported
+	if wire.req_is_cancelled(channel.ctrl, request.req_id) || wire.query_is_stale(channel.ctrl, slot, request.req_id) do return .Cancelled
+	if wire.doc_is_stale(channel.ctrl, request.doc_id, request.rev) do return .Stale
+	return .Ok
+}
+
+// Record completion after accepting a match so a duplicate result cannot complete the request a second time.
+action_response_matches :: proc "contextless" (channel: ^Channel, request, response: wire.Msg_Header, negotiated_caps: u32) -> bool {
+	if action_request_status(channel, request, negotiated_caps) != .Ok do return false
+	if response.flags != wire.FLAG_FINAL || response.req_id != request.req_id ||
+	response.doc_id != request.doc_id || response.rev != request.rev do return false
+	if response.kind == .Error_Response do return true
+	if request.kind == .Query_Actions do return response.kind == .Actions_Result
+	if request.kind == .Discover_Action_Targets do return response.kind == .Action_Targets_Result || response.kind == .Action_Result
+	return response.kind == .Action_Result
+}

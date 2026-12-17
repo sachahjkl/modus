@@ -10,13 +10,13 @@ Shm_Mapping :: struct {
 
 shm_create :: proc(size: u64) -> (m: Shm_Mapping, ok: bool) {
 	_ = size
-	return Shm_Mapping{fd = -1}, false
+	return Shm_Mapping {fd = -1}, false
 }
 
 shm_attach_fd :: proc(fd: i32, size: u64) -> (m: Shm_Mapping, ok: bool) {
 	_ = fd
 	_ = size
-	return Shm_Mapping{fd = -1}, false
+	return Shm_Mapping {fd = -1}, false
 }
 
 shm_close_fd :: proc(m: ^Shm_Mapping) {
@@ -26,7 +26,7 @@ shm_close_fd :: proc(m: ^Shm_Mapping) {
 shm_destroy :: proc(m: ^Shm_Mapping) {
 	if m != nil {
 		m.buf = nil
-		m.fd = -1
+		m.fd  = -1
 	}
 }
 

@@ -1,0 +1,317 @@
+#module commands
+
+#import "base:target"
+#import "std:bytes"
+#import "std:collections"
+#import "std:hash/blake3"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:vendor"
+#import "../checker"
+
+Analyzer_Snapshot :: struct {
+	root:     string,
+	compiler: string,
+	compiler_path: string,
+	fingerprint:   string,
+	packs:         []string,
+	inputs:        []string,
+	program:       ^checker.Program,
+	settings:      Compile_Settings,
+}
+
+@(private = "file")
+Analyzer_Inputs :: struct {
+	hash:  blake3.Hasher,
+	paths: collections.Array(string),
+	seen:  collections.Map(string, bool),
+}
+
+@(private = "file")
+analyzer_input_size :: proc(hash: ^blake3.Hasher, value: u64) {
+	storage: [size_of(u64)]u8
+	writer := bytes.writer_make(storage)
+	_       = bytes.write_u64_le(&writer, value)
+	blake3.update(hash, storage)
+}
+
+@(private = "file")
+analyzer_input_bytes :: proc(hash: ^blake3.Hasher, value: []u8) {
+	analyzer_input_size(hash, u64(len(value)))
+	blake3.update(hash, value)
+}
+
+@(private = "file")
+analyzer_input_text :: proc(hash: ^blake3.Hasher, value: string) {
+	analyzer_input_bytes(hash, transmute([]u8) value)
+}
+
+@(private = "file")
+analyzer_input_watch :: proc(inputs: ^Analyzer_Inputs, path: string) -> bool {
+	if path == "" do return true
+	if _, present := collections.map_get(&inputs.seen, path); present do return true
+	return collections.map_set(&inputs.seen, path, true) == .None &&
+	collections.array_append(&inputs.paths, path) == .None
+}
+
+@(private = "file")
+analyzer_input_path :: proc(inputs: ^Analyzer_Inputs, role, spelled, resolved: string) -> bool {
+	analyzer_input_text(&inputs.hash, role)
+	analyzer_input_text(&inputs.hash, spelled)
+	analyzer_input_text(&inputs.hash, resolved)
+	return analyzer_input_watch(inputs, spelled) && analyzer_input_watch(inputs, resolved)
+}
+
+@(private = "file")
+analyzer_input_file :: proc(inputs: ^Analyzer_Inputs, role, spelled, resolved: string, data: []u8) -> bool {
+	if !analyzer_input_path(inputs, role, spelled, resolved) do return false
+	analyzer_input_bytes(&inputs.hash, data)
+	return true
+}
+
+@(private = "file")
+analyzer_compiler_digest :: proc(allocator: Allocator) -> (string, bool) {
+	file, opened := executable_open()
+	if !opened do return "", false
+	defer _ = os.close(file)
+	before, known := executable_status(file)
+	if !known || before.size <= 0 do return "", false
+	hash := blake3.init()
+	buffer: [32768]u8
+
+	for offset := i64(0); offset < before.size; {
+		limit := min(i64(len(buffer)), before.size - offset)
+		count, problem := os.read_at(file, buffer[:int(limit)], offset)
+		if problem != .None || count <= 0 do return "", false
+		blake3.update(&hash, buffer[:count])
+		offset += i64(count)
+	}
+
+	after, still_known := executable_status(file)
+	if !still_known || !executable_status_equal(before, after) do return "", false
+	digest := vendor.pins_format_hash(blake3.final(&hash), allocator)
+	return digest, digest != ""
+}
+
+@(private = "file")
+analyzer_capture_resources :: proc(program: ^checker.Program, streams: Streams) -> bool {
+	allocator := memory.arena_allocator(program.arena)
+
+	for index in u32(0)..<program.file_count {
+		file := &program.files[index]
+		if !strings.contains(file.ast.source, "#load") do continue
+
+		for node in file.ast.nodes[:file.ast.node_count] {
+			if node.kind != .Expr_Directive do continue
+			if lexer.token_text(file.ast.source, file.ast.tokens[node.token]) != "#load" do continue
+			if node.a == parser.NO_NODE || file.ast.nodes[node.a].kind != .Expr_String {
+				_ = analyzer_failure(streams, "the native analyzer has a nonliteral #load in ", file.path)
+				return false
+			}
+			argument := file.ast.nodes[node.a]
+			resource, decoded := lexer.unescape_string(lexer.token_text(file.ast.source, file.ast.tokens[argument.token]), allocator)
+			if !decoded {
+				_ = analyzer_failure(streams, "cannot decode the native analyzer #load path in ", file.path)
+				return false
+			}
+			if _, read := checker.program_read_load_file(program.arena, program, checker.File_Id(index), resource); !read {
+				_ = analyzer_failure(streams, "cannot capture native analyzer resource ", resource)
+				return false
+			}
+		}
+	}
+
+	program.sealed_inputs = true
+	return true
+}
+
+@(private = "file")
+analyzer_capture_graph :: proc(snapshot: ^Analyzer_Snapshot, inputs: ^Analyzer_Inputs) -> bool {
+	program  := snapshot.program
+	pins     := checker.path_join(program.arena, snapshot.root, "pins.lex")
+	contract := &program.std_contract_input
+	if !analyzer_input_file(inputs, "pins", pins, program.pins_resolved_path, program.pins_raw_bytes) do return false
+	if !analyzer_input_file(inputs, "base contract", contract.path, contract.resolved_path, contract.bytes) do return false
+
+	for index in u32(0)..<program.collection_count {
+		collection := &program.collections[index]
+		if !collection.vendor_used do continue
+		descriptor := checker.path_join(program.arena, collection.path, "collections.lex")
+		if !analyzer_input_file(inputs, "collection descriptor", descriptor, collection.dependency.descriptor, collection.dependency.descriptor_bytes) do return false
+		if !analyzer_input_watch(inputs, collection.path) do return false
+	}
+
+	for index in u32(0)..<program.module_count {
+		module := &program.modules[index]
+		analyzer_input_text(&inputs.hash, "module")
+		analyzer_input_text(&inputs.hash, module.path)
+		analyzer_input_text(&inputs.hash, module.output_path)
+		analyzer_input_text(&inputs.hash, module.collection)
+		analyzer_input_size(&inputs.hash, u64(module.file_count))
+		if module.resolved_folder != "" {
+			if !analyzer_input_path(inputs, "module directory", module.path, module.resolved_folder) do return false
+		}
+	}
+
+	for index in u32(0)..<program.file_count {
+		file := &program.files[index]
+		if file.resolved_path == "" {
+			if index != 0 && file.source_input do return false
+			if !analyzer_input_file(inputs, "synthetic source", "", "", transmute([]u8) file.ast.source) do return false
+		} else {
+			if !analyzer_input_file(inputs, "source", file.path, file.resolved_path, transmute([]u8) file.ast.source) ||
+			!analyzer_input_watch(inputs, checker.path_folder(file.path)) ||
+			!analyzer_input_watch(inputs, checker.path_folder(file.resolved_path)) do return false
+		}
+	}
+
+	for index in u32(0)..<program.import_count {
+		binding := &program.imports[index]
+		analyzer_input_text(&inputs.hash, "import")
+		analyzer_input_size(&inputs.hash, u64(binding.file_index))
+		analyzer_input_size(&inputs.hash, u64(binding.target_module))
+		analyzer_input_text(&inputs.hash, binding.alias)
+	}
+
+	for index in u32(0)..<program.loaded_file_count {
+		file := &program.loaded_files[index]
+		if file.resolved_path == "" || !analyzer_input_file(inputs, "resource", file.path, file.resolved_path, file.bytes) ||
+		!analyzer_input_watch(inputs, checker.path_folder(file.path)) ||
+		!analyzer_input_watch(inputs, checker.path_folder(file.resolved_path)) do return false
+	}
+
+	return true
+}
+
+// Discovers the native pack inputs without evaluation. The caller must compare the grant before checking this program.
+analyzer_snapshot :: proc(arena: ^memory.Arena, root: string, streams: Streams) -> (^Analyzer_Snapshot, bool) {
+	allocator := memory.arena_allocator(arena)
+	snapshot, allocation_error := memory.new(Analyzer_Snapshot, allocator)
+	if allocation_error != .None do return nil, false
+	canonical, root_error := os.canonical_path(root, allocator)
+	if root_error != .None || !os.is_dir(canonical) {
+		_ = analyzer_failure(streams, "cannot resolve native analyzer project folder ", root)
+		return nil, false
+	}
+	snapshot.root  = canonical
+	manifest_path := checker.path_join(arena, canonical, "lexicon.lex")
+	manifest_bytes, resolved_manifest, manifest_read := os.read_regular_file(manifest_path, allocator)
+	if manifest_read != .None {
+		_ = analyzer_failure(streams, "cannot capture native analyzer project manifest ", manifest_path)
+		return nil, false
+	}
+	manifest, problem, parsed := vendor.lexicon_parse(manifest_path, transmute(string) manifest_bytes, allocator)
+	if !parsed {
+		_ = analyzer_failure(streams, problem, "")
+		return nil, false
+	}
+	locks := collections.array_make(vendor.Analyzer_Lock, 0, allocator)
+	packs, detail, resolved_packs := vendor.analyzer_manifest_paths(canonical, &manifest, &locks, allocator)
+	if !resolved_packs {
+		_ = analyzer_failure(streams, detail, "")
+		return nil, false
+	}
+	snapshot.packs = packs
+
+	executable, executable_error := os.executable_path(allocator)
+	if executable_error != .None do return nil, false
+	snapshot.compiler_path, executable_error = os.canonical_path(executable, allocator)
+	if executable_error != .None do return nil, false
+	compiler         := analyzer_compiler_digest(allocator) or_return
+	snapshot.compiler = compiler
+
+	settings := host_settings_make(arena, {}, {}, {}, {threads = 1}, streams) or_return
+	library_spelling, library_location_error := os.absolute_path(settings.library, allocator)
+	if library_location_error != .None do return nil, false
+	source_spelling, source_location_error := os.absolute_path(settings.source, allocator)
+	if source_location_error != .None do return nil, false
+	library_path, library_error := os.canonical_path(library_spelling, allocator)
+	if library_error != .None do return nil, false
+	source_path, source_error := os.canonical_path(source_spelling, allocator)
+	if source_error != .None do return nil, false
+	settings.library       = library_path
+	settings.source        = source_path
+	settings.analysis_pack = {}
+	snapshot.settings      = settings
+
+	driver_source, _ := analyzer_driver_source(arena, packs, provider = true) or_return
+	snapshot.program, allocation_error = memory.new(checker.Program, allocator)
+	if allocation_error != .None do return nil, false
+	compiled := snapshot.program
+	initialized: bool
+	compiled^, initialized = checker.program_create(arena)
+	if !initialized do return nil, false
+	keep := false
+	defer if !keep do checker.program_destroy(compiled)
+	apply_cli_options(compiled, &snapshot.settings)
+	compiled.capture_inputs      = true
+	compiled.analysis_disabled   = true
+	compiled.demand_driven       = true
+	compiled.workspace_emit_hook = nil
+	// No file can replace the driver between approval and compilation.
+	driver_path := "<formula-lpf-analyzer>.fm"
+	overrides, override_error := memory.make_slice(checker.Source_Override, 1, allocator)
+	if override_error != .None do return nil, false
+	overrides[0]       = checker.Source_Override {path = driver_path, source = transmute(string) driver_source}
+	compiled.overrides = overrides
+	if !checker.load_program(compiled, driver_path, project_anchor = canonical) || compiled.project_root != canonical {
+		_ = analyzer_failure(streams, "cannot load the native analyzer input graph for ", canonical)
+		report_errors(streams, compiled, "")
+		return nil, false
+	}
+	if !analyzer_capture_resources(compiled, streams) do return nil, false
+
+	inputs := Analyzer_Inputs {
+		hash  = blake3.init(),
+		paths = collections.array_make(string, int(compiled.file_count), allocator),
+		seen  = collections.map_make(string, bool, int(compiled.file_count), allocator),
+	}
+	analyzer_input_text(&inputs.hash, "formula native LPF packs v1")
+	analyzer_input_size(&inputs.hash, u64(target.OS))
+	analyzer_input_size(&inputs.hash, u64(target.ARCH))
+	analyzer_input_size(&inputs.hash, u64(settings.target))
+	analyzer_input_size(&inputs.hash, u64(settings.architecture))
+	analyzer_input_size(&inputs.hash, u64(settings_machine(&snapshot.settings).level))
+	analyzer_input_size(&inputs.hash, settings.os_minimum)
+	analyzer_input_size(&inputs.hash, u64(settings.release))
+	analyzer_input_size(&inputs.hash, u64(settings.no_simd))
+	analyzer_input_text(&inputs.hash, canonical)
+	analyzer_input_text(&inputs.hash, compiler)
+	if !analyzer_input_watch(&inputs, canonical) ||
+	!analyzer_input_path(&inputs, "compiler", executable, snapshot.compiler_path) ||
+	!analyzer_input_path(&inputs, "stdlib folder", library_spelling, settings.library) ||
+	!analyzer_input_path(&inputs, "compiler source folder", source_spelling, settings.source) ||
+	!analyzer_input_file(&inputs, "manifest", manifest_path, resolved_manifest, manifest_bytes) do return nil, false
+	analyzer_input_size(&inputs.hash, u64(len(packs)))
+
+	for pack in packs {
+		analyzer_input_text(&inputs.hash, pack)
+		if !analyzer_input_watch(&inputs, pack) do return nil, false
+	}
+
+	for requested in manifest.analyzers {
+		if !analyzer_input_watch(&inputs, checker.path_join(arena, canonical, requested)) do return nil, false
+	}
+
+	for lock in locks.data[:locks.count] {
+		if lock.path == checker.path_join(arena, canonical, "pins.lex") &&
+		(lock.resolved != compiled.pins_resolved_path || !memory.bytes_equal(lock.bytes, compiled.pins_raw_bytes)) {
+			_ = analyzer_failure(streams, "the native analyzer lock changed during inspection: ", lock.path)
+			return nil, false
+		}
+		if !analyzer_input_file(&inputs, "pack lock", lock.path, lock.resolved, lock.bytes) do return nil, false
+	}
+
+	if !analyzer_capture_graph(snapshot, &inputs) {
+		_ = analyzer_failure(streams, "cannot capture the native analyzer input graph for ", canonical)
+		return nil, false
+	}
+	snapshot.inputs      = inputs.paths.data[:inputs.paths.count]
+	snapshot.fingerprint = vendor.pins_format_hash(blake3.final(&inputs.hash), allocator)
+	keep = snapshot.fingerprint != ""
+	if !keep do return nil, false
+	return snapshot, true
+}

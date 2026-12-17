@@ -4,6 +4,7 @@
 // Set-Cookie helpers. Zero OS imports and zero hidden allocations.
 
 #import "std:strings"
+#import "std:text/strconv"
 
 // Parsed components of an absolute HTTP/HTTPS/WS/WSS URL.
 Parsed_Url :: struct {
@@ -29,42 +30,44 @@ parse_url :: proc "contextless" (raw: string) -> (parsed: Parsed_Url, ok: bool) 
 	sep := strings.index(raw, "://")
 	if sep <= 0 do return {}, false
 	scheme := raw[:sep]
-	rest := raw[sep + 3:]
+	rest   := raw[sep + 3:]
 	if len(rest) == 0 do return {}, false
 
 	// Strip optional fragment first.
 	fragment := ""
 	if hash := strings.index_byte(rest, '#'); hash >= 0 {
 		fragment = rest[hash + 1:]
-		rest = rest[:hash]
+		rest     = rest[:hash]
 	}
 
 	// Split authority from path/query.
 	authority_end := len(rest)
-	for index in 0 ..< len(rest) {
+
+	for index in 0..<len(rest) {
 		ch := rest[index]
 		if ch == '/' || ch == '?' {
 			authority_end = index
 			break
 		}
 	}
+
 	authority := rest[:authority_end]
-	tail := rest[authority_end:]
+	tail      := rest[authority_end:]
 	if len(authority) == 0 do return {}, false
 
 	// Reject userinfo or whitespace in authority for security.
-	for index in 0 ..< len(authority) {
+	for index in 0..<len(authority) {
 		ch := authority[index]
 		if ch <= 0x20 || ch >= 0x7F || ch == '@' do return {}, false
 	}
 
-	host := authority
-	port := u16(0)
+	host     := authority
+	port     := u16(0)
 	has_port := false
 	if authority[0] == '[' {
 		close_bracket := strings.index_byte(authority, ']')
 		if close_bracket <= 1 do return {}, false
-		host = authority[1:close_bracket]
+		host   = authority[1:close_bracket]
 		after := authority[close_bracket + 1:]
 		if len(after) > 0 {
 			if after[0] != ':' || len(after) < 2 do return {}, false
@@ -83,7 +86,7 @@ parse_url :: proc "contextless" (raw: string) -> (parsed: Parsed_Url, ok: bool) 
 		}
 	}
 
-	path := "/"
+	path  := "/"
 	query := ""
 	if len(tail) > 0 {
 		if tail[0] == '?' {
@@ -94,7 +97,7 @@ parse_url :: proc "contextless" (raw: string) -> (parsed: Parsed_Url, ok: bool) 
 		}
 	}
 
-	return Parsed_Url{
+	return Parsed_Url {
 		scheme   = scheme,
 		host     = host,
 		port     = port,
@@ -109,11 +112,13 @@ parse_url :: proc "contextless" (raw: string) -> (parsed: Parsed_Url, ok: bool) 
 parse_port_u16 :: proc "contextless" (text: string) -> (port: u16, ok: bool) {
 	if len(text) == 0 || len(text) > 5 do return 0, false
 	value := 0
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		ch := text[index]
 		if ch < '0' || ch > '9' do return 0, false
 		value = value * 10 + int(ch - '0')
 	}
+
 	if value <= 0 || value > 65535 do return 0, false
 	return u16(value), true
 }
@@ -129,9 +134,10 @@ hex_nibble :: proc "contextless" (ch: u8) -> (value: u8, ok: bool) {
 // Percent-decodes `source` into `destination`, returning the decoded string slice.
 @(require_results)
 percent_decode_into :: proc "contextless" (destination: []u8, source: string, plus_as_space: bool = false) -> (decoded: string, ok: bool) {
-	bytes := transmute([]u8)source
+	bytes   := transmute([]u8) source
 	out_len := 0
-	index := 0
+	index   := 0
+
 	for index < len(bytes) {
 		if out_len >= len(destination) do return "", false
 		ch := bytes[index]
@@ -142,18 +148,19 @@ percent_decode_into :: proc "contextless" (destination: []u8, source: string, pl
 			if !hi_ok || !lo_ok do return "", false
 			destination[out_len] = (hi << 4) | lo
 			out_len += 1
-			index += 3
+			index   += 3
 		} else if plus_as_space && ch == '+' {
 			destination[out_len] = ' '
 			out_len += 1
-			index += 1
+			index   += 1
 		} else {
 			destination[out_len] = ch
 			out_len += 1
-			index += 1
+			index   += 1
 		}
 	}
-	return transmute(string)destination[:out_len], true
+
+	return transmute(string) destination[:out_len], true
 }
 
 // Stateful zero-allocation iterator over `key=value&...` query strings.
@@ -162,11 +169,12 @@ Query_Iterator :: struct {
 }
 
 query_iterator_make :: proc "contextless" (query: string) -> Query_Iterator {
-	return Query_Iterator{remaining = query}
+	return Query_Iterator {remaining = query}
 }
 
 query_next :: proc "contextless" (iterator: ^Query_Iterator) -> (key: string, value: string, ok: bool) {
 	if iterator == nil || len(iterator.remaining) == 0 do return "", "", false
+
 	for len(iterator.remaining) > 0 {
 		segment := iterator.remaining
 		if amp := strings.index_byte(segment, '&'); amp >= 0 {
@@ -181,12 +189,14 @@ query_next :: proc "contextless" (iterator: ^Query_Iterator) -> (key: string, va
 		}
 		return segment, "", true
 	}
+
 	return "", "", false
 }
 
 // Returns the first raw value for `key` in a query string.
 query_get :: proc "contextless" (query: string, key: string) -> (value: string, found: bool) {
 	iter := query_iterator_make(query)
+
 	for {
 		k, v, ok := query_next(&iter)
 		if !ok do return "", false
@@ -200,11 +210,12 @@ Cookie_Iterator :: struct {
 }
 
 cookie_iterator_make :: proc "contextless" (header_value: string) -> Cookie_Iterator {
-	return Cookie_Iterator{remaining = header_value}
+	return Cookie_Iterator {remaining = header_value}
 }
 
 cookie_next :: proc "contextless" (iterator: ^Cookie_Iterator) -> (name: string, value: string, ok: bool) {
 	if iterator == nil || len(iterator.remaining) == 0 do return "", "", false
+
 	for len(iterator.remaining) > 0 {
 		segment := iterator.remaining
 		if semi := strings.index_byte(segment, ';'); semi >= 0 {
@@ -217,19 +228,21 @@ cookie_next :: proc "contextless" (iterator: ^Cookie_Iterator) -> (name: string,
 		if len(trimmed) == 0 do continue
 		eq := strings.index_byte(trimmed, '=')
 		if eq <= 0 do continue
-		cookie_name := trim_ows(trimmed[:eq])
+		cookie_name  := trim_ows(trimmed[:eq])
 		cookie_value := trim_ows(trimmed[eq + 1:])
 		if len(cookie_value) >= 2 && cookie_value[0] == '"' && cookie_value[len(cookie_value) - 1] == '"' {
-			cookie_value = cookie_value[1 : len(cookie_value) - 1]
+			cookie_value = cookie_value[1:len(cookie_value) - 1]
 		}
 		return cookie_name, cookie_value, true
 	}
+
 	return "", "", false
 }
 
 // Looks up a cookie by exact name in the value of a Cookie header.
 cookie_get :: proc "contextless" (header_value: string, name: string) -> (value: string, found: bool) {
 	iter := cookie_iterator_make(header_value)
+
 	for {
 		k, v, ok := cookie_next(&iter)
 		if !ok do return "", false
@@ -278,7 +291,7 @@ write_set_cookie :: proc "contextless" (destination: []u8, cookie: Set_Cookie) -
 		if age < 0 {
 			if !write_string(destination, &cursor, "0") do return "", false
 		} else {
-			if !write_uint_dec(destination, &cursor, u64(age)) do return "", false
+			if !strconv.write_u64_at(destination, &cursor, u64(age)) do return "", false
 		}
 	}
 	if cookie.secure {
@@ -289,9 +302,9 @@ write_set_cookie :: proc "contextless" (destination: []u8, cookie: Set_Cookie) -
 	}
 	switch cookie.same_site {
 	case .None_Unset:
-	case .Lax:        if !write_string(destination, &cursor, "; SameSite=Lax") do return "", false
-	case .Strict:     if !write_string(destination, &cursor, "; SameSite=Strict") do return "", false
+	case .Lax: if !write_string(destination, &cursor, "; SameSite=Lax") do return "", false
+	case .Strict: if !write_string(destination, &cursor, "; SameSite=Strict") do return "", false
 	case .None_Cross: if !write_string(destination, &cursor, "; SameSite=None") do return "", false
 	}
-	return transmute(string)destination[:cursor], true
+	return transmute(string) destination[:cursor], true
 }

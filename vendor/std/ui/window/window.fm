@@ -1,0 +1,218 @@
+#module window
+
+#import "base:target"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
+#import "std:render"
+#import "std:strings"
+#import "std:ui"
+
+Backend :: enum { Auto, Wayland, X11, Win32 }
+
+@(private)
+logical_coordinate :: proc(pixel: int, scale: f64) -> int {
+	// A pointer just outside the left or top edge must remain outside.
+	return int(math.floor_f64(math.clamp(f64(pixel) / scale, -2147483648, 2147483647)))
+}
+
+@(private)
+Host :: struct {
+	zoom:         ^Atomic(u32),
+	native_scale: int,
+	parent, child: ^Host,
+	title:         string,
+	closing:       bool,
+	allocator:     Allocator,
+	state:         ui.Context,
+	renderer:      render.Renderer,
+	driver:        render.Driver,
+	direct, failed: bool,
+	pixels:         []u32,
+	width, height, refresh_milliseconds: int,
+	scale:   f64,
+	backend: Backend,
+	draw:    proc(state: ^ui.Context) -> bool,
+}
+
+@(private)
+dispatch :: proc(host: ^Host, event: ui.Event) -> bool {
+	if host.child != nil && event.kind != .Blur && event.kind != .Tick do return true
+	if host.zoom != nil && host.child == nil {
+		percent, handled := ui.zoom_input(host.state.zoom_percent, event)
+		if handled {
+			if event.kind == .Wheel {
+				host.state.x = event.x
+				host.state.y = event.y
+			}
+			host.zoom.store(u32(percent), .Release)
+			update_scale(host)
+			return true
+		}
+	}
+	ui.begin(&host.state, nil, event)
+	keep_open := host.draw(&host.state) && (host.parent == nil || !ui.shortcut(&host.state, .Escape))
+	ui.end(&host.state)
+	host.failed = host.state.error != .None
+	return keep_open && !host.failed
+}
+
+@(private)
+modal_frame :: proc(renderer: ^render.Renderer, color: ui.Color) {
+	width, height := renderer.width, renderer.height
+	if width <= 4 || height <= 4 {
+		render.fill_rectangle(renderer, {0, 0, width, height}, color)
+		return
+	}
+	render.fill_rectangle(renderer, {0, 0, width, 2}, color)
+	render.fill_rectangle(renderer, {0, height - 2, width, height}, color)
+	render.fill_rectangle(renderer, {0, 2, 2, height - 2}, color)
+	render.fill_rectangle(renderer, {width - 2, 2, width, height - 2}, color)
+}
+
+@(private)
+paint :: proc(host: ^Host) -> bool {
+	update_scale(host)
+	ui.begin(&host.state, &host.renderer)
+	keep_open := host.draw(&host.state)
+	ui.end(&host.state)
+	host.failed = host.state.error != .None
+	if host.failed do return false
+	if host.parent != nil do modal_frame(&host.renderer, host.state.theme.modal_border)
+	if !keep_open do return false
+	if host.direct {
+		host.failed = !render.present(&host.renderer)
+		return !host.failed
+	}
+	bytes      := ([^]u8)(raw_data(host.pixels))[:len(host.pixels) * 4]
+	host.failed = !render.write_bgra8(&host.renderer, bytes)
+	return !host.failed
+}
+
+@(private)
+initialize :: proc(host: ^Host, title: string, width, height: int, draw: proc(state: ^ui.Context) -> bool, allocator: Allocator, backend: Backend, scale: f64, refresh_milliseconds: int) -> bool {
+	if !(scale > 0) || refresh_milliseconds < 0 || refresh_milliseconds > 2147483647 do return false
+	// Native surface dimensions are signed 32-bit values. Check both byte counts before allocation.
+	if draw == nil || width <= 0 || height <= 0 || width > 2147483647 || height > 2147483647 do return false
+	if f64(width) * scale > 2147483647 || f64(height) * scale > 2147483647 do return false
+	host.width  = int(math.ceiling_f64(f64(width) * scale))
+	host.height = int(math.ceiling_f64(f64(height) * scale))
+	if width * height > 0x7fffffffffffffff / 16 || host.width * host.height > 0x7fffffffffffffff / 4 do return false
+	host.allocator         = allocator
+	host.state.allocator   = allocator
+	host.state.window_host = host
+	host.title   = strings.clone(title, allocator) or { return false }
+	host.draw    = draw
+	host.backend = backend
+	host.scale   = scale
+	host.refresh_milliseconds = refresh_milliseconds
+	return true
+}
+
+@(private)
+content_scale :: proc(host: ^Host) -> f64 {
+	return host.scale * f64(host.state.zoom_percent) / 100 if host.zoom != nil else host.scale
+}
+
+@(private)
+update_scale :: proc(host: ^Host) {
+	if host.zoom != nil {
+		percent := int(host.zoom.load(.Acquire))
+		host.state.zoom_percent = math.clamp(percent, 50, 300) if percent > 0 else 100
+	}
+	if host.native_scale > 0 {
+		ui.change_scale(&host.state, max(1, int(math.round_f64(content_scale(host) * f64(host.native_scale)))))
+	}
+}
+
+// The display scale can change without a change in the pixel dimensions.
+@(private)
+prepare_frame :: proc(host: ^Host, width, height: int, native_scale: int) -> bool {
+	host.native_scale = native_scale
+	update_scale(host)
+	if width == host.renderer.width && height == host.renderer.height && width > 0 do return true
+	if width <= 0 || height <= 0 || width > 0x7fffffffffffffff / 16 / height do return false
+	release_frame(host)
+	allocator := host.allocator
+	if host.driver.backend == .Software && host.driver.open == nil {
+		host.renderer.pixels = memory.make_slice([4]f32, width * height, allocator) or { return false }
+	}
+	host.pixels      = memory.make_slice(u32, width * height, allocator) or { return false }
+	renderer, error := render.init({backend = host.driver.backend, driver = host.driver, width = width, height = height, pixels = host.renderer.pixels}, allocator)
+	if error != .None do return false
+	host.renderer = renderer
+	return true
+}
+
+@(private)
+release_frame :: proc(host: ^Host) {
+	memory.free_slice(host.pixels, host.allocator)
+	memory.free_slice(host.renderer.pixels, host.allocator)
+	render.destroy(&host.renderer)
+	host.pixels = nil
+}
+
+@(private)
+release_host :: proc(host: ^Host) {
+	ui.destroy(&host.state)
+	release_frame(host)
+	if host.failed && host.parent != nil do host.parent.failed = true
+	memory.free_string(host.title, host.allocator)
+}
+
+@(private)
+dismiss_child :: proc(parent: ^Host) {
+	child := parent.child
+	if child == nil do return
+
+	for child.child != nil do child = child.child
+
+	for child != parent {
+		owner      := child.parent
+		owner.child = nil
+		release_host(child)
+		memory.free_ptr(child, owner.allocator)
+		child = owner
+	}
+}
+
+// Request an owned native window from an input callback. The owner keeps its focus order.
+// Leave two logical pixels on each side for the frame.
+// Return false from the child's draw procedure to close it. Escape also dismisses it.
+modal :: proc(state: ^ui.Context, title: string, width, height: int, draw: proc(state: ^ui.Context) -> bool) -> bool {
+	if state == nil || state.window_host == nil || state.renderer != nil || state.event.kind == .None do return false
+	parent := (^Host)(state.window_host)
+	if parent.child != nil || parent.closing do return false
+	child       := memory.new(Host, parent.allocator) or { return false }
+	child.driver = parent.driver
+	if !initialize(child, title, width, height, draw, parent.allocator, parent.backend, content_scale(parent), 0) {
+		release_host(child)
+		memory.free_ptr(child, parent.allocator)
+		return false
+	}
+	child.parent      = parent
+	child.state.theme = state.theme
+	child.state.face  = state.face
+	child.state.glyph_cache = state.glyph_cache
+	parent.child   = child
+	state.consumed = true
+	state.active   = 0
+	state.popup    = 0
+	return true
+}
+
+// Open a window with the selected render driver. Return false from draw to close it.
+// Scale is a positive zoom factor. A positive refresh interval requests periodic Tick events.
+// Pass a shared zoom percentage to enable Ctrl+wheel and Ctrl+plus/minus/0.
+// Zero selects 100 percent until the application loads a preference.
+run :: proc(title: string, width, height: int, draw: proc(state: ^ui.Context) -> bool, allocator: Allocator = os.heap_allocator(), backend: Backend = .Auto, scale: f64 = 1, refresh_milliseconds: int = 0, driver: render.Driver = {}, title_bar: bool = false, zoom: ^Atomic(u32) = nil) -> bool {
+	host := Host {driver = driver}
+	defer release_host(&host)
+	if !initialize(&host, title, width, height, draw, allocator, backend, scale, refresh_milliseconds) do return false
+	#if target.OS == .Windows do host.state.title_bar = title_bar
+	host.zoom = zoom
+	host.state.zoom_percent = 100
+	update_scale(&host)
+	defer dismiss_child(&host)
+	return run_host(&host, host.title) && !host.failed
+}

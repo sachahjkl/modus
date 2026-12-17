@@ -1,0 +1,77 @@
+#module commands
+
+#import "std:encoding/json"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:vendor"
+#import "../checker"
+
+@(private = "file")
+inspection_paths :: proc(writer: ^json.Writer, name: string, paths: []string) {
+	_ = json.write_key(writer, name)
+	_ = json.write_array_begin(writer)
+
+	for path in paths do _ = json.write_string(writer, path)
+
+	_ = json.write_array_end(writer)
+}
+
+@(private = "file")
+write_inspection :: proc(arena: ^memory.Arena, snapshot: ^Analyzer_Snapshot, streams: Streams) -> int {
+	output := strings.builder_make(0, memory.arena_allocator(arena))
+	writer := json.writer_make_builder(&output)
+	_       = json.write_object_begin(&writer)
+	_       = json.write_key(&writer, "root")
+	_       = json.write_string(&writer, snapshot.root)
+	_       = json.write_key(&writer, "compiler")
+	_       = json.write_string(&writer, snapshot.compiler)
+	_       = json.write_key(&writer, "fingerprint")
+	_       = json.write_string(&writer, snapshot.fingerprint)
+	inspection_paths(&writer, "packs", snapshot.packs)
+	inspection_paths(&writer, "inputs", snapshot.inputs)
+	if json.write_object_end(&writer) != .None do return 1
+	artifact(streams, strings.to_string(&output))
+	return 0
+}
+
+@(private)
+analyzer_project :: proc(arena: ^memory.Arena, options: Lpf_Options, streams: Streams) -> int {
+	inspect := options.inspect_project != ""
+	if inspect {
+		if options.project_root != "" || options.approval != "" || options.size != 0 || options.descriptor != 0 {
+			command_error(streams, {problem = .Analyzer, detail = "use --inspect-project without provider launch options"})
+			return 2
+		}
+	} else if options.project_root == "" || options.approval == "" || options.size == 0 || options.descriptor < 0 {
+		command_error(streams, {problem = .Analyzer, detail = "supply --project-root and --approval with the LPF descriptor and size"})
+		return 2
+	}
+	root         := options.inspect_project if inspect else options.project_root
+	snapshot, ok := analyzer_snapshot(arena, root, streams)
+	if !ok do return 1
+	if inspect {
+		defer if snapshot.program != nil do checker.program_destroy(snapshot.program)
+		return write_inspection(arena, snapshot, streams)
+	}
+	if snapshot.root != root || snapshot.fingerprint != options.approval || len(snapshot.packs) == 0 || snapshot.program == nil {
+		if snapshot.program != nil do checker.program_destroy(snapshot.program)
+		command_error(streams, {problem = .Analyzer, detail = "the project has no matching approval for its native packs; inspect it again"})
+		return 1
+	}
+	return analyzer_launch(arena, snapshot, options, streams)
+}
+
+// A nested project cannot inherit an approval from its parent.
+@(private)
+provider_document_allowed :: proc(server: ^Lpf_Server, path: string) -> bool {
+	if server.approved_root == "" do return true
+	if server.workspace_root != server.approved_root || !vendor.analyzer_inside(path, server.approved_root) do return false
+	mark := memory.arena_mark(server.check_arena)
+	defer memory.arena_reset(server.check_arena, mark)
+	allocator := memory.arena_allocator(server.check_arena)
+	canonical, problem := os.canonical_path(path, allocator)
+	if problem != .None || canonical != path || !os.is_file(path) do return false
+	project, found := vendor.project_find_root(path, allocator)
+	return found && project == server.approved_root
+}

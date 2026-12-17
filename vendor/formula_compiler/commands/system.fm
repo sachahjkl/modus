@@ -12,28 +12,15 @@
 #import "../checker"
 #import "../version"
 
-STDOUT_FD :: uintptr(1)
-STDERR_FD :: uintptr(2)
-
 FORMULA_VERSION :: version.FORMULA_VERSION
 FORMULA_BUILD_VERSION :: version.FORMULA_BUILD_VERSION
 
-INT_FORMAT_BUF_SIZE  :: 32
 LIB_PATH_PROBE_DEPTH :: 4
 
 MIB :: int(1024) * 1024
 GIB :: int(1024) * MIB
 // Address space only: the arena gets its pages as the compile uses them (os.arena_reserve).
 COMMAND_ARENA_RESERVE :: 4 * GIB
-
-ANSI_RESET   :: "\x1b[0m"
-ANSI_HEADING :: "\x1b[1m"
-ANSI_ACCENT  :: "\x1b[1;31m"
-ANSI_COMMAND :: "\x1b[1;36m"
-ANSI_MUTED   :: "\x1b[2m"
-ANSI_ERROR   :: "\x1b[1;31m"
-ANSI_SUCCESS :: "\x1b[1;32m"
-ANSI_HELP    :: "\x1b[36m"
 
 // A `name=value` of `--define` or `--collection`.
 Cli_Pair :: struct {
@@ -58,9 +45,11 @@ command_arena_release :: proc(arena: ^memory.Arena) {
 
 cstr_to_string :: proc(ptr: [^]u8) -> string {
 	length := 0
+
 	for ptr[length] != 0 {
 		length += 1
 	}
+
 	return transmute(string)(ptr[:length])
 }
 
@@ -68,50 +57,27 @@ to_cstr :: proc(arena: ^memory.Arena, s: string) -> [^]u8 {
 	bytes, ok := memory.arena_allocate_bytes(arena, len(s) + 1, 1)
 	if !ok do return nil
 	if len(s) > 0 {
-		_ = memory.bytes_copy(bytes[:len(s)], transmute([]u8)s)
+		_ = memory.bytes_copy(bytes[:len(s)], transmute([]u8) s)
 	}
 	bytes[len(s)] = 0
 	return raw_data(bytes)
 }
 
 trim_ws :: proc(s: string) -> string {
-	bytes := transmute([]u8)s
-	lo := 0
+	bytes := transmute([]u8) s
+	lo    := 0
+
 	for lo < len(bytes) && (bytes[lo] == ' ' || bytes[lo] == '\t' || bytes[lo] == '\r' || bytes[lo] == '\n') {
 		lo += 1
 	}
+
 	hi := len(bytes)
+
 	for hi > lo && (bytes[hi - 1] == ' ' || bytes[hi - 1] == '\t' || bytes[hi - 1] == '\r' || bytes[hi - 1] == '\n') {
 		hi -= 1
 	}
-	return s[lo:hi]
-}
 
-print_int :: proc(fd: uintptr, v: i64) {
-	buf: [INT_FORMAT_BUF_SIZE]u8
-	pos := 0
-	neg := v < 0
-	mag := u64(-v) if neg else u64(v)
-	if mag == 0 {
-		buf[pos] = '0'
-		pos += 1
-	} else {
-		for mag > 0 {
-			buf[pos] = u8('0' + (mag % 10))
-			pos += 1
-			mag /= 10
-		}
-	}
-	if neg {
-		buf[pos] = '-'
-		pos += 1
-	}
-	for i := 0; i < pos / 2; i += 1 {
-		tmp := buf[i]
-		buf[i] = buf[pos - 1 - i]
-		buf[pos - 1 - i] = tmp
-	}
-	checker.sys_write_fd(fd, transmute(string)(buf[:pos]))
+	return s[lo:hi]
 }
 
 // Returns the system that runs the compiler, with the architecture of the host: the default of `--target`.
@@ -174,77 +140,61 @@ process_environment :: proc(arena: ^memory.Arena) -> [^][^]u8 {
 		raw, raw_ok := memory.arena_allocate_bytes(arena, (len(entries) + 1) * size_of(rawptr), align_of(rawptr))
 		if !raw_ok do return nil
 		result := ([^][^]u8)(raw_data(raw))
+
 		for entry, index in entries {
 			result[index] = to_cstr(arena, entry)
 		}
+
 		result[len(entries)] = nil
 		return result
 	}
 }
 
-write_styled :: proc(fd: uintptr, use_color: bool, ansi: string, text: string) {
-	if use_color do checker.sys_write_fd(fd, ansi)
-	checker.sys_write_fd(fd, text)
-	if use_color do checker.sys_write_fd(fd, ANSI_RESET)
-}
-
-// Writes `error: ` to the standard error, in the colors of streams.
-write_error_prefix :: proc(streams: Streams) {
-	write_styled(STDERR_FD, streams.error_color, ANSI_ERROR, "error:")
-	checker.sys_write_fd(STDERR_FD, " ")
-}
-
-// Writes `    help: ` to the standard error, in the colors of streams: the label of a note that proposes a change
-// (src/md/features/diagnostics.md).
-write_help_prefix :: proc(streams: Streams) {
-	checker.sys_write_fd(STDERR_FD, "    ")
-	write_styled(STDERR_FD, streams.error_color, ANSI_HELP, "help:")
-	checker.sys_write_fd(STDERR_FD, " ")
-}
-
-// Writes `FAIL ` to the standard error, in the colors of streams.
-write_fail_prefix :: proc(streams: Streams) {
-	write_styled(STDERR_FD, streams.error_color, ANSI_ERROR, "FAIL")
-	checker.sys_write_fd(STDERR_FD, " ")
-}
-
 // Splits a Windows UTF-8 command line into argv slices following Win32 quoting rules.
 win_parse_command_line :: proc(arena: ^memory.Arena, command_line_text: string, capacity: int) -> []string {
-	bytes := transmute([]u8)command_line_text
+	bytes     := transmute([]u8) command_line_text
 	unlimited := capacity <= 0
-	cap := 32 if unlimited else capacity
-	raw, aok := memory.arena_allocate_bytes(arena, cap * size_of(string), align_of(string))
+	cap       := 32 if unlimited else capacity
+	raw, aok  := memory.arena_allocate_bytes(arena, cap * size_of(string), align_of(string))
 	if !aok do return nil
-	args := ([^]string)(raw_data(raw))[:cap]
-	count := 0
+	args   := ([^]string)(raw_data(raw))[:cap]
+	count  := 0
 	cursor := 0
+
 	for unlimited || count < cap {
 		if count >= cap {
 			new_cap := cap * 2
-			nraw, nok := memory.arena_allocate_bytes(arena, new_cap * size_of(string), align_of(string))
-			if !nok do break
-			next := ([^]string)(raw_data(nraw))[:new_cap]
-			for i in 0 ..< count do next[i] = args[i]
+			nraw    := memory.arena_allocate_bytes(arena, new_cap * size_of(string), align_of(string)) or_break
+			next    := ([^]string)(raw_data(nraw))[:new_cap]
+
+			for i in 0..<count do next[i] = args[i]
+
 			args = next
-			cap = new_cap
+			cap  = new_cap
 		}
+
 		for cursor < len(bytes) && (bytes[cursor] == ' ' || bytes[cursor] == '\t') {
 			cursor += 1
 		}
+
 		if cursor >= len(bytes) do break
-		b := strings.builder_make(0, memory.arena_allocator(arena))
+		b         := strings.builder_make(0, memory.arena_allocator(arena))
 		in_quotes := false
+
 		for cursor < len(bytes) {
 			ch := bytes[cursor]
 			if !in_quotes && (ch == ' ' || ch == '\t') do break
 			if ch == '\\' {
 				slashes := 0
+
 				for cursor < len(bytes) && bytes[cursor] == '\\' {
 					slashes += 1
-					cursor += 1
+					cursor  += 1
 				}
+
 				if cursor < len(bytes) && bytes[cursor] == '"' {
-					for _ in 0 ..< slashes / 2 do _ = strings.builder_write_byte(&b, '\\')
+					for _ in 0..<slashes / 2 do _ = strings.builder_write_byte(&b, '\\')
+
 					if (slashes & 1) == 1 {
 						_ = strings.builder_write_byte(&b, '"')
 					} else {
@@ -252,24 +202,26 @@ win_parse_command_line :: proc(arena: ^memory.Arena, command_line_text: string, 
 					}
 					cursor += 1
 				} else {
-					for _ in 0 ..< slashes do _ = strings.builder_write_byte(&b, '\\')
+					for _ in 0..<slashes do _ = strings.builder_write_byte(&b, '\\')
 				}
 			} else if ch == '"' {
 				if in_quotes && cursor + 1 < len(bytes) && bytes[cursor + 1] == '"' {
-					_ = strings.builder_write_byte(&b, '"')
+					_       = strings.builder_write_byte(&b, '"')
 					cursor += 2
 				} else {
 					in_quotes = !in_quotes
-					cursor += 1
+					cursor   += 1
 				}
 			} else {
-				_ = strings.builder_write_byte(&b, ch)
+				_       = strings.builder_write_byte(&b, ch)
 				cursor += 1
 			}
 		}
+
 		args[count] = strings.to_string(&b)
-		count += 1
+		count      += 1
 	}
+
 	return args[:count]
 }
 
@@ -281,15 +233,17 @@ resolve_formula_library_path :: proc(arena: ^memory.Arena) -> string {
 		if os.is_dir(cand) do return cand
 	}
 	if exe, err := os.executable_path(memory.arena_allocator(arena)); err == .None && len(exe) > 0 {
-		eb := transmute([]u8)exe
+		eb := transmute([]u8) exe
 		cuts: [LIB_PATH_PROBE_DEPTH]int
 		found := 0
+
 		for i := len(eb) - 1; i >= 0 && found < LIB_PATH_PROBE_DEPTH; i -= 1 {
 			if checker.path_is_sep(eb[i]) {
 				cuts[found] = i
-				found += 1
+				found      += 1
 			}
 		}
+
 		if found >= 1 {
 			c0 := checker.path_join(arena, exe[:cuts[0]], "library")
 			if os.is_dir(c0) do return c0

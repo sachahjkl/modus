@@ -13,11 +13,11 @@ Consume :: #type proc(data: rawptr, bytes: []u8, workspaces: []checker.Workspace
 
 // A trusted caller lends the source table and the output buffer for one synchronous build.
 Request :: struct {
-	root: string,
-	library: string,
-	files: []checker.Source_Override,
-	release: bool,
-	output: []u8,
+	root:        string,
+	library:     string,
+	files:       []checker.Source_Override,
+	release:     bool,
+	output:      []u8,
 	output_name: string,
 	collections, defines: []Binding,
 	no_simd: bool,
@@ -25,11 +25,11 @@ Request :: struct {
 
 Capture :: struct {
 	request: ^Request,
-	arena: ^memory.Arena,
-	bytes: []u8,
-	size: int,
+	arena:   ^memory.Arena,
+	bytes:   []u8,
+	size:    int,
 	refused: bool,
-	keep: bool,
+	keep:    bool,
 }
 
 receive :: proc(data: rawptr, name: string, bytes: []u8, executable: bool) -> bool {
@@ -55,51 +55,63 @@ compile :: proc(request: ^Request, consume: Consume = nil, data: rawptr = nil) -
 	// A workspace can embed a whole file. The desktop EFI build needs
 	// 512 MiB of workspace and 256 MiB of scratch for a 64 MiB image.
 	capacity := 512 << 20
-	scratch := 128 << 20
+	scratch  := 128 << 20
 	if build {
 		largest := 0
+
 		for file in request.files do largest = max(largest, len(file.source))
+
 		if largest > (max(int) >> 3) - (1 << 20) do return 0
-		unit := (largest + (1 << 20) - 1) & ~((1 << 20) - 1)
+		unit    := (largest + (1 << 20) - 1) & ~((1 << 20) - 1)
 		capacity = max(256 << 20, 8 * unit)
-		scratch = max(scratch, 4 * unit)
+		scratch  = max(scratch, 4 * unit)
 	}
 	arena := os.arena_reserve(capacity) or { return 0 }
 	defer os.arena_release(arena)
-	p := checker.program_create(&arena) or { return 0 }
-	defer checker.program_destroy(&p)
-	checker.run_on_ir = ir.interpret_run
-	checker.run_modify_on_ir = ir.interpret_run_modify
-	machine := amd64.machine_make(.X86_64)
-	p.machine = &machine
-	p.workspace_emit_hook = codegen.compile_workspace_image
-	p.target_os = "Modus"
-	p.no_simd = request.no_simd
-	p.release_mode = request.release
-	p.demand_driven = true
-	p.thread_count = 1
-	p.scratch_limit = scratch
-	checker.program_add_collection(&p, "std", request.library)
-	for item in request.collections {
-		if item.key == "std" || item.key == "base" do return 0
-		checker.program_add_collection(&p, item.key, item.value)
+	allocator := memory.arena_allocator(&arena)
+	push_context (allocator = allocator, temp_allocator = allocator) {
+		p := checker.program_create(&arena) or { return 0 }
+		defer checker.program_destroy(&p)
+		previous_run    := checker.run_on_ir
+		previous_modify := checker.run_modify_on_ir
+		defer checker.run_on_ir = previous_run
+		defer checker.run_modify_on_ir = previous_modify
+		checker.run_on_ir        = ir.interpret_run
+		checker.run_modify_on_ir = ir.interpret_run_modify
+		machine  := amd64.machine_make(.X86_64)
+		p.machine = &machine
+		p.workspace_emit_hook = codegen.compile_workspace_image
+		p.target_os     = "Modus"
+		p.no_simd       = request.no_simd
+		p.release_mode  = request.release
+		p.demand_driven = true
+		p.thread_count  = 1
+		p.scratch_limit = scratch
+		checker.program_add_collection(&p, "std", request.library)
+
+		for item in request.collections {
+			if item.key == "std" || item.key == "base" do return 0
+			checker.program_add_collection(&p, item.key, item.value)
+		}
+
+		for item in request.defines do checker.program_add_define(&p, item.key, item.value)
+
+		capture       := Capture {arena = &arena, .request, keep = consume != nil}
+		p.output_data  = rawptr(&capture)
+		p.output_write = receive
+		table         := checker.Source_Table {files = request.files}
+		if !checker.source_table_bind(&p, &table) do return 0
+		if !checker.load_program(&p, request.root) || !checker.check_program(&p) do return 0
+		if capture.refused do return 0
+		if build {
+			if capture.size == 0 do return 0
+			if consume != nil && !consume(data, capture.bytes, p.workspaces[:p.workspace_count]) do return 0
+			if capture.size <= len(request.output) do copy(request.output, capture.bytes)
+			return capture.size
+		}
+		bytes, _, compiled := codegen.compile_modus_bytes(&arena, &p, request.release, request.no_simd)
+		if !compiled do return 0
+		if len(bytes) <= len(request.output) do copy(request.output, bytes)
+		return len(bytes)
 	}
-	for item in request.defines do checker.program_add_define(&p, item.key, item.value)
-	capture := Capture{arena = &arena, request = request, keep = consume != nil}
-	p.output_data = rawptr(&capture)
-	p.output_write = receive
-	table := checker.Source_Table{files = request.files}
-	if !checker.source_table_bind(&p, &table) do return 0
-	if !checker.load_program(&p, request.root) || !checker.check_program(&p) do return 0
-	if capture.refused do return 0
-	if build {
-		if capture.size == 0 do return 0
-		if consume != nil && !consume(data, capture.bytes, p.workspaces[:p.workspace_count]) do return 0
-		if capture.size <= len(request.output) do copy(request.output, capture.bytes)
-		return capture.size
-	}
-	bytes, _, compiled := codegen.compile_modus_bytes(&arena, &p, request.release, request.no_simd)
-	if !compiled do return 0
-	if len(bytes) <= len(request.output) do copy(request.output, bytes)
-	return len(bytes)
 }

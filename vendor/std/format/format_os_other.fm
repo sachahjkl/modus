@@ -9,7 +9,7 @@ write_console_bytes :: proc(is_error: bool, data: []u8) {
 	if len(data) == 0 do return
 	#if target.OS == .Modus {
 		level := modus.Log_Level.Error if is_error else modus.Log_Level.Info
-		_ = modus.log_write(data, level)
+		_      = modus.log_write(data, level)
 	} else {
 		_ = is_error
 		_ = data

@@ -1,0 +1,241 @@
+#module checker
+
+#import "std:lang/parser"
+
+@(private = "file")
+Quality_Resource :: struct {
+	value:  u32,
+	status: u32,
+	file:   bool,
+}
+
+quality_skipped_release :: proc(batch: ^Batch) {
+	for statement in batch.nodes {
+		quality_check_release(batch, statement)
+	}
+}
+
+@(private = "file")
+quality_check_release :: proc(batch: ^Batch, statement: u32) {
+	view        := batch.view
+	declaration := semantic_node(view, statement)
+	if declaration.kind != .Stmt_Var_Decl || declaration.flags != 0 || declaration.b != parser.NO_NODE do return
+	value  := declaration.a
+	status := semantic_node_next(view, value)
+	if status == parser.NO_NODE || semantic_node_next(view, status) != parser.NO_NODE do return
+	if declaration.c == parser.NO_NODE || semantic_node_next(view, declaration.c) != parser.NO_NODE do return
+	acquisition := quality_os_call(view, declaration.c)
+	if acquisition != "open" && acquisition != "arena_reserve" do return
+	resource := Quality_Resource {value = semantic_symbol(view, value), status = semantic_symbol(view, status), file = acquisition == "open"}
+	if !quality_release_local(batch, resource.value) || !quality_release_local(batch, resource.status) do return
+	guard   := semantic_node(view, declaration.next)
+	failure := quality_guard_return(view, guard)
+	if failure == parser.NO_NODE || !quality_failure_condition(view, guard.a, resource) do return
+	if !quality_release_safe_list(view, semantic_node(view, failure).a, { value = resource.value }, 16) do return
+
+	release_name := "close" if resource.file else "arena_release"
+	exit         := parser.NO_NODE
+	suggest_defer := true
+	next := guard.next
+
+	// A bounded window keeps independent acquisitions from rescanning a long block.
+	for _ in 0..<32 {
+		if next == parser.NO_NODE do return
+		current := semantic_node(view, next)
+		call    := quality_discarded_call(view, current)
+		if quality_os_call(view, call) == release_name && quality_release_argument(view, call, resource.value) {
+			if exit != parser.NO_NODE {
+				message := "this return skips `std:os.close` for the open file" if resource.file else "this return skips `std:os.arena_release` for the reserved arena"
+				if suggest_defer && quality_release_tail(view, current.next) {
+					message = "this return skips `std:os.close`; consider `defer` after the success check" if resource.file else "this return skips `std:os.arena_release`; consider `defer` after the success check"
+				}
+				quality_report_token(batch, semantic_node(view, exit).token, message)
+			}
+			return
+		}
+		early_return := quality_guard_return(view, current)
+		if early_return != parser.NO_NODE && quality_exit_condition(batch, current.a, resource) {
+			results := semantic_node(view, early_return).a
+			if !quality_release_safe_list(view, results, resource, 16) do return
+			if exit == parser.NO_NODE do exit = early_return
+			suggest_defer = suggest_defer && quality_release_literal_list(view, results)
+		} else {
+			if !quality_release_safe_statement(view, current, resource) do return
+			suggest_defer = false
+		}
+		next = current.next
+	}
+}
+
+@(private)
+quality_release_local :: proc(batch: ^Batch, symbol: u32) -> bool {
+	local := quality_local_symbol(batch, symbol)
+	return local != nil && local.name != "_" && !local.is_ref && !local.is_soa_ref && local.static_symbol == 0
+}
+
+@(private = "file")
+quality_os_call :: proc(view: Semantic_View, index: u32) -> string {
+	if index == parser.NO_NODE || semantic_type(view, index) == TYPE_INVALID do return ""
+	call := semantic_node(view, index)
+	if call.kind != .Expr_Call do return ""
+	head := semantic_node(view, call.a)
+	if head.kind != .Expr_Ident && head.kind != .Expr_Selector do return ""
+	program := semantic_program(view)
+	id      := semantic_symbol(view, index)
+	if id == 0 || id >= program.symbol_count || id != semantic_symbol(view, call.a) do return ""
+	callee := &program.symbols[id]
+	if callee.kind != .Proc || callee.alias_target != 0 || callee.name != semantic_token_text(view, head.token) do return ""
+	module := &program.modules[callee.module_index]
+	return callee.name if module.is_library && module.output_path == "std:os" else ""
+}
+
+@(private = "file")
+quality_release_ident :: proc(view: Semantic_View, index, symbol: u32) -> bool {
+	node := semantic_node(view, index)
+	return node.kind == .Expr_Ident && node.b == parser.NO_NODE && semantic_symbol(view, index) == symbol
+}
+
+@(private)
+quality_guard_return :: proc(view: Semantic_View, guard: parser.Ast_Node) -> u32 {
+	if guard.kind != .Stmt_If || guard.c != parser.NO_NODE || guard.d != parser.NO_NODE do return parser.NO_NODE
+	result := guard.b
+	if semantic_node_kind(view, result) == .Stmt_Block do result = semantic_node(view, result).a
+	node := semantic_node(view, result)
+	return result if node.kind == .Stmt_Return && node.next == parser.NO_NODE else parser.NO_NODE
+}
+
+@(private = "file")
+quality_failure_condition :: proc(view: Semantic_View, condition: u32, resource: Quality_Resource) -> bool {
+	node := semantic_node(view, condition)
+	if semantic_type(view, condition) == TYPE_INVALID do return false
+	operator := semantic_token_kind(view, node.token)
+	if !resource.file && node.kind == .Expr_Unary && operator == .Bang do return quality_release_ident(view, node.a, resource.status)
+	if node.kind != .Expr_Binary || (operator != .Equal_Equal && operator != .Bang_Equal) do return false
+	status, other := node.a, node.b
+	if !quality_release_ident(view, status, resource.status) do status, other = other, status
+	if !quality_release_ident(view, status, resource.status) do return false
+	if resource.file {
+		return operator == .Bang_Equal && semantic_type(view, other) == semantic_type(view, status) && semantic_is_zero_enum_member(view, other)
+	}
+	literal := semantic_node(view, other)
+	if literal.kind != .Expr_Bool do return false
+	return (operator == .Bang_Equal) == (semantic_token_kind(view, literal.token) == .Keyword_True)
+}
+
+// Limit exit guards to runtime reads of ordinary locals. A status test repeated
+// after its failure guard is not evidence that the later return can run.
+@(private = "file")
+quality_exit_condition :: proc(batch: ^Batch, condition: u32, resource: Quality_Resource) -> bool {
+	view  := batch.view
+	index := condition
+	node  := semantic_node(view, index)
+	if node.kind == .Expr_Unary && semantic_token_kind(view, node.token) == .Bang {
+		index = node.a
+		node  = semantic_node(view, index)
+	}
+	if node.kind != .Expr_Binary do return quality_exit_local(batch, index, resource)
+	operator := semantic_token_kind(view, node.token)
+	if operator != .Equal_Equal && operator != .Bang_Equal && operator != .Less && operator != .Less_Equal &&
+	operator != .Greater && operator != .Greater_Equal do return false
+	return (quality_exit_local(batch, node.a, resource) && quality_exit_constant(view, node.b)) ||
+	(quality_exit_local(batch, node.b, resource) && quality_exit_constant(view, node.a))
+}
+
+@(private = "file")
+quality_exit_constant :: proc(view: Semantic_View, index: u32) -> bool {
+	return quality_release_literal_list(view, index) || semantic_is_zero_enum_member(view, index)
+}
+
+@(private = "file")
+quality_exit_local :: proc(batch: ^Batch, index: u32, resource: Quality_Resource) -> bool {
+	symbol := semantic_symbol(batch.view, index)
+	return symbol != resource.value && symbol != resource.status && quality_release_ident(batch.view, index, symbol) &&
+	quality_release_local(batch, symbol) && semantic_type(batch.view, index) != TYPE_INVALID
+}
+
+@(private = "file")
+quality_discarded_call :: proc(view: Semantic_View, statement: parser.Ast_Node) -> u32 {
+	if statement.kind == .Stmt_Expr do return statement.a
+	if statement.kind != .Stmt_Assign || statement.flags != 0 || semantic_token_kind(view, statement.token) != .Assign do return parser.NO_NODE
+	left := semantic_node(view, statement.a)
+	if left.kind == .Expr_Ident && left.next == parser.NO_NODE && semantic_token_text(view, left.token) == "_" &&
+	semantic_node_next(view, statement.b) == parser.NO_NODE do return statement.b
+	return parser.NO_NODE
+}
+
+@(private = "file")
+quality_release_argument :: proc(view: Semantic_View, call, symbol: u32) -> bool {
+	argument := semantic_node(view, call).b
+	if argument == parser.NO_NODE || semantic_node_next(view, argument) != parser.NO_NODE do return false
+	node := semantic_node(view, argument)
+	if node.kind == .Field_Init do argument = node.a
+	return quality_release_ident(view, argument, symbol)
+}
+
+@(private = "file")
+quality_release_tail :: proc(view: Semantic_View, index: u32) -> bool {
+	if index == parser.NO_NODE do return true
+	node := semantic_node(view, index)
+	return node.kind == .Stmt_Return && node.next == parser.NO_NODE && quality_release_literal_list(view, node.a)
+}
+
+@(private = "file")
+quality_release_literal_list :: proc(view: Semantic_View, first: u32) -> bool {
+	for index := first; index != parser.NO_NODE; index = semantic_node_next(view, index) {
+		#partial switch semantic_node_kind(view, index) {
+		case .Expr_Bool, .Expr_Int, .Expr_Float, .Expr_String, .Expr_Char, .Expr_Nil:
+		case: return false
+		}
+	}
+
+	return true
+}
+
+@(private = "file")
+quality_release_safe_statement :: proc(view: Semantic_View, node: parser.Ast_Node, resource: Quality_Resource) -> bool {
+	#partial switch node.kind {
+	case .Stmt_Var_Decl:
+		return node.flags == 0 && node.b == parser.NO_NODE && quality_release_safe_list(view, node.c, resource, 16)
+	case .Stmt_Assign:
+		return node.flags == 0 && quality_release_safe_list(view, node.a, resource, 16) && quality_release_safe_list(view, node.b, resource, 16)
+	case .Stmt_Expr:
+		return quality_release_safe_list(view, node.a, resource, 16)
+	}
+	return false
+}
+
+// Reject expressions that can hide control flow or an ownership transfer.
+// The only exception for a resource use is a checked file read or write.
+@(private = "file")
+quality_release_safe_list :: proc(view: Semantic_View, first: u32, resource: Quality_Resource, depth: int) -> bool {
+	if depth == 0 do return false
+
+	for index := first; index != parser.NO_NODE; index = semantic_node_next(view, index) {
+		node := semantic_node(view, index)
+		#partial switch node.kind {
+		case .Expr_Ident:
+			symbol := semantic_symbol(view, index)
+			if (resource.value != 0 && symbol == resource.value) || (resource.status != 0 && symbol == resource.status) do return false
+		case .Expr_Bool, .Expr_Int, .Expr_Float, .Expr_String, .Expr_Char, .Expr_Nil:
+		case .Expr_Unary, .Field_Init:
+			if !quality_release_safe_list(view, node.a, resource, depth - 1) do return false
+		case .Expr_Selector:
+			if !quality_release_safe_list(view, node.a, resource, depth - 1) ||
+			!quality_release_safe_list(view, node.d, resource, depth - 1) do return false
+		case .Expr_Binary, .Expr_Index:
+			if !quality_release_safe_list(view, node.a, resource, depth - 1) ||
+			!quality_release_safe_list(view, node.b, resource, depth - 1) do return false
+		case .Expr_Call:
+			name     := quality_os_call(view, index)
+			argument := node.b
+			if resource.file && (name == "read" || name == "write") && quality_release_ident(view, argument, resource.value) {
+				argument = semantic_node_next(view, argument)
+			}
+			if !quality_release_safe_list(view, node.a, resource, depth - 1) ||
+			!quality_release_safe_list(view, argument, resource, depth - 1) do return false
+		case: return false
+		}
+	}
+
+	return true
+}

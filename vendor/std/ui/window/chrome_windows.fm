@@ -1,0 +1,208 @@
+#module window
+
+#import "std:sys/windows"
+#import "std:ui"
+
+@(private)
+CAPTION_HITS :: [3]int {windows.HTMINBUTTON, windows.HTMAXBUTTON, windows.HTCLOSE}
+
+@(private)
+update_caption_hit_areas :: proc(native: ^Native_Window, width: int) {
+	// Input can change zoom before the new title bar has been painted.
+	state := &native.host.state
+	native.caption_drag = ui.pixel_rect(state, state.title_drag)
+
+	for index in 0..<len(CAPTION_HITS) {
+		bounds := caption_button_bounds(state.viewport_width, index)
+		native.caption_buttons[index] = ui.pixel_rect(state, bounds)
+	}
+
+	native.caption_buttons[len(CAPTION_HITS) - 1].right = width
+}
+
+@(private)
+message_point :: proc(parameter: int) -> windows.POINT {
+	return {i32(i16(parameter & 0xFFFF)), i32(i16((parameter >> 16) & 0xFFFF))}
+}
+
+@(private)
+caption_client_area :: proc(window: windows.HWND, bounds: ^windows.RECT) {
+	if !bool(windows.IsZoomed(window)) do return
+	// A maximized window's resize frame extends beyond the monitor work area.
+	monitor := windows.MonitorFromRect(bounds, windows.MONITOR_DEFAULTTONEAREST)
+	info    := windows.MONITORINFO {cbSize = u32(size_of(windows.MONITORINFO))}
+	if !bool(windows.GetMonitorInfoW(monitor, &info)) do return
+	bounds.left   = max(bounds.left, info.rcWork.left)
+	bounds.top    = max(bounds.top, info.rcWork.top)
+	bounds.right  = min(bounds.right, info.rcWork.right)
+	bounds.bottom = min(bounds.bottom, info.rcWork.bottom)
+}
+
+@(private)
+resize_hit :: proc(window: windows.HWND, point: windows.POINT) -> int {
+	if bool(windows.IsZoomed(window)) do return windows.HTCLIENT
+	frame: windows.RECT
+	if !bool(windows.GetWindowRect(window, &frame)) do return windows.HTCLIENT
+	dpi        := windows.GetDpiForWindow(window)
+	padding    := windows.GetSystemMetricsForDpi(windows.SM_CXPADDEDBORDER, dpi)
+	horizontal := windows.GetSystemMetricsForDpi(windows.SM_CXFRAME, dpi) + padding
+	vertical   := windows.GetSystemMetricsForDpi(windows.SM_CYFRAME, dpi) + padding
+	left       := point.x < frame.left + horizontal
+	right      := point.x >= frame.right - horizontal
+	if point.y < frame.top + vertical {
+		if left do return windows.HTTOPLEFT
+		if right do return windows.HTTOPRIGHT
+		return windows.HTTOP
+	}
+	if point.y >= frame.bottom - vertical {
+		if left do return windows.HTBOTTOMLEFT
+		if right do return windows.HTBOTTOMRIGHT
+		return windows.HTBOTTOM
+	}
+	if left do return windows.HTLEFT
+	if right do return windows.HTRIGHT
+	return windows.HTCLIENT
+}
+
+@(private)
+caption_hit :: proc(native: ^Native_Window, screen: windows.POINT) -> int {
+	window := native.handle
+	point  := screen
+	client: windows.RECT
+	if !bool(windows.ScreenToClient(window, &point)) || !bool(windows.GetClientRect(window, &client)) do return windows.HTCLIENT
+	if u32(windows.GetWindowLongW(window, windows.GWL_STYLE)) & windows.WS_DISABLED != 0 ||
+	point.x < 0 || point.x >= client.right || point.y < 0 || point.y >= client.bottom do return windows.HTCLIENT
+	hit := resize_hit(window, screen)
+	if hit != windows.HTCLIENT do return hit
+	x, y := int(point.x), int(point.y)
+
+	for index in 0..<len(CAPTION_HITS) {
+		bounds := native.caption_buttons[index]
+		if x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom do return CAPTION_HITS[index]
+	}
+
+	drag := native.caption_drag
+	if x < drag.left || x >= drag.right || y < drag.top || y >= drag.bottom do return windows.HTCLIENT
+	controls := &native.host.state.title_controls
+
+	for bounds in controls.data[:controls.count] {
+		if x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom do return windows.HTCLIENT
+	}
+
+	return windows.HTCAPTION
+}
+
+@(private)
+caption_command :: proc(window: windows.HWND, hit: int) -> uintptr {
+	switch hit {
+	case windows.HTMINBUTTON: return windows.SC_MINIMIZE
+	case windows.HTMAXBUTTON: return windows.SC_RESTORE if bool(windows.IsZoomed(window)) else windows.SC_MAXIMIZE
+	case windows.HTCLOSE: return windows.SC_CLOSE
+	}
+	return 0
+}
+
+@(private)
+caption_hover :: proc(native: ^Native_Window, hit: int) {
+	button := hit if caption_command(native.handle, hit) != 0 else 0
+	if button == native.caption_hover do return
+	native.caption_hover = button
+	state := &native.host.state
+	state.x, state.y = -1, -1
+
+	for index in 0..<len(CAPTION_HITS) {
+		if CAPTION_HITS[index] != button do continue
+		bounds := caption_button_bounds(state.viewport_width, index)
+		state.x = (bounds.left + bounds.right) / 2
+		state.y = CAPTION_HEIGHT / 2
+	}
+
+	native.dirty = true
+	_ = windows.InvalidateRect(native.handle, nil, windows.FALSE)
+}
+
+@(private)
+caption_message :: proc(native: ^Native_Window, message: u32, word: uintptr, parameter: int) -> (int, bool) {
+	window := native.handle
+	switch message {
+	case windows.WM_NCCALCSIZE:
+		// The first member of NCCALCSIZE_PARAMS is also the proposed window rectangle.
+		caption_client_area(window, (^windows.RECT)(rawptr(parameter)))
+		return 0, true
+	case windows.WM_NCACTIVATE:
+		return windows.DefWindowProcW(window, message, word, -1), true
+	case windows.WM_NCHITTEST:
+		return caption_hit(native, message_point(parameter)), true
+	case windows.WM_NCMOUSEMOVE:
+		caption_hover(native, int(word))
+		if native.caption_hover != 0 && !native.caption_tracking {
+			track := windows.TRACKMOUSEEVENT {cbSize = u32(size_of(windows.TRACKMOUSEEVENT)), dwFlags = windows.TME_LEAVE | windows.TME_NONCLIENT, hwndTrack = window}
+			native.caption_tracking = bool(windows.TrackMouseEvent(&track))
+		}
+	case windows.WM_NCMOUSELEAVE:
+		native.caption_tracking = false
+		caption_hover(native, 0)
+	case windows.WM_NCLBUTTONDOWN, windows.WM_NCLBUTTONDBLCLK:
+		if caption_command(window, int(word)) == 0 do return 0, false
+		if u32(windows.GetWindowLongW(window, windows.GWL_STYLE)) & windows.WS_DISABLED != 0 do return 0, true
+		// Keep the native hit codes for Snap. Use capture for the client-drawn buttons.
+		_ = windows.SetCapture(window)
+		if windows.GetCapture() == window do native.caption_pressed = int(word)
+		return 0, true
+	case windows.WM_MOUSEMOVE, windows.WM_LBUTTONUP:
+		pressed := native.caption_pressed
+		if pressed == 0 do return 0, false
+		point := message_point(parameter)
+		hit   := windows.HTCLIENT
+		if bool(windows.ClientToScreen(window, &point)) do hit = caption_hit(native, point)
+		caption_hover(native, hit)
+		if message == windows.WM_LBUTTONUP {
+			native.caption_pressed = 0
+			_ = windows.ReleaseCapture()
+			if hit == pressed do _ = windows.PostMessageW(window, windows.WM_SYSCOMMAND, caption_command(window, hit), 0)
+		}
+		return 0, true
+	case windows.WM_CAPTURECHANGED:
+		native.caption_pressed = 0
+	}
+	return 0, false
+}
+
+@(private)
+cursor_resource :: proc(cursor: ui.Cursor) -> windows.LPCWSTR {
+	resource := windows.IDC_ARROW
+	switch cursor {
+	case .Arrow:
+	case .Hand, .Grab: resource = windows.IDC_HAND
+	case .Text: resource = windows.IDC_IBEAM
+	case .Resize_X: resource = windows.IDC_SIZEWE
+	case .Resize_Y: resource = windows.IDC_SIZENS
+	case .Grabbing: resource = windows.IDC_SIZEALL
+	case .Zoom_In, .Zoom_Out: resource = windows.IDC_CROSS
+	case .Forbidden: resource = windows.IDC_NO
+	}
+	return windows.LPCWSTR(rawptr(resource))
+}
+
+@(private)
+set_client_cursor :: proc(cursor: ui.Cursor) {
+	handle := windows.LoadCursorW(nil, cursor_resource(cursor))
+	if handle != nil do _ = windows.SetCursor(handle)
+}
+
+@(private)
+refresh_client_cursor :: proc(native: ^Native_Window) {
+	window  := native.handle
+	capture := windows.GetCapture()
+	if capture == window {
+		set_client_cursor(.Arrow if native.caption_pressed != 0 else native.host.state.cursor)
+		return
+	}
+	point: windows.POINT
+	if capture != nil || !bool(windows.GetCursorPos(&point)) || windows.WindowFromPoint(point) != window do return
+	if native.host.state.title_bar && caption_hit(native, point) != windows.HTCLIENT do return
+	if !bool(windows.ScreenToClient(window, &point)) do return
+	if point.x >= 0 && point.x < i32(native.host.renderer.width) && point.y >= 0 && point.y < i32(native.host.renderer.height) {
+		set_client_cursor(native.host.state.cursor)
+	}
+}

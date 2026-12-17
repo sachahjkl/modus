@@ -1,0 +1,161 @@
+#module checker
+
+#import "std:lang/parser"
+
+// The prelude fixes the field order. The target supplies every offset and width.
+// Descriptor edges are identities, not requests to emit the runtime RTTI table.
+descriptor_scalar :: proc(p: ^Program, object: u32, base: u32, field: ^Field_Info, value: u64) {
+	constant_object_put_scalar(p.constant_objects[object].bytes, base + field.offset, p.types[field.type_id].size, value)
+}
+
+descriptor_name :: proc(p: ^Program, object: u32, base: u32, field: ^Field_Info, name: string) -> bool {
+	if len(name) == 0 do return true
+	return constant_object_write_value(p, object, base + field.offset, TYPE_STRING, Comptime_Value {kind = .String, type_id = TYPE_STRING, str_val = name})
+}
+
+// An empty slice already has its final representation in a zeroed object.
+descriptor_slice :: proc(p: ^Program, object: u32, base: u32, field: ^Field_Info, count: u32) -> (data: u32, ok: bool) {
+	slice := &p.types[field.type_id]
+	if slice.kind != .Slice || !type_id_valid(p, slice.element_type) do return 0, false
+	ensure_type_layout(p, slice.element_type)
+	element := &p.types[slice.element_type]
+	if !element.layout_done || element.size == 0 || u64(element.size) * u64(count) > 0xffff_ffff do return 0, false
+	data, ok = constant_object_new(p, count * element.size, element.align)
+	if !ok do return 0, false
+	offset      := base + field.offset
+	length_size := p.types[TYPE_INT].size
+	constant_object_put_scalar(p.constant_objects[object].bytes, offset + slice.size - length_size, length_size, u64(count))
+	if !constant_object_reloc_add(p, object, Constant_Reloc { .offset, target = data, kind = .Object }) do return 0, false
+	return data, true
+}
+
+descriptor_note_values :: proc(p: ^Program, data: u32, base: u32, field: ^Field_Info, first: u32, count: u32) -> bool {
+	values := descriptor_slice(p, data, base, field, count) or_return
+	box    := &p.types[TYPE_ANY]
+
+	for index in u32(0)..<count {
+		note   := p.comptime_notes[first + index]
+		offset := index * box.size
+		descriptor_scalar(p, values, offset, &p.fields[box.first_field + 1], u64(note.type_id))
+		layout := &p.types[note.type_id]
+		if layout.size == 0 do continue
+		if note.comptime_id == 0 || note.comptime_id >= p.comptime_value_count do return false
+		payload, allocated := constant_object_new(p, layout.size, layout.align)
+		if !allocated || !constant_object_write_value(p, payload, 0, note.type_id, p.comptime_values[note.comptime_id]) do return false
+		if !constant_object_reloc_add(p, values, Constant_Reloc { offset = offset + p.fields[box.first_field].offset, target = payload, kind = .Object }) do return false
+	}
+
+	return true
+}
+
+// Descriptor emission and reachability must see the same notes, including procedure results.
+descriptor_field_notes :: proc(p: ^Program, source: ^Field_Info, active_ev: ^Comptime_Eval = nil) {
+	data := source.metadata
+	if data == nil || data.notes_evaluated || data.note_list == parser.NO_NODE do return
+	data.notes_evaluated = true
+	data.first_note, data.note_count = eval_note_list(p, source.file_index, data.note_list, active_ev)
+}
+
+descriptor_members :: proc(p: ^Program, object: u32, field: ^Field_Info, owner: Type_Id, first: u32, count: u32, for_interpreter: bool) -> bool {
+	if count == 0 do return true
+	data   := descriptor_slice(p, object, 0, field, count) or_return
+	member := &p.types[p.types[field.type_id].element_type]
+	if member.kind != .Struct || member.field_count != 11 do return false
+	columns := p.fields[member.first_field:member.first_field + member.field_count]
+	kind    := p.types[owner].kind
+
+	for index in u32(0)..<count {
+		base := index * member.size
+		descriptor_scalar(p, data, base, &columns[3], u64(index))
+		descriptor_scalar(p, data, base, &columns[7], u64(owner))
+		first_note, note_count := u32(0), u32(0)
+		if kind == .Enum {
+			variant := &p.enum_values[first + index]
+			if !descriptor_name(p, data, base, &columns[0], variant.name) do return false
+			descriptor_scalar(p, data, base, &columns[1], u64(owner))
+			descriptor_scalar(p, data, base, &columns[4], u64(variant.value))
+			first_note, note_count = variant.first_note, variant.note_count
+		} else {
+			source := &p.fields[first + index]
+			name   := source.name
+			if kind == .Union {
+				if len(name) == 0 do name = program_type_name(p, source.type_id)
+				descriptor_scalar(p, data, base, &columns[5], u64(union_variant_tag(p, owner, index)))
+			}
+			if !descriptor_name(p, data, base, &columns[0], name) do return false
+			descriptor_scalar(p, data, base, &columns[1], u64(source.type_id))
+			descriptor_scalar(p, data, base, &columns[2], u64(source.offset))
+			if for_interpreter && source.name_token != 0 && len(source.name) > 0 {
+				file     := &p.files[source.file_index]
+				location := file_location_of(p, source.file_index, file.ast.tokens[source.name_token].start)
+				place    := base + columns[9].offset
+				start    := p.types[p.place_type].first_field
+				if !descriptor_name(p, data, place, &p.fields[start], file.output_path) do return false
+				descriptor_scalar(p, data, place, &p.fields[start + 1], u64(location.line))
+				descriptor_scalar(p, data, place, &p.fields[start + 2], u64(location.column))
+			}
+			if source.metadata == nil do continue
+			if kind == .Struct && !descriptor_name(p, data, base, &columns[8], source.metadata.tag) do return false
+			descriptor_field_notes(p, source)
+			first_note, note_count = source.metadata.first_note, source.metadata.note_count
+		}
+		if note_count == 0 do continue
+		if for_interpreter && !descriptor_note_values(p, data, base, &columns[10], first_note, note_count) do return false
+		notes := descriptor_slice(p, data, base, &columns[6], note_count) or_return
+		width := p.types[TYPE_TYPEID].size
+
+		for note in u32(0)..<note_count {
+			constant_object_put_scalar(p.constant_objects[notes].bytes, note * width, width, u64(p.comptime_notes[first_note + note].type_id))
+		}
+	}
+
+	return true
+}
+
+// Materialize one public Type_Info. The caller owns identity and publication.
+type_descriptor_object :: proc(p: ^Program, descriptor: Type_Id, tid: Type_Id, for_interpreter: bool = false) -> (object: u32, ok: bool) {
+	if !type_id_valid(p, tid) || !type_id_valid(p, descriptor) do return 0, false
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return 0, false
+	}
+	ensure_type_layout(p, descriptor)
+	ensure_type_layout(p, tid)
+	layout := &p.types[descriptor]
+	source := &p.types[tid]
+	if !layout.layout_done || layout.kind != .Struct || layout.field_count != 16 do return 0, false
+	if !source.layout_done || source.kind == .Invalid || p.table_full do return 0, false
+	ensure_type_notes(p, tid, nil)
+	object, ok = constant_object_new(p, layout.size, layout.align)
+	if !ok do return 0, false
+	columns := p.fields[layout.first_field:layout.first_field + layout.field_count]
+	descriptor_scalar(p, object, 0, &columns[0], u64(tid))
+	descriptor_scalar(p, object, 0, &columns[1], u64(source.kind))
+	if !descriptor_name(p, object, 0, &columns[2], program_type_name(p, tid)) do return 0, false
+	descriptor_scalar(p, object, 0, &columns[3], u64(source.size))
+	descriptor_scalar(p, object, 0, &columns[4], u64(source.align))
+	element := source.element_type
+	if source.kind == .Enum && element == TYPE_INVALID do element = TYPE_INT
+	descriptor_scalar(p, object, 0, &columns[5], u64(element))
+	descriptor_scalar(p, object, 0, &columns[6], u64(source.array_length))
+	descriptor_scalar(p, object, 0, &columns[10], 1 if source.is_signed else 0)
+	if source.kind == .Union {
+		descriptor_scalar(p, object, 0, &columns[11], u64(source.kind_data.union_tag.offset))
+		descriptor_scalar(p, object, 0, &columns[12], u64(source.kind_data.union_tag.size))
+	}
+	if source.kind == .Bit_Set {
+		descriptor_scalar(p, object, 0, &columns[13], u64(source.kind_data.bit_set_layout.backing))
+		descriptor_scalar(p, object, 0, &columns[14], u64(source.kind_data.bit_set_layout.low))
+	}
+	descriptor_scalar(p, object, 0, &columns[15], 1 if source.is_anonymous else 0)
+	#partial switch source.kind {
+	case .Enum, .Union:
+		if !descriptor_members(p, object, &columns[8], tid, source.first_field, source.field_count, for_interpreter) do return 0, false
+	case .Struct, .Bit_Field, .Tuple, .Any, .Proc, .Closure:
+		if !descriptor_members(p, object, &columns[7], tid, source.first_field, source.field_count, for_interpreter) do return 0, false
+		if source.kind == .Proc || source.kind == .Closure {
+			if !descriptor_members(p, object, &columns[9], tid, source.kind_data.procedure_returns.first_field, source.kind_data.procedure_returns.count, for_interpreter) do return 0, false
+		}
+	}
+	return object, true
+}

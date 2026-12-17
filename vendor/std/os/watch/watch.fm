@@ -3,6 +3,7 @@
 // Cross-platform directory filesystem watcher.
 // Uses Linux inotify + poll on Linux and Windows directory change notifications on Windows.
 
+#import "std:collections"
 #import "std:memory"
 
 // Category of filesystem change reported by `watcher_poll`.
@@ -21,6 +22,7 @@ Watch_Event :: struct {
 }
 
 // Error returned by watcher creation and polling procedures.
+@(error)
 Watch_Error :: enum {
 	None,
 	Open_Failed,
@@ -54,14 +56,36 @@ watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allocator: Al
 	return platform_watcher_poll(watcher, timeout_milliseconds, allocator, location)
 }
 
+@(private)
+free_event_names :: proc(events: []Watch_Event, allocator: Allocator, location: Source_Place) {
+	for event in events {
+		if len(event.name) > 0 do memory.free_string(event.name, allocator, location)
+	}
+}
+
+@(private)
+free_collected_events :: proc(list: ^collections.Array(Watch_Event), allocator: Allocator, location: Source_Place) {
+	free_event_names(collections.to_slice(list), allocator, location)
+	collections.destroy(list, location)
+}
+
+@(private)
+finish_collected_events :: proc(list: ^collections.Array(Watch_Event), allocator: Allocator, location: Source_Place) -> ([]Watch_Event, Watch_Error) {
+	result := memory.make_slice(Watch_Event, list.count, allocator, location) or {
+		free_collected_events(list, allocator, location)
+		return nil, .Out_Of_Memory
+	}
+
+	for index in 0..<list.count {
+		result[index] = list.data[index]
+	}
+
+	collections.destroy(list, location)
+	return result
+}
+
 // Frees all event names and the slice returned by `watcher_poll`.
 watch_events_destroy :: proc(events: []Watch_Event, allocator: Allocator, location := #caller_location) {
-	for index in 0 ..< len(events) {
-		if len(events[index].name) > 0 {
-			memory.free_string(events[index].name, allocator, location)
-		}
-	}
-	if len(events) > 0 {
-		memory.free_slice(events, allocator, location)
-	}
+	free_event_names(events, allocator, location)
+	if len(events) > 0 do memory.free_slice(events, allocator, location)
 }

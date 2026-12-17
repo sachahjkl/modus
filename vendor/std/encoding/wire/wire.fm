@@ -1,0 +1,170 @@
+#module wire
+
+#import "base:intrinsics"
+#import "std:bytes"
+
+// Selects the byte order of a scalar or each element of an array. The default is little-endian.
+Order :: struct { value: bytes.Byte_Order }
+
+// Requires a scalar to equal this value on read, measure and write.
+Magic :: struct { value: u64 }
+
+// Names the earlier unsigned field that gives the number of array elements to encode.
+Count :: struct { field: string }
+
+// Identifies the first failure in declaration order.
+Kind :: enum { None, Short_Buffer, Bad_Magic, Bad_Count, Bad_Descriptor }
+
+// Positions start at zero. For a short buffer, required and available refer to the first incomplete element.
+// For a bad count, they describe the element width and remaining array space at the first excess element.
+Error :: struct {
+	kind:  Kind,
+	field: string,
+	element, offset, required, available: int,
+}
+
+@(private)
+Mode :: enum { Measure, Check, Write, Read }
+
+@(private)
+Cursor :: struct {
+	mode:   Mode,
+	buffer: []u8,
+	offset: int,
+}
+
+@(private)
+scalar :: proc(cursor: ^Cursor, value: ^$T, name: string, index: int, order: bytes.Byte_Order, check_magic: bool, magic: u64) -> Error {
+	#assert(T == u8 || T == u16 || T == u32 || T == u64)
+	width :: size_of(T)
+	start := cursor.offset
+	if cursor.mode != .Measure && len(cursor.buffer) - start < width {
+		return Error {.Short_Buffer, name, index, start, width, len(cursor.buffer) - start}
+	}
+	if cursor.mode == .Read {
+		data := cursor.buffer[start:]
+		#if T == u8 {
+			value^ = data[0]
+		} else #if T == u16 {
+			value^, _ = bytes.get_u16(data, order)
+		} else #if T == u32 {
+			value^, _ = bytes.get_u32(data, order)
+		} else {
+			value^, _ = bytes.get_u64(data, order)
+		}
+	}
+	if check_magic && u64(value^) != magic {
+		return Error {.Bad_Magic, name, index, start, width, width}
+	}
+	if cursor.mode == .Write {
+		data := cursor.buffer[start:]
+		#if T == u8 {
+			data[0] = value^
+		} else #if T == u16 {
+			_ = bytes.put_u16(data, value^, order)
+		} else #if T == u32 {
+			_ = bytes.put_u32(data, value^, order)
+		} else {
+			_ = bytes.put_u64(data, value^, order)
+		}
+	}
+	cursor.offset += width
+	return {}
+}
+
+@(private)
+array :: proc(cursor: ^Cursor, values: ^$Array, count: int, name: string, order: bytes.Byte_Order) -> Error {
+	// The declared array bounds the count. Array elements have no individual magic to validate.
+	if cursor.mode == .Measure || cursor.mode == .Check {
+		width := size_of(values^[0])
+		if cursor.mode == .Check {
+			remaining := len(cursor.buffer) - cursor.offset
+			complete  := remaining / width
+			if complete < count {
+				return Error {.Short_Buffer, name, complete, cursor.offset + complete * width, width, remaining % width}
+			}
+		}
+		cursor.offset += count * width
+		return {}
+	}
+
+	for index in 0..<count {
+		failure := scalar(cursor, &values^[index], name, index, order, false, 0)
+		if failure.kind != .None do return failure
+	}
+
+	return {}
+}
+
+@(private)
+walk :: proc(record: ^$T, buffer: []u8, mode: Mode) -> (int, Error) {
+	#assert(intrinsics.type_is_struct(T))
+	cursor := Cursor {mode, buffer, 0}
+
+	#for field in type_info(T).fields {
+		order := bytes.Byte_Order.Little
+		#if field.has_note(Order) {
+			order = field.note(Order).value
+		}
+		#if field.type.kind == .Array {
+			#if field.has_note(Magic) {
+				return 0, Error {kind = .Bad_Descriptor, field = field.name, offset = cursor.offset}
+			}
+			capacity := len(record.(field))
+			count    := capacity
+			#if field.has_note(Count) {
+				found := false
+
+				#for source in type_info(T).fields {
+					#if source.index < field.index && source.name == field.note(Count).field {
+						found      = true
+						requested := u64(record.(source))
+						if requested > u64(capacity) {
+							width := size_of(record.(field)[0])
+							return 0, Error {.Bad_Count, field.name, capacity, cursor.offset + capacity * width, width, 0}
+						}
+						count = int(requested)
+					}
+				}
+
+				if !found do return 0, Error { kind = .Bad_Descriptor, field = field.name, offset = cursor.offset }
+			}
+			failure := array(&cursor, &record.(field), count, field.name, order)
+			if failure.kind != .None do return 0, failure
+		} else {
+			#if field.has_note(Count) {
+				return 0, Error {kind = .Bad_Descriptor, field = field.name, offset = cursor.offset}
+			}
+			magic := u64(0)
+			#if field.has_note(Magic) {
+				magic = field.note(Magic).value
+			}
+			failure := scalar(&cursor, &record.(field), field.name, 0, order, field.has_note(Magic), magic)
+			if failure.kind != .None do return 0, failure
+		}
+	}
+
+	return cursor.offset, {}
+}
+
+// Validates the record and returns its encoded byte count without host padding.
+// Fields are u8, u16, u32, u64 or fixed arrays of these types. Use Count for variable lengths.
+measure :: proc(record: $T) -> (int, Error) {
+	return walk(&record, nil, .Measure)
+}
+
+// Writes fields in declaration order. On failure, returns zero and leaves the buffer intact.
+write :: proc(buffer: []u8, record: $T) -> (int, Error) {
+	_, failure := walk(&record, buffer, .Check)
+	if failure.kind != .None do return 0, failure
+	return walk(&record, buffer, .Write)
+}
+
+// Reads one record from the start of the buffer. Returns the consumed byte count.
+// On failure, returns a zero record and zero bytes. Unused array elements are zero.
+read :: proc($T: typeid, buffer: []u8) -> (T, int, Error) {
+	record: T
+	consumed, failure := walk(&record, buffer, .Read)
+	if failure.kind != .None do return {}, 0, failure
+	return record, consumed, {}
+}

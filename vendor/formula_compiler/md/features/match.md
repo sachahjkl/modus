@@ -254,7 +254,7 @@ if shape is Circle && count > 0 { ... }
 - `tests/error_match_unreachable.fm`: a case after `_`, with the note at the covering case.
 - `tests/error_match_variable.fm`: a variable name in a pattern.
 - `tests/error_match_binding.fm`: a misspelled constant becomes an unused binding, and the help names the constant.
-- `formula test` already compares the bytes of the clang and the chibicc compilers for each `tests/*.fm`, so it checks that the chain of tests is deterministic.
+- `formula test` already builds each `tests/*.fm` in debug and `--release`, so it checks that the chain of tests is deterministic.
 
 ## Decisions of the implementation
 

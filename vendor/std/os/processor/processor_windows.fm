@@ -31,18 +31,18 @@ Processor_Number :: struct {
 // Each record of GetSystemCpuSetInformation starts with its size, by which a reader steps to the next one.
 @(private)
 Cpu_Set_Information :: struct {
-	size:                    u32,
-	information_type:        u32, // CPU_SET_INFORMATION for a CPU set
-	id:                      u32,
-	group:                   u16,
+	size: u32,
+	information_type: u32, // CPU_SET_INFORMATION for a CPU set
+	id:    u32,
+	group: u16,
 	logical_processor_index: u8,
-	core_index:              u8,
-	last_level_cache_index:  u8,
-	numa_node_index:         u8,
-	efficiency_class:        u8, // higher on a faster class of processor; 0 on each processor when all have one class
-	all_flags:               u8, // Parked, Allocated, AllocatedToTargetProcess and RealTime, from bit 0
-	scheduling_class:        u32, // the low byte; a union with the field Reserved
-	allocation_tag:          u64,
+	core_index: u8,
+	last_level_cache_index: u8,
+	numa_node_index:        u8,
+	efficiency_class:       u8, // higher on a faster class of processor; 0 on each processor when all have one class
+	all_flags:        u8, // Parked, Allocated, AllocatedToTargetProcess and RealTime, from bit 0
+	scheduling_class: u32, // the low byte; a union with the field Reserved
+	allocation_tag:   u64,
 }
 #assert(size_of(Cpu_Set_Information) == 32)
 #assert(offset_of(Cpu_Set_Information, efficiency_class) == 18)
@@ -55,13 +55,13 @@ CPU_SET_INFORMATION :: u32(0)
 @(private)
 #foreign _ {
 	// Retrieves the CPU sets of the system, one record for each logical processor. With no buffer, sets the bytes needed.
-	GetSystemCpuSetInformation   :: proc "win64" (information: ^Cpu_Set_Information, buffer_length: u32, returned_length: ^u32, process: windows.HANDLE, flags: u32) -> windows.BOOL ---
+	GetSystemCpuSetInformation :: proc "win64" (information: ^Cpu_Set_Information, buffer_length: u32, returned_length: ^u32, process: windows.HANDLE, flags: u32) -> windows.BOOL ---
 	// Sets the default CPU sets of a process from one mask for each processor group (10.0.20348).
 	SetProcessDefaultCpuSetMasks :: proc "win64" (process: windows.HANDLE, cpu_set_masks: ^Group_Affinity, mask_count: u16) -> windows.BOOL ---
 	// Sets the processors of its processor group on which the threads of a process run.
-	SetProcessAffinityMask       :: proc "win64" (process: windows.HANDLE, process_affinity_mask: uint) -> windows.BOOL ---
+	SetProcessAffinityMask :: proc "win64" (process: windows.HANDLE, process_affinity_mask: uint) -> windows.BOOL ---
 	// Retrieves the processor group and the number in it of the processor that runs the calling thread.
-	GetCurrentProcessorNumberEx  :: proc "win64" (processor_number: ^Processor_Number) ---
+	GetCurrentProcessorNumberEx :: proc "win64" (processor_number: ^Processor_Number) ---
 }
 
 @(private)
@@ -83,16 +83,17 @@ platform_performance_processors :: proc() -> (processors: Set, err: Error) {
 // type is skipped. `.Refused` when the records name no processor.
 windows_performance_processors :: proc(information: []u8) -> (processors: Set, err: Error) {
 	fastest: Set
-	highest := -1
+	highest  := -1
 	overflow := false
-	at := 0
+	at       := 0
+
 	for at + 8 <= len(information) {
 		record := (^Cpu_Set_Information)(&information[at])
-		size := int(record.size)
+		size   := int(record.size)
 		if size < 8 || at + size > len(information) do break
 		if record.information_type == CPU_SET_INFORMATION && size >= size_of(Cpu_Set_Information) {
 			processor := int(record.group) * 64 + int(record.logical_processor_index)
-			class := int(record.efficiency_class)
+			class     := int(record.efficiency_class)
 			if processor >= PROCESSOR_MOST {
 				overflow = true
 			} else {
@@ -105,9 +106,10 @@ windows_performance_processors :: proc(information: []u8) -> (processors: Set, e
 		}
 		at += size
 	}
+
 	if overflow do return fastest, .Too_Many_Processors
 	if highest < 0 do return {}, .Refused
-	return fastest, .None
+	return fastest
 }
 
 @(private)
@@ -127,11 +129,13 @@ platform_pin_process :: proc(processors: Set) -> Error {
 windows_pin_process_cpu_sets :: proc(processors: Set) -> Error {
 	masks: [GROUP_MOST]Group_Affinity
 	count := 0
+
 	for mask, group in processors.words {
 		if mask == 0 do continue
-		masks[count] = Group_Affinity{mask = mask, group = u16(group)}
-		count += 1
+		masks[count] = Group_Affinity {mask = mask, group = u16(group)}
+		count       += 1
 	}
+
 	if count == 0 do return .Empty_Set
 	if windows.available(SetProcessDefaultCpuSetMasks) {
 		if bool(SetProcessDefaultCpuSetMasks(windows.GetCurrentProcess(), &masks[0], u16(count))) do return .None

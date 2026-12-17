@@ -9,6 +9,7 @@
 #import "std:collections"
 #import "std:crypto"
 #import "std:crypto/ed25519"
+#import "std:crypto/rsa"
 #import "std:crypto/x25519"
 #import "std:memory"
 net :: #import "std:net/address"
@@ -22,22 +23,24 @@ net :: #import "std:net/address"
 
 // Initial per-channel receive window (2 MiB) and max packet size (32 KiB).
 CHANNEL_INITIAL_WINDOW :: u32(2 * 1024 * 1024)
-CHANNEL_MAX_PACKET     :: u32(32 * 1024)
-MAX_OPEN_CHANNELS      :: 64
+CHANNEL_MAX_PACKET :: u32(32 * 1024)
+MAX_OPEN_CHANNELS :: 64
 
 // Connection options for `ssh_connect`.
 Client_Options :: struct {
-	host:             string,
-	port:             u16,               // 0 defaults to ~/.ssh/config Port or 22
-	user:             string,            // empty defaults to ~/.ssh/config User or OS user
-	password:         string,            // optional password auth fallback
-	identity_file:    string,            // optional path to OpenSSH Ed25519 private key
-	private_key:      ^Ed25519_Keypair,  // optional in-memory Ed25519 keypair
-	agent_path:       string,            // optional SSH_AUTH_SOCK / named pipe override
-	host_key_policy:  Host_Key_Policy,   // defaults to .Trust_On_First_Use
-	known_hosts_path: string,            // empty defaults to ~/.ssh/known_hosts
-	use_ssh_config:   bool,              // resolve HostName/User/Port/IdentityFile from ~/.ssh/config
-	timeout:          temporal.Duration, // connect & handshake timeout (<= 0 defaults to 10s)
+	host:     string,
+	port:     u16, // 0 defaults to ~/.ssh/config Port or 22
+	user:     string, // empty defaults to ~/.ssh/config User or OS user
+	password: string, // optional password auth fallback
+	identity_file:    string, // optional path to OpenSSH Ed25519 or RSA private key
+	private_key:      ^Ed25519_Keypair, // optional in-memory Ed25519 keypair
+	rsa_private_key:  ^Rsa_Keypair, // optional in-memory RSA keypair
+	identities_only:  bool, // only use explicitly configured keys, never unrelated agent keys
+	agent_path:       string, // optional SSH_AUTH_SOCK / named pipe override
+	host_key_policy:  Host_Key_Policy, // defaults to .Trust_On_First_Use
+	known_hosts_path: string, // empty defaults to ~/.ssh/known_hosts
+	use_ssh_config:   bool, // resolve HostName/User/Port/IdentityFile/IdentitiesOnly from ~/.ssh/config
+	timeout: temporal.Duration, // connect & handshake timeout (<= 0 defaults to 10s)
 }
 
 @(private)
@@ -49,24 +52,24 @@ Channel_Open_State :: enum u8 {
 
 // One multiplexed SSHv2 channel (`direct-streamlocal@openssh.com`, `direct-tcpip`, or `session`).
 Ssh_Channel :: struct {
-	client:             ^Ssh_Client,
-	local_id:           u32,
-	remote_id:          u32,
-	open_state:         Channel_Open_State,
-	remote_window:      u32,
-	remote_max_packet:  u32,
-	local_window_used:  u32,
-	eof_received:       bool,
-	eof_sent:           bool,
-	close_received:     bool,
-	close_sent:         bool,
-	out_of_memory:      bool,
-	request_pending:    bool,
-	request_ok:         bool,
-	rx_buf:             collections.Array(u8),
-	rx_head:            int,
-	mu:                 sync.Mutex,
-	cv:                 sync.Cond,
+	client:        ^Ssh_Client,
+	local_id:      u32,
+	remote_id:     u32,
+	open_state:    Channel_Open_State,
+	remote_window: u32,
+	remote_max_packet: u32,
+	local_window_used: u32,
+	eof_received:      bool,
+	eof_sent:        bool,
+	close_received:  bool,
+	close_sent:      bool,
+	out_of_memory:   bool,
+	request_pending: bool,
+	request_ok:      bool,
+	rx_buf:  collections.Array(u8),
+	rx_head: int,
+	mu:      sync.Mutex,
+	cv:      sync.Cond,
 }
 
 // Live authenticated SSHv2 client connection with a background demux reader thread.
@@ -95,6 +98,7 @@ Ssh_Client :: struct {
 @(private)
 tcp_read_exact :: proc "contextless" (s: socket.Tcp_Stream, buf: []u8) -> Error {
 	filled := 0
+
 	for filled < len(buf) {
 		n, err := socket.tcp_read(s, buf[filled:])
 		if err == .Timed_Out do return .Timed_Out
@@ -102,6 +106,7 @@ tcp_read_exact :: proc "contextless" (s: socket.Tcp_Stream, buf: []u8) -> Error 
 		if err != .None || n < 0 do return .Io_Error
 		filled += n
 	}
+
 	return .None
 }
 
@@ -137,14 +142,14 @@ client_send_packet :: proc(c: ^Ssh_Client, payload: []u8) -> Error {
 client_read_packet :: proc(c: ^Ssh_Client, payload_out: []u8, raw_wire: []u8) -> (payload: []u8, err: Error) {
 	if len(raw_wire) < 4 do return nil, .Buffer_Too_Small
 	tcp_read_exact(c.stream, raw_wire[:4]) or rerr { return nil, rerr }
-	hdr := [4]u8{raw_wire[0], raw_wire[1], raw_wire[2], raw_wire[3]}
+	hdr := [4]u8 {raw_wire[0], raw_wire[1], raw_wire[2], raw_wire[3]}
 	total_wire, _, perr := packet_peek_wire_len(&c.rx_cipher, hdr)
 	if perr != .None do return nil, perr
 	if total_wire > len(raw_wire) do return nil, .Buffer_Too_Small
 	tcp_read_exact(c.stream, raw_wire[4:total_wire]) or rerr { return nil, rerr }
 	dec, _, derr := packet_decode(payload_out, &c.rx_cipher, raw_wire[:total_wire])
 	if derr != .None do return nil, derr
-	return dec, .None
+	return dec
 }
 
 // ============================================================================
@@ -154,11 +159,12 @@ client_read_packet :: proc(c: ^Ssh_Client, payload_out: []u8, raw_wire: []u8) ->
 @(private)
 exchange_banners :: proc(s: socket.Tcp_Stream, server_banner_out: []u8) -> (server_banner: string, err: Error) {
 	client_line := CLIENT_BANNER + "\r\n"
-	if socket.tcp_write_all(s, transmute([]u8)client_line) != .None do return "", .Io_Error
+	if socket.tcp_write_all(s, transmute([]u8) client_line) != .None do return "", .Io_Error
 
 	// RFC 4253 Section 4.2: server may send informational lines before "SSH-2.0-...".
-	for _ in 0 ..< 32 {
+	for _ in 0..<32 {
 		line_len := 0
+
 		for line_len < len(server_banner_out) {
 			b: [1]u8
 			tcp_read_exact(s, b[:]) or rerr { return "", rerr }
@@ -168,28 +174,30 @@ exchange_banners :: proc(s: socket.Tcp_Stream, server_banner_out: []u8) -> (serv
 				line_len += 1
 			}
 		}
-		line := transmute(string)server_banner_out[:line_len]
+
+		line := transmute(string) server_banner_out[:line_len]
 		if strings.has_prefix(line, "SSH-2.0-") {
-			return line, .None
+			return line
 		}
 		if strings.has_prefix(line, "SSH-") {
 			return "", .Protocol_Error
 		}
 	}
+
 	return "", .Protocol_Error
 }
 
 @(private)
-CLIENT_KEX_ALGS  :: "curve25519-sha256,curve25519-sha256@libssh.org,kex-strict-c-v00@openssh.com"
+CLIENT_KEX_ALGS :: "curve25519-sha256,curve25519-sha256@libssh.org,kex-strict-c-v00@openssh.com"
 @(private)
 CLIENT_HOST_ALGS :: "ssh-ed25519"
 @(private)
-CLIENT_CIPHERS   :: "chacha20-poly1305@openssh.com,aes128-gcm@openssh.com"
+CLIENT_CIPHERS :: "chacha20-poly1305@openssh.com,aes128-gcm@openssh.com"
 
 @(private)
 build_kexinit :: proc(out: []u8) -> (payload: []u8, ok: bool) {
 	w := wire_writer_make(out)
-	_ = wire_write_u8(&w, MSG_KEXINIT)
+	_  = wire_write_u8(&w, MSG_KEXINIT)
 	cookie: [16]u8
 	crypto.rand_bytes(cookie[:])
 	_ = wire_write_raw(&w, cookie[:])
@@ -201,10 +209,10 @@ build_kexinit :: proc(out: []u8) -> (payload: []u8, ok: bool) {
 	_ = wire_write_string(&w, "hmac-sha2-256")
 	_ = wire_write_string(&w, "none") // c2s compression
 	_ = wire_write_string(&w, "none") // s2c compression
-	_ = wire_write_string(&w, "")     // c2s languages
-	_ = wire_write_string(&w, "")     // s2c languages
-	_ = wire_write_bool(&w, false)    // first_kex_packet_follows
-	_ = wire_write_u32(&w, 0)         // reserved
+	_ = wire_write_string(&w, "") // c2s languages
+	_ = wire_write_string(&w, "") // s2c languages
+	_ = wire_write_bool(&w, false) // first_kex_packet_follows
+	_ = wire_write_u32(&w, 0) // reserved
 	if w.failed do return nil, false
 	return wire_written(&w), true
 }
@@ -245,7 +253,7 @@ expand_tilde_path :: proc(path: string, allocator: Allocator) -> (expanded: stri
 	if len(path) >= 2 && path[0] == '~' && (path[1] == '/' || path[1] == '\\') {
 		home := user_home_dir(allocator)
 		if len(home) > 0 {
-			joined := strings.concatenate([]string{home, path[1:]}, allocator) or { return "", false }
+			joined := strings.concatenate([]string { home, path[1:] }, allocator) or { return "", false }
 			return joined, true
 		}
 	}
@@ -255,12 +263,12 @@ expand_tilde_path :: proc(path: string, allocator: Allocator) -> (expanded: stri
 // Verifies `server_pub` against `known_hosts_path` (or `~/.ssh/known_hosts` when empty) according to `policy`.
 // Appends new host keys under `.Trust_On_First_Use` and fails closed on missing home directory, I/O errors, or OOM.
 verify_host_key :: proc(
-	host:             string,
-	port:             u16,
-	server_pub:       ed25519.Public_Key,
-	policy:           Host_Key_Policy,
+	host: string,
+	port: u16,
+	server_pub: ed25519.Public_Key,
+	policy: Host_Key_Policy,
 	known_hosts_path: string,
-	allocator:        Allocator = context.temp_allocator,
+	allocator: Allocator = context.temp_allocator,
 ) -> Error {
 	if policy == .Insecure_Accept do return .None
 
@@ -268,8 +276,8 @@ verify_host_key :: proc(
 	if len(kh_path) == 0 {
 		home := user_home_dir(allocator)
 		if len(home) == 0 do return .Host_Key_Unknown
-		sep := target.OS == .Windows ? "\\" : "/"
-		joined := strings.concatenate([]string{home, sep, ".ssh", sep, "known_hosts"}, allocator) or { return .Out_Of_Memory }
+		sep    := target.OS == .Windows ?"\\": "/"
+		joined := strings.concatenate([]string { home, sep, ".ssh", sep, "known_hosts" }, allocator) or { return .Out_Of_Memory }
 		kh_path = joined
 	}
 
@@ -279,7 +287,7 @@ verify_host_key :: proc(
 		return .Io_Error
 	}
 	if read_err == .None && len(kh_bytes) > 0 {
-		res := known_hosts_check(transmute(string)kh_bytes, host, port, server_pub)
+		res := known_hosts_check(transmute(string) kh_bytes, host, port, server_pub)
 		if res == .Match do return .None
 		if res == .Mismatch do return .Host_Key_Mismatch
 	}
@@ -295,37 +303,37 @@ verify_host_key :: proc(
 	}
 	if read_err == .None && len(kh_bytes) > 0 {
 		need_nl := kh_bytes[len(kh_bytes) - 1] != '\n'
-		parts := need_nl ? []string{transmute(string)kh_bytes, "\n", line} : []string{transmute(string)kh_bytes, line}
+		parts   := need_nl ? []string {transmute(string) kh_bytes, "\n", line}: []string {transmute(string) kh_bytes, line}
 		// Reject OOM before writing so an existing known_hosts file is never truncated.
 		merged := strings.concatenate(parts, allocator) or { return .Out_Of_Memory }
-		if os.write_entire_file(kh_path, transmute([]u8)merged) != .None do return .Io_Error
+		if os.write_entire_file(kh_path, transmute([]u8) merged) != .None do return .Io_Error
 	} else {
-		if os.write_entire_file(kh_path, transmute([]u8)line) != .None do return .Io_Error
+		if os.write_entire_file(kh_path, transmute([]u8) line) != .None do return .Io_Error
 	}
 	return .None
 }
 
 // ============================================================================
-// Authentication (Agent + OpenSSH Ed25519 Key File + Password)
+// Authentication (Agent + OpenSSH Ed25519 / RSA Key File + Password)
 // ============================================================================
 
 @(private)
 build_publickey_sign_data :: proc(
-	out:        []u8,
+	out: []u8,
 	session_id: [32]u8,
-	user:       string,
-	alg_name:   string,
-	pub_blob:   []u8,
+	user: string,
+	alg_name: string,
+	pub_blob: []u8,
 ) -> (data: []u8, ok: bool) {
 	w := wire_writer_make(out)
-	_ = wire_write_bytes(&w, session_id[:])
-	_ = wire_write_u8(&w, MSG_USERAUTH_REQUEST)
-	_ = wire_write_string(&w, user)
-	_ = wire_write_string(&w, "ssh-connection")
-	_ = wire_write_string(&w, "publickey")
-	_ = wire_write_bool(&w, true)
-	_ = wire_write_string(&w, alg_name)
-	_ = wire_write_bytes(&w, pub_blob)
+	_  = wire_write_bytes(&w, session_id[:])
+	_  = wire_write_u8(&w, MSG_USERAUTH_REQUEST)
+	_  = wire_write_string(&w, user)
+	_  = wire_write_string(&w, "ssh-connection")
+	_  = wire_write_string(&w, "publickey")
+	_  = wire_write_bool(&w, true)
+	_  = wire_write_string(&w, alg_name)
+	_  = wire_write_bytes(&w, pub_blob)
 	if w.failed do return nil, false
 	return wire_written(&w), true
 }
@@ -340,49 +348,49 @@ wait_auth_reply :: proc(c: ^Ssh_Client, payload_out: []u8, raw_wire: []u8) -> (m
 			continue
 		}
 		if mt == MSG_DISCONNECT do return mt, .Closed
-		return mt, .None
+		return mt
 	}
 }
 
 @(private)
 try_auth_publickey :: proc(
-	c:           ^Ssh_Client,
-	user:        string,
-	alg_name:    string,
-	pub_blob:    []u8,
-	sig_blob:    []u8,
+	c: ^Ssh_Client,
+	user: string,
+	alg_name: string,
+	pub_blob: []u8,
+	sig_blob: []u8,
 	payload_out: []u8,
-	raw_wire:    []u8,
+	raw_wire: []u8,
 ) -> (authed: bool, err: Error) {
-	req_buf: [2048]u8
+	req_buf: [4096]u8
 	w := wire_writer_make(req_buf[:])
-	_ = wire_write_u8(&w, MSG_USERAUTH_REQUEST)
-	_ = wire_write_string(&w, user)
-	_ = wire_write_string(&w, "ssh-connection")
-	_ = wire_write_string(&w, "publickey")
-	_ = wire_write_bool(&w, true)
-	_ = wire_write_string(&w, alg_name)
-	_ = wire_write_bytes(&w, pub_blob)
-	_ = wire_write_bytes(&w, sig_blob)
+	_  = wire_write_u8(&w, MSG_USERAUTH_REQUEST)
+	_  = wire_write_string(&w, user)
+	_  = wire_write_string(&w, "ssh-connection")
+	_  = wire_write_string(&w, "publickey")
+	_  = wire_write_bool(&w, true)
+	_  = wire_write_string(&w, alg_name)
+	_  = wire_write_bytes(&w, pub_blob)
+	_  = wire_write_bytes(&w, sig_blob)
 	if w.failed do return false, .Buffer_Too_Small
 
 	client_send_packet(c, wire_written(&w)) or serr { return false, serr }
 	mt := wait_auth_reply(c, payload_out, raw_wire) or rerr { return false, rerr }
-	return mt == MSG_USERAUTH_SUCCESS, .None
+	return mt == MSG_USERAUTH_SUCCESS
 }
 
 @(private)
 try_auth_keypair :: proc(
-	c:           ^Ssh_Client,
-	user:        string,
-	kp:          ^Ed25519_Keypair,
+	c: ^Ssh_Client,
+	user: string,
+	kp: ^Ed25519_Keypair,
 	payload_out: []u8,
-	raw_wire:    []u8,
+	raw_wire: []u8,
 ) -> (authed: bool, err: Error) {
 	pub_buf: [64]u8
 	pub_blob := encode_ed25519_public_blob(pub_buf[:], kp.public_key) or { return false, .Protocol_Error }
 
-	sign_buf: [512]u8
+	sign_buf: [2048]u8
 	sign_data := build_publickey_sign_data(sign_buf[:], c.session_id, user, "ssh-ed25519", pub_blob) or { return false, .Buffer_Too_Small }
 
 	sig := ed25519.sign(kp.seed, sign_data)
@@ -393,27 +401,181 @@ try_auth_keypair :: proc(
 }
 
 @(private)
-try_auth_password :: proc(
-	c:           ^Ssh_Client,
-	user:        string,
-	password:    string,
+try_auth_rsa_keypair :: proc(
+	c: ^Ssh_Client,
+	user: string,
+	kp: ^Rsa_Keypair,
 	payload_out: []u8,
-	raw_wire:    []u8,
+	raw_wire: []u8,
+) -> (authed: bool, err: Error) {
+	pub_buf: [1024]u8
+	pub_blob := encode_rsa_public_blob(pub_buf[:], kp.modulus[:kp.modulus_len], kp.exponent) or {
+		return false, .Protocol_Error
+	}
+	private_key := rsa_keypair_as_private_key(kp)
+
+	// RFC 8332: try rsa-sha2-512 first, then fall back to rsa-sha2-256.
+	algorithms := [2]string {"rsa-sha2-512", "rsa-sha2-256"}
+	hashes     := [2]rsa.Hash_Algorithm {.Sha512, .Sha256}
+
+	for index in 0..<2 {
+		alg_name := algorithms[index]
+		sign_buf: [2048]u8
+		sign_data := build_publickey_sign_data(sign_buf[:], c.session_id, user, alg_name, pub_blob) or {
+			return false, .Buffer_Too_Small
+		}
+		raw_sig_buf: [rsa.MAX_MODULUS_BYTES]u8
+		raw_sig := rsa.sign_pkcs1_v15(private_key, hashes[index], sign_data, raw_sig_buf[:]) or {
+			return false, .Protocol_Error
+		}
+		sig_buf: [1024]u8
+		sig_blob := encode_rsa_signature_blob(sig_buf[:], alg_name, raw_sig) or {
+			return false, .Protocol_Error
+		}
+		ok := try_auth_publickey(c, user, alg_name, pub_blob, sig_blob, payload_out, raw_wire) or a_err {
+			return false, a_err
+		}
+		if ok do return true
+	}
+
+	return false
+}
+
+@(private)
+try_auth_agent_identity :: proc(
+	c: ^Ssh_Client,
+	user: string,
+	identity: ^Agent_Identity,
+	agent_path: string,
+	payload_out: []u8,
+	raw_wire: []u8,
+) -> (authed: bool, err: Error) {
+	pblob := identity.blob[:identity.blob_len]
+	if !identity.is_rsa {
+		sbuf: [2048]u8
+		sdata := build_publickey_sign_data(sbuf[:], c.session_id, user, "ssh-ed25519", pblob) or {
+			return false
+		}
+		sig_out: [1024]u8
+		sig_blob := agent_sign(pblob, sdata, sig_out[:], agent_path, 0) or { return false }
+		return try_auth_publickey(c, user, "ssh-ed25519", pblob, sig_blob, payload_out, raw_wire)
+	}
+
+	algorithms := [2]string {"rsa-sha2-512", "rsa-sha2-256"}
+	flags_list := [2]u32 {SSH_AGENT_RSA_SHA2_512, SSH_AGENT_RSA_SHA2_256}
+
+	for index in 0..<2 {
+		alg := algorithms[index]
+		sbuf: [2048]u8
+		sdata := build_publickey_sign_data(sbuf[:], c.session_id, user, alg, pblob) or { continue }
+		sig_out: [1024]u8
+		sig_blob := agent_sign(pblob, sdata, sig_out[:], agent_path, flags_list[index]) or { continue }
+		ok := try_auth_publickey(c, user, alg, pblob, sig_blob, payload_out, raw_wire) or a_err {
+			return false, a_err
+		}
+		if ok do return true
+	}
+
+	return false
+}
+
+@(private)
+try_auth_loaded_key :: proc(
+	c: ^Ssh_Client,
+	user: string,
+	loaded_key: ^Private_Key,
+	check_agent: bool,
+	agent_path: string,
+	payload_out: []u8,
+	raw_wire: []u8,
+) -> (authed: bool, err: Error) {
+	if check_agent {
+		pub_buf: [1024]u8
+		pub_blob: []u8
+		pub_ok := false
+		switch loaded_key.kind {
+		case .None:
+			return false
+		case .Ed25519:
+			pub_blob, pub_ok = encode_ed25519_public_blob(pub_buf[:], loaded_key.ed25519.public_key)
+		case .Rsa:
+			pub_blob, pub_ok = encode_rsa_public_blob(
+				pub_buf[:],
+				loaded_key.rsa.modulus[:loaded_key.rsa.modulus_len],
+				loaded_key.rsa.exponent,
+			)
+		}
+		if pub_ok {
+			ids: [16]Agent_Identity
+			if id_count, lerr := agent_list_identities(ids[:], agent_path); lerr == .None && id_count > 0 {
+				for index in 0..<id_count {
+					if memory.bytes_equal(ids[index].blob[:ids[index].blob_len], pub_blob) {
+						ok := try_auth_agent_identity(c, user, &ids[index], agent_path, payload_out, raw_wire) or a_err {
+							return false, a_err
+						}
+						if ok do return true
+					}
+				}
+			}
+		}
+	}
+
+	switch loaded_key.kind {
+	case .None:
+		return false
+	case .Ed25519:
+		return try_auth_keypair(c, user, &loaded_key.ed25519, payload_out, raw_wire)
+	case .Rsa:
+		return try_auth_rsa_keypair(c, user, &loaded_key.rsa, payload_out, raw_wire)
+	}
+	return false
+}
+
+@(private)
+try_auth_identity_file :: proc(
+	c: ^Ssh_Client,
+	user: string,
+	key_path: string,
+	check_agent: bool,
+	agent_path: string,
+	payload_out: []u8,
+	raw_wire: []u8,
+) -> (authed: bool, err: Error) {
+	if len(key_path) == 0 do return false
+	kbytes, kerr := os.read_entire_file(key_path, context.temp_allocator)
+	if kerr == .Out_Of_Memory do return false, .Out_Of_Memory
+	if kerr != .None || len(kbytes) == 0 do return false
+	defer crypto.wipe(kbytes)
+
+	loaded_key, perr := parse_openssh_private_key(transmute(string) kbytes)
+	defer private_key_wipe(&loaded_key)
+	if perr != .None do return false
+
+	return try_auth_loaded_key(c, user, &loaded_key, check_agent, agent_path, payload_out, raw_wire)
+}
+
+@(private)
+try_auth_password :: proc(
+	c: ^Ssh_Client,
+	user: string,
+	password: string,
+	payload_out: []u8,
+	raw_wire: []u8,
 ) -> (authed: bool, err: Error) {
 	req_buf: [1024]u8
 	defer crypto.wipe_value(&req_buf)
 	w := wire_writer_make(req_buf[:])
-	_ = wire_write_u8(&w, MSG_USERAUTH_REQUEST)
-	_ = wire_write_string(&w, user)
-	_ = wire_write_string(&w, "ssh-connection")
-	_ = wire_write_string(&w, "password")
-	_ = wire_write_bool(&w, false)
-	_ = wire_write_string(&w, password)
+	_  = wire_write_u8(&w, MSG_USERAUTH_REQUEST)
+	_  = wire_write_string(&w, user)
+	_  = wire_write_string(&w, "ssh-connection")
+	_  = wire_write_string(&w, "password")
+	_  = wire_write_bool(&w, false)
+	_  = wire_write_string(&w, password)
 	if w.failed do return false, .Buffer_Too_Small
 
 	client_send_packet(c, wire_written(&w)) or serr { return false, serr }
 	mt := wait_auth_reply(c, payload_out, raw_wire) or rerr { return false, rerr }
-	return mt == MSG_USERAUTH_SUCCESS, .None
+	return mt == MSG_USERAUTH_SUCCESS
 }
 
 // ============================================================================
@@ -427,23 +589,25 @@ ssh_connect :: proc(opts: Client_Options, allocator: Allocator = context.allocat
 	host := opts.host
 	port := opts.port
 	user := opts.user
-	identity_file := opts.identity_file
-	agent_path := opts.agent_path
+	identity_file   := opts.identity_file
+	identities_only := opts.identities_only
+	agent_path      := opts.agent_path
 
 	// Resolve ~/.ssh/config if enabled.
 	if opts.use_ssh_config {
 		home := user_home_dir(context.temp_allocator)
 		if len(home) > 0 {
-			sep := target.OS == .Windows ? "\\" : "/"
-			cfg_path := strings.concatenate([]string{home, sep, ".ssh", sep, "config"}, context.temp_allocator) or { return nil, .Out_Of_Memory }
+			sep      := target.OS == .Windows ?"\\": "/"
+			cfg_path := strings.concatenate([]string { home, sep, ".ssh", sep, "config" }, context.temp_allocator) or { return nil, .Out_Of_Memory }
 			cfg_bytes, rerr := os.read_entire_file(cfg_path, context.temp_allocator)
 			if rerr == .Out_Of_Memory do return nil, .Out_Of_Memory
 			if rerr == .None && len(cfg_bytes) > 0 {
-				cfg := parse_ssh_config(transmute(string)cfg_bytes, host)
+				cfg := parse_ssh_config(transmute(string) cfg_bytes, host)
 				if len(cfg.hostname) > 0 do host = cfg.hostname
 				if port == 0 && cfg.port != 0 do port = cfg.port
 				if len(user) == 0 && len(cfg.user) > 0 do user = cfg.user
 				if len(identity_file) == 0 && len(cfg.identity_file) > 0 do identity_file = cfg.identity_file
+				if !identities_only && cfg.identities_only do identities_only = true
 				if len(agent_path) == 0 && len(cfg.identity_agent) > 0 do agent_path = cfg.identity_agent
 			}
 		}
@@ -452,22 +616,22 @@ ssh_connect :: proc(opts: Client_Options, allocator: Allocator = context.allocat
 	if len(user) == 0 do user = user_default_name(context.temp_allocator)
 	if len(user) == 0 do return nil, .Invalid_Argument
 
-	timeout := i64(opts.timeout) > 0 ? opts.timeout : 10 * temporal.Second
-	dns_ms := i32(min(i64(timeout) / 1_000_000, 5000))
+	timeout := i64(opts.timeout) > 0 ?opts.timeout: 10 * temporal.Second
+	dns_ms  := i32(min(i64(timeout) / 1_000_000, 5000))
 	if dns_ms <= 0 do dns_ms = 3000
 
 	ip := http.resolve_host(host, dns_ms) or { return nil, .Dns_Failed }
 
-	stream := socket.tcp_connect(net.Socket_Address{address = ip, port = port}) or { return nil, .Connect_Failed }
-	_ = socket.set_option(stream, .TCP_Nodelay, 1)
-	_ = socket.tcp_set_timeout(stream, timeout)
+	stream := socket.tcp_connect(net.Socket_Address { address = ip, port = port }) or { return nil, .Connect_Failed }
+	_       = socket.set_option(stream, .TCP_Nodelay, 1)
+	_       = socket.tcp_set_timeout(stream, timeout)
 
 	c, aerr := memory.new(Ssh_Client, allocator, location)
 	if aerr != .None || c == nil {
 		socket.tcp_close(&stream)
 		return nil, .Out_Of_Memory
 	}
-	c^ = Ssh_Client{
+	c^ = Ssh_Client {
 		allocator = allocator,
 		location  = location,
 		stream    = stream,
@@ -490,7 +654,7 @@ ssh_connect :: proc(opts: Client_Options, allocator: Allocator = context.allocat
 	client_send_packet(c, c_kex) or serr { return nil, serr }
 
 	rx_wire, rwerr := memory.make_slice(u8, MAX_PACKET_SIZE + 1024, context.temp_allocator, location)
-	rx_pay, rperr := memory.make_slice(u8, MAX_PACKET_SIZE + 512, context.temp_allocator, location)
+	rx_pay, rperr  := memory.make_slice(u8, MAX_PACKET_SIZE + 512, context.temp_allocator, location)
 	if rwerr != .None || rperr != .None do return nil, .Out_Of_Memory
 
 	s_kex_pkt := client_read_packet(c, rx_pay, rx_wire) or skerr { return nil, skerr }
@@ -500,8 +664,8 @@ ssh_connect :: proc(opts: Client_Options, allocator: Allocator = context.allocat
 
 	// Parse server KEXINIT name-lists.
 	kr := wire_reader_make(s_kex_copy[17:])
-	s_kex_algs, ok1 := wire_read_string(&kr)
-	s_host_algs, ok2 := wire_read_string(&kr)
+	s_kex_algs, ok1    := wire_read_string(&kr)
+	s_host_algs, ok2   := wire_read_string(&kr)
 	s_c2s_ciphers, ok3 := wire_read_string(&kr)
 	s_s2c_ciphers, ok4 := wire_read_string(&kr)
 	if !ok1 || !ok2 || !ok3 || !ok4 do return nil, .Malformed_Packet
@@ -527,11 +691,12 @@ ssh_connect :: proc(opts: Client_Options, allocator: Allocator = context.allocat
 
 	ecdh_init_buf: [64]u8
 	ew := wire_writer_make(ecdh_init_buf[:])
-	_ = wire_write_u8(&ew, MSG_KEX_ECDH_INIT)
-	_ = wire_write_bytes(&ew, ephem_pub[:])
+	_   = wire_write_u8(&ew, MSG_KEX_ECDH_INIT)
+	_   = wire_write_bytes(&ew, ephem_pub[:])
 	client_send_packet(c, wire_written(&ew)) or serr { return nil, serr }
 
 	reply_pkt: []u8
+
 	for {
 		pkt := client_read_packet(c, rx_pay, rx_wire) or rerr { return nil, rerr }
 		if len(pkt) == 0 do return nil, .Malformed_Packet
@@ -545,9 +710,9 @@ ssh_connect :: proc(opts: Client_Options, allocator: Allocator = context.allocat
 	}
 
 	rr := wire_reader_make(reply_pkt[1:])
-	hostkey_blob, hbok := wire_read_bytes(&rr)
+	hostkey_blob, hbok   := wire_read_bytes(&rr)
 	server_q_bytes, sqok := wire_read_bytes(&rr)
-	sig_blob, sbok := wire_read_bytes(&rr)
+	sig_blob, sbok       := wire_read_bytes(&rr)
 	if !hbok || !sqok || !sbok || len(server_q_bytes) != 32 do return nil, .Malformed_Packet
 
 	server_pub := parse_ed25519_public_blob(hostkey_blob) or { return nil, .Unsupported_Algorithm }
@@ -579,11 +744,12 @@ ssh_connect :: proc(opts: Client_Options, allocator: Allocator = context.allocat
 		return nil, hkerr
 	}
 	c.server_pubkey = server_pub
-	c.session_id = exchange_hash
+	c.session_id    = exchange_hash
 
 	// 4. NEWKEYS exchange and cipher activation.
-	nk := [1]u8{MSG_NEWKEYS}
+	nk := [1]u8 {MSG_NEWKEYS}
 	client_send_packet(c, nk[:]) or serr { return nil, serr }
+
 	for {
 		pkt := client_read_packet(c, rx_pay, rx_wire) or rerr { return nil, rerr }
 		if len(pkt) == 0 do return nil, .Malformed_Packet
@@ -593,17 +759,18 @@ ssh_connect :: proc(opts: Client_Options, allocator: Allocator = context.allocat
 		}
 	}
 
-	tx_seq := c.strict_kex ? u32(0) : c.tx_cipher.seq
-	rx_seq := c.strict_kex ? u32(0) : c.rx_cipher.seq
+	tx_seq := c.strict_kex ?u32(0): c.tx_cipher.seq
+	rx_seq := c.strict_kex ?u32(0): c.rx_cipher.seq
 	cipher_state_init(&c.tx_cipher, c2s_suite, shared, exchange_hash, c.session_id, true, tx_seq)
 	cipher_state_init(&c.rx_cipher, s2c_suite, shared, exchange_hash, c.session_id, false, rx_seq)
 
 	// 5. Request `ssh-userauth` service.
 	sr_buf: [64]u8
 	srw := wire_writer_make(sr_buf[:])
-	_ = wire_write_u8(&srw, MSG_SERVICE_REQUEST)
-	_ = wire_write_string(&srw, "ssh-userauth")
+	_    = wire_write_u8(&srw, MSG_SERVICE_REQUEST)
+	_    = wire_write_string(&srw, "ssh-userauth")
 	client_send_packet(c, wire_written(&srw)) or serr { return nil, serr }
+
 	for {
 		pkt := client_read_packet(c, rx_pay, rx_wire) or rerr { return nil, rerr }
 		if len(pkt) == 0 do return nil, .Malformed_Packet
@@ -612,54 +779,64 @@ ssh_connect :: proc(opts: Client_Options, allocator: Allocator = context.allocat
 		return nil, .Protocol_Error
 	}
 
-	// 6. Authenticate: in-memory key -> SSH agent -> key file -> password.
+	// 6. Authenticate: in-memory key -> (agent if !identities_only) -> key file -> password.
 	authed := false
 	if !authed && opts.private_key != nil {
-		ok := try_auth_keypair(c, user, opts.private_key, rx_pay, rx_wire) or a_err { return nil, a_err }
+		ok    := try_auth_keypair(c, user, opts.private_key, rx_pay, rx_wire) or a_err { return nil, a_err }
 		authed = ok
 	}
-	if !authed {
-		ids: [16]Agent_Identity
-		if id_count, lerr := agent_list_identities(ids[:], agent_path); lerr == .None && id_count > 0 {
-			for i in 0 ..< id_count {
-				pblob := ids[i].blob[:ids[i].blob_len]
-				alg := ids[i].is_rsa ? "rsa-sha2-512" : "ssh-ed25519"
-				flags := ids[i].is_rsa ? SSH_AGENT_RSA_SHA2_512 : u32(0)
-				sbuf: [1536]u8
-				sdata := build_publickey_sign_data(sbuf[:], c.session_id, user, alg, pblob) or { continue }
-				sig_out: [1024]u8
-				sig_blob := agent_sign(pblob, sdata, sig_out[:], agent_path, flags) or { continue }
-				ok := try_auth_publickey(c, user, alg, pblob, sig_blob, rx_pay, rx_wire) or a_err { return nil, a_err }
-				if ok { authed = true; break }
-			}
-		}
+	if !authed && opts.rsa_private_key != nil {
+		ok    := try_auth_rsa_keypair(c, user, opts.rsa_private_key, rx_pay, rx_wire) or a_err { return nil, a_err }
+		authed = ok
 	}
-	if !authed {
-		key_path := expand_tilde_path(identity_file, context.temp_allocator) or { return nil, .Out_Of_Memory }
-		if len(key_path) == 0 {
-			home := user_home_dir(context.temp_allocator)
-			if len(home) > 0 {
-				sep := target.OS == .Windows ? "\\" : "/"
-				joined_key_path := strings.concatenate([]string{home, sep, ".ssh", sep, "id_ed25519"}, context.temp_allocator) or { return nil, .Out_Of_Memory }
-				key_path = joined_key_path
+	if !authed && identities_only {
+		if len(identity_file) > 0 {
+			key_path := expand_tilde_path(identity_file, context.temp_allocator) or { return nil, .Out_Of_Memory }
+			ok := try_auth_identity_file(c, user, key_path, true, agent_path, rx_pay, rx_wire) or a_err {
+				return nil, a_err
+			}
+			authed = ok
+		}
+	} else {
+		if !authed {
+			ids: [16]Agent_Identity
+			if id_count, lerr := agent_list_identities(ids[:], agent_path); lerr == .None && id_count > 0 {
+				for i in 0..<id_count {
+					ok := try_auth_agent_identity(c, user, &ids[i], agent_path, rx_pay, rx_wire) or a_err {
+						return nil, a_err
+					}
+					if ok { authed = true; break }
+				}
 			}
 		}
-		if len(key_path) > 0 {
-			kbytes, kerr := os.read_entire_file(key_path, context.temp_allocator)
-			if kerr == .Out_Of_Memory do return nil, .Out_Of_Memory
-			if kerr == .None && len(kbytes) > 0 {
-				defer crypto.wipe(kbytes)
-				kp, perr := parse_openssh_ed25519_private_key(transmute(string)kbytes)
-				defer ed25519_keypair_wipe(&kp)
-				if perr == .None {
-					ok := try_auth_keypair(c, user, &kp, rx_pay, rx_wire) or a_err { return nil, a_err }
-					authed = ok
+		if !authed {
+			if len(identity_file) > 0 {
+				key_path := expand_tilde_path(identity_file, context.temp_allocator) or { return nil, .Out_Of_Memory }
+				ok := try_auth_identity_file(c, user, key_path, false, agent_path, rx_pay, rx_wire) or a_err {
+					return nil, a_err
+				}
+				authed = ok
+			} else {
+				home := user_home_dir(context.temp_allocator)
+				if len(home) > 0 {
+					sep := target.OS == .Windows ?"\\": "/"
+					default_names := [2]string {"id_ed25519", "id_rsa"}
+
+					for name in default_names {
+						key_path := strings.concatenate([]string { home, sep, ".ssh", sep, name }, context.temp_allocator) or {
+							return nil, .Out_Of_Memory
+						}
+						ok := try_auth_identity_file(c, user, key_path, false, agent_path, rx_pay, rx_wire) or a_err {
+							return nil, a_err
+						}
+						if ok { authed = true; break }
+					}
 				}
 			}
 		}
 	}
 	if !authed && len(opts.password) > 0 {
-		ok := try_auth_password(c, user, opts.password, rx_pay, rx_wire) or a_err { return nil, a_err }
+		ok    := try_auth_password(c, user, opts.password, rx_pay, rx_wire) or a_err { return nil, a_err }
 		authed = ok
 	}
 	if !authed do return nil, .Auth_Denied
@@ -672,16 +849,16 @@ ssh_connect :: proc(opts: Client_Options, allocator: Allocator = context.allocat
 	c.reader_thread = rt
 	c.reader_active = true
 	failed = false
-	return c, .None
+	return c
 }
 
 @(private)
 ssh_reader_thread :: proc "contextless" (raw: rawptr) {
 	c := (^Ssh_Client)(raw)
-	push_context() {
-		push_context(allocator = c.allocator, temp_allocator = os.temp_allocator()) {
+	push_context () {
+		push_context (allocator = c.allocator, temp_allocator = os.temp_allocator()) {
 			rx_wire, rwerr := memory.make_slice(u8, MAX_PACKET_SIZE + 1024, c.allocator, c.location)
-			rx_pay, rperr := memory.make_slice(u8, MAX_PACKET_SIZE + 512, c.allocator, c.location)
+			rx_pay, rperr  := memory.make_slice(u8, MAX_PACKET_SIZE + 512, c.allocator, c.location)
 			if rwerr == .None && rperr == .None {
 				defer memory.free_slice(rx_wire, c.allocator, c.location)
 				defer memory.free_slice(rx_pay, c.allocator, c.location)
@@ -690,6 +867,7 @@ ssh_reader_thread :: proc "contextless" (raw: rawptr) {
 			// Connection ended: mark closed and wake every open channel.
 			c.closed.store(true, .Release)
 			sync.mutex_lock(&c.channels_mu)
+
 			for ch in c.channels {
 				if ch == nil do continue
 				sync.mutex_lock(&ch.mu)
@@ -699,6 +877,7 @@ ssh_reader_thread :: proc "contextless" (raw: rawptr) {
 				sync.cond_broadcast(&ch.cv)
 				sync.mutex_unlock(&ch.mu)
 			}
+
 			sync.mutex_unlock(&c.channels_mu)
 		}
 	}
@@ -708,9 +887,11 @@ ssh_reader_thread :: proc "contextless" (raw: rawptr) {
 ssh_find_channel :: proc(c: ^Ssh_Client, local_id: u32) -> ^Ssh_Channel {
 	sync.mutex_lock(&c.channels_mu)
 	defer sync.mutex_unlock(&c.channels_mu)
+
 	for ch in c.channels {
 		if ch != nil && ch.local_id == local_id do return ch
 	}
+
 	return nil
 }
 
@@ -720,7 +901,7 @@ ssh_reader_loop :: proc(c: ^Ssh_Client, rx_pay: []u8, rx_wire: []u8) {
 		pkt, err := client_read_packet(c, rx_pay, rx_wire)
 		if err != .None || len(pkt) == 0 do return
 		mt := pkt[0]
-		r := wire_reader_make(pkt[1:])
+		r  := wire_reader_make(pkt[1:])
 
 		switch mt {
 		case MSG_DISCONNECT:
@@ -730,21 +911,21 @@ ssh_reader_loop :: proc(c: ^Ssh_Client, rx_pay: []u8, rx_wire: []u8) {
 			_, _ = wire_read_string(&r)
 			want_reply, wok := wire_read_bool(&r)
 			if wok && want_reply {
-				rf := [1]u8{MSG_REQUEST_FAILURE}
-				_ = client_send_packet(c, rf[:])
+				rf := [1]u8 {MSG_REQUEST_FAILURE}
+				_   = client_send_packet(c, rf[:])
 			}
 		case MSG_CHANNEL_OPEN_CONFIRMATION:
-			rec_id, ok1 := wire_read_u32(&r)
-			snd_id, ok2 := wire_read_u32(&r)
+			rec_id, ok1   := wire_read_u32(&r)
+			snd_id, ok2   := wire_read_u32(&r)
 			init_win, ok3 := wire_read_u32(&r)
-			max_pkt, ok4 := wire_read_u32(&r)
+			max_pkt, ok4  := wire_read_u32(&r)
 			if !ok1 || !ok2 || !ok3 || !ok4 do continue
 			if ch := ssh_find_channel(c, rec_id); ch != nil {
 				sync.mutex_lock(&ch.mu)
-				ch.remote_id = snd_id
-				ch.remote_window = init_win
-				ch.remote_max_packet = max_pkt > 0 ? min(max_pkt, CHANNEL_MAX_PACKET) : CHANNEL_MAX_PACKET
-				ch.open_state = .Open
+				ch.remote_id         = snd_id
+				ch.remote_window     = init_win
+				ch.remote_max_packet = max_pkt > 0 ?min(max_pkt, CHANNEL_MAX_PACKET): CHANNEL_MAX_PACKET
+				ch.open_state        = .Open
 				sync.cond_broadcast(&ch.cv)
 				sync.mutex_unlock(&ch.mu)
 			}
@@ -757,7 +938,7 @@ ssh_reader_loop :: proc(c: ^Ssh_Client, rx_pay: []u8, rx_wire: []u8) {
 				sync.mutex_unlock(&ch.mu)
 			}
 		case MSG_CHANNEL_WINDOW_ADJUST:
-			rec_id, ok1 := wire_read_u32(&r)
+			rec_id, ok1    := wire_read_u32(&r)
 			add_bytes, ok2 := wire_read_u32(&r)
 			if !ok1 || !ok2 do continue
 			if ch := ssh_find_channel(c, rec_id); ch != nil {
@@ -768,15 +949,15 @@ ssh_reader_loop :: proc(c: ^Ssh_Client, rx_pay: []u8, rx_wire: []u8) {
 			}
 		case MSG_CHANNEL_DATA:
 			rec_id, ok1 := wire_read_u32(&r)
-			data, ok2 := wire_read_bytes(&r)
+			data, ok2   := wire_read_bytes(&r)
 			if !ok1 || !ok2 do continue
 			if ch := ssh_find_channel(c, rec_id); ch != nil {
 				sync.mutex_lock(&ch.mu)
 				if len(data) > 0 && !ch.out_of_memory {
 					if append_error := collections.append_slice(&ch.rx_buf, data, c.location); append_error != .None {
-						ch.out_of_memory = true
+						ch.out_of_memory  = true
 						ch.close_received = true
-						ch.open_state = .Failed
+						ch.open_state     = .Failed
 					}
 				}
 				sync.cond_broadcast(&ch.cv)
@@ -784,17 +965,17 @@ ssh_reader_loop :: proc(c: ^Ssh_Client, rx_pay: []u8, rx_wire: []u8) {
 			}
 		case MSG_CHANNEL_EXTENDED_DATA:
 			rec_id, ok1 := wire_read_u32(&r)
-			_, ok2 := wire_read_u32(&r) // data_type_code (1 = stderr)
-			data, ok3 := wire_read_bytes(&r)
+			_, ok2      := wire_read_u32(&r) // data_type_code (1 = stderr)
+			data, ok3   := wire_read_bytes(&r)
 			if !ok1 || !ok2 || !ok3 do continue
 			// Count extended data toward local window so server never stalls.
 			if ch := ssh_find_channel(c, rec_id); ch != nil && len(data) > 0 {
 				adj_buf: [16]u8
 				aw := wire_writer_make(adj_buf[:])
-				_ = wire_write_u8(&aw, MSG_CHANNEL_WINDOW_ADJUST)
-				_ = wire_write_u32(&aw, ch.remote_id)
-				_ = wire_write_u32(&aw, u32(len(data)))
-				_ = client_send_packet(c, wire_written(&aw))
+				_   = wire_write_u8(&aw, MSG_CHANNEL_WINDOW_ADJUST)
+				_   = wire_write_u32(&aw, ch.remote_id)
+				_   = wire_write_u32(&aw, u32(len(data)))
+				_   = client_send_packet(c, wire_written(&aw))
 			}
 		case MSG_CHANNEL_EOF:
 			rec_id := wire_read_u32(&r) or { continue }
@@ -816,7 +997,7 @@ ssh_reader_loop :: proc(c: ^Ssh_Client, rx_pay: []u8, rx_wire: []u8) {
 			rec_id := wire_read_u32(&r) or { continue }
 			if ch := ssh_find_channel(c, rec_id); ch != nil {
 				sync.mutex_lock(&ch.mu)
-				ch.request_ok = mt == MSG_CHANNEL_SUCCESS
+				ch.request_ok      = mt == MSG_CHANNEL_SUCCESS
 				ch.request_pending = false
 				sync.cond_broadcast(&ch.cv)
 				sync.mutex_unlock(&ch.mu)
@@ -835,21 +1016,23 @@ channel_alloc :: proc(c: ^Ssh_Client, location: Source_Place) -> (ch: ^Ssh_Chann
 	sync.mutex_lock(&c.channels_mu)
 	defer sync.mutex_unlock(&c.channels_mu)
 	free_slot := -1
-	for i in 0 ..< MAX_OPEN_CHANNELS {
+
+	for i in 0..<MAX_OPEN_CHANNELS {
 		if c.channels[i] == nil { free_slot = i; break }
 	}
+
 	if free_slot < 0 do return nil, -1, .Out_Of_Memory
 	ch, aerr := memory.new(Ssh_Channel, c.allocator, location)
 	if aerr != .None || ch == nil do return nil, -1, .Out_Of_Memory
 	c.next_chan_id += 1
-	ch^ = Ssh_Channel{
+	ch^ = Ssh_Channel {
 		client     = c,
 		local_id   = c.next_chan_id,
 		open_state = .Pending,
 		rx_buf     = collections.array_make(u8, 4096, c.allocator, location),
 	}
 	c.channels[free_slot] = ch
-	return ch, free_slot, .None
+	return ch, free_slot
 }
 
 @(private)
@@ -858,9 +1041,11 @@ channel_detach_and_free :: proc(ch: ^Ssh_Channel, location: Source_Place) {
 	c := ch.client
 	if c != nil {
 		sync.mutex_lock(&c.channels_mu)
-		for i in 0 ..< MAX_OPEN_CHANNELS {
+
+		for i in 0..<MAX_OPEN_CHANNELS {
 			if c.channels[i] == ch { c.channels[i] = nil; break }
 		}
+
 		sync.mutex_unlock(&c.channels_mu)
 	}
 	collections.destroy(&ch.rx_buf, location)
@@ -870,9 +1055,11 @@ channel_detach_and_free :: proc(ch: ^Ssh_Channel, location: Source_Place) {
 @(private)
 channel_wait_open :: proc(ch: ^Ssh_Channel) -> Error {
 	sync.mutex_lock(&ch.mu)
+
 	for ch.open_state == .Pending && !ch.close_received && !ch.client.closed.load(.Acquire) {
 		sync.cond_wait(&ch.cv, &ch.mu)
 	}
+
 	st := ch.open_state
 	sync.mutex_unlock(&ch.mu)
 	if st != .Open do return .Channel_Open_Failed
@@ -888,14 +1075,14 @@ ssh_open_streamlocal :: proc(c: ^Ssh_Client, remote_socket_path: string, locatio
 
 	buf: [1024]u8
 	w := wire_writer_make(buf[:])
-	_ = wire_write_u8(&w, MSG_CHANNEL_OPEN)
-	_ = wire_write_string(&w, "direct-streamlocal@openssh.com")
-	_ = wire_write_u32(&w, ch.local_id)
-	_ = wire_write_u32(&w, CHANNEL_INITIAL_WINDOW)
-	_ = wire_write_u32(&w, CHANNEL_MAX_PACKET)
-	_ = wire_write_string(&w, remote_socket_path)
-	_ = wire_write_string(&w, "") // reserved
-	_ = wire_write_u32(&w, 0)     // reserved
+	_  = wire_write_u8(&w, MSG_CHANNEL_OPEN)
+	_  = wire_write_string(&w, "direct-streamlocal@openssh.com")
+	_  = wire_write_u32(&w, ch.local_id)
+	_  = wire_write_u32(&w, CHANNEL_INITIAL_WINDOW)
+	_  = wire_write_u32(&w, CHANNEL_MAX_PACKET)
+	_  = wire_write_string(&w, remote_socket_path)
+	_  = wire_write_string(&w, "") // reserved
+	_  = wire_write_u32(&w, 0) // reserved
 	if w.failed { channel_detach_and_free(ch, location); return nil, .Buffer_Too_Small }
 
 	client_send_packet(c, wire_written(&w)) or serr {
@@ -906,7 +1093,7 @@ ssh_open_streamlocal :: proc(c: ^Ssh_Client, remote_socket_path: string, locatio
 		channel_detach_and_free(ch, location)
 		return nil, oerr
 	}
-	return ch, .None
+	return ch
 }
 
 // Opens a `direct-tcpip` channel to `(remote_host, remote_port)` through the SSH server.
@@ -918,15 +1105,15 @@ ssh_open_tcpip :: proc(c: ^Ssh_Client, remote_host: string, remote_port: u16, lo
 
 	buf: [512]u8
 	w := wire_writer_make(buf[:])
-	_ = wire_write_u8(&w, MSG_CHANNEL_OPEN)
-	_ = wire_write_string(&w, "direct-tcpip")
-	_ = wire_write_u32(&w, ch.local_id)
-	_ = wire_write_u32(&w, CHANNEL_INITIAL_WINDOW)
-	_ = wire_write_u32(&w, CHANNEL_MAX_PACKET)
-	_ = wire_write_string(&w, remote_host)
-	_ = wire_write_u32(&w, u32(remote_port))
-	_ = wire_write_string(&w, "127.0.0.1")
-	_ = wire_write_u32(&w, 0)
+	_  = wire_write_u8(&w, MSG_CHANNEL_OPEN)
+	_  = wire_write_string(&w, "direct-tcpip")
+	_  = wire_write_u32(&w, ch.local_id)
+	_  = wire_write_u32(&w, CHANNEL_INITIAL_WINDOW)
+	_  = wire_write_u32(&w, CHANNEL_MAX_PACKET)
+	_  = wire_write_string(&w, remote_host)
+	_  = wire_write_u32(&w, u32(remote_port))
+	_  = wire_write_string(&w, "127.0.0.1")
+	_  = wire_write_u32(&w, 0)
 	if w.failed { channel_detach_and_free(ch, location); return nil, .Buffer_Too_Small }
 
 	client_send_packet(c, wire_written(&w)) or serr {
@@ -937,7 +1124,7 @@ ssh_open_tcpip :: proc(c: ^Ssh_Client, remote_host: string, remote_port: u16, lo
 		channel_detach_and_free(ch, location)
 		return nil, oerr
 	}
-	return ch, .None
+	return ch
 }
 
 // Opens a `session` channel (use `ssh_channel_exec` to execute a command).
@@ -948,11 +1135,11 @@ ssh_open_session :: proc(c: ^Ssh_Client, location := #caller_location) -> (ch: ^
 
 	buf: [128]u8
 	w := wire_writer_make(buf[:])
-	_ = wire_write_u8(&w, MSG_CHANNEL_OPEN)
-	_ = wire_write_string(&w, "session")
-	_ = wire_write_u32(&w, ch.local_id)
-	_ = wire_write_u32(&w, CHANNEL_INITIAL_WINDOW)
-	_ = wire_write_u32(&w, CHANNEL_MAX_PACKET)
+	_  = wire_write_u8(&w, MSG_CHANNEL_OPEN)
+	_  = wire_write_string(&w, "session")
+	_  = wire_write_u32(&w, ch.local_id)
+	_  = wire_write_u32(&w, CHANNEL_INITIAL_WINDOW)
+	_  = wire_write_u32(&w, CHANNEL_MAX_PACKET)
 
 	client_send_packet(c, wire_written(&w)) or serr {
 		channel_detach_and_free(ch, location)
@@ -962,7 +1149,7 @@ ssh_open_session :: proc(c: ^Ssh_Client, location := #caller_location) -> (ch: ^
 		channel_detach_and_free(ch, location)
 		return nil, oerr
 	}
-	return ch, .None
+	return ch
 }
 
 // Sends an `exec` request on an open `session` channel and waits for confirmation.
@@ -970,27 +1157,29 @@ ssh_channel_exec :: proc(ch: ^Ssh_Channel, command: string) -> Error {
 	if ch == nil || ch.client == nil do return .Invalid_Argument
 	sync.mutex_lock(&ch.mu)
 	ch.request_pending = true
-	ch.request_ok = false
-	remote_id := ch.remote_id
+	ch.request_ok      = false
+	remote_id         := ch.remote_id
 	sync.mutex_unlock(&ch.mu)
 
 	buf: [2048]u8
 	w := wire_writer_make(buf[:])
-	_ = wire_write_u8(&w, MSG_CHANNEL_REQUEST)
-	_ = wire_write_u32(&w, remote_id)
-	_ = wire_write_string(&w, "exec")
-	_ = wire_write_bool(&w, true)
-	_ = wire_write_string(&w, command)
+	_  = wire_write_u8(&w, MSG_CHANNEL_REQUEST)
+	_  = wire_write_u32(&w, remote_id)
+	_  = wire_write_string(&w, "exec")
+	_  = wire_write_bool(&w, true)
+	_  = wire_write_string(&w, command)
 	if w.failed do return .Buffer_Too_Small
 
 	client_send_packet(ch.client, wire_written(&w)) or serr { return serr }
 	sync.mutex_lock(&ch.mu)
+
 	for ch.request_pending && !ch.close_received && !ch.client.closed.load(.Acquire) {
 		sync.cond_wait(&ch.cv, &ch.mu)
 	}
+
 	ok := ch.request_ok
 	sync.mutex_unlock(&ch.mu)
-	return ok ? .None : .Channel_Open_Failed
+	return ok ? .None: .Channel_Open_Failed
 }
 
 // Reads available bytes from `ch` into `buf`, blocking until data arrives, EOF, or close.
@@ -999,9 +1188,11 @@ ssh_channel_exec :: proc(ch: ^Ssh_Channel, command: string) -> Error {
 ssh_channel_read :: proc(ch: ^Ssh_Channel, buf: []u8) -> (count: int, err: Error) {
 	if ch == nil || len(buf) == 0 do return 0, .Invalid_Argument
 	sync.mutex_lock(&ch.mu)
+
 	for ch.rx_head >= ch.rx_buf.count && !ch.out_of_memory && !ch.eof_received && !ch.close_received && !ch.client.closed.load(.Acquire) {
 		sync.cond_wait(&ch.cv, &ch.mu)
 	}
+
 	if ch.out_of_memory {
 		sync.mutex_unlock(&ch.mu)
 		return 0, .Out_Of_Memory
@@ -1010,23 +1201,23 @@ ssh_channel_read :: proc(ch: ^Ssh_Channel, buf: []u8) -> (count: int, err: Error
 	if avail <= 0 {
 		closed := ch.close_received || ch.eof_received || ch.client.closed.load(.Acquire)
 		sync.mutex_unlock(&ch.mu)
-		return 0, closed ? .Closed : .Io_Error
+		return 0, closed ? .Closed: .Io_Error
 	}
 	take := min(avail, len(buf))
-	_ = memory.bytes_copy(buf[:take], ch.rx_buf.data[ch.rx_head : ch.rx_head + take])
+	_     = memory.bytes_copy(buf[:take], ch.rx_buf.data[ch.rx_head:ch.rx_head + take])
 	ch.rx_head += take
 	if ch.rx_head == ch.rx_buf.count {
 		ch.rx_head = 0
 		collections.clear(&ch.rx_buf)
 	} else if ch.rx_head >= 65536 {
 		rem := ch.rx_buf.count - ch.rx_head
-		_ = memory.bytes_copy(ch.rx_buf.data[:rem], ch.rx_buf.data[ch.rx_head : ch.rx_buf.count])
+		_    = memory.bytes_copy(ch.rx_buf.data[:rem], ch.rx_buf.data[ch.rx_head:ch.rx_buf.count])
 		ch.rx_buf.count = rem
-		ch.rx_head = 0
+		ch.rx_head      = 0
 	}
 	ch.local_window_used += u32(take)
 	send_adjust := u32(0)
-	remote_id := ch.remote_id
+	remote_id   := ch.remote_id
 	if ch.local_window_used >= CHANNEL_INITIAL_WINDOW / 2 {
 		send_adjust = ch.local_window_used
 		ch.local_window_used = 0
@@ -1036,40 +1227,44 @@ ssh_channel_read :: proc(ch: ^Ssh_Channel, buf: []u8) -> (count: int, err: Error
 	if send_adjust > 0 && !ch.client.closed.load(.Acquire) {
 		adj_buf: [16]u8
 		aw := wire_writer_make(adj_buf[:])
-		_ = wire_write_u8(&aw, MSG_CHANNEL_WINDOW_ADJUST)
-		_ = wire_write_u32(&aw, remote_id)
-		_ = wire_write_u32(&aw, send_adjust)
-		_ = client_send_packet(ch.client, wire_written(&aw))
+		_   = wire_write_u8(&aw, MSG_CHANNEL_WINDOW_ADJUST)
+		_   = wire_write_u32(&aw, remote_id)
+		_   = wire_write_u32(&aw, send_adjust)
+		_   = client_send_packet(ch.client, wire_written(&aw))
 	}
-	return take, .None
+	return take
 }
 
 // Writes all bytes of `data` to `ch`, fragmenting to `remote_max_packet` and respecting `remote_window`.
 ssh_channel_write :: proc(ch: ^Ssh_Channel, data: []u8) -> Error {
 	if ch == nil || ch.client == nil do return .Invalid_Argument
 	sent := 0
+
 	for sent < len(data) {
 		sync.mutex_lock(&ch.mu)
+
 		for ch.remote_window == 0 && !ch.close_received && !ch.close_sent && !ch.client.closed.load(.Acquire) {
 			sync.cond_wait(&ch.cv, &ch.mu)
 		}
+
 		if ch.close_received || ch.close_sent || ch.client.closed.load(.Acquire) {
 			sync.mutex_unlock(&ch.mu)
 			return .Closed
 		}
 		chunk := min(len(data) - sent, int(min(ch.remote_window, ch.remote_max_packet)))
 		ch.remote_window -= u32(chunk)
-		remote_id := ch.remote_id
+		remote_id        := ch.remote_id
 		sync.mutex_unlock(&ch.mu)
 
 		pkt_buf: [36 * 1024]u8
 		w := wire_writer_make(pkt_buf[:])
-		_ = wire_write_u8(&w, MSG_CHANNEL_DATA)
-		_ = wire_write_u32(&w, remote_id)
-		_ = wire_write_bytes(&w, data[sent : sent + chunk])
+		_  = wire_write_u8(&w, MSG_CHANNEL_DATA)
+		_  = wire_write_u32(&w, remote_id)
+		_  = wire_write_bytes(&w, data[sent:sent + chunk])
 		client_send_packet(ch.client, wire_written(&w)) or serr { return serr }
 		sent += chunk
 	}
+
 	return .None
 }
 
@@ -1082,26 +1277,26 @@ ssh_channel_send_eof :: proc(ch: ^Ssh_Channel) {
 		return
 	}
 	ch.eof_sent = true
-	remote_id := ch.remote_id
+	remote_id  := ch.remote_id
 	sync.mutex_unlock(&ch.mu)
 
 	buf: [8]u8
 	w := wire_writer_make(buf[:])
-	_ = wire_write_u8(&w, MSG_CHANNEL_EOF)
-	_ = wire_write_u32(&w, remote_id)
-	_ = client_send_packet(ch.client, wire_written(&w))
+	_  = wire_write_u8(&w, MSG_CHANNEL_EOF)
+	_  = wire_write_u32(&w, remote_id)
+	_  = client_send_packet(ch.client, wire_written(&w))
 }
 
 // Closes `ch`, sending `MSG_CHANNEL_CLOSE` and freeing its resources.
 ssh_channel_close :: proc(ch: ^Ssh_Channel, location := #caller_location) {
 	if ch == nil do return
 	send_close := false
-	remote_id := u32(0)
+	remote_id  := u32(0)
 	sync.mutex_lock(&ch.mu)
 	if !ch.close_sent {
 		ch.close_sent = true
-		send_close = true
-		remote_id = ch.remote_id
+		send_close    = true
+		remote_id     = ch.remote_id
 	}
 	sync.cond_broadcast(&ch.cv)
 	sync.mutex_unlock(&ch.mu)
@@ -1109,9 +1304,9 @@ ssh_channel_close :: proc(ch: ^Ssh_Channel, location := #caller_location) {
 	if send_close && ch.client != nil && !ch.client.closed.load(.Acquire) {
 		buf: [8]u8
 		w := wire_writer_make(buf[:])
-		_ = wire_write_u8(&w, MSG_CHANNEL_CLOSE)
-		_ = wire_write_u32(&w, remote_id)
-		_ = client_send_packet(ch.client, wire_written(&w))
+		_  = wire_write_u8(&w, MSG_CHANNEL_CLOSE)
+		_  = wire_write_u32(&w, remote_id)
+		_  = client_send_packet(ch.client, wire_written(&w))
 	}
 	channel_detach_and_free(ch, location)
 }
@@ -1122,10 +1317,10 @@ ssh_close :: proc(c: ^Ssh_Client, location := #caller_location) {
 	if !c.closed.exchange(true, .Acq_Rel) {
 		buf: [64]u8
 		w := wire_writer_make(buf[:])
-		_ = wire_write_u8(&w, MSG_DISCONNECT)
-		_ = wire_write_u32(&w, 11) // SSH_DISCONNECT_BY_APPLICATION
-		_ = wire_write_string(&w, "bye")
-		_ = wire_write_string(&w, "")
+		_  = wire_write_u8(&w, MSG_DISCONNECT)
+		_  = wire_write_u32(&w, 11) // SSH_DISCONNECT_BY_APPLICATION
+		_  = wire_write_string(&w, "bye")
+		_  = wire_write_string(&w, "")
 		sync.mutex_lock(&c.tx_mu)
 		_ = client_send_packet_locked(c, wire_written(&w))
 		sync.mutex_unlock(&c.tx_mu)

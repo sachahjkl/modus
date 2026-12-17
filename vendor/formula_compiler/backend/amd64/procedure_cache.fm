@@ -1,0 +1,257 @@
+#module amd64
+
+encoder :: #import "std:arch/amd64"
+#import "base:intrinsics"
+#import "std:lang/parser"
+#import "../../backend"
+#import "../../buildcache"
+#import "../../checker"
+#import "../../ir"
+
+@(private = "file")
+PROCEDURE_VALUE_LIMIT :: 128
+
+@(private = "file")
+CALL_PATCH_WIDTH :: size_of(u32)
+
+@(private = "file")
+Procedure_Call :: struct {
+	value:  ir.Value_Id,
+	target: u32,
+}
+
+Procedure_Calls :: struct {
+	items: [buildcache.PROCEDURE_PATCH_LIMIT]Procedure_Call,
+	count: u32,
+}
+
+// Built-in scalar types have fixed identities. User-defined types and pointers need more than their machine width.
+@(private = "file")
+procedure_scalar_type :: proc(type_id: checker.Type_Id) -> bool {
+	return type_id == checker.TYPE_INT || type_id == checker.TYPE_UINT ||
+	type_id == checker.TYPE_I64 || type_id == checker.TYPE_U64
+}
+
+// The compiler identity and convention name the descriptor once it matches the actual ABI.
+@(private = "file")
+procedure_signature_key :: proc(key: ^buildcache.Cache_Hash, program: ^checker.Program, procedure: ^checker.Type_Info, abi: Abi_Descriptor) -> bool {
+	convention := procedure.calling_convention
+	returns    := procedure.kind_data.procedure_returns
+	if procedure.kind != .Proc || (convention != .Formula && convention != .Contextless) ||
+	procedure.is_c_vararg || procedure.is_noreturn || returns.count != 1 || !procedure_scalar_type(returns.type_id) ||
+	procedure.field_count > u32(abi.integer_argument_count) ||
+	!checker.abi_descriptor_equal(abi, abi_descriptor_for(convention, .Linux)) do return false
+	if program.fields[returns.first_field].flags != {} do return false
+
+	buildcache.cache_hash_u64(key, u64(convention))
+	buildcache.cache_hash_u64(key, u64(returns.type_id))
+	buildcache.cache_hash_u64(key, u64(procedure.field_count))
+
+	for index in u32(0)..<procedure.field_count {
+		field := &program.fields[procedure.first_field + index]
+		if !procedure_scalar_type(field.type_id) || field.flags != {} do return false
+		buildcache.cache_hash_u64(key, u64(field.type_id))
+	}
+
+	return true
+}
+
+// Instances can borrow a declaration. Require the symbol that owns it.
+@(private = "file")
+procedure_cache_declaration :: proc(program: ^checker.Program, symbol_id: u32) -> ^parser.Ast_Node {
+	symbol := &program.symbols[symbol_id]
+	if symbol.kind != .Proc || !symbol.checked || symbol.removed || symbol.alias_target != 0 ||
+	symbol.is_foreign || symbol.is_polymorphic || symbol.is_asm || symbol.is_expand || symbol.is_pure ||
+	symbol.comptime_arg_mask != 0 || symbol.kind_data.procedure.nested_scope != nil ||
+	u32(symbol.file_index) >= program.file_count || symbol.decl_node == parser.NO_NODE do return nil
+	file := &program.files[symbol.file_index]
+	if int(symbol.decl_node) >= len(file.node_symbols) || file.node_symbols[symbol.decl_node] != symbol_id do return nil
+	declaration := &file.ast.nodes[symbol.decl_node]
+	if declaration.kind != .Decl_Proc || declaration.c == parser.NO_NODE ||
+	declaration.flags & parser.NODE_FLAG_FORCE_INLINE != 0 do return nil
+	return declaration
+}
+
+@(private = "file")
+procedure_call_key :: proc(cg: ^backend.Codegen, key: ^buildcache.Cache_Hash, function: ^ir.Ir_Function, value, target, list: u32) -> (argument_count: u32, ok: bool) {
+	program := cg.program
+	// Tail recursion and the entry prologue give these targets different code generation rules.
+	if target == 0 || target >= program.symbol_count || target == function.symbol_id || target == program.entry_symbol do return 0, false
+	declaration := procedure_cache_declaration(program, target)
+	if declaration == nil || declaration.flags & parser.NODE_FLAG_FORCE_NO_INLINE == 0 do return 0, false
+	symbol := &program.symbols[target]
+	if symbol.simd_bytes != 0 || symbol.link != nil || symbol.is_export || symbol.is_init || symbol.is_test || symbol.is_cold ||
+	symbol.uses_context || symbol.has_push_context || symbol.calls_indirect_ctx ||
+	symbol.kind_data.procedure.closure_info_id != 0 || checker.contract_flags(program, target) != 0 do return 0, false
+
+	signature := &program.types[symbol.type_id]
+	if signature.is_pure ||
+	!procedure_signature_key(key, program, signature, abi_descriptor_for_proc_type(cg, symbol.type_id)) do return 0, false
+	if list >= function.extra.count do return 0, false
+	count := function.extra.items[list]
+	if count != signature.field_count || count > function.extra.count - list - 1 do return 0, false
+
+	for index in u32(0)..<count {
+		argument := function.extra.items[list + 1 + index]
+		if argument >= value || function.types[argument] != .Integer_64 do return 0, false
+		buildcache.cache_hash_u64(key, u64(argument))
+	}
+
+	return count, true
+}
+
+// Compare call sites, even when two sites have the same target.
+@(private = "file")
+procedure_call_order :: proc(function: ^ir.Ir_Function, calls: ^Procedure_Calls) -> bool {
+	if function.block_count != 1 do return false
+	index := u32(0)
+	block := &function.block_instructions[0]
+
+	for position in u32(0)..<block.count {
+		value := block.items[position]
+		if u32(value) >= function.value_count do return false
+		if function.ops[value] != .Call do continue
+		if index >= calls.count || value != calls.items[index].value || function.flags[value] != 0 ||
+		function.operand_a[value] != calls.items[index].target do return false
+		index += 1
+	}
+
+	return index == calls.count
+}
+
+// The lowered block must contain every input to the optimizer and selector except the fixed machine and scalar ABI.
+// In particular, an integer-width value does not suffice: an address can have the same IR type.
+@(private = "file")
+procedure_key :: proc(cg: ^backend.Codegen, function: ^ir.Ir_Function, abi: Abi_Descriptor, calls: ^Procedure_Calls) -> (key: buildcache.Cache_Hash, ok: bool) {
+	program := cg.program
+	symbol  := &program.symbols[function.symbol_id]
+	if program.replacement_roots != nil || cg.is_entry_main || cg.machine != program.machine || cg.stack_frames != nil ||
+	symbol.simd_bytes != 0 || symbol.is_export || symbol.is_init || symbol.is_test || symbol.is_cold ||
+	symbol.uses_context || symbol.has_push_context || symbol.calls_indirect_ctx ||
+	symbol.kind_data.procedure.closure_info_id != 0 || checker.contract_flags(program, function.symbol_id) != 0 do return {}, false
+
+	if function.block_count != 1 || function.value_count == 0 || function.value_count > PROCEDURE_VALUE_LIMIT ||
+	function.return_slot != ir.NO_VALUE || function.string_count != 0 ||
+	function.vector_place_count != 0 || function.vectorized_loops != 0 || function.vector_bytes != 0 ||
+	function.skipped_phis != 0 || function.operand_buffer_limit != 0 ||
+	function.has_replacements || function.has_nops ||
+	function.uses_context || function.sets_context || function.debug_checks_use_context do return {}, false
+
+	if function.proc_type != symbol.type_id do return {}, false
+	procedure := &program.types[function.proc_type]
+
+	key = cg.procedure_cache.key
+	if !procedure_signature_key(&key, program, procedure, abi) do return {}, false
+	buildcache.cache_hash_u64(&key, u64(procedure.is_pure) | (u64(symbol.is_pure) << 1))
+	buildcache.cache_hash_u64(&key, u64(cg.has_ctx_runtime))
+
+	block := &function.block_instructions[0]
+	if block.count == 0 || block.count > function.value_count || function.block_predecessors[0].count != 0 do return {}, false
+	last := block.items[block.count - 1]
+	if u32(last) >= function.value_count || function.ops[last] != .Return do return {}, false
+	buildcache.cache_hash_u64(&key, u64(function.value_count))
+	buildcache.cache_hash_u64(&key, u64(function.epoch))
+	extra_used   := u32(0)
+	longest_list := u32(0)
+
+	for value in u32(0)..<function.value_count {
+		operation := function.ops[value]
+		kind      := function.types[value]
+		flags     := function.flags[value]
+		left      := function.operand_a[value]
+		right     := function.operand_b[value]
+		third     := function.operand_c[value]
+		constant  := function.constants[value]
+		if flags != 0 || (operation != .Call && third != u32(ir.NO_VALUE)) do return {}, false
+		if kind != .Integer_64 && operation != .Return do return {}, false
+		buildcache.cache_hash_u64(&key, u64(operation) | (u64(kind) << 8) | (u64(flags) << 16))
+		switch operation {
+		case .Constant:
+			if function.blocks[value] != ir.NO_BLOCK || left != u32(ir.NO_VALUE) || right != u32(ir.NO_VALUE) do return {}, false
+		case .Parameter:
+			if left >= procedure.field_count || right != u32(ir.NO_VALUE) do return {}, false
+		case .Add, .Subtract, .Multiply, .Bit_And, .Bit_Or, .Bit_Xor:
+			if left >= value || right >= value do return {}, false
+		case .Negate, .Bit_Not:
+			if left >= value || right != u32(ir.NO_VALUE) do return {}, false
+		case .Call:
+			if right != u32(ir.NO_VALUE) || third != extra_used || calls.count == buildcache.PROCEDURE_PATCH_LIMIT do return {}, false
+			count, valid := procedure_call_key(cg, &key, function, value, left, third)
+			if !valid do return {}, false
+			extra_used  += 1 + count
+			longest_list = max(longest_list, count)
+			calls.items[calls.count] = Procedure_Call {value = ir.Value_Id(value), target = left}
+			left         = calls.count
+			calls.count += 1
+		case .Return:
+			if kind != .Void || ir.Value_Id(value) != last || left >= value || right != u32(ir.NO_VALUE) do return {}, false
+		case:
+			return {}, false
+		}
+		if operation != .Constant && (function.blocks[value] != ir.Block_Id(0) || constant != 0) do return {}, false
+		buildcache.cache_hash_u64(&key, u64(left) | (u64(right) << 32))
+		buildcache.cache_hash_u64(&key, u64(third))
+		buildcache.cache_hash_u64(&key, u64(constant))
+	}
+
+	if extra_used != function.extra.count || longest_list != function.longest_list do return {}, false
+	if calls.count != 0 && (procedure.is_pure || procedure_cache_declaration(program, function.symbol_id) == nil ||
+		!procedure_call_order(function, calls)) do return {}, false
+	buildcache.cache_hash_u64(&key, u64(block.count))
+
+	for index in u32(0)..<block.count do buildcache.cache_hash_u64(&key, u64(block.items[index]))
+
+	return key, true
+}
+
+@(private = "file")
+procedure_call_patch_valid :: proc(code: []u8, offset, minimum: int) -> bool {
+	return offset >= minimum && offset <= len(code) - CALL_PATCH_WIDTH && code[offset - 1] == encoder.OPCODE_CALL_REL32 &&
+	intrinsics.unaligned_load((^u32)(&code[offset])) == 0
+}
+
+// A hit must fit the current worker buffer. A miss can still use the regular growth and retry path.
+procedure_cache_restore :: proc(cg: ^backend.Codegen, function: ^ir.Ir_Function, abi: Abi_Descriptor, calls: ^Procedure_Calls) -> (eligible: bool, restored: bool) {
+	calls.count = 0
+	key, valid := procedure_key(cg, function, abi, calls)
+	if !valid do return false, false
+	cg.procedure_result.key = key
+	code, patches := buildcache.procedure_cache_lookup(cg.procedure_cache.table, key)
+	if len(code) == 0 || len(code) > int(cg.code.capacity - cg.code.length) || len(patches) != int(calls.count) do return true, false
+	minimum := 1
+
+	for patch in patches {
+		offset := int(patch.offset)
+		if !procedure_call_patch_valid(code, offset, minimum) do return true, false
+		minimum = offset + CALL_PATCH_WIDTH + 1
+	}
+
+	start := cg.code.length
+	encoder.buffer_append_bytes(&cg.code, code)
+
+	for patch, index in patches do backend.add_patch(cg, .Relative_32, .Procedure, start + u32(patch.offset), calls.items[index].target)
+
+	cg.procedure_result.valid       = true
+	cg.procedure_result.reused      = true
+	cg.procedure_result.patch_count = u16(calls.count)
+	return true, true
+}
+
+procedure_cache_save :: proc(cg: ^backend.Codegen, function: ^ir.Ir_Function, calls: ^Procedure_Calls, start, first_patch: u32) {
+	if cg.patch_count - first_patch != calls.count do return
+	if calls.count != 0 {
+		if cg.code.overflowed || !procedure_call_order(function, calls) do return
+		code    := cg.code.data[start:cg.code.length]
+		minimum := 1
+
+		for index in u32(0)..<calls.count {
+			patch  := cg.patches[first_patch + index]
+			offset := int(patch.code_offset) - int(start)
+			if patch.form != .Relative_32 || patch.target_kind != .Procedure || patch.in_rodata ||
+			patch.target != calls.items[index].target || !procedure_call_patch_valid(code, offset, minimum) do return
+			minimum = offset + CALL_PATCH_WIDTH + 1
+		}
+	}
+	cg.procedure_result.patch_count = u16(calls.count)
+	cg.procedure_result.valid       = true
+}

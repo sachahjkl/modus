@@ -1,0 +1,235 @@
+#module vector
+
+#import "std:math"
+#import "std:memory"
+
+@(private)
+Raster_Edge :: struct {
+	x0: f32,
+	y0: f32,
+	x1: f32,
+	y1: f32,
+}
+
+// Directed edges in pixel coordinates. Call release after drawing.
+Edge_List :: struct {
+	allocator: Allocator,
+	location:  Source_Place,
+	data:      [^]Raster_Edge,
+	count:     int,
+	capacity:  int,
+}
+
+// Frees the edge storage and keeps the allocator for reuse.
+release :: proc(edges: ^Edge_List) {
+	if edges.data != nil {
+		memory.free_slice(edges.data[:edges.capacity], edges.allocator, edges.location)
+	}
+	edges^ = Edge_List {allocator = edges.allocator, location = edges.location}
+}
+
+// Adds a directed line. Horizontal lines contribute no signed area.
+line :: proc(edges: ^Edge_List, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+	if y0 == y1 do return true
+	if edges.count >= edges.capacity {
+		new_capacity := edges.capacity * 2
+		if new_capacity < 64 do new_capacity = 64
+		allocated_slice, allocation_error := memory.make_slice_non_zeroed(Raster_Edge, new_capacity, edges.allocator, edges.location)
+		if allocation_error == .Mode_Not_Implemented {
+			allocated_slice, allocation_error = memory.make_slice(Raster_Edge, new_capacity, edges.allocator, edges.location)
+		}
+		if allocation_error != .None do return false
+
+		for index in 0..<edges.count {
+			allocated_slice[index] = edges.data[index]
+		}
+
+		if edges.data != nil && edges.capacity > 0 {
+			memory.free_slice(edges.data[:edges.capacity], edges.allocator, edges.location)
+		}
+		edges.data     = raw_data(allocated_slice)
+		edges.capacity = new_capacity
+	}
+	edges.data[edges.count] = Raster_Edge {x0 = x0, y0 = y0, x1 = x1, y1 = y1}
+	edges.count += 1
+	return true
+}
+
+@(private)
+Quadratic_Segment :: struct {
+	x0, y0: f32,
+	cx, cy: f32,
+	x1, y1: f32,
+	depth:  int,
+}
+
+// Adds a quadratic Bezier curve in contour order.
+quadratic :: proc(
+	edges: ^Edge_List,
+	x0: f32, y0: f32,
+	cx: f32, cy: f32,
+	x1: f32, y1: f32,
+) -> bool {
+	// Iterative de Casteljau adaptive subdivision (flatness threshold 0.25 px).
+	stack: [32]Quadratic_Segment
+	stack_count := 1
+	stack[0]     = Quadratic_Segment {x0 = x0, y0 = y0, cx = cx, cy = cy, x1 = x1, y1 = y1, depth = 0}
+
+	for stack_count > 0 {
+		stack_count -= 1
+		segment     := stack[stack_count]
+		dx := 0.5 * (segment.x0 + segment.x1) - segment.cx
+		dy := 0.5 * (segment.y0 + segment.y1) - segment.cy
+		if dx * dx + dy * dy <= 0.0625 || segment.depth >= 8 || stack_count + 2 > len(stack) {
+			if !line(edges, segment.x0, segment.y0, segment.x1, segment.y1) do return false
+		} else {
+			m01_x := 0.5 * (segment.x0 + segment.cx)
+			m01_y := 0.5 * (segment.y0 + segment.cy)
+			m12_x := 0.5 * (segment.cx + segment.x1)
+			m12_y := 0.5 * (segment.cy + segment.y1)
+			mid_x := 0.5 * (m01_x + m12_x)
+			mid_y := 0.5 * (m01_y + m12_y)
+			// Push second half first so first half pops next (maintains contour order).
+			stack[stack_count] = Quadratic_Segment {
+				x0 = mid_x, y0 = mid_y, cx = m12_x, cy = m12_y, x1 = segment.x1, y1 = segment.y1, depth = segment.depth + 1,
+			}
+			stack_count += 1
+			stack[stack_count] = Quadratic_Segment {
+				x0 = segment.x0, y0 = segment.y0, cx = m01_x, cy = m01_y, x1 = mid_x, y1 = mid_y, depth = segment.depth + 1,
+			}
+			stack_count += 1
+		}
+	}
+
+	return true
+}
+
+// Writes one alpha byte per pixel in row order. Returns false for invalid dimensions,
+// insufficient pixel storage or an allocation failure.
+coverage :: proc(edges: ^Edge_List, pixels: []u8, width, height: int) -> bool {
+	if width <= 0 || height <= 0 || width > len(pixels) / height do return false
+	allocator := edges.allocator
+	location  := edges.location
+	direct := memory.make_slice(f32, width, allocator, location) or {
+		return false
+	}
+	defer memory.free_slice(direct, allocator, location)
+
+	carry := memory.make_slice(f32, width, allocator, location) or {
+		return false
+	}
+	defer memory.free_slice(carry, allocator, location)
+
+	for row in 0..<height {
+		for column in 0..<width {
+			direct[column] = 0.0
+			carry[column]  = 0.0
+		}
+
+		initial_winding := f32(0.0)
+		row_top         := f32(row)
+		row_bottom      := f32(row + 1)
+
+		for edge_index in 0..<edges.count {
+			edge      := edges.data[edge_index]
+			top_x     := edge.x0
+			top_y     := edge.y0
+			bottom_x  := edge.x1
+			bottom_y  := edge.y1
+			direction := f32(1.0)
+			if top_y > bottom_y {
+				top_x     = edge.x1
+				top_y     = edge.y1
+				bottom_x  = edge.x0
+				bottom_y  = edge.y0
+				direction = -1.0
+			}
+
+			if bottom_y <= row_top || top_y >= row_bottom do continue
+
+			sy0 := top_y
+			if sy0 < row_top do sy0 = row_top
+			sy1 := bottom_y
+			if sy1 > row_bottom do sy1 = row_bottom
+			if sy1 <= sy0 do continue
+
+			inverse_dy := 1.0 / (bottom_y - top_y)
+			sx0        := top_x + (bottom_x - top_x) * ((sy0 - top_y) * inverse_dy)
+			sx1        := top_x + (bottom_x - top_x) * ((sy1 - top_y) * inverse_dy)
+
+			left_x  := sx0
+			right_x := sx1
+			if left_x > right_x {
+				left_x  = sx1
+				right_x = sx0
+			}
+
+			total_dy := (sy1 - sy0) * direction
+			if left_x == right_x {
+				column := int(math.floor_f64(f64(left_x)))
+				if column < 0 {
+					initial_winding += total_dy
+				} else if column < width {
+					area := total_dy * (f32(column + 1) - left_x)
+					direct[column] += area
+					carry[column]  += total_dy
+				}
+			} else {
+				col_start := int(math.floor_f64(f64(left_x)))
+				col_end   := int(math.floor_f64(f64(right_x)))
+				if right_x == f32(col_end) && col_end > col_start {
+					col_end -= 1
+				}
+				if col_start == col_end {
+					if col_start < 0 {
+						initial_winding += total_dy
+					} else if col_start < width {
+						x_mid := 0.5 * (left_x + right_x)
+						area  := total_dy * (f32(col_start + 1) - x_mid)
+						direct[col_start] += area
+						carry[col_start]  += total_dy
+					}
+				} else {
+					dy_per_dx := total_dy / (right_x - left_x)
+					if col_start < 0 {
+						clipped_right := right_x
+						if clipped_right > 0.0 do clipped_right = 0.0
+						initial_winding += (clipped_right - left_x) * dy_per_dx
+					}
+					first_column := col_start
+					if first_column < 0 do first_column = 0
+					last_column := col_end
+					if last_column >= width do last_column = width - 1
+
+					for column in first_column..=last_column {
+						cx0 := left_x
+						if cx0 < f32(column) do cx0 = f32(column)
+						cx1 := right_x
+						if cx1 > f32(column + 1) do cx1 = f32(column + 1)
+						if cx1 <= cx0 do continue
+						sub_dy := (cx1 - cx0) * dy_per_dx
+						x_mid  := 0.5 * (cx0 + cx1)
+						area   := sub_dy * (f32(column + 1) - x_mid)
+						direct[column] += area
+						carry[column]  += sub_dy
+					}
+				}
+			}
+		}
+
+		running    := initial_winding
+		row_offset := row * width
+
+		for column in 0..<width {
+			area := running + direct[column]
+			if area < 0.0 do area = -area
+			if area > 1.0 do area = 1.0
+			alpha := i32(area * 255.0 + 0.5)
+			if alpha > 255 do alpha = 255
+			pixels[row_offset + column] = u8(alpha)
+			running += carry[column]
+		}
+	}
+
+	return true
+}

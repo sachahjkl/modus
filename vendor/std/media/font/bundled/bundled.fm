@@ -1,0 +1,15 @@
+#module bundled
+
+// Original TrueType files under the SIL Open Font License 1.1.
+// https://github.com/microsoft/Selawik/releases/tag/1.01 (selawk.ttf)
+SANS :: string(#load("Selawik-Regular.ttf"))
+SANS_LICENSE :: string(#load("Selawik-LICENSE.txt"))
+
+// https://github.com/microsoft/cascadia-code/releases/tag/v2407.24 (ttf/static)
+MONO :: string(#load("CascadiaMono-Regular.ttf"))
+MONO_LICENSE :: string(#load("CascadiaMono-LICENSE.txt"))
+
+// https://github.com/google/fonts/tree/4e5f06dbb274a27ebe71ed54ea706b3ee40eabd9/ofl/literata
+// The default instance of Literata[opsz,wght].ttf is Regular.
+SERIF :: string(#load("Literata.ttf"))
+SERIF_LICENSE :: string(#load("Literata-LICENSE.txt"))

@@ -12,34 +12,38 @@ Platform_Watcher :: struct {
 }
 
 @(private)
+@(contract = "blocking")
 platform_watcher_create :: proc(path: string, allocator: Allocator, location: Source_Place) -> (Watcher, Watch_Error) {
 	if len(path) == 0 {
-		return Watcher{platform = Platform_Watcher{instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Open_Failed
+		return Watcher {platform = Platform_Watcher {instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Open_Failed
 	}
 
 	instance_descriptor, init_err := linux.inotify_init1({.NONBLOCK, .CLOEXEC})
 	if init_err != .NONE {
-		return Watcher{platform = Platform_Watcher{instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Open_Failed
+		return Watcher {platform = Platform_Watcher {instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Open_Failed
 	}
 
 	path_stack: [4096]u8
 	path_allocated: []u8
 	path_cstring: cstring
 	if len(path) < len(path_stack) {
-		for index in 0 ..< len(path) {
+		for index in 0..<len(path) {
 			path_stack[index] = path[index]
 		}
+
 		path_stack[len(path)] = 0
 		path_cstring = cstring(&path_stack[0])
 	} else {
 		allocated_bytes := memory.allocate_bytes_non_zeroed(len(path) + 1, 1, allocator, location) or {
 			_ = linux.close(instance_descriptor)
-			return Watcher{platform = Platform_Watcher{instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Out_Of_Memory
+			return Watcher {platform = Platform_Watcher {instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Out_Of_Memory
 		}
 		path_allocated = allocated_bytes
-		for index in 0 ..< len(path) {
+
+		for index in 0..<len(path) {
 			path_allocated[index] = path[index]
 		}
+
 		path_allocated[len(path)] = 0
 		path_cstring = cstring(raw_data(path_allocated))
 	}
@@ -47,7 +51,7 @@ platform_watcher_create :: proc(path: string, allocator: Allocator, location: So
 		memory.free_slice(path_allocated, allocator, location)
 	}
 
-	watch_mask := linux.Inotify_Event_Mask{
+	watch_mask := linux.Inotify_Event_Mask {
 		.CREATE,
 		.MODIFY,
 		.CLOSE_WRITE,
@@ -60,15 +64,15 @@ platform_watcher_create :: proc(path: string, allocator: Allocator, location: So
 	watch_descriptor, watch_err := linux.inotify_add_watch(instance_descriptor, path_cstring, watch_mask)
 	if watch_err != .NONE {
 		_ = linux.close(instance_descriptor)
-		return Watcher{platform = Platform_Watcher{instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Watch_Failed
+		return Watcher {platform = Platform_Watcher {instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Watch_Failed
 	}
 
-	return Watcher{
-		platform = Platform_Watcher{
+	return Watcher {
+		platform = Platform_Watcher {
 			instance_descriptor = instance_descriptor,
 			watch_descriptor    = watch_descriptor,
 		},
-	}, .None
+	}
 }
 
 @(private)
@@ -81,7 +85,7 @@ platform_watcher_destroy :: proc(watcher: ^Watcher, location: Source_Place) {
 		_ = linux.close(watcher.platform.instance_descriptor)
 	}
 	watcher.platform.instance_descriptor = -1
-	watcher.platform.watch_descriptor = linux.Wd(-1)
+	watcher.platform.watch_descriptor    = linux.Wd(-1)
 }
 
 @(private)
@@ -94,16 +98,7 @@ classify_inotify_mask :: proc(mask: linux.Inotify_Event_Mask) -> (Watch_Event_Ki
 }
 
 @(private)
-free_collected_events :: proc(list: ^collections.Array(Watch_Event), allocator: Allocator, location: Source_Place) {
-	for index in 0 ..< list.count {
-		if len(list.data[index].name) > 0 {
-			memory.free_string(list.data[index].name, allocator, location)
-		}
-	}
-	collections.destroy(list, location)
-}
-
-@(private)
+@(contract = "blocking")
 platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allocator: Allocator, location: Source_Place) -> ([]Watch_Event, Watch_Error) {
 	if watcher.platform.instance_descriptor < 0 {
 		return nil, .Read_Failed
@@ -118,8 +113,8 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 		timeout_clamped = i32(timeout_milliseconds)
 	}
 
-	poll_descriptors := [1]linux.Poll_Fd{
-		linux.Poll_Fd{
+	poll_descriptors := [1]linux.Poll_Fd {
+		linux.Poll_Fd {
 			fd      = watcher.platform.instance_descriptor,
 			events  = {.In},
 			revents = {},
@@ -127,6 +122,7 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 	}
 
 	ready_count := 0
+
 	for {
 		ready, poll_err := linux.poll(poll_descriptors[:], timeout_clamped)
 		if poll_err == .EINTR {
@@ -140,7 +136,7 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 	}
 
 	if ready_count == 0 {
-		return nil, .None
+		return nil
 	}
 
 	collected := collections.array_make(Watch_Event, 8, allocator, location)
@@ -164,24 +160,27 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 		}
 
 		offset := 0
+
 		for offset + header_size <= bytes_read {
 			header := (^linux.Inotify_Event)(&read_buffer[offset])^
 			name_bytes_total := int(header.len)
-			record_size := header_size + name_bytes_total
+			record_size      := header_size + name_bytes_total
 			if offset + record_size > bytes_read {
 				break
 			}
 
 			kind, valid_kind := classify_inotify_mask(header.mask)
 			if valid_kind {
-				name_slice := read_buffer[offset + header_size : offset + record_size]
+				name_slice  := read_buffer[offset + header_size:offset + record_size]
 				name_length := 0
+
 				for name_length < len(name_slice) && name_slice[name_length] != 0 {
 					name_length += 1
 				}
+
 				cloned_name := ""
 				if name_length > 0 {
-					raw_name := transmute(string)name_slice[:name_length]
+					raw_name := transmute(string) name_slice[:name_length]
 					cloned := strings.clone(raw_name, allocator, location) or {
 						free_collected_events(&collected, allocator, location)
 						return nil, .Out_Of_Memory
@@ -189,10 +188,10 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 					cloned_name = cloned
 				}
 
-				append_err := collections.append(&collected, Watch_Event{
-					kind = kind,
-					name = cloned_name,
-				}, location)
+				append_err := collections.append(&collected, Watch_Event {
+						kind = kind,
+						name = cloned_name,
+					}, location)
 				if append_err != .None {
 					if len(cloned_name) > 0 {
 						memory.free_string(cloned_name, allocator, location)
@@ -206,18 +205,5 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 		}
 	}
 
-	if collected.count == 0 {
-		collections.destroy(&collected, location)
-		return nil, .None
-	}
-
-	result := memory.make_slice(Watch_Event, collected.count, allocator, location) or {
-		free_collected_events(&collected, allocator, location)
-		return nil, .Out_Of_Memory
-	}
-	for index in 0 ..< collected.count {
-		result[index] = collected.data[index]
-	}
-	collections.destroy(&collected, location)
-	return result, .None
+	return finish_collected_events(&collected, allocator, location)
 }

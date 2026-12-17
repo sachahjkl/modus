@@ -1,0 +1,497 @@
+#module commands
+
+#import "std:collections"
+#import "std:command_line"
+#import "std:lang/lexer"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:term/style"
+#import "std:term/widgets"
+#import "../checker"
+#import "../migration"
+#import "../trace"
+
+Migrate_Options :: struct {
+	analyzers: Analyzer_Options,
+	@(command_line.Argument {value_name = "path", help = "Formula files or folders to scan"})
+	paths: []string,
+	@(command_line.Flag {help = "Fail if a file needs migration. Write nothing"})
+	check: bool,
+	@(command_line.Flag {help = "Update each safe file in place"})
+	apply: bool,
+	@(command_line.Flag {value_name = "rule", help = "Select rules. E4193 marks error enums. E5087 makes discards explicit", default_text = "arrays, fields, variants"})
+	rule: []string,
+	@(command_line.Flag {help = "Apply fixes from rules enabled by the effective EditorConfig policy"})
+	enabled: bool,
+	@(command_line.Flag {group = "Actions", help = "List actions in the document or at a byte selection"})
+	list_actions: bool,
+	@(command_line.Flag {group = "Actions", value_name = "OWNER:ID", help = "Select one action by owner and ID"})
+	action: []string,
+	@(command_line.Flag {group = "Actions", value_name = "bytes", help = "Start of the selection in UTF-8 bytes"})
+	offset: []string,
+	@(command_line.Flag {group = "Actions", value_name = "bytes", help = "Length of the selection in UTF-8 bytes"})
+	length: []string,
+	@(command_line.Flag {group = "Actions", value_name = "id=value", help = "Supply an action parameter. Repeat for each parameter"})
+	argument: []string,
+	@(command_line.Flag {group = "Actions", help = "Select all eligible occurrences of this action in the document"})
+	fix_all: bool,
+	@(command_line.Flag {value_name = "target", default_text = "host", help = "Select the system and architecture for typed rules"})
+	target:  Target,
+	modules: Module_Options,
+}
+
+Migrate_Result :: struct {
+	exit_code: int,
+}
+
+@(private)
+Migration :: struct {
+	arena:   ^memory.Arena,
+	streams: Streams,
+	options: Migrate_Options,
+	rules:   migration.Rules,
+	plan:    ^Migration_Plan,
+	changes: collections.Array(Migration_Change),
+	diagnostic_rules: bool,
+}
+
+@(private)
+Migration_Change :: struct {
+	path:     string,
+	original: string,
+	text:     string,
+}
+
+@(private)
+migration_error :: proc(streams: Streams, subject, message: string) -> bool {
+	detail := strings.concatenate({message, ": "}, context.temp_allocator) or_else message
+	command_error(streams, {problem = .Operation, .detail, .subject})
+	return false
+}
+
+@(private = "file")
+migrate_file :: proc(run: ^Migration, path: string) -> bool {
+	bytes := checker.sys_read_file(run.arena, path) or_else nil
+	if bytes == nil do return migration_error(run.streams, path, "cannot read source")
+	source := transmute(string) bytes
+	result := migration.rewrite(source, run.rules, memory.arena_allocator(run.arena))
+	if result.problem != "" do return migration_problem(run.streams, path, source, result)
+	return migration_stage(run, path, source, result.text)
+}
+
+@(private = "file")
+migration_problem :: proc(streams: Streams, path, source: string, result: migration.Result) -> bool {
+	position := lexer.location_of(source, result.offset)
+	report_diagnostic(streams, trace.Diagnostic {
+			severity = .Error, .path, line = int(position.line), column = int(position.column),
+			offset = result.offset, message = result.problem, .source,
+		})
+	return false
+}
+
+@(private = "file")
+migration_output :: proc(run: ^Migration, change: Migration_Change) -> bool {
+	path := change.path
+	text := change.text
+	if run.options.apply && !cache_write_file_atomic(run.arena, path, transmute([]u8) text) {
+		return migration_error(run.streams, path, "cannot write migrated source")
+	}
+	capabilities := run.streams.report
+	if capabilities.terminal {
+		mark := memory.arena_mark(run.arena)
+		defer memory.arena_reset(run.arena, mark)
+		allocator := memory.arena_allocator(run.arena)
+		output    := strings.builder_make(256, allocator)
+		if run.options.apply {
+			report_span(&output, capabilities, widgets.THEME.success, "  ✓ ")
+		} else if run.options.check {
+			report_span(&output, capabilities, widgets.THEME.warning, "  ! ")
+		} else {
+			report_span(&output, capabilities, widgets.THEME.accent, "  › ")
+		}
+		report_span(&output, capabilities, widgets.THEME.path, path)
+		_ = strings.builder_write_byte(&output, '\n')
+		if !run.options.check && !run.options.apply {
+			_ = strings.builder_write_byte(&output, '\n')
+			if widgets.diff(change.original, text, 2, widgets.THEME, capabilities, strings.builder_to_writer(&output), allocator) != .None {
+				return migration_error(run.streams, path, "cannot render migration preview")
+			}
+			_, _ = strings.builder_write_string(&output, "\n\n")
+		}
+		preview := strings.to_string(&output)
+		lines   := style.line_iterator_make(preview, capabilities.width)
+		wrapped := strings.builder_make(len(preview), allocator)
+
+		for {
+			line       := style.line_next(&lines) or_break
+			_, failure := strings.builder_write_string(&wrapped, line.text)
+			if failure != .None do return migration_error(run.streams, path, "cannot format migration output")
+			if !lines.done do _ = strings.builder_write_byte(&wrapped, '\n')
+		}
+
+		artifact(run.streams, strings.to_string(&wrapped))
+		return true
+	}
+	artifact(run.streams, path)
+	artifact(run.streams, "\n")
+	if !run.options.check && !run.options.apply {
+		artifact(run.streams, text)
+		if !strings.has_suffix(text, "\n") do artifact(run.streams, "\n")
+	}
+	return true
+}
+
+@(private)
+migration_stage :: proc(run: ^Migration, path, original, text: string) -> bool {
+	if text == original do return true
+
+	for change in run.changes.data[:run.changes.count] {
+		if change.path != path do continue
+		if change.original == original && change.text == text do return true
+		return migration_error(run.streams, path, "module roots propose different changes to this file")
+	}
+
+	allocator        := run.changes.allocator
+	name, path_error := strings.clone(path, allocator)
+	before, original_error := strings.clone(original, allocator)
+	after, text_error      := strings.clone(text, allocator)
+	if path_error != .None || original_error != .None || text_error != .None ||
+	collections.array_append(&run.changes, {path = name, original = before, text = after}) != .None {
+		return migration_error(run.streams, path, "cannot save migrated source")
+	}
+	return true
+}
+
+@(private)
+migration_publish :: proc(run: ^Migration) -> bool {
+	for change in run.changes.data[:run.changes.count] {
+		mark := memory.arena_mark(run.arena)
+		info, inspect_error := os.lstat(change.path, memory.arena_allocator(run.arena))
+		if inspect_error != .None || info.type != .Regular do return migration_error(run.streams, change.path, "source path changed during migration")
+		bytes, read_ok := checker.sys_read_file(run.arena, change.path)
+		matches        := read_ok && transmute(string) bytes == change.original
+		memory.arena_reset(run.arena, mark)
+		if !read_ok do return migration_error(run.streams, change.path, "cannot read source")
+		if !matches do return migration_error(run.streams, change.path, "source changed during migration")
+	}
+
+	if run.streams.report.terminal {
+		allocator := memory.arena_allocator(run.arena)
+		summary   := strings.builder_make(64, allocator)
+		count     := run.changes.count
+		if count == 0 {
+			_, _ = strings.builder_write_string(&summary, "No changes needed")
+		} else {
+			_, _ = strings.builder_write_u64(&summary, u64(count))
+			_, _ = strings.builder_write_string(&summary, " file" if count == 1 else " files")
+			if run.options.check {
+				_, _ = strings.builder_write_string(&summary, " needs migration" if count == 1 else " need migration")
+			}
+		}
+		title := "Migration preview"
+		if run.options.check do title = "Migration check"
+		if run.options.apply do title = "Apply migration"
+		output := strings.builder_make(128, allocator)
+		report_heading(&output, run.streams.report, title, strings.to_string(&summary))
+		if count > 0 && !run.options.apply {
+			message := "No files changed. Run again with --apply to write the changes."
+			if !run.options.check do message = "No files changed. Use --apply to write these changes."
+			writer := strings.builder_to_writer(&output)
+			block  := style.Style {maximum_width = run.streams.report.width, margin = {left = 2}}
+			_       = style.render(block, message, run.streams.report, writer)
+			_       = strings.builder_write_byte(&output, '\n')
+			if !run.options.check {
+				_ = style.render(block, "Lines marked - are removed. Lines marked + are added.", run.streams.report, writer)
+				_ = strings.builder_write_byte(&output, '\n')
+
+				for rule in run.options.rule {
+					switch rule {
+					case checker.ORDINARY_ENUM_STATUS_ERROR: message = "@(error) marks an enum as an error type."
+					case checker.IMPLICIT_ERROR_DISCARD: message = "_ = explicitly ignores the returned error."
+					case: continue
+					}
+					_ = style.render(block, message, run.streams.report, writer)
+					_ = strings.builder_write_byte(&output, '\n')
+				}
+			}
+			_ = strings.builder_write_byte(&output, '\n')
+		}
+		artifact(run.streams, strings.to_string(&output))
+	}
+
+	for change in run.changes.data[:run.changes.count] {
+		if !migration_output(run, change) do return false
+	}
+
+	return true
+}
+
+@(private)
+migration_check_program :: proc(program: ^checker.Program, path: string, streams: Streams) -> bool {
+	if !checker.load_program(program, path) || !checker.check_program(program) || program_failed(program) {
+		_, _, _ = report_errors(streams, program, "")
+		return migration_error(streams, path, "typed migration requires a module that passes type checking")
+	}
+	return true
+}
+
+@(private)
+skip_directory :: proc(name: string) -> bool {
+	return name == "vendor" || name == "generated" || name == "build" || name == "node_modules" ||
+	name == "third_party" || name == "ext" || name == "tmp"
+}
+
+@(private = "file")
+migrate_path :: proc(run: ^Migration, path: string, depth: int) -> bool {
+	mark := memory.arena_mark(run.arena)
+	defer memory.arena_reset(run.arena, mark)
+	if depth > 128 do return migration_error(run.streams, path, "folder nesting exceeds 128 levels")
+	allocator := memory.arena_allocator(run.arena)
+	info, err := os.lstat(path, allocator)
+	if err != .None do return migration_error(run.streams, path, "cannot inspect path")
+	if info.type == .Symlink do return true
+	if info.type == .Regular {
+		if !strings.has_suffix(path, ".fm") do return migration_error(run.streams, path, "expected a .fm source file")
+		if strings.has_suffix(path, ".generated.fm") do return true
+		if run.plan != nil do return plan_file(run, path)
+		return migrate_file(run, path)
+	}
+	if !info.is_dir do return migration_error(run.streams, path, "expected a source file or folder")
+	if depth > 0 && (skip_directory(info.name) || os.exists(checker.path_join(run.arena, path, ".git"))) do return true
+	entries, ok := checker.sys_list_dir_entries(run.arena, path)
+	if !ok do return migration_error(run.streams, path, "cannot list folder")
+	success := true
+
+	for entry in entries {
+		if len(entry.name) == 0 || entry.name[0] == '.' do continue
+		if entry.kind != .Directory && !(entry.kind == .Regular && strings.has_suffix(entry.name, ".fm")) do continue
+		if !migrate_path(run, checker.path_join(run.arena, path, entry.name), depth + 1) do success = false
+	}
+
+	return success
+}
+
+// Only original files that the normal source walk admits can receive edits.
+// Keep the replacement texts outside the program arena across validation passes.
+@(private = "file")
+Migration_Plan :: struct {
+	program:   ^checker.Program,
+	allocator: Allocator,
+	overrides: []checker.Source_Override,
+	originals: []string,
+	count:     int,
+	updated:   bool,
+}
+
+@(private = "file")
+plan_file :: proc(run: ^Migration, path: string) -> bool {
+	plan    := run.plan
+	program := plan.program
+	normal  := checker.path_normalize(run.arena, path)
+
+	for index in u32(0)..<program.file_count {
+		file := &program.files[index]
+		if file.origin_file != checker.File_Id(index) || file.path != normal do continue
+		source     := file.ast.source
+		result, ok := checker.migration_rewrite(program.migration, checker.File_Id(index), source, memory.arena_allocator(run.arena))
+		if !ok do return migration_error(run.streams, path, "cannot apply typed edits")
+		if result == source do return true
+		text, text_error := strings.clone(result, plan.allocator)
+		if text_error != .None do return migration_error(run.streams, path, "cannot save migrated source")
+		plan.updated = true
+
+		for &item in plan.overrides[:plan.count] {
+			if item.path == normal {
+				item.source = text
+				return true
+			}
+		}
+
+		name, name_error := strings.clone(normal, plan.allocator)
+		if name_error != .None do return migration_error(run.streams, path, "cannot save source path")
+		original, source_error := strings.clone(source, plan.allocator)
+		if source_error != .None do return migration_error(run.streams, path, "cannot save original source")
+		if plan.count == len(plan.overrides) do return migration_error(run.streams, path, "the set of inputs changed during migration")
+		plan.originals[plan.count] = original
+		plan.overrides[plan.count] = {path = name, source = text}
+		plan.count += 1
+		return true
+	}
+
+	return true
+}
+
+@(private = "file")
+typed_migration_pass :: proc(run: ^Migration, path: string, settings: ^Compile_Settings) -> bool {
+	mark := memory.arena_mark(run.arena)
+	defer memory.arena_reset(run.arena, mark)
+	program, ok := checker.program_create(run.arena)
+	if !ok do return migration_error(run.streams, path, "cannot create the checker")
+	defer checker.program_destroy(&program)
+	apply_cli_options(&program, settings)
+	analysis         := checker.Migration_Analysis {forced = !run.options.enabled}
+	program.migration = &analysis
+	plan := run.plan
+	program.overrides       = plan.overrides[:plan.count]
+	needs_diagnostic_edits := false
+	if run.diagnostic_rules {
+		program.analysis_disabled = true
+		loaded := checker.load_program(&program, path)
+		if !loaded || !checker.check_program(&program) || program_failed(&program) {
+			if !loaded || !checker.migration_diagnostic_fixes(&program, &analysis, run.options.rule) {
+				_, _, _ = report_errors(run.streams, &program, "")
+				return false
+			}
+			needs_diagnostic_edits = true
+		}
+	} else if !migration_check_program(&program, path, run.streams) {
+		return false
+	}
+	if len(plan.overrides) == 0 {
+		overrides, plan_error := memory.make_slice(checker.Source_Override, int(program.file_count), plan.allocator)
+		if plan_error != .None do return migration_error(run.streams, path, "cannot allocate the migration plan")
+		plan.overrides         = overrides
+		originals, list_error := memory.make_slice(string, int(program.file_count), plan.allocator)
+		if list_error != .None do return migration_error(run.streams, path, "cannot allocate the source list")
+		plan.originals = originals
+	}
+	plan.program = &program
+	defer plan.program = nil
+	plan.updated = false
+	if !migrate_path(run, path, 0) do return false
+	if needs_diagnostic_edits && !plan.updated {
+		_, _, _ = report_errors(run.streams, &program, "")
+		return migration_error(run.streams, path, "diagnostic edits are outside the selected source")
+	}
+	return true
+}
+
+@(private = "file")
+typed_migration_root :: proc(run: ^Migration, path: string, settings: ^Compile_Settings) -> bool {
+	mark := memory.arena_mark(run.arena)
+	defer memory.arena_reset(run.arena, mark)
+	storage, reserved := command_arena_reserve()
+	if !reserved do return migration_error(run.streams, path, "cannot reserve the migration plan")
+	defer command_arena_release(&storage)
+	plan    := Migration_Plan {allocator = memory.arena_allocator(&storage)}
+	run.plan = &plan
+	defer run.plan = nil
+
+	// A rewrite can expose another eligible expression. Publish only a checked fixed point.
+	for _ in 0..<8 {
+		if !typed_migration_pass(run, path, settings) do return false
+		if plan.updated do continue
+
+		for item, index in plan.overrides[:plan.count] {
+			if !migration_stage(run, item.path, plan.originals[index], item.source) do return false
+		}
+
+		return true
+	}
+
+	return migration_error(run.streams, path, "typed migration did not reach a stable result")
+}
+
+@(private = "file")
+migration_select_rules :: proc(run: ^Migration, settings: ^Compile_Settings) -> bool {
+	if run.options.enabled do return true
+	selection, ok := memory.arena_allocate_slice(run.arena, checker.Rule, len(settings.analysis_pack.rules))
+	if !ok do return migration_error(run.streams, "formula migrate", "cannot allocate selected rules")
+	count := 0
+
+	for rule in settings.analysis_pack.rules {
+		for name in run.options.rule {
+			if !strings.ascii_equal_fold(rule.id, name) &&
+			!((name == "simplify" || name == "style") && checker.analysis_group(rule.id) == name) do continue
+			selection[count] = rule
+			selection[count].default_severity = .Warning
+			count += 1
+			break
+		}
+	}
+
+	for name in run.options.rule {
+		if name == "simplify" || name == "style" do continue
+		matched := false
+
+		for rule in selection[:count] {
+			if !strings.ascii_equal_fold(rule.id, name) do continue
+			matched = true
+			break
+		}
+
+		if !matched do return migration_error(run.streams, name, "unknown typed migration rule ID")
+	}
+
+	settings.analysis_pack.rules = selection[:count]
+	return true
+}
+
+migrate :: proc(options: Migrate_Options, streams: Streams) -> Migrate_Result {
+	if options.list_actions || len(options.action) != 0 || len(options.offset) != 0 ||
+	len(options.length) != 0 || len(options.argument) != 0 || options.fix_all {
+		return migrate_actions(options, streams)
+	}
+
+	if len(options.paths) == 0 || options.check && options.apply || options.enabled && len(options.rule) != 0 {
+		command_error(streams, {
+				problem = .Operation,
+				detail  = "invalid formula migrate arguments",
+				help    = "use formula migrate [--check | --apply] [--enabled | --rule rule ...] <path...>",
+			})
+		return {exit_code = 2}
+	}
+	arena, ok := command_arena_reserve()
+	if !ok do return { exit_code = arena_failed(streams) }
+	defer command_arena_release(&arena)
+	run   := Migration {arena = &arena, .streams, .options}
+	typed := options.enabled
+	diagnostic_rules := 0
+
+	for name in options.rule {
+		switch name {
+		case "arrays": run.rules.arrays = true
+		case "fields": run.rules.fields = true
+		case "variants": run.rules.variants = true
+		case checker.ORDINARY_ENUM_STATUS_ERROR, checker.IMPLICIT_ERROR_DISCARD:
+			diagnostic_rules += 1
+			typed = true
+		case: typed = true
+		}
+	}
+
+	run.diagnostic_rules = diagnostic_rules != 0
+	if run.diagnostic_rules && diagnostic_rules != len(options.rule) {
+		_ = migration_error(streams, "formula migrate", "select E4193 and E5087 separately from other migration rules")
+		return {exit_code = 2}
+	}
+	if typed && (run.rules.arrays || run.rules.fields || run.rules.variants) {
+		_ = migration_error(streams, "formula migrate", "migrate obsolete syntax before selecting typed rules")
+		return {exit_code = 2}
+	}
+	if !typed && (options.target != default_target() || len(options.modules.collection) > 0 || len(options.modules.define) > 0) {
+		_ = migration_error(streams, "formula migrate", "target and module options require typed rules")
+		return {exit_code = 2}
+	}
+	if !typed && len(options.rule) == 0 do run.rules = { arrays = true, fields = true, variants = true }
+	settings: Compile_Settings
+	if typed {
+		settings, ok = settings_make(&arena, {target = options.target}, {}, options.modules, {}, streams)
+		if !ok || !run.diagnostic_rules && !migration_select_rules(&run, &settings) do return { exit_code = 2 }
+	}
+	storage, reserved := command_arena_reserve()
+	if !reserved do return { exit_code = arena_failed(streams) }
+	defer command_arena_release(&storage)
+	run.changes.allocator = memory.arena_allocator(&storage)
+	success := true
+
+	for path in options.paths {
+		if typed {
+			if !typed_migration_root(&run, path, &settings) do success = false
+		} else if !migrate_path(&run, path, 0) do success = false
+	}
+
+	if !success || !migration_publish(&run) || options.check && run.changes.count != 0 do return { exit_code = 1 }
+	return {}
+}

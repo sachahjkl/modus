@@ -56,12 +56,12 @@
 // A note on a field of a record of options: the field is a flag. A field with no note is a flag too, with no short
 // form, no group and no help.
 Flag :: struct {
-	short:        u8,     // the short form: 'o' gives `-o`; 0 for none
+	short:        u8, // the short form: 'o' gives `-o`; 0 for none
 	group:        string, // the title of the group that lists the flag in the help
 	value_name:   string, // the name of the value in the help: "path" gives `<path>`
 	help:         string, // one line of help
 	default_text: string, // the default that the help shows when the program computes it at run time ("host")
-	hidden:       bool,   // a flag for tools: the help and the completion do not list it
+	hidden:       bool, // a flag for tools: the help and the completion do not list it
 }
 
 // A note on a field of a record of options: the field takes a positional argument, in the order of the record. A
@@ -82,7 +82,7 @@ Command :: struct {
 	group:    string, // the title of the group that lists the command in the help
 	summary:  string, // one line that starts with a capital
 	examples: string, // command lines, one a line, with no prompt
-	hidden:   bool,   // a command for tools: the help and the completion do not list it
+	hidden:   bool, // a command for tools: the help and the completion do not list it
 }
 
 // The program, for the help and the completion.
@@ -104,25 +104,25 @@ Pair :: struct {
 
 // The kind of value of a field.
 Value_Kind :: enum u8 {
-	Switch,    // bool: the flag alone sets it
-	Text,      // string
-	Integer,   // int, i64, u32 or u64
-	Choice,    // an enumeration: one of the names of its values
+	Switch, // bool: the flag alone sets it
+	Text, // string
+	Integer, // int, i64, u32 or u64
+	Choice, // an enumeration: one of the names of its values
 	Text_List, // []string: each use adds one value
 	Pair_List, // []Pair: each use adds one `name=value`
 }
 
 // One flag or positional argument of a record of options, as the parser, the help and the completion read it.
 Option :: struct {
-	name:         string,     // the name of the field: `debug_info`
-	long:         string,     // the long flag: `--debug-info`; "" for an argument
+	name:         string, // the name of the field: `debug_info`
+	long:         string, // the long flag: `--debug-info`; "" for an argument
 	flag:         Flag,
 	argument:     Argument,
 	positional:   bool,
 	kind:         Value_Kind,
-	values:       []string,   // the names of the values of a choice: `x86-64-v3`
-	default_text: string,     // the default that the help shows; "" for none
-	field:        int,        // the place of the field among the fields of its record, sub-records unfolded
+	values:       []string, // the names of the values of a choice: `x86-64-v3`
+	default_text: string, // the default that the help shows; "" for none
+	field:        int, // the place of the field among the fields of its record, sub-records unfolded
 }
 
 // One command of a record of commands.
@@ -135,30 +135,36 @@ Command_Entry :: struct {
 dashed_name :: proc(name: string, allocator: Allocator, location := #caller_location) -> (result: string, ok: bool) {
 	bytes, err := memory.allocate_bytes_non_zeroed(len(name), 1, allocator, location)
 	if err != .None do return "", false
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		bytes[index] = '-' if name[index] == '_' else name[index]
 	}
-	return transmute(string)bytes, true
+
+	return transmute(string) bytes, true
 }
 
 // Returns the name of a value of an enumeration as the command line writes it: the value X86_64_V3 gives `x86-64-v3`.
 value_name :: proc(name: string, allocator: Allocator, location := #caller_location) -> (result: string, ok: bool) {
 	bytes, err := memory.allocate_bytes_non_zeroed(len(name), 1, allocator, location)
 	if err != .None do return "", false
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		bytes[index] = '-' if name[index] == '_' else strings.ascii_lower_byte(name[index])
 	}
-	return transmute(string)bytes, true
+
+	return transmute(string) bytes, true
 }
 
 // Reports whether written names the value `name` of an enumeration (`x86-64-v3` names the value X86_64_V3).
 @(private)
 value_matches :: proc "contextless" (written: string, name: string) -> bool {
 	if len(written) != len(name) do return false
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		expected := u8('-') if name[index] == '_' else strings.ascii_lower_byte(name[index])
 		if written[index] != expected do return false
 	}
+
 	return true
 }
 
@@ -168,10 +174,12 @@ long_flag :: proc(name: string, allocator: Allocator, location: Source_Place) ->
 	if err != .None do return "", false
 	bytes[0] = '-'
 	bytes[1] = '-'
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		bytes[index + 2] = '-' if name[index] == '_' else name[index]
 	}
-	return transmute(string)bytes, true
+
+	return transmute(string) bytes, true
 }
 
 @(private)
@@ -184,16 +192,16 @@ number_text :: proc(value: i64, allocator: Allocator, location: Source_Place) ->
 // Appends to table one option for each field of options, sub-records unfolded; the values of options give the
 // defaults. `counter` counts the fields before, so `assign` finds each one again.
 describe :: proc(options: ^$Options, table: ^collections.Array(Option), counter: ^int, allocator: Allocator, location := #caller_location) -> bool {
-	#for f in #fields(Options) {
+	#for f in type_info(Options).fields {
 		#if f.has_note(Skip) {
 		} else #if f.type.kind == .Struct && !f.has_note(Flag) && !f.has_note(Argument) {
 			if !describe(&options.(f), table, counter, allocator, location) do return false
 		} else {
-			option := Option{name = f.name, field = counter^}
+			option   := Option {name = f.name, field = counter^}
 			counter^ += 1
 			#if f.has_note(Argument) {
 				option.positional = true
-				option.argument = f.note(Argument)
+				option.argument   = f.note(Argument)
 				if len(option.argument.value_name) == 0 do option.argument.value_name = f.name
 			} else {
 				#if f.has_note(Flag) {
@@ -206,7 +214,7 @@ describe :: proc(options: ^$Options, table: ^collections.Array(Option), counter:
 			#if f.type == bool {
 				option.kind = .Switch
 			} else #if f.type == string {
-				option.kind = .Text
+				option.kind         = .Text
 				option.default_text = options.(f)
 			} else #if f.type == int || f.type == i64 || f.type == u32 || f.type == u64 {
 				option.kind = .Integer
@@ -216,19 +224,23 @@ describe :: proc(options: ^$Options, table: ^collections.Array(Option), counter:
 					option.default_text = text
 				}
 			} else #if f.type.kind == .Enum {
-				option.kind = .Choice
+				option.kind  = .Choice
 				value_count := 0
-				#for v in #variants(f.type) {
+
+				#for v in type_info(f.type).variants {
 					value_count += 1
 				}
+
 				values, values_err := memory.make_slice(string, value_count, allocator, location)
 				if values_err != .None do return false
-				#for v, value_index in #variants(f.type) {
+
+				#for v, value_index in type_info(f.type).variants {
 					name, name_ok := value_name(v.name, allocator, location)
 					if !name_ok do return false
 					values[value_index] = name
 					if options.(f) == v.value do option.default_text = name
 				}
+
 				option.values = values
 			} else #if f.type == []string {
 				option.kind = .Text_List
@@ -241,6 +253,7 @@ describe :: proc(options: ^$Options, table: ^collections.Array(Option), counter:
 			if collections.append(table, option, location) != .None do return false
 		}
 	}
+
 	return true
 }
 
@@ -249,15 +262,17 @@ describe :: proc(options: ^$Options, table: ^collections.Array(Option), counter:
 Assign_Status :: enum u8 {
 	Not_Here, // the field is not in this record
 	Done,
-	Invalid,  // the text is no value of the field
+	Invalid, // the text is no value of the field
 	Out_Of_Memory,
 }
 
 @(private)
-append_item :: proc(items: []$Element, value: Element, allocator: Allocator, location: Source_Place) -> (grown: []Element, ok: bool) {
+append_item :: proc(items: [] $Element, value: Element, allocator: Allocator, location: Source_Place) -> (grown: []Element, ok: bool) {
 	result, err := memory.make_slice(Element, len(items) + 1, allocator, location)
 	if err != .None do return items, false
+
 	for item, index in items do result[index] = item
+
 	result[len(items)] = value
 	return result, true
 }
@@ -265,7 +280,7 @@ append_item :: proc(items: []$Element, value: Element, allocator: Allocator, loc
 // Writes text into the field number `field` of options, sub-records unfolded, in the order of `describe`.
 @(private)
 assign :: proc(options: ^$Options, field: int, counter: ^int, text: string, allocator: Allocator, location: Source_Place) -> Assign_Status {
-	#for f in #fields(Options) {
+	#for f in type_info(Options).fields {
 		#if f.has_note(Skip) {
 		} else #if f.type.kind == .Struct && !f.has_note(Flag) && !f.has_note(Argument) {
 			status := assign(&options.(f), field, counter, text, allocator, location)
@@ -299,12 +314,13 @@ assign :: proc(options: ^$Options, field: int, counter: ^int, text: string, allo
 					options.(f) = u32(value)
 					return .Done
 				} else #if f.type.kind == .Enum {
-					#for v in #variants(f.type) {
+					#for v in type_info(f.type).variants {
 						if value_matches(text, v.name) {
 							options.(f) = v.value
 							return .Done
 						}
 					}
+
 					return .Invalid
 				} else #if f.type == []string {
 					grown, ok := append_item(options.(f), text, allocator, location)
@@ -313,7 +329,7 @@ assign :: proc(options: ^$Options, field: int, counter: ^int, text: string, allo
 					return .Done
 				} else #if f.type == []Pair {
 					name, value, _ := strings.cut_byte(text, '=')
-					grown, ok := append_item(options.(f), Pair{name = name, value = value}, allocator, location)
+					grown, ok      := append_item(options.(f), Pair {name = name, value = value}, allocator, location)
 					if !ok do return .Out_Of_Memory
 					options.(f) = grown
 					return .Done
@@ -322,12 +338,13 @@ assign :: proc(options: ^$Options, field: int, counter: ^int, text: string, allo
 			counter^ += 1
 		}
 	}
+
 	return .Not_Here
 }
 
 // Appends to entries the commands of the record of commands, in its order.
 command_entries :: proc($Commands: typeid, entries: ^collections.Array(Command_Entry), allocator: Allocator, location := #caller_location) -> bool {
-	#for c in #fields(Commands) {
+	#for c in type_info(Commands).fields {
 		entry: Command_Entry
 		#if c.has_note(Command) {
 			entry.note = c.note(Command)
@@ -337,28 +354,31 @@ command_entries :: proc($Commands: typeid, entries: ^collections.Array(Command_E
 		entry.name = name
 		if collections.append(entries, entry, location) != .None do return false
 	}
+
 	return true
 }
 
 // Appends to table the options of the command number `index` of commands.
 describe_command :: proc(commands: ^$Commands, index: int, table: ^collections.Array(Option), allocator: Allocator, location := #caller_location) -> bool {
-	#for c in #fields(Commands) {
+	#for c in type_info(Commands).fields {
 		if c.index == index {
 			counter := 0
 			return describe(&commands.(c), table, &counter, allocator, location)
 		}
 	}
+
 	return false
 }
 
 @(private)
 assign_command :: proc(commands: ^$Commands, index: int, field: int, text: string, allocator: Allocator, location: Source_Place) -> Assign_Status {
-	#for c in #fields(Commands) {
+	#for c in type_info(Commands).fields {
 		if c.index == index {
 			counter := 0
 			return assign(&commands.(c), field, &counter, text, allocator, location)
 		}
 	}
+
 	return .Not_Here
 }
 
@@ -366,12 +386,12 @@ assign_command :: proc(commands: ^$Commands, index: int, field: int, text: strin
 // word names.
 @(private)
 global_names_differ :: proc($Globals: typeid, options: ^$Options) {
-	#for f in #fields(Options) {
+	#for f in type_info(Options).fields {
 		#if f.has_note(Skip) || f.has_note(Argument) {
 		} else #if f.type.kind == .Struct && !f.has_note(Flag) {
 			global_names_differ(Globals, &options.(f))
 		} else {
-			#for g in #fields(Globals) {
+			#for g in type_info(Globals).fields {
 				#if f.name == g.name {
 					#assert(false, "a flag of a command has the name of a global flag") // expected-error: #assert condition failed: a flag of a command has the name of a global flag
 				}
@@ -382,7 +402,7 @@ global_names_differ :: proc($Globals: typeid, options: ^$Options) {
 
 @(private)
 command_names_differ_from_globals :: proc($Globals: typeid, commands: ^$Commands) {
-	#for c in #fields(Commands) {
+	#for c in type_info(Commands).fields {
 		global_names_differ(Globals, &commands.(c))
 	}
 }
@@ -394,9 +414,9 @@ command_names_differ_from_globals :: proc($Globals: typeid, commands: ^$Commands
 // What the command line asks for.
 Status :: enum u8 {
 	Command, // a command with its options: `Result.command`
-	Help,    // `--help` or `-h`: the help of `Result.command`, or of the program when it is -1
+	Help, // `--help` or `-h`: the help of `Result.command`, or of the program when it is -1
 	Version, // `--version` before the command
-	Failed,  // `Result.error` says why
+	Failed, // `Result.error` says why
 }
 
 // The kinds of faults of a command line.
@@ -414,15 +434,15 @@ Error_Kind :: enum u8 {
 
 // A fault of a command line, as data: `error_message` turns it into the lines that a person reads.
 Parse_Error :: struct {
-	kind:             Error_Kind,
-	word:             string,     // what the person wrote: the command, the flag or the value
-	flag:             string,     // Invalid_Value: the flag of the value, as `--target`
-	command:          string,     // the name of the command; "" before it
-	suggestion:       string,     // the closest name: a command, a flag or a value; "" for none
-	suggestion_value: string,     // the value of a suggested flag: `obj` in `--emit obj`
+	kind:       Error_Kind,
+	word:       string, // what the person wrote: the command, the flag or the value
+	flag:       string, // Invalid_Value: the flag of the value, as `--target`
+	command:    string, // the name of the command; "" before it
+	suggestion: string, // the closest name: a command, a flag or a value; "" for none
+	suggestion_value: string, // the value of a suggested flag: `obj` in `--emit obj`
 	value_kind:       Value_Kind, // Invalid_Value: the kind of value of the flag
-	values:           []string,   // Invalid_Value of a choice: its values
-	argument:         string,     // Missing_Argument: the name of the argument
+	values:   []string, // Invalid_Value of a choice: its values
+	argument: string, // Missing_Argument: the name of the argument
 }
 
 // The result of `parse`.
@@ -437,6 +457,7 @@ find_long :: proc "contextless" (table: []Option, long: string) -> int {
 	for option, index in table {
 		if !option.positional && option.long == long do return index
 	}
+
 	return -1
 }
 
@@ -445,14 +466,16 @@ find_short :: proc "contextless" (table: []Option, short: u8) -> int {
 	for option, index in table {
 		if !option.positional && option.flag.short == short do return index
 	}
+
 	return -1
 }
 
 // Returns the closest name to written among the names of a slice, or "" when none is close enough.
 closest_name :: proc "contextless" (written: string, names: []string) -> string {
 	limit := strings.name_distance_limit(len(written))
-	best := ""
+	best  := ""
 	best_distance := limit + 1
+
 	for name in names {
 		distance := strings.name_distance(written, name)
 		if distance < best_distance {
@@ -460,23 +483,24 @@ closest_name :: proc "contextless" (written: string, names: []string) -> string 
 			best_distance = distance
 		}
 	}
+
 	return best
 }
 
 // The parser state of one call of `parse`.
 @(private)
 Parser :: struct {
-	globals_table:  collections.Array(Option),
-	command_table:  collections.Array(Option),
-	entries:        collections.Array(Command_Entry),
-	result:         Result,
-	allocator:      Allocator,
-	location:       Source_Place,
+	globals_table: collections.Array(Option),
+	command_table: collections.Array(Option),
+	entries:       collections.Array(Command_Entry),
+	result:        Result,
+	allocator:     Allocator,
+	location:      Source_Place,
 }
 
 @(private)
 fail :: proc(parser: ^Parser, kind: Error_Kind, word: string) {
-	parser.result.status = .Failed
+	parser.result.status     = .Failed
 	parser.result.error.kind = kind
 	parser.result.error.word = word
 	if parser.result.command >= 0 {
@@ -488,31 +512,33 @@ fail :: proc(parser: ^Parser, kind: Error_Kind, word: string) {
 // (`--emit-object` proposes `--emit obj`).
 @(private)
 suggest_flag :: proc(parser: ^Parser, written: string, table: []Option) {
-	name := strings.trim_prefix(written, "--")
-	name = strings.trim_prefix(name, "-")
+	name  := strings.trim_prefix(written, "--")
+	name   = strings.trim_prefix(name, "-")
 	limit := strings.name_distance_limit(len(name))
 	best_distance := limit + 1
 	joined_storage: [strings.NAME_DISTANCE_MAXIMUM_LENGTH]u8
+
 	for option in table {
 		if option.positional || option.flag.hidden do continue
-		long := option.long[2:]
+		long     := option.long[2:]
 		distance := strings.name_distance(name, long)
 		if distance < best_distance {
 			best_distance = distance
-			parser.result.error.suggestion = option.long
+			parser.result.error.suggestion       = option.long
 			parser.result.error.suggestion_value = ""
 		}
 		if option.kind != .Choice do continue
+
 		for value in option.values {
 			joined_length := len(long) + 1 + len(value)
 			if joined_length > len(joined_storage) do continue
 			copy(joined_storage[:], long)
 			joined_storage[len(long)] = '-'
 			copy(joined_storage[len(long) + 1:], value)
-			distance = strings.name_distance(name, transmute(string)joined_storage[:joined_length])
+			distance = strings.name_distance(name, transmute(string) joined_storage[:joined_length])
 			if distance < best_distance {
 				best_distance = distance
-				parser.result.error.suggestion = option.long
+				parser.result.error.suggestion       = option.long
 				parser.result.error.suggestion_value = value
 			}
 		}
@@ -526,7 +552,7 @@ apply :: proc(parser: ^Parser, globals: ^$Globals, commands: ^$Commands, global:
 	status: Assign_Status
 	if global {
 		counter := 0
-		status = assign(globals, option.field, &counter, text, parser.allocator, parser.location)
+		status   = assign(globals, option.field, &counter, text, parser.allocator, parser.location)
 	} else {
 		status = assign_command(commands, parser.result.command, option.field, text, parser.allocator, parser.location)
 	}
@@ -537,10 +563,10 @@ apply :: proc(parser: ^Parser, globals: ^$Globals, commands: ^$Commands, global:
 		fail(parser, .Out_Of_Memory, text)
 	case .Invalid:
 		fail(parser, .Invalid_Value, text)
-		parser.result.error.flag = option.long if !option.positional else option.argument.value_name
+		parser.result.error.flag       = option.long if !option.positional else option.argument.value_name
 		parser.result.error.value_kind = option.kind
 		if option.kind == .Choice {
-			parser.result.error.values = option.values
+			parser.result.error.values     = option.values
 			parser.result.error.suggestion = closest_name(text, option.values)
 		}
 	}
@@ -554,10 +580,12 @@ apply :: proc(parser: ^Parser, globals: ^$Globals, commands: ^$Commands, global:
 // `--color always` after `--help` colors the help.
 parse :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []string, allocator: Allocator, location := #caller_location) -> Result {
 	help := false
+
 	for word in arguments {
 		if word == "--" do break
 		if word == "--help" || word == "-h" do help = true
 	}
+
 	result := parse_arguments(globals, commands, arguments, allocator, location)
 	if help && result.error.kind != .Out_Of_Memory && result.status != .Version {
 		result.status = .Help
@@ -568,11 +596,11 @@ parse :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []string, all
 @(private)
 parse_arguments :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []string, allocator: Allocator, location: Source_Place) -> Result {
 	command_names_differ_from_globals(Globals, commands)
-	parser := Parser{
+	parser := Parser {
 		globals_table = collections.array_make(Option, 8, allocator, location),
 		command_table = collections.array_make(Option, 16, allocator, location),
 		entries       = collections.array_make(Command_Entry, 16, allocator, location),
-		result        = Result{status = .Command, command = -1},
+		result        = Result {status = .Command, command = -1},
 		allocator     = allocator,
 		location      = location,
 	}
@@ -581,11 +609,12 @@ parse_arguments :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []s
 		fail(&parser, .Out_Of_Memory, "")
 		return parser.result
 	}
-	positional := 0
+	positional       := 0
 	after_terminator := false
 	index := 0
+
 	for index < len(arguments) {
-		word := arguments[index]
+		word  := arguments[index]
 		index += 1
 		if !after_terminator && parser.result.command >= 0 && word == "--" {
 			after_terminator = true
@@ -602,17 +631,20 @@ parse_arguments :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []s
 			if word[1] == '-' {
 				long, inline_value, has_inline := strings.cut_byte(word, '=')
 				global := true
-				found := find_long(globals_slice, long)
+				found  := find_long(globals_slice, long)
 				if found < 0 && parser.result.command >= 0 {
 					global = false
-					found = find_long(command_slice, long)
+					found  = find_long(command_slice, long)
 				}
 				if found < 0 {
 					fail(&parser, .Unknown_Flag, long)
 					if parser.result.command >= 0 {
 						all := collections.array_make(Option, len(globals_slice) + len(command_slice), allocator, location)
+
 						for option in globals_slice do _ = collections.append(&all, option, location)
+
 						for option in command_slice do _ = collections.append(&all, option, location)
+
 						suggest_flag(&parser, long, collections.to_slice(&all))
 					} else {
 						suggest_flag(&parser, long, globals_slice)
@@ -623,7 +655,7 @@ parse_arguments :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []s
 				if option.kind == .Switch {
 					if has_inline {
 						fail(&parser, .Invalid_Value, inline_value)
-						parser.result.error.flag = long
+						parser.result.error.flag       = long
 						parser.result.error.value_kind = .Switch
 						return parser.result
 					}
@@ -636,7 +668,7 @@ parse_arguments :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []s
 						fail(&parser, .Missing_Value, long)
 						return parser.result
 					}
-					value = arguments[index]
+					value  = arguments[index]
 					index += 1
 				}
 				if !apply(&parser, globals, commands, global, found, value) do return parser.result
@@ -644,13 +676,14 @@ parse_arguments :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []s
 			}
 			// A cluster of short flags: `-Og`, `-o path`, `-opath`.
 			position := 1
+
 			for position < len(word) {
-				short := word[position]
+				short  := word[position]
 				global := true
-				found := find_short(globals_slice, short)
+				found  := find_short(globals_slice, short)
 				if found < 0 && parser.result.command >= 0 {
 					global = false
-					found = find_short(command_slice, short)
+					found  = find_short(command_slice, short)
 				}
 				if found < 0 {
 					fail(&parser, .Unknown_Flag, word[position - 1:position + 1] if position == 1 else word)
@@ -668,28 +701,33 @@ parse_arguments :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []s
 						fail(&parser, .Missing_Value, word)
 						return parser.result
 					}
-					value = arguments[index]
+					value  = arguments[index]
 					index += 1
 				}
 				if !apply(&parser, globals, commands, global, found, value) do return parser.result
 				break
 			}
+
 			continue
 		}
 		if parser.result.command < 0 {
 			entries := collections.to_slice(&parser.entries)
+
 			for entry, entry_index in entries {
 				if entry.name == word {
 					parser.result.command = entry_index
 					break
 				}
 			}
+
 			if parser.result.command < 0 {
 				fail(&parser, .Unknown_Command, word)
 				names := collections.array_make(string, len(entries), allocator, location)
+
 				for entry in entries {
 					if !entry.note.hidden do _ = collections.append(&names, entry.name, location)
 				}
+
 				parser.result.error.suggestion = closest_name(word, collections.to_slice(&names))
 				return parser.result
 			}
@@ -702,9 +740,10 @@ parse_arguments :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []s
 		// A positional argument: the next one of the record, or the list that takes the rest. After `--`, a word
 		// goes to the list first.
 		command_slice := collections.to_slice(&parser.command_table)
-		list_target := -1
-		next_target := -1
+		list_target   := -1
+		next_target   := -1
 		seen := 0
+
 		for option, option_index in command_slice {
 			if !option.positional do continue
 			if option.kind == .Text_List {
@@ -714,6 +753,7 @@ parse_arguments :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []s
 			if seen == positional && next_target < 0 do next_target = option_index
 			seen += 1
 		}
+
 		target := next_target
 		if target < 0 || (after_terminator && list_target >= 0) do target = list_target
 		if target < 0 {
@@ -723,11 +763,13 @@ parse_arguments :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []s
 		if command_slice[target].kind != .Text_List do positional += 1
 		if !apply(&parser, globals, commands, false, target, word) do return parser.result
 	}
+
 	if parser.result.command < 0 {
 		fail(&parser, .Missing_Command, "")
 		return parser.result
 	}
 	seen := 0
+
 	for option in collections.to_slice(&parser.command_table) {
 		if !option.positional || option.kind == .Text_List do continue
 		if seen >= positional && !option.argument.optional {
@@ -737,5 +779,6 @@ parse_arguments :: proc(globals: ^$Globals, commands: ^$Commands, arguments: []s
 		}
 		seen += 1
 	}
+
 	return parser.result
 }

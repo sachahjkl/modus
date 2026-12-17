@@ -34,7 +34,7 @@ tests_start :: proc(display: ^Display, start: trace.Test_Run) {
 	if !display.quiet {
 		// Testing tests/  ·  debug  ·  16 threads
 		capabilities := text_capabilities(display)
-		output := line_begin(display)
+		output       := line_begin(display)
 		style.output_write(&output, " ")
 		style.output_span(&output, display.theme.strong, "Testing", capabilities)
 		style.output_write(&output, " ")
@@ -55,22 +55,22 @@ tests_start :: proc(display: ^Display, start: trace.Test_Run) {
 @(private)
 tests_files_make :: proc(display: ^Display, start: trace.Test_Run) {
 	tests_files_free(display)
-	names, names_error := memory.make_slice(string, start.files, os.heap_allocator())
+	names, names_error     := memory.make_slice(string, start.files, os.heap_allocator())
 	running, running_error := memory.make_slice(bool, start.files, os.heap_allocator())
 	pending, pending_error := memory.make_slice(^trace.Test_File, start.files, os.heap_allocator())
 	sync.mutex_lock(&display.lock)
 	defer sync.mutex_unlock(&display.lock)
-	display.tests = start
+	display.tests      = start
 	display.tests_done = 0
 	if names_error == .None && running_error == .None && pending_error == .None {
-		display.test_names = names
+		display.test_names   = names
 		display.test_running = running
 		display.test_pending = pending
 	}
 	display.tests_running = 0
-	display.test_oldest = 0
-	display.test_last = -1
-	display.test_written = 0
+	display.test_oldest   = 0
+	display.test_last     = -1
+	display.test_written  = 0
 }
 
 // Frees the files of the last run of tests.
@@ -81,7 +81,7 @@ tests_files_free :: proc(display: ^Display) {
 	if display.test_names != nil do memory.free_slice(display.test_names, os.heap_allocator())
 	if display.test_running != nil do memory.free_slice(display.test_running, os.heap_allocator())
 	if display.test_pending != nil do memory.free_slice(display.test_pending, os.heap_allocator())
-	display.test_names = nil
+	display.test_names   = nil
 	display.test_running = nil
 	display.test_pending = nil
 }
@@ -91,11 +91,11 @@ test_file_start :: proc(display: ^Display, start: trace.Test_File_Begin) {
 	sync.mutex_lock(&display.lock)
 	defer sync.mutex_unlock(&display.lock)
 	if start.index < 0 || start.index >= len(display.test_running) do return
-	display.test_names[start.index] = start.name
+	display.test_names[start.index]   = start.name
 	display.test_running[start.index] = true
 	if display.tests_running == 0 || start.index < display.test_oldest do display.test_oldest = start.index
 	display.tests_running += 1
-	display.test_last = start.index
+	display.test_last      = start.index
 }
 
 // A file ended: the region no longer names it. The terminal writes it now, above the region; the plain and the JSON
@@ -107,7 +107,7 @@ test_file_ended :: proc(display: ^Display, file: ^trace.Test_File) {
 	known := index >= 0 && index < len(display.test_running)
 	if known && display.test_running[index] {
 		display.test_running[index] = false
-		display.tests_running -= 1
+		display.tests_running      -= 1
 		if index == display.test_oldest {
 			for display.test_oldest < len(display.test_running) && !display.test_running[display.test_oldest] do display.test_oldest += 1
 		}
@@ -118,6 +118,7 @@ test_file_ended :: proc(display: ^Display, file: ^trace.Test_File) {
 		return
 	}
 	display.test_pending[index] = file
+
 	for display.test_written < len(display.test_pending) && display.test_pending[display.test_written] != nil {
 		test_file_write(display, display.test_pending[display.test_written])
 		display.test_written += 1
@@ -131,7 +132,7 @@ test_file_write :: proc(display: ^Display, file: ^trace.Test_File) {
 		test_file_end(display, file^)
 		return
 	}
-	record := trace.Record{phase = .End, kind = u8(trace.Kind.Test_File), fields = file}
+	record := trace.Record {phase = .End, kind = u8(trace.Kind.Test_File), fields = file}
 	json_receive(display, &record)
 }
 
@@ -142,10 +143,10 @@ tests_render :: proc(data: rawptr, elapsed: temporal.Duration, capabilities: sty
 	display := (^Display)(data)
 	sync.mutex_lock(&display.lock)
 	defer sync.mutex_unlock(&display.lock)
-	theme := display.theme
-	output := style.Output{writer = writer}
-	done := display.tests_done
-	total := max(display.tests.files, 1)
+	theme  := display.theme
+	output := style.Output {.writer}
+	done   := display.tests_done
+	total  := max(display.tests.files, 1)
 	style.output_write(&output, " ")
 	widgets.output_bar(&output, i64(done), i64(total), TESTS_BAR_WIDTH, .Line, theme.accent, theme, capabilities)
 	style.output_write(&output, "  ")
@@ -189,8 +190,8 @@ test_file_end :: proc(display: ^Display, file: trace.Test_File) {
 	sync.mutex_unlock(&display.lock)
 	if display.quiet && file.status != .Failed do return
 	capabilities := text_capabilities(display)
-	theme := display.theme
-	output := line_begin(display)
+	theme        := display.theme
+	output       := line_begin(display)
 	style.output_write(&output, "   ")
 	switch file.status {
 	case .Passed, .Known_Fault:
@@ -200,7 +201,7 @@ test_file_end :: proc(display: ^Display, file: trace.Test_File) {
 		facts: Number_Text
 		count: Number_Text
 		count_text(&count, file.checks)
-		number_add(&facts, "   "[:max(3 - count.length, 0)])
+		number_add(&facts, "   " [:max(3 - count.length, 0)])
 		number_add(&facts, number_string(&count))
 		number_add(&facts, " check" if file.checks == 1 else " checks")
 		number_add(&facts, "  ")
@@ -208,7 +209,7 @@ test_file_end :: proc(display: ^Display, file: trace.Test_File) {
 		style.output_span(&output, theme.muted, number_string(&facts), capabilities)
 		if file.status == .Known_Fault {
 			style.output_write(&output, "  ")
-			style.output_span(&output, style.Style{foreground = theme.warning.foreground}, "known fault", capabilities)
+			style.output_span(&output, style.Style {foreground = theme.warning.foreground}, "known fault", capabilities)
 		}
 	case .Failed:
 		style.output_span(&output, theme.error, "✗", capabilities)
@@ -245,7 +246,8 @@ tests_end :: proc(display: ^Display, end: trace.Test_Run_Result, nanoseconds: i6
 	region_end(display)
 	failed := 0
 	passed := 0
-	known := 0
+	known  := 0
+
 	for file in end.files {
 		switch file.status {
 		case .Failed:
@@ -256,10 +258,37 @@ tests_end :: proc(display: ^Display, end: trace.Test_Run_Result, nanoseconds: i6
 			passed += 1
 		}
 	}
+
+	// Only the final record has all the modes in folder order.
+	for file in end.files {
+		for run, mode in file.runs {
+			if len(run.reuse) == 0 && !run.suite.requested do continue
+			report := line_begin(display)
+			style.output_write(&report, "reuse: ")
+			style.output_write(&report, file.path)
+			style.output_write(&report, " ")
+			style.output_write(&report, trace.mode_name(trace.Mode(mode)))
+			style.output_write(&report, " ")
+			style.output_write(&report, run.reuse)
+			if run.suite.requested {
+				if run.suite.incomplete do style.output_write(&report, "incomplete ")
+				executed, reused: Number_Text
+				count_text(&executed, run.suite.executed)
+				count_text(&reused, run.suite.reused)
+				style.output_write(&report, "executed=")
+				style.output_write(&report, number_string(&executed))
+				style.output_write(&report, " reused=")
+				style.output_write(&report, number_string(&reused))
+				style.output_write(&report, "\n")
+			}
+			line_emit(display, .Output)
+		}
+	}
+
 	if display.quiet && failed == 0 do return
 	capabilities := text_capabilities(display)
-	theme := display.theme
-	output := line_begin(display)
+	theme        := display.theme
+	output       := line_begin(display)
 	// ✗ 1 failed  ·  403 passed  ·  2 known faults  ·  406 files in 0:27
 	style.output_write(&output, "\n ")
 	style.output_span(&output, theme.error if failed > 0 else theme.success, "✗" if failed > 0 else "✓", capabilities)
@@ -292,9 +321,11 @@ tests_end :: proc(display: ^Display, end: trace.Test_Run_Result, nanoseconds: i6
 	style.output_write(&output, "\n")
 
 	// FAIL  tests/map_key_padding.fm release, then what the runner and the program wrote, for each mode that failed.
-	badge := style.Style{foreground = {dark = 0x1A1B26, light = 0xE1E2E7, defined = true}, background = theme.error.foreground, attributes = {.Bold}}
+	badge := style.Style {foreground = {dark = 0x1A1B26, light = 0xE1E2E7, defined = true}, background = theme.error.foreground, attributes = {.Bold}}
+
 	for file in end.files {
 		if file.status != .Failed do continue
+
 		for run, mode in file.runs {
 			if !run.ran || run.status != .Failed do continue
 			style.output_write(&output, "\n ")
@@ -307,6 +338,7 @@ tests_end :: proc(display: ^Display, end: trace.Test_Run_Result, nanoseconds: i6
 			output_indented(&output, run.output, theme, capabilities)
 		}
 	}
+
 	// The known faults and the slowest files are one paragraph after the counts and the failures.
 	if known > 0 || len(end.files) > 1 do style.output_write(&output, "\n")
 
@@ -314,10 +346,11 @@ tests_end :: proc(display: ^Display, end: trace.Test_Run_Result, nanoseconds: i6
 	for file in end.files {
 		if file.status != .Known_Fault do continue
 		reasons := file.reasons
+
 		for len(reasons) > 0 {
 			reason := reasons
 			if newline := strings.index_byte(reasons, '\n'); newline >= 0 {
-				reason = reasons[:newline]
+				reason  = reasons[:newline]
 				reasons = reasons[newline + 1:]
 			} else {
 				reasons = ""
@@ -337,25 +370,33 @@ tests_end :: proc(display: ^Display, end: trace.Test_Run_Result, nanoseconds: i6
 	if len(end.files) > 1 {
 		slowest: [SLOWEST_FILES]int
 		slowest_count := 0
+
 		for file, index in end.files {
 			rank := slowest_count
+
 			for rank > 0 && end.files[slowest[rank - 1]].nanoseconds < file.nanoseconds do rank -= 1
+
 			if rank >= SLOWEST_FILES do continue
+
 			for moved := min(slowest_count, SLOWEST_FILES - 1); moved > rank; moved -= 1 do slowest[moved] = slowest[moved - 1]
+
 			slowest[rank] = index
 			slowest_count = min(slowest_count + 1, SLOWEST_FILES)
 		}
+
 		line := strings.builder_make(0, context.temp_allocator)
-		_, _ = strings.builder_write_string(&line, "slowest  ")
-		for rank in 0 ..< slowest_count {
+		_, _  = strings.builder_write_string(&line, "slowest  ")
+
+		for rank in 0..<slowest_count {
 			file := end.files[slowest[rank]]
-			_, _ = strings.builder_write_string(&line, " · " if rank > 0 else " ")
-			_, _ = strings.builder_write_string(&line, file.name)
+			_, _  = strings.builder_write_string(&line, " · " if rank > 0 else " ")
+			_, _  = strings.builder_write_string(&line, file.name)
 			time: Number_Text
 			number_add(&time, " ")
 			seconds_text(&time, file.nanoseconds)
 			_, _ = strings.builder_write_string(&line, number_string(&time))
 		}
+
 		style.output_write(&output, " ")
 		style.output_span(&output, theme.muted, strings.to_string(&line), capabilities)
 		style.output_write(&output, "\n")
@@ -369,6 +410,7 @@ tests_end :: proc(display: ^Display, end: trace.Test_Run_Result, nanoseconds: i6
 @(private)
 output_indented :: proc(output: ^style.Output, text: string, theme: widgets.Theme, capabilities: style.Capabilities) {
 	rest := text
+
 	for len(rest) > 0 {
 		line := rest
 		if newline := strings.index_byte(rest, '\n'); newline >= 0 {
@@ -378,8 +420,8 @@ output_indented :: proc(output: ^style.Output, text: string, theme: widgets.Them
 			rest = ""
 		}
 		if strings.has_prefix(line, "FAIL ") && strings.has_suffix(line, ")") {
-			body := line[len("FAIL "):]
-			colon := strings.index(body, ": ")
+			body        := line[len("FAIL "):]
+			colon       := strings.index(body, ": ")
 			place_start := strings.last_index(body, " (")
 			if colon > 0 && place_start > colon {
 				style.output_write(output, "   ")
@@ -389,7 +431,7 @@ output_indented :: proc(output: ^style.Output, text: string, theme: widgets.Them
 				style.output_write(output, "\n   ")
 				style.output_span(output, theme.muted, "at", capabilities)
 				style.output_write(output, " ")
-				style.output_span(output, style.Style{foreground = theme.path.foreground, attributes = {.Underline}}, body[place_start + 2:len(body) - 1], capabilities)
+				style.output_span(output, style.Style {foreground = theme.path.foreground, attributes = {.Underline}}, body[place_start + 2:len(body) - 1], capabilities)
 				style.output_write(output, "\n")
 				continue
 			}

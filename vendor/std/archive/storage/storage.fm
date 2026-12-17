@@ -1,0 +1,101 @@
+#module storage
+
+#import "std:compress"
+#import "std:memory"
+
+@(private)
+growth_capacity :: proc "contextless" (current, minimum, initial: int) -> int {
+	capacity := current
+	if capacity < initial do capacity = initial
+
+	for capacity < minimum {
+		if capacity >= (1 << 62) do return minimum
+		capacity *= 2
+	}
+
+	return capacity
+}
+
+// Grow an archive buffer. A bounded allocator can fit the exact size but reject spare capacity.
+reserve_bytes :: proc(writer: ^$Writer, minimum, initial: int, location: Source_Place) -> bool {
+	if writer == nil || writer.allocator.procedure == nil || minimum < 0 || initial <= 0 do return false
+	if minimum <= writer.capacity do return true
+	capacity := growth_capacity(writer.capacity, minimum, initial)
+	if writer.data != nil {
+		old := writer.data[:writer.capacity]
+		resized, err := memory.resize_bytes_non_zeroed(old, capacity, 1, writer.allocator, location)
+		if err != .None && capacity > minimum {
+			capacity     = minimum
+			resized, err = memory.resize_bytes_non_zeroed(old, capacity, 1, writer.allocator, location)
+		}
+		if err == .None {
+			writer.data     = raw_data(resized)
+			writer.capacity = len(resized)
+			return true
+		}
+		if err != .Mode_Not_Implemented do return false
+	}
+
+	buffer, err := memory.allocate_bytes_non_zeroed(capacity, 1, writer.allocator, location)
+	if err != .None && capacity > minimum {
+		buffer, err = memory.allocate_bytes_non_zeroed(minimum, 1, writer.allocator, location)
+	}
+	if err != .None do return false
+	if writer.data != nil {
+		if writer.length > 0 do _ = memory.bytes_copy(buffer[:writer.length], writer.data[:writer.length])
+		memory.free_slice(writer.data[:writer.capacity], writer.allocator, location)
+	}
+	writer.data     = raw_data(buffer)
+	writer.capacity = len(buffer)
+	return true
+}
+
+// Keep the old entries until the allocator supplies a zeroed replacement.
+reserve_entries :: proc(writer: ^$Writer, $Entry: typeid, minimum: int, location: Source_Place) -> bool {
+	if writer == nil || writer.allocator.procedure == nil || minimum < 0 do return false
+	if minimum <= writer.entry_capacity do return true
+	capacity     := growth_capacity(writer.entry_capacity, minimum, 8)
+	records, err := memory.make_slice(Entry, capacity, writer.allocator, location)
+	if err != .None && capacity > minimum {
+		records, err = memory.make_slice(Entry, minimum, writer.allocator, location)
+	}
+	if err != .None do return false
+	if writer.entry_count > 0 do _ = copy(records, writer.entries[:writer.entry_count])
+	if writer.entries != nil && writer.entry_capacity > 0 {
+		memory.free_slice(writer.entries[:writer.entry_capacity], writer.allocator, location)
+	}
+	writer.entries        = raw_data(records)
+	writer.entry_capacity = len(records)
+	return true
+}
+
+@(private)
+release_entries :: proc(writer: ^$Writer, location: Source_Place) {
+	if writer.entries != nil && writer.allocator.procedure != nil {
+		for index in 0..<writer.entry_count {
+			memory.free_string(writer.entries[index].name, writer.allocator, location)
+		}
+
+		if writer.entry_capacity > 0 {
+			memory.free_slice(writer.entries[:writer.entry_capacity], writer.allocator, location)
+		}
+	}
+	writer.entries        = nil
+	writer.entry_count    = 0
+	writer.entry_capacity = 0
+}
+
+// Releases the directory and archive bytes that an indexed writer still owns.
+destroy_indexed_writer :: proc(writer: ^$Writer, location: Source_Place) {
+	if writer == nil do return
+	release_entries(writer, location)
+	compress.release_buffer(writer, location)
+}
+
+// Transfers the archive bytes after the writer emits its directory.
+finish_indexed_writer :: proc(writer: ^$Writer, location: Source_Place) -> []u8 {
+	output := compress.take_buffer(writer, location)
+	release_entries(writer, location)
+	writer.finished = true
+	return output
+}

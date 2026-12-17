@@ -1,0 +1,165 @@
+#module commands
+
+#import "std:devenv/lpf/wire"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "../checker"
+
+@(private = "file")
+lpf_effect_step :: proc(server: ^Lpf_Server, effect: ^wire.Hover_Effect, step: Property_Step, role: wire.Hover_Effect_Role) -> bool {
+	if effect.step_count >= len(effect.steps) {
+		effect.gap = .Reply_Limit
+		return false
+	}
+	program := &server.checked_program
+	if !lpf_written_file(program, step.file) || step.path == "" || step.start < 0 || step.start >= step.end do return false
+	file := &program.files[step.file]
+	if step.end > len(file.ast.source) do return false
+	output       := &effect.steps[effect.step_count]
+	output.role   = role
+	output.doc_id = lpf_definition_document(server, step.file)
+	output.path   = lpf_definition_path(server, output.doc_id, step.path)
+	output.start  = u32(step.start)
+	output.len    = u32(step.end - step.start)
+	if step.target != 0 {
+		output.name        = step.name
+		output.module_name = program.modules[program.symbols[checker.replacement_source_procedure(program, step.target)].module_index].name
+	}
+	if len(file.line_offsets) != 0 || step.start <= 64 * 1024 {
+		place        := lexer.location_of_lines(file.line_offsets, step.start) if len(file.line_offsets) != 0 else lexer.location_of(file.ast.source, step.start)
+		output.line   = u32(place.line)
+		output.column = u32(place.column)
+	}
+	effect.step_count += 1
+	return true
+}
+
+@(private = "file")
+lpf_effect_path :: proc(server: ^Lpf_Server, query: ^Property_Query, effect: ^wire.Hover_Effect) -> bool {
+	for step in query.evidence.items[:query.evidence.count] {
+		site := step.default_site
+		if site.node != parser.NO_NODE {
+			view      := checker.semantic_view(query.program, site.file)
+			target    := property_target(query.program, view, site.node)
+			selection := property_step(query, step.caller, target, site.file, checker.semantic_node(view, site.node).a, "uses_default")
+			if !lpf_effect_step(server, effect, selection, .Selection) do return false
+		}
+		if step.role == "declared" do return lpf_effect_step(server, effect, step, .Declaration)
+		if !lpf_effect_step(server, effect, step, .Call) do return false
+		binding := step.binding_site
+		if binding.node != parser.NO_NODE {
+			source := property_step(query, step.caller, step.target, binding.file, binding.node, "binding")
+			if !lpf_effect_step(server, effect, source, .Binding) do return false
+		}
+	}
+
+	return false
+}
+
+@(private = "file")
+lpf_hover_evidence :: proc(server: ^Lpf_Server, query: Property_Query, filesystem: bool, effect: ^wire.Hover_Effect) {
+	effect.kind = .Filesystem if filesystem else .Blocking
+	if !property_effect_evidence(&query, filesystem) {
+		effect.gap = .Unchecked
+		return
+	}
+	if query.excluded {
+		effect.status = .Absent
+		return
+	}
+	if query.present {
+		if lpf_effect_path(server, &query, effect) {
+			effect.status = .Declared if query.evidence.count == 1 else .Path
+		} else {
+			effect.step_count = 0
+			if effect.gap == .None do effect.gap = .Source_Unavailable
+		}
+		return
+	}
+	switch query.gap {
+	case "hover search limit": effect.gap = .Search_Limit
+	case "body unavailable": effect.gap = .Body_Unavailable
+	case "generated body unavailable": effect.gap = .Generated_Body
+	case "expanded body not searched": effect.gap = .Expanded_Body
+	case "indirect call": effect.gap = .Indirect_Call
+	case "implicit call": effect.gap = .Implicit_Calls
+	case "implicit calls not covered":
+		// The witness search cannot certify absence.
+		effect.kind = .None
+		return
+	case: effect.gap = .Unchecked
+	}
+	if query.gap_location.role == "" && effect.gap != .Search_Limit do query.gap_location = query.frontier
+	if query.gap_location.role != "" {
+		role := wire.Hover_Effect_Role.Call
+		if effect.gap == .Indirect_Call do role = .Indirect_Call
+		if effect.gap == .Implicit_Calls do role = .Implicit_Call
+		_ = lpf_effect_step(server, effect, query.gap_location, role)
+	}
+}
+
+@(private = "file")
+lpf_unchecked_effect :: proc(server: ^Lpf_Server, query: ^Property_Query, subject: u32, kind: wire.Hover_Effect_Kind, declared: bool, effect: ^wire.Hover_Effect) {
+	effect.kind = kind
+	if subject == 0 || !declared {
+		effect.gap = .Unchecked
+		return
+	}
+	// The written attribute is evidence of a declaration only, even for a checked body in this revision.
+	symbol := &query.program.symbols[subject]
+	step   := property_step(query, subject, subject, symbol.file_index, symbol.decl_node, "declared")
+	if lpf_effect_step(server, effect, step, .Declaration) {
+		effect.status = .Declared
+	} else {
+		effect.gap = .Source_Unavailable
+	}
+}
+
+@(private)
+lpf_encode_effect :: proc(server: ^Lpf_Server, buffer: []u8, hover: wire.Hover_Input, selection: Lpf_Hover_Subject) -> ([]u8, bool) {
+	subject := selection.symbol
+	if !server.overlays_valid || hover.symbol_kind != .Function || !hover.has_def do return wire.encode_hover(buffer, hover)
+	checked := server.checked_program.semantic_check_passed
+	if checked && subject == 0 do return wire.encode_hover(buffer, hover)
+	flags     := checker.contract_flags(&server.checked_program, subject)
+	contracts := u32(0)
+	if flags & parser.CONTRACT_BLOCKING != 0 do contracts |= wire.CONTRACT_BLOCKING
+	if flags & parser.CONTRACT_NONBLOCKING != 0 do contracts |= wire.CONTRACT_NONBLOCKING
+	if flags & parser.CONTRACT_ACTIVE != 0 do contracts |= wire.CONTRACT_ACTIVE
+	if flags & parser.CONTRACT_REQUIRES_ACTIVE != 0 do contracts |= wire.CONTRACT_REQUIRES_ACTIVE
+	if flags & parser.CONTRACT_NO_ALLOC != 0 do contracts |= wire.CONTRACT_NO_ALLOC
+	if flags & parser.CONTRACT_ALLOCATES != 0 do contracts |= wire.CONTRACT_ALLOCATES
+	query := Property_Query {program = &server.checked_program, hover = true, remaining = 256, requested_effects = parser.CONTRACT_BLOCKING}
+	filesystem: wire.Hover_Effect
+	second: ^wire.Hover_Effect
+	if server.hover_caps & wire.CAP_HOVER_FILESYSTEM != 0 {
+		second = &filesystem
+		query.requested_effects |= parser.CONTRACT_FILESYSTEM
+		if flags & parser.CONTRACT_FILESYSTEM != 0 do contracts |= wire.CONTRACT_FILESYSTEM
+		if flags & parser.CONTRACT_NO_FILESYSTEM != 0 do contracts |= wire.CONTRACT_NO_FILESYSTEM
+	}
+	effect: wire.Hover_Effect
+	if checked {
+		if !property_query(&query, subject, selection.call) && query.gap != "hover search limit" do return wire.encode_hover(buffer, hover)
+		lpf_hover_evidence(server, query, false, &effect)
+		if second != nil do lpf_hover_evidence(server, query, true, second)
+	} else {
+		blocking := contracts & (wire.CONTRACT_BLOCKING | wire.CONTRACT_NONBLOCKING) == wire.CONTRACT_BLOCKING
+		lpf_unchecked_effect(server, &query, subject, .Blocking, blocking, &effect)
+		if second != nil {
+			access := contracts & (wire.CONTRACT_FILESYSTEM | wire.CONTRACT_NO_FILESYSTEM) == wire.CONTRACT_FILESYSTEM
+			lpf_unchecked_effect(server, &query, subject, .Filesystem, access, second)
+		}
+	}
+	if effect.kind == .None && contracts == 0 && second == nil do return wire.encode_hover(buffer, hover)
+	if payload, ok := wire.encode_hover_effect(buffer, hover, contracts, &effect, second); ok do return payload, true
+	if filesystem.step_count != 0 {
+		filesystem = {kind = .Filesystem, gap = .Reply_Limit}
+		if payload, ok := wire.encode_hover_effect(buffer, hover, contracts, &effect, second); ok do return payload, true
+	}
+	if effect.step_count != 0 {
+		effect = {kind = .Blocking, gap = .Reply_Limit}
+		if payload, ok := wire.encode_hover_effect(buffer, hover, contracts, &effect, second); ok do return payload, true
+	}
+	return wire.encode_hover(buffer, hover)
+}

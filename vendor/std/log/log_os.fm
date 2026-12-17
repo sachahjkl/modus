@@ -13,25 +13,25 @@ CONSOLE_LINE_CAPACITY :: 2048 if (target.OS == .Linux || target.OS == .Windows) 
 
 @(private)
 pack_console_config :: proc "contextless" (lowest_level: Level, options: Options) -> rawptr {
-	packed := uintptr(u8(lowest_level)) | (uintptr(transmute(u32)options) << 8)
+	packed := uintptr(u8(lowest_level)) | (uintptr(transmute(u32) options) << 8)
 	return rawptr(packed)
 }
 
 @(private)
 unpack_console_config :: proc "contextless" (data: rawptr) -> (lowest_level: Level, options: Options) {
-	packed := uintptr(data)
+	packed      := uintptr(data)
 	lowest_level = Level(u8(packed & 0xFF))
-	options = transmute(Options)u32((packed >> 8) & 0xFFFF_FFFF)
+	options      = transmute(Options) u32((packed >> 8) & 0xFFFF_FFFF)
 	return lowest_level, options
 }
 
 @(private)
 console_logger_proc :: proc(
-	data:     rawptr,
-	mode:     Logger_Mode,
-	level:    Level,
-	message:  string,
-	fields:   []Field,
+	data: rawptr,
+	mode: Logger_Mode,
+	level: Level,
+	message: string,
+	fields: []Field,
 	location: Source_Place,
 ) -> bool {
 	lowest_level, options := unpack_console_config(data)
@@ -40,8 +40,8 @@ console_logger_proc :: proc(
 
 	buffer: [CONSOLE_LINE_CAPACITY]u8
 	slice_writer := io.slice_writer_make(buffer[:])
-	_, _ = format_record_with_options(io.slice_writer_to_writer(&slice_writer), level, message, fields, options, location)
-	line := transmute(string)io.slice_writer_written(&slice_writer)
+	_, _  = format_record_with_options(io.slice_writer_to_writer(&slice_writer), level, message, fields, options, location)
+	line := transmute(string) io.slice_writer_written(&slice_writer)
 	format.eprintln("{}", line)
 	return true
 }
@@ -49,8 +49,8 @@ console_logger_proc :: proc(
 // Returns a `Logger` handle that writes formatted log lines to standard error for records
 // at or above `lowest_level` with zero heap allocation.
 console_logger :: proc "contextless" (lowest_level: Level = .Info, options: Options = DEFAULT_OPTIONS) -> Logger {
-	return Logger{
-		procedure = transmute(rawptr)console_logger_proc,
+	return Logger {
+		procedure = transmute(rawptr) console_logger_proc,
 		data      = pack_console_config(lowest_level, options),
 	}
 }

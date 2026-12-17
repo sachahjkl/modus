@@ -1,0 +1,31 @@
+#module commands
+
+#import "std:collections"
+#import "std:memory"
+#import "../checker"
+
+@(private)
+inspection_callback_calls :: proc(program: ^checker.Program, snapshot: ^Inspection, rows: []^Inspection_Row, sources: []checker.Effect_Source,
+	calls: ^collections.Stack(checker.Effect_Call), guarded: ^collections.Map(u32, bool), work: Allocator) -> bool {
+	if sources[0].last_call == 0 do return true
+	bodies, failure := memory.make_slice(checker.Callback_Body, len(rows), work)
+	if failure != .None do return false
+
+	for row in snapshot.rows {
+		for reference in row.references.data[:row.references.count] {
+			if reference.role != "call" && reference.role != "specialized call" do reference.target.exposed = true
+		}
+	}
+
+	for row, index in rows do if row != nil do bodies[index].exposed = row.exposed
+
+	if !checker.callback_calls(program, bodies, sources, calls, guarded, work, strict = false) do return false
+
+	for body, index in bodies {
+		if !body.gap do continue
+		row := rows[checker.replacement_source_procedure(program, u32(index))]
+		if row != nil do row.effect_gap = true
+	}
+
+	return true
+}

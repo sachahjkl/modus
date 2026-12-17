@@ -1,0 +1,106 @@
+#module checker
+
+#import "std:strings"
+#import "../trace"
+compiler :: #import "api"
+
+@(private = "file")
+workspace_profile_boundary :: proc(profile: ^Native_Profile, ws: ^Workspace_State, phase: trace.Phase, start, end: i64, label: string) {
+	fields := trace.Phase_Result {.phase}
+	trace.complete(profile.log, .Phase, trace.Tick(start), trace.Tick(end - start), &fields)
+	if profile.memory_count >= len(profile.memory_samples) do return
+	sample := &profile.memory_samples[profile.memory_count]
+	profile.memory_count += 1
+	sample.name = label
+	profile_add_arena(&sample.workspace, &ws.arena)
+	if ws.sub != nil {
+		for index in 0..<len(ws.sub.worker_arenas) do profile_add_arena(&sample.workers, &ws.sub.worker_arenas[index])
+	}
+}
+
+workspace_build :: proc(ws: ^Workspace_State, parent: ^Program, resolved: string, emit: bool, profile: ^Native_Profile = nil) {
+	extra  := strings.to_string(&ws.all_added_code) if ws.has_added_code else ""
+	clock  := parent.timing_clock
+	start  := clock() if clock != nil else 0
+	ok     := workspace_reset_sub(ws, parent, resolved, extra, profile)
+	loaded := clock() if clock != nil else 0
+	if profile != nil do workspace_profile_boundary(profile, ws, .Load, start, loaded, "After load")
+	ws.load_nanoseconds     = loaded - start
+	ws.check_nanoseconds    = 0
+	ws.generate_nanoseconds = 0
+	if ok {
+		if profile != nil do ws.sub.timing_clock = clock
+		checking := clock() if profile != nil else loaded
+		ok        = check_program(ws.sub)
+		checked  := clock() if clock != nil else 0
+		if profile != nil do workspace_profile_boundary(profile, ws, .Check, checking, checked, "After check")
+		ws.check_nanoseconds = checked - checking
+		if ok && emit && parent.workspace_emit_hook != nil {
+			generating := clock() if profile != nil else checked
+			ws.output   = parent.workspace_emit_hook(&ws.arena, ws.sub, parent.release_mode, parent.no_simd)
+			generated  := clock() if clock != nil else 0
+			ws.generate_nanoseconds = generated - generating
+			if profile != nil do workspace_profile_boundary(profile, ws, .Generate, generating, generated, "After generation")
+			ok = ws.output.ok && workspace_output_reported(ws)
+			ws.has_output = ok
+		}
+		workspace_collect_user_decls(ws)
+		workspace_collect_recorded_inputs(ws)
+	}
+	ws.failed = !ok
+}
+
+workspace_result :: proc(writer: Workspace_Writer, state: ^Workspace_State, handle: i64) -> Comptime_Value {
+	data   := workspace_snapshot(state, handle)
+	result := workspace_record(writer, "Build_Result")
+	workspace_write_record(writer, result, &data)
+	return result
+}
+
+workspace_message :: proc(writer: Workspace_Writer, state: ^Workspace_State, handle: i64, kind: i64) -> Comptime_Value {
+	data := compiler.Message {kind = compiler.Message_Kind(kind), checked = int(state.last_checked_units)}
+	switch data.kind {
+	case .Parsed, .Typechecked:
+		data.declaration = workspace_declaration_data(state, handle, int(state.last_decl))
+	case .Phase:
+		data.phase = compiler.Phase(state.last_phase)
+	case .Complete:
+		data.result = workspace_snapshot(state, handle)
+	case .Output:
+	}
+	result := workspace_record(writer, "Message")
+	workspace_write_record(writer, result, &data)
+	return result
+}
+
+workspace_declaration_call :: proc(writer: Workspace_Writer, builtin: u32, declaration: Comptime_Value, text: string) -> Comptime_Value {
+	program      := writer.ev.program
+	owner, valid := constant_object_field(program, declaration, 0)
+	state        := workspace_get(program, owner.int_val) if valid else nil
+	index        := workspace_declaration_index(writer, state, owner.int_val, declaration)
+	if index < 0 {
+		if state != nil do state.last_refusal = "the declaration does not belong to the current workspace run"
+		if builtin == BUILTIN_HOST_DECLARATION_BODY_SRC do return { kind = .String, type_id = TYPE_STRING }
+		if builtin == BUILTIN_HOST_DECLARATION_NOTE_COUNT do return { kind = .Int, type_id = TYPE_INT }
+		return {kind = .Int, type_id = TYPE_BOOL}
+	}
+
+	symbol := state.decl_syms[index]
+	ok     := false
+	switch builtin {
+	case BUILTIN_HOST_DECLARATION_ATTRIBUTE:
+		ok = workspace_has_attribute(state.sub, symbol, text)
+	case BUILTIN_HOST_DECLARATION_NOTE_COUNT:
+		ensure_symbol_notes(state.sub, symbol, nil)
+		return {kind = .Int, type_id = TYPE_INT, int_val = i64(state.sub.symbols[symbol].note_count)}
+	case BUILTIN_HOST_DECLARATION_BODY_SRC:
+		return {kind = .String, type_id = TYPE_STRING, str_val = workspace_sym_body_source(state.sub, symbol)}
+	case BUILTIN_HOST_DECLARATION_REMOVE:
+		ok = workspace_apply_decl_remove(state, index)
+	case BUILTIN_HOST_DECLARATION_REPLACE:
+		ok = workspace_apply_decl_replace(state, index, text)
+	case BUILTIN_HOST_BODY_REPLACE:
+		ok = workspace_apply_body_replace(state, index, text)
+	}
+	return { kind = .Int, type_id = TYPE_BOOL, int_val = 1 if ok else 0 }
+}

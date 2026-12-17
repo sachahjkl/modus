@@ -1,0 +1,248 @@
+#module ir
+
+LOOP_TRACE_MAX_VALUES :: 1024
+LOOP_TRACE_MAX_BLOCKS :: 128
+LOOP_TRACE_MAX_STEPS :: 640
+LOOP_TRACE_MAX_PHIS :: 16
+LOOP_TRACE_MAX_TRIPS :: 16
+
+Loop_Trace_Value :: struct {
+	source:   Value_Id,
+	operands: [3]u32,
+	constant: bool,
+	bits:     i64,
+}
+
+@(private = "file")
+loop_trace_operand :: proc(function: ^Ir_Function, mapping: ^[LOOP_TRACE_MAX_VALUES]Value_Id, raw: u32) -> Value_Id #no_bounds_check {
+	value := ir_operand(function, Value_Id(raw))
+	return mapping[value] if value != NO_VALUE else NO_VALUE
+}
+
+@(private = "file")
+loop_trace_constant :: proc(function: ^Ir_Function, plan: []Loop_Trace_Value, value: Value_Id) -> (i64, bool) #no_bounds_check {
+	if value == NO_VALUE do return 0, false
+	if u32(value) < function.value_count {
+		if !ir_is_constant(function, value) do return 0, false
+		return function.constants[value], true
+	}
+	step := &plan[u32(value) - function.value_count]
+	return step.bits, step.constant
+}
+
+@(private = "file")
+loop_trace_fold :: proc(function: ^Ir_Function, plan: []Loop_Trace_Value, step: ^Loop_Trace_Value) #no_bounds_check {
+	source := step.source
+	op     := function.ops[source]
+	if op != .Less && (function.types[source] != .Integer_64 ||
+		(op != .Add && op != .Subtract && op != .Multiply)) do return
+	first  := ir_operand(function, Value_Id(function.operand_a[source]))
+	second := ir_operand(function, Value_Id(function.operand_b[source]))
+	if ir_value_type(function, first) != .Integer_64 || ir_value_type(function, second) != .Integer_64 do return
+	left, left_known   := loop_trace_constant(function, plan, Value_Id(step.operands[0]))
+	right, right_known := loop_trace_constant(function, plan, Value_Id(step.operands[1]))
+	if !left_known || !right_known do return
+	step.bits, step.constant = ir_fold_binary(op, .Integer_64, 64, function.flags[source] & FLAG_SIGNED != 0, left, right)
+}
+
+@(private = "file")
+loop_trace_region :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg, loop: u32, entry: Block_Id) -> (exit: Block_Id, valid: bool) #no_bounds_check {
+	exit    = NO_BLOCK
+	nested := false
+	storage: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &storage)
+	defer ir_operand_buffer_end(function)
+
+	for block_index in u32(0)..<function.block_count {
+		block := Block_Id(block_index)
+		if ir_cfg_in_loop(cfg, loop, block) {
+			nested      ||= cfg.block_depths[block] > cfg.block_depths[cfg.loop_headers[loop]]
+			predecessors := function.block_predecessors[block]
+
+			for index in u32(0)..<predecessors.count {
+				from := predecessors.items[index]
+				if !ir_cfg_in_loop(cfg, loop, from) && (block != cfg.loop_headers[loop] || from != entry) do return
+			}
+
+			successors: [IR_MAX_SUCCESSORS]Block_Id = ---
+			count := ir_block_successors(function, block, &successors)
+
+			for target in successors[:count] {
+				if ir_cfg_in_loop(cfg, loop, target) do continue
+				if (exit != NO_BLOCK && exit != target) || function.block_predecessors[target].count != 1 do return
+				exit = target
+			}
+		} else {
+			list := function.block_instructions[block]
+
+			for index in u32(0)..<list.count {
+				count := ir_value_operands(function, list.items[index], operands)
+
+				for operand in operands[:count] {
+					value := ir_operand(function, operand)
+					if u32(value) < function.value_count && ir_cfg_in_loop(cfg, loop, function.blocks[value]) do return
+				}
+			}
+		}
+	}
+
+	return exit, nested && exit != NO_BLOCK
+}
+
+@(private = "file")
+loop_trace_build :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg, loop: u32, entry, exit: Block_Id, plan: ^[LOOP_TRACE_MAX_STEPS]Loop_Trace_Value) -> (count: u32, valid: bool) #no_bounds_check {
+	mapping: [LOOP_TRACE_MAX_VALUES]Value_Id = ---
+
+	for index in u32(0)..<function.value_count do mapping[index] = Value_Id(index)
+
+	block, from := cfg.loop_headers[loop], entry
+	remaining   := 4 * LOOP_TRACE_MAX_STEPS
+
+	for block != exit {
+		if remaining == 0 do return
+		remaining    -= 1
+		predecessors := function.block_predecessors[block]
+		incoming     := predecessors.count
+
+		for index in u32(0)..<predecessors.count {
+			if predecessors.items[index] == from { incoming = index; break }
+		}
+
+		if incoming == predecessors.count do return
+		phis: [LOOP_TRACE_MAX_PHIS]Value_Id   = ---
+		inputs: [LOOP_TRACE_MAX_PHIS]Value_Id = ---
+		phi_count := 0
+		list      := function.block_instructions[block]
+		next      := NO_BLOCK
+
+		for index in u32(0)..<list.count {
+			if remaining == 0 do return
+			remaining -= 1
+			value     := list.items[index]
+			op        := function.ops[value]
+			if op == .Nop do continue
+			if op == .Phi {
+				if phi_count == len(phis) do return
+				phis[phi_count]   = value
+				inputs[phi_count] = loop_trace_operand(function, &mapping, function.extra.items[function.operand_c[value] + 1 + incoming])
+				phi_count        += 1
+				continue
+			}
+
+			// Each phi reads the previous edge state, including when phis swap values.
+			for phi, phi_index in phis[:phi_count] do mapping[phi] = inputs[phi_index]
+
+			phi_count = 0
+			if op == .Jump {
+				next = Block_Id(function.operand_a[value])
+				break
+			}
+			if op == .Branch {
+				test        := loop_trace_operand(function, &mapping, function.operand_a[value])
+				bits, known := loop_trace_constant(function, plan[:count], test)
+				if !known do return
+				next = Block_Id(function.operand_b[value] if bits != 0 else function.operand_c[value])
+				break
+			}
+			if ir_is_terminator(op) || op == .Slot || op == .Slot_End || ir_op_is_call(op) do return
+			if count == len(plan) do return
+			info := ir_op_info(op)
+			if info.field_a == .Block || info.field_b == .Block || info.field_c == .Block || info.field_c == .List do return
+			step := &plan[count]
+			step^ = Loop_Trace_Value {source = value, operands = {function.operand_a[value], function.operand_b[value], function.operand_c[value]}}
+			if info.field_a == .Value do step.operands[0] = u32(loop_trace_operand(function, &mapping, step.operands[0]))
+			if info.field_b == .Value do step.operands[1] = u32(loop_trace_operand(function, &mapping, step.operands[1]))
+			if info.field_c == .Value do step.operands[2] = u32(loop_trace_operand(function, &mapping, step.operands[2]))
+			loop_trace_fold(function, plan[:count], step)
+			// Each plan entry emits exactly one value ID. No reference needs a second remap.
+			mapping[value] = Value_Id(function.value_count + count)
+			count         += 1
+		}
+
+		if next != exit && !ir_cfg_in_loop(cfg, loop, next) do return
+		from, block = block, next
+	}
+
+	return count, true
+}
+
+@(private = "file")
+loop_trace_emit :: proc(function: ^Ir_Function, entry, exit: Block_Id, plan: []Loop_Trace_Value) #no_bounds_check {
+	ir_values_grow(function, u32(len(plan)))
+
+	for step in plan {
+		source := step.source
+		if step.constant {
+			_ = ir_constant_new(function, function.types[source], step.bits)
+			continue
+		}
+		op    := function.ops[source]
+		value := ir_value_new(function, op, function.types[source], entry)
+		function.operand_a[value] = step.operands[0]
+		function.operand_b[value] = step.operands[1]
+		function.operand_c[value] = step.operands[2]
+		function.flags[value]     = function.flags[source]
+		function.constants[value] = function.constants[source]
+		if function.source_places != nil do function.source_places[value] = function.source_places[source]
+		ir_insert_before(function, entry, function.block_instructions[entry].count - 1, value)
+	}
+
+	function.operand_a[ir_terminator(function, entry)] = u32(exit)
+	function.block_predecessors[exit].items[0]         = entry
+}
+
+opt_nested_loop_trace :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	if function.value_count > LOOP_TRACE_MAX_VALUES || function.block_count > LOOP_TRACE_MAX_BLOCKS do return false
+	candidate := false
+
+	for block_index in u32(0)..<function.block_count {
+		if loop_trace_short_header(function, Block_Id(block_index)) { candidate = true; break }
+	}
+
+	if !candidate do return false
+	cfg      := ir_cfg_compute(function, function.arena) or_return
+	attempts := 0
+
+	for loop in u32(0)..<cfg.loop_count {
+		if cfg.loop_outside_count[loop] != 1 do continue
+		header := cfg.loop_headers[loop]
+		if !loop_trace_short_header(function, header) do continue
+		entry := cfg.loop_outside[loop]
+		jump  := ir_terminator(function, entry)
+		if jump == NO_VALUE || function.ops[jump] != .Jump do continue
+		if attempts == 4 do break
+		attempts += 1
+		exit     := loop_trace_region(function, &cfg, loop, entry) or_continue
+		plan: [LOOP_TRACE_MAX_STEPS]Loop_Trace_Value = ---
+		count, traced := loop_trace_build(function, &cfg, loop, entry, exit, &plan)
+		if traced {
+			loop_trace_emit(function, entry, exit, plan[:count])
+			return true
+		}
+	}
+
+	return false
+}
+
+@(private = "file")
+loop_trace_short_header :: proc(function: ^Ir_Function, block: Block_Id) -> bool #no_bounds_check {
+	if function.block_predecessors[block].count != 2 do return false
+	branch := ir_terminator(function, block)
+	if branch == NO_VALUE || function.ops[branch] != .Branch do return false
+	compare := ir_operand(function, Value_Id(function.operand_a[branch]))
+	if compare == NO_VALUE || function.ops[compare] != .Less do return false
+	index := ir_operand(function, Value_Id(function.operand_a[compare]))
+	limit := ir_operand(function, Value_Id(function.operand_b[compare]))
+	if !ir_is_constant(function, limit) || index == NO_VALUE || function.ops[index] != .Phi ||
+	function.types[index] != .Integer_64 || function.blocks[index] != block do return false
+	inputs := function.operand_c[index]
+	if inputs == u32(NO_VALUE) || function.extra.items[inputs] != 2 do return false
+
+	for position in u32(1)..=2 {
+		start := ir_operand(function, Value_Id(function.extra.items[inputs + position]))
+		if ir_is_constant(function, start) &&
+		u64(function.constants[limit]) - u64(function.constants[start]) <= LOOP_TRACE_MAX_TRIPS do return true
+	}
+
+	return false
+}

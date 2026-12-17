@@ -1,0 +1,80 @@
+#module ui
+
+#import "std:collections"
+#import "std:media/icons"
+#import "std:memory"
+#import "std:render"
+
+// Borrow a named mask for this frame at the window's current pixel density.
+icon_mask :: proc(state: ^Context, symbol: icons.Name) -> icons.Mask {
+	if state.renderer == nil do return icons.get(symbol)
+	sync_mask_scale(state)
+	side := state.icon_size if state.icon_size > 0 else icons.SIZE
+	size := max(1, pixel(state, side))
+	if size == icons.SIZE do return icons.get(symbol)
+	if size > 4096 do return {}
+	masks := scaled_masks(state)
+	key   := Scaled_Key {0, size, u16(symbol), true}
+	glyph, found := collections.map_get(masks, key)
+	if !found {
+		coverage := memory.make_slice(u8, size * size, masks.allocator) or failure {
+			state.error = failure
+			return {}
+		}
+		if !icons.prepare(symbol, coverage, size, masks.allocator) {
+			memory.free_slice(coverage, masks.allocator)
+			state.error = .Out_Of_Memory
+			return {}
+		}
+		glyph = cache_mask(state, key, {.coverage})
+	}
+	return {glyph.coverage, size}
+}
+
+@(private)
+mask_width :: proc(state: ^Context, mask: icons.Mask) -> int {
+	if state.scale_120 <= 0 do return mask.size
+	return (mask.size * 120 + state.scale_120 / 2) / state.scale_120
+}
+
+// Center the mask without scaling it. Prepare it at the intended size for crisp edges.
+paint_icon :: proc(state: ^Context, bounds: Rect, mask: icons.Mask, color: Color) {
+	if state.renderer == nil || mask.size <= 0 || mask.size > len(mask.pixels) / mask.size do return
+	area   := pixel_rect(state, bounds)
+	left   := area.left + (area.right - area.left - mask.size) / 2
+	top    := area.top + (area.bottom - area.top - mask.size) / 2
+	target := Rect {left, top, left + mask.size, top + mask.size}
+	parts: [4]Rect
+	count := regions(state, clipped(state, bounds), &parts)
+
+	for part in parts[:count] do _ = render.draw_mask(state.renderer, target, pixel_rect(state, part), mask.pixels, color)
+}
+
+icon :: proc(state: ^Context, bounds: Rect, symbol: icons.Name) {
+	paint_icon(state, bounds, icon_mask(state, symbol), state.theme.text)
+}
+
+icon_button :: proc(state: ^Context, id: int, bounds: Rect, symbol: icons.Name, text: string = "", disabled: bool = false) -> bool {
+	return mask_button(state, id, bounds, icon_mask(state, symbol), text, disabled)
+}
+
+// Supply a custom mask from a vector path or a font glyph.
+mask_button :: proc(state: ^Context, id: int, bounds: Rect, mask: icons.Mask, text: string = "", disabled: bool = false) -> bool {
+	over := register_control(state, id, bounds, disabled)
+	frame_control(state, id, bounds, over, disabled)
+	if state.renderer != nil {
+		ink    := state.theme.muted if disabled else state.theme.text
+		inside := Rect {bounds.left + 1, bounds.top + 1, bounds.right - 1, bounds.bottom - 1}
+		mark   := inside
+		if len(text) > 0 {
+			side       := mask_width(state, mask)
+			width      := side + 5 + text_width(text, state.face, state.glyph_cache)
+			mark.left  += max(0, (inside.right - inside.left - width) / 2)
+			mark.right  = min(mark.left + side, inside.right)
+			inside.left = mark.right + 5
+			caption(state, inside, text, ink)
+		}
+		paint_icon(state, mark, mask, ink)
+	}
+	return !disabled && activate(state, id, over)
+}

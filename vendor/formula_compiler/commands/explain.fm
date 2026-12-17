@@ -1,0 +1,253 @@
+#module commands
+
+#import "std:encoding/json"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+#import "../checker"
+
+@(private)
+property_subject :: proc(p: ^checker.Program, subject: string, separator: int, streams: Streams) -> u32 {
+	module_name := subject[:separator]
+	name        := subject[separator + 1:]
+	selected    := u32(0)
+	candidates  := strings.builder_make(0, memory.arena_allocator(p.arena))
+	ambiguous   := false
+	matches, failure := memory.make_slice(bool, int(p.symbol_count), memory.arena_allocator(p.arena))
+	if failure != .None {
+		_ = arena_failed(streams)
+		return 0
+	}
+
+	for index in u32(1)..<p.symbol_count {
+		symbol := &p.symbols[index]
+		if symbol.removed || symbol.name != name || u32(symbol.module_index) >= p.module_count do continue
+		module := &p.modules[symbol.module_index]
+		if module.name != module_name && module.output_path != module_name && module.qualifier != module_name do continue
+		target := checker.resolve_symbol_alias(p, index)
+		if p.symbols[target].kind == .Proc_Group {
+			group := p.symbols[target].kind_data.group
+
+			for member in u32(0)..<group.member_count {
+				matches[checker.resolve_symbol_alias(p, p.group_members[group.first_member + member])] = true
+			}
+		} else {
+			matches[target] = true
+		}
+	}
+
+	for instance in p.poly_instances[:p.poly_instance_count] {
+		if instance.is_proc && matches[instance.template_sym] do matches[instance.result_id] = true
+	}
+
+	for target in u32(1)..<p.symbol_count {
+		if !matches[target] do continue
+		symbol := &p.symbols[target]
+		if symbol.kind != .Proc || symbol.removed || symbol.is_polymorphic do continue
+		if selected != 0 do ambiguous = true
+		selected = target
+		_, _     = strings.builder_write_string(&candidates, "\n  ")
+		_, _     = strings.builder_write_string(&candidates, property_name(p, target))
+		if u32(symbol.file_index) < p.file_count {
+			view  := checker.semantic_view(p, symbol.file_index)
+			path  := inspection_source_path(p, inspection_folder(p), symbol.file_index)
+			start := checker.semantic_token(view, checker.semantic_node(view, symbol.decl_node).token).start
+			_      = strings.builder_write_byte(&candidates, ' ')
+			_, _   = strings.builder_write_string(&candidates, extract_decl_signature(checker.semantic_source(view), start))
+			_, _   = strings.builder_write_string(&candidates, " at ")
+			_, _   = strings.builder_write_string(&candidates, path)
+			_      = strings.builder_write_byte(&candidates, ':')
+			_      = strings.builder_write_i64(&candidates, i64(start))
+		}
+	}
+
+	if ambiguous {
+		help, allocation_error := strings.concatenate({"candidates:", strings.to_string(&candidates)}, memory.arena_allocator(p.arena))
+		if allocation_error != .None {
+			_ = arena_failed(streams)
+			return 0
+		}
+		command_error(streams, {problem = .Operation, detail = "ambiguous procedure: ", .subject, .help})
+		return 0
+	}
+	if selected == 0 do command_error(streams, { problem = .Operation, detail = "no matching concrete procedure: ", .subject })
+	return selected
+}
+
+@(private = "file")
+property_json_text :: proc(writer: ^json.Writer, key, value: string) {
+	_ = json.write_key(writer, key)
+	_ = json.write_string(writer, value)
+}
+
+@(private = "file")
+property_json_span :: proc(writer: ^json.Writer, step: Property_Step) {
+	property_json_text(writer, "path", step.path)
+	_ = json.write_key(writer, "start")
+	_ = json.write_int(writer, i64(step.start))
+	_ = json.write_key(writer, "end")
+	_ = json.write_int(writer, i64(step.end))
+}
+
+@(private = "file")
+property_json :: proc(q: ^Property_Query, options: Explain_Options, status, coverage: string, output: ^strings.Builder) -> bool {
+	p      := q.program
+	writer := json.writer_make_builder(output)
+	_       = json.write_object_begin(&writer)
+	property_json_text(&writer, "subject", options.subject)
+	property_json_text(&writer, "property", options.property)
+	property_json_text(&writer, "status", status)
+	property_json_text(&writer, "coverage", coverage)
+	report := property_error_report(q, memory.arena_allocator(p.arena)) or_return
+	property_error_report_json(&writer, report)
+	_ = json.write_key(&writer, "evidence")
+	_ = json.write_array_begin(&writer)
+
+	for step in q.evidence.items[:q.evidence.count] {
+		_ = json.write_object_begin(&writer)
+		property_json_text(&writer, "caller", property_name(p, step.caller))
+		property_json_text(&writer, "target", step.name)
+		property_json_text(&writer, "role", step.role)
+		property_json_span(&writer, step)
+		_ = json.write_object_end(&writer)
+	}
+
+	_ = json.write_array_end(&writer)
+	_ = json.write_key(&writer, "gaps")
+	_ = json.write_array_begin(&writer)
+	if q.gap != "" do _ = json.write_string(&writer, q.gap)
+	if p.unverified_assertions do _ = json.write_string(&writer, INSPECTION_ASSERTION_GAP)
+	_ = json.write_array_end(&writer)
+	if q.gap_location.role != "" {
+		_ = json.write_key(&writer, "gap_location")
+		_ = json.write_object_begin(&writer)
+		property_json_text(&writer, "caller", property_name(p, q.gap_location.caller))
+		property_json_span(&writer, q.gap_location)
+		_ = json.write_object_end(&writer)
+	}
+	return json.write_object_end(&writer) == .None
+}
+
+@(private = "file")
+property_text_span :: proc(output: ^strings.Builder, step: Property_Step) {
+	_, _ = strings.builder_write_string(output, " at ")
+	_, _ = strings.builder_write_string(output, step.path)
+	_    = strings.builder_write_byte(output, ':')
+	_    = strings.builder_write_i64(output, i64(step.start))
+	_    = strings.builder_write_byte(output, '-')
+	_    = strings.builder_write_i64(output, i64(step.end))
+}
+
+@(private = "file")
+property_text :: proc(q: ^Property_Query, options: Explain_Options, status: string, output: ^strings.Builder) {
+	p   := q.program
+	_, _ = strings.builder_write_string(output, options.subject)
+	_, _ = strings.builder_write_string(output, ": ")
+	_, _ = strings.builder_write_string(output, options.property)
+	_    = strings.builder_write_byte(output, ' ')
+	_, _ = strings.builder_write_string(output, status)
+	if q.gap != "" {
+		_, _ = strings.builder_write_string(output, " (")
+		_, _ = strings.builder_write_string(output, q.gap)
+		if q.gap_location.role != "" do property_text_span(output, q.gap_location)
+		_ = strings.builder_write_byte(output, ')')
+	}
+	if p.unverified_assertions {
+		_, _ = strings.builder_write_string(output, "\n  coverage: incomplete (")
+		_, _ = strings.builder_write_string(output, INSPECTION_ASSERTION_GAP)
+		_    = strings.builder_write_byte(output, ')')
+	}
+	if q.status_type != checker.TYPE_INVALID {
+		domain  := &p.types[q.status_type]
+		summary := property_error_summary(q)
+		_, _     = strings.builder_write_string(output, "\n  ")
+		_, _     = strings.builder_write_string(output, checker.type_declaration_name(domain))
+		_, _     = strings.builder_write_string(output, " possible failures:" if summary.complete else " failure bound:")
+
+		for known, index in summary.known_variants {
+			member := p.enum_values[domain.first_field + u32(index)]
+			if !known && (summary.complete || property_error_member_is_zero(p, q.status_type, member) || property_error_excludes(summary, index)) do continue
+			_, _ = strings.builder_write_string(output, " .")
+			_, _ = strings.builder_write_string(output, member.name)
+		}
+
+		if summary.may_return_unnamed do _, _ = strings.builder_write_string(output, " (unnamed enum values possible)")
+
+		if summary.may_succeed do _, _ = strings.builder_write_string(output, "\n  success possible" if summary.known_may_succeed else "\n  success not ruled out")
+		if !summary.complete {
+			prefix := "\n  failures found in checked exits:"
+
+			for known, index in summary.known_variants {
+				if !known do continue
+				_, _   = strings.builder_write_string(output, prefix)
+				_, _   = strings.builder_write_string(output, " .")
+				_, _   = strings.builder_write_string(output, p.enum_values[domain.first_field + u32(index)].name)
+				prefix = ""
+			}
+		}
+	}
+
+	for step in q.evidence.items[:q.evidence.count] {
+		_, _ = strings.builder_write_string(output, "\n  ")
+		_, _ = strings.builder_write_string(output, property_name(p, step.caller))
+		_    = strings.builder_write_byte(output, ' ')
+		_, _ = strings.builder_write_string(output, step.role)
+		if step.role == "declared" {
+			_    = strings.builder_write_byte(output, ' ')
+			_, _ = strings.builder_write_string(output, options.property)
+		} else if step.role == "excluded" {
+			_, _ = strings.builder_write_string(output, " by @(no_filesystem)")
+		} else {
+			_, _ = strings.builder_write_string(output, " ." if step.role == "return" else " ")
+			_, _ = strings.builder_write_string(output, step.name)
+		}
+		property_text_span(output, step)
+	}
+}
+
+@(private)
+command_explain :: proc(arena: ^memory.Arena, options: Explain_Options, settings: ^Compile_Settings, streams: Streams) -> int {
+	separator  := strings.last_index_byte(options.subject, '.')
+	filesystem := options.property == "filesystem"
+	if separator <= 0 || separator + 1 == len(options.subject) || (!filesystem && options.property != "blocking" && options.property != "errors") {
+		command_error(streams, {problem = .Operation, detail = "expected formula explain root module.name blocking|filesystem|errors"})
+		return 2
+	}
+	program, ok := checker.program_create(arena)
+	if !ok do return arena_failed(streams)
+	defer checker.program_destroy(&program)
+	if !inspection_load(&program, settings, streams, options.root) do return 1
+	subject := property_subject(&program, options.subject, separator, streams)
+	if subject == 0 do return 1
+	folder := inspection_folder(&program)
+	query  := Property_Query {program = &program, .folder}
+	if options.property != "errors" do query.requested_effects = parser.CONTRACT_FILESYSTEM if filesystem else parser.CONTRACT_BLOCKING
+	if !property_query(&query, subject) do return arena_failed(streams)
+	if options.property != "errors" && !property_effect_evidence(&query, filesystem) do return arena_failed(streams)
+	status := "unknown"
+	if query.present {
+		status = "present"
+	} else if query.excluded {
+		status = "absent"
+	} else if query.gap == "" && !program.unverified_assertions {
+		status = "present" if query.unnamed_failure else "absent"
+
+		for possible in query.variants {
+			if possible do status = "present"
+		}
+	}
+	coverage := "complete" if query.gap == "" && !program.unverified_assertions else "incomplete"
+	output   := strings.builder_make(0, memory.arena_allocator(arena))
+	if streams.format == .Json {
+		if !property_json(&query, options, status, coverage, &output) do return arena_failed(streams)
+	} else if streams.report.terminal {
+		if !property_terminal(&query, options, status, coverage, streams.report, &output) do return arena_failed(streams)
+		artifact(streams, strings.to_string(&output))
+		return 0
+	} else {
+		property_text(&query, options, status, &output)
+	}
+	if strings.builder_write_byte(&output, '\n') != .None do return arena_failed(streams)
+	artifact(streams, strings.to_string(&output))
+	return 0
+}

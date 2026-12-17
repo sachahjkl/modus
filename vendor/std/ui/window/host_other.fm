@@ -1,0 +1,7 @@
+#+build !linux !windows
+#module window
+
+@(private)
+run_host :: proc(host: ^Host, title: string) -> bool {
+	return false
+}

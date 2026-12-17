@@ -12,42 +12,42 @@ Shm_Mapping :: struct {
 }
 
 shm_create :: proc(size: u64) -> (m: Shm_Mapping, ok: bool) {
-	if size == 0 do return Shm_Mapping{fd = -1}, false
+	if size == 0 do return Shm_Mapping { fd = -1 }, false
 
 	// Do not pass MFD_CLOEXEC so the child provider inherits this descriptor across execve.
 	// The parent closes its copy immediately after process_start while keeping mmap active.
 	fd, err := linux.memfd_create("lpf_channel", {})
-	if err != .NONE || fd < 0 do return Shm_Mapping{fd = -1}, false
+	if err != .NONE || fd < 0 do return Shm_Mapping { fd = -1 }, false
 
 	tr_rc := linux.file_truncate(fd, i64(size))
 	if tr_rc < 0 {
 		_ = linux.close(fd)
-		return Shm_Mapping{fd = -1}, false
+		return Shm_Mapping {fd = -1}, false
 	}
 
 	mapped := linux.memory_map_raw(nil, uint(size), linux.PROT_READ | linux.PROT_WRITE, linux.MAP_SHARED, fd, 0)
 	if mapped < 0 && mapped >= -4095 {
 		_ = linux.close(fd)
-		return Shm_Mapping{fd = -1}, false
+		return Shm_Mapping {fd = -1}, false
 	}
 
 	ptr := ([^]u8)(uintptr(mapped))
-	return Shm_Mapping{
+	return Shm_Mapping {
 		buf = ptr[:size],
 		fd  = fd,
 	}, true
 }
 
 shm_attach_fd :: proc(fd: i32, size: u64) -> (m: Shm_Mapping, ok: bool) {
-	if fd < 0 || size == 0 do return Shm_Mapping{fd = -1}, false
+	if fd < 0 || size == 0 do return Shm_Mapping { fd = -1 }, false
 
 	mapped := linux.memory_map_raw(nil, uint(size), linux.PROT_READ | linux.PROT_WRITE, linux.MAP_SHARED, fd, 0)
 	if mapped < 0 && mapped >= -4095 {
-		return Shm_Mapping{fd = -1}, false
+		return Shm_Mapping {fd = -1}, false
 	}
 
 	ptr := ([^]u8)(uintptr(mapped))
-	return Shm_Mapping{
+	return Shm_Mapping {
 		buf = ptr[:size],
 		fd  = fd,
 	}, true
@@ -55,14 +55,14 @@ shm_attach_fd :: proc(fd: i32, size: u64) -> (m: Shm_Mapping, ok: bool) {
 
 shm_close_fd :: proc(m: ^Shm_Mapping) {
 	if m == nil || m.fd < 0 do return
-	_ = linux.close(m.fd)
+	_    = linux.close(m.fd)
 	m.fd = -1
 }
 
 shm_destroy :: proc(m: ^Shm_Mapping) {
 	if m == nil do return
 	if len(m.buf) > 0 {
-		_ = linux.memory_unmap_raw(raw_data(m.buf), uint(len(m.buf)))
+		_     = linux.memory_unmap_raw(raw_data(m.buf), uint(len(m.buf)))
 		m.buf = nil
 	}
 	shm_close_fd(m)
@@ -85,7 +85,7 @@ doorbell_wait :: proc "contextless" (word: ^Atomic(u32), expected: u32, timeout_
 	if timeout_ms == 0 {
 		return word.load(.Acquire) != expected
 	}
-	ts := linux.Time_Specification{
+	ts := linux.Time_Specification {
 		seconds     = timeout_ms / 1000,
 		nanoseconds = (timeout_ms % 1000) * 1_000_000,
 	}

@@ -1,0 +1,182 @@
+#module vulkan
+
+#import "std:render/device"
+#import "std:memory"
+#import "std:sys/dynlib"
+vk :: #import "bindings"
+
+@(private) LOADER :: "libvulkan.so.1"
+
+@(private)
+Window :: struct {
+	library:    dynlib.Library,
+	connection: ^vk.xcb_connection_t,
+	disconnect: proc "c" (connection: ^vk.xcb_connection_t),
+	surface:    vk.SurfaceKHR,
+	chain:      vk.SwapchainKHR,
+	targets:    []Target,
+	index:      u32,
+}
+
+@(private)
+supports_window :: proc(r: ^Renderer, extensions: []cstring) -> bool {
+	enumerate: vk.ProcEnumerateInstanceExtensionProperties
+	if !resolve(r.library, "vkEnumerateInstanceExtensionProperties", &enumerate) do return false
+	count: u32
+	if enumerate(nil, &count, nil) != .SUCCESS || count == 0 do return false
+	properties, err := memory.make_slice(vk.ExtensionProperties, int(count), r.allocator)
+	if err != .None do return false
+	defer memory.free(properties, r.allocator)
+	if enumerate(nil, &count, raw_data(properties)) != .SUCCESS do return false
+	extensions[0] = "VK_KHR_surface"
+	extensions[1] = "VK_KHR_xcb_surface"
+
+	for name in extensions {
+		if !has_extension(properties[:count], string(name)) do return false
+	}
+
+	return true
+}
+
+@(private)
+supports_swapchain :: proc(r: ^Renderer, adapter: vk.PhysicalDevice) -> bool {
+	enumerate: vk.ProcEnumerateDeviceExtensionProperties
+	if !resolve(r.library, "vkEnumerateDeviceExtensionProperties", &enumerate) do return false
+	count: u32
+	if enumerate(adapter, nil, &count, nil) != .SUCCESS || count == 0 do return false
+	properties, err := memory.make_slice(vk.ExtensionProperties, int(count), r.allocator)
+	if err != .None do return false
+	defer memory.free(properties, r.allocator)
+	return enumerate(adapter, nil, &count, raw_data(properties)) == .SUCCESS &&
+	has_extension(properties[:count], "VK_KHR_swapchain")
+}
+
+@(private)
+has_extension :: proc(properties: []vk.ExtensionProperties, name: string) -> bool {
+	for &property in properties {
+		if string(cstring(&property.extensionName[0])) == name do return true
+	}
+
+	return false
+}
+
+@(private)
+attach :: proc(handle: rawptr, surface: device.Surface) -> bool {
+	if handle == nil || surface.kind != .X11 || surface.display != nil || surface.window == nil do return false
+	r := (^Renderer)(handle)
+	if !r.can_present || uintptr(surface.window) > 0xffffffff do return false
+	detach(r)
+	if !connect(r, u32(uintptr(surface.window))) || !create_chain(r) {
+		detach(r)
+		return false
+	}
+	return true
+}
+
+@(private)
+connect :: proc(r: ^Renderer, identifier: u32) -> bool {
+	window := &r.window
+	library, loaded := dynlib.load_library("libxcb.so.1")
+	if !loaded do return false
+	window.library = library
+	create: vk.ProcCreateXcbSurfaceKHR
+	open_connection: proc "c" (display: cstring, screen: ^i32) -> ^vk.xcb_connection_t
+	has_error: proc "c" (connection: ^vk.xcb_connection_t) -> i32
+	if !resolve(r.library, "vkCreateXcbSurfaceKHR", &create) ||
+	!resolve(library, "xcb_connect", &open_connection) ||
+	!resolve(library, "xcb_disconnect", &window.disconnect) ||
+	!resolve(library, "xcb_connection_has_error", &has_error) do return false
+	// The UI owns its raw X11 socket. Give the Vulkan driver a separate event queue.
+	window.connection = open_connection(nil, nil)
+	if window.connection == nil || has_error(window.connection) != 0 do return false
+	info := vk.XcbSurfaceCreateInfoKHR {sType = .XCB_SURFACE_CREATE_INFO_KHR, connection = window.connection, window = identifier}
+	if create(r.instance, &info, nil, &window.surface) != .SUCCESS do return false
+	supported: b32
+	return r.api.GetPhysicalDeviceSurfaceSupportKHR(r.physical, r.family, window.surface, &supported) == .SUCCESS && supported
+}
+
+@(private)
+supports_format :: proc(r: ^Renderer) -> bool {
+	count: u32
+	if r.api.GetPhysicalDeviceSurfaceFormatsKHR(r.physical, r.window.surface, &count, nil) != .SUCCESS || count == 0 do return false
+	formats, err := memory.make_slice(vk.SurfaceFormatKHR, int(count), r.allocator)
+	if err != .None do return false
+	defer memory.free(formats, r.allocator)
+	if r.api.GetPhysicalDeviceSurfaceFormatsKHR(r.physical, r.window.surface, &count, raw_data(formats)) != .SUCCESS do return false
+
+	for format in formats[:count] {
+		if format.format == .B8G8R8A8_UNORM && format.colorSpace == .SRGB_NONLINEAR do return true
+	}
+
+	return false
+}
+
+@(private)
+create_chain :: proc(r: ^Renderer) -> bool {
+	window := &r.window
+	limits: vk.SurfaceCapabilitiesKHR
+	if r.api.GetPhysicalDeviceSurfaceCapabilitiesKHR(r.physical, window.surface, &limits) != .SUCCESS do return false
+	if limits.currentExtent != r.extent || .COLOR_ATTACHMENT not_in limits.supportedUsageFlags || !supports_format(r) do return false
+	info := vk.SwapchainCreateInfoKHR {
+		sType = .SWAPCHAIN_CREATE_INFO_KHR, surface = window.surface, minImageCount = limits.minImageCount,
+		imageFormat = .B8G8R8A8_UNORM, imageColorSpace = .SRGB_NONLINEAR, imageExtent = r.extent,
+		imageArrayLayers = 1, imageUsage = {.COLOR_ATTACHMENT}, preTransform = limits.currentTransform,
+		compositeAlpha = {.OPAQUE}, presentMode = .FIFO, clipped = true,
+	}
+	if .OPAQUE not_in limits.supportedCompositeAlpha {
+		if .INHERIT not_in limits.supportedCompositeAlpha do return false
+		info.compositeAlpha = {.INHERIT}
+	}
+	if r.api.CreateSwapchainKHR(r.logical, &info, nil, &window.chain) != .SUCCESS do return false
+	count: u32
+	if r.api.GetSwapchainImagesKHR(r.logical, window.chain, &count, nil) != .SUCCESS || count == 0 do return false
+	images, err := memory.make_slice(vk.Image, int(count), r.allocator)
+	if err != .None do return false
+	defer memory.free(images, r.allocator)
+	if r.api.GetSwapchainImagesKHR(r.logical, window.chain, &count, raw_data(images)) != .SUCCESS do return false
+	targets, allocation := memory.make_slice(Target, int(count), r.allocator)
+	if allocation != .None do return false
+	window.targets = targets
+
+	for &target, index in targets {
+		target.image = images[index]
+		if !create_view(r, &target) do return false
+	}
+
+	return true
+}
+
+@(private)
+detach :: proc(r: ^Renderer) {
+	window := &r.window
+	if window.chain != 0 {
+		r.api.DeviceWaitIdle(r.logical)
+
+		for target in window.targets do r.api.DestroyImageView(r.logical, target.view, nil)
+
+		memory.free(window.targets, r.allocator)
+		r.api.DestroySwapchainKHR(r.logical, window.chain, nil)
+	}
+	if window.surface != 0 do r.api.DestroySurfaceKHR(r.instance, window.surface, nil)
+	if window.connection != nil do window.disconnect(window.connection)
+	if window.library != nil do dynlib.unload_library(window.library)
+	window^ = {}
+}
+
+@(private)
+acquire :: proc(r: ^Renderer, target: ^Target) -> bool {
+	window := &r.window
+	if window.chain == 0 do return false
+	result := r.api.AcquireNextImageKHR(r.logical, window.chain, 1_000_000_000, 0, r.fence, &window.index)
+	if result != .SUCCESS && result != .SUBOPTIMAL_KHR do return false
+	if !wait(r) do return false
+	target^ = window.targets[window.index]
+	return true
+}
+
+@(private)
+show :: proc(r: ^Renderer) -> bool {
+	info   := vk.PresentInfoKHR {sType = .PRESENT_INFO_KHR, swapchainCount = 1, pSwapchains = &r.window.chain, pImageIndices = &r.window.index}
+	result := r.api.QueuePresentKHR(r.queue, &info)
+	return result == .SUCCESS || result == .SUBOPTIMAL_KHR
+}

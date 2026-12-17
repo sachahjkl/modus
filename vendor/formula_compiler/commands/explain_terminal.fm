@@ -1,0 +1,193 @@
+#module commands
+
+#import "std:encoding/json"
+#import "std:memory"
+#import "std:strings"
+#import "std:term/style"
+#import "std:term/widgets"
+#import "../checker"
+
+@(private = "file")
+Explain_Terminal :: struct {
+	output:       ^strings.Builder,
+	scratch:      strings.Builder,
+	capabilities: style.Capabilities,
+	filesystem:   bool,
+}
+
+@(private = "file")
+explain_terminal_line :: proc(report: ^Explain_Terminal, depth: int, marker: string, role: style.Style, text: string) {
+	width  := report.capabilities.width
+	indent := 2 + 2 * depth
+	if width > 0 do indent = min(indent, width / 5)
+	prefix       := marker
+	marker_width := style.display_width(prefix)
+	if width > 0 && width - indent - marker_width < 2 {
+		prefix       = ""
+		marker_width = 0
+	}
+	limit  := 0 if width <= 0 else max(1, width - indent - marker_width)
+	lines  := style.line_iterator_make(text, limit)
+	writer := style.Output {writer = strings.builder_to_writer(report.output)}
+
+	for {
+		line := style.line_next(&lines) or_break
+		style.output_spaces(&writer, indent)
+		report_span(report.output, report.capabilities, widgets.THEME.muted, prefix)
+		if prefix == "" do style.output_spaces(&writer, marker_width)
+		report_span(report.output, report.capabilities, role, line.text)
+		style.output_write(&writer, "\n")
+		prefix = ""
+	}
+}
+
+@(private = "file")
+explain_terminal_location :: proc(report: ^Explain_Terminal, program: ^checker.Program, step: Property_Step, depth: int) {
+	location := checker.file_location_of(program, step.file, u32(step.start))
+	strings.clear(&report.scratch)
+	path := step.path
+
+	for byte in path {
+		if byte >= 32 do continue
+		_    = json.quote_into(&report.scratch, path)
+		path = ""
+		break
+	}
+
+	_, _ = strings.builder_write_string(&report.scratch, path)
+	_    = strings.builder_write_byte(&report.scratch, ':')
+	_    = strings.builder_write_i64(&report.scratch, i64(location.line))
+	_    = strings.builder_write_byte(&report.scratch, ':')
+	_    = strings.builder_write_i64(&report.scratch, i64(location.column))
+	explain_terminal_line(report, depth, "", widgets.THEME.path, strings.to_string(&report.scratch))
+}
+
+@(private = "file")
+explain_terminal_step :: proc(report: ^Explain_Terminal, program: ^checker.Program, step: Property_Step, depth: int, marker: string) {
+	strings.clear(&report.scratch)
+	action := step.role
+	role   := widgets.THEME.strong
+	switch step.role {
+	case "call": action = "Calls "
+	case "uses_default": action = "Selects a default argument in "
+	case "declared":
+		action = "This procedure is marked @(filesystem)" if report.filesystem else "This procedure is marked @(blocking)"
+		role   = widgets.THEME.warning
+	case "excluded":
+		action = "Formula verified @(no_filesystem) on "
+		role   = widgets.THEME.success
+	case "return":
+		action = "Returns " if step.name == "unnamed enum value" else "Returns ."
+		role   = widgets.THEME.error
+	case "forward": action = "Returns the result of "
+	case "or_return": action = "Passes on errors from "
+	case "guarded_return": action = "Returns after a guard from "
+	case "handler_return": action = "Returns from a handler for "
+	}
+	_, _ = strings.builder_write_string(&report.scratch, action)
+	if step.role != "declared" do _, _ = strings.builder_write_string(&report.scratch, step.name)
+	explain_terminal_line(report, depth, marker, role, strings.to_string(&report.scratch))
+	explain_terminal_location(report, program, step, depth + 1)
+}
+
+@(private = "file")
+explain_terminal_variants :: proc(report: ^Explain_Terminal, label: string, variants: []string, unnamed: bool) {
+	strings.clear(&report.scratch)
+	_, _ = strings.builder_write_string(&report.scratch, label)
+
+	for name, index in variants {
+		_, _ = strings.builder_write_string(&report.scratch, " ." if index == 0 else ", .")
+		_, _ = strings.builder_write_string(&report.scratch, name)
+	}
+
+	if unnamed {
+		_, _ = strings.builder_write_string(&report.scratch, " unnamed enum values" if len(variants) == 0 else ", unnamed enum values")
+	} else if len(variants) == 0 {
+		_, _ = strings.builder_write_string(&report.scratch, " none")
+	}
+	explain_terminal_line(report, 0, "", {}, strings.to_string(&report.scratch))
+}
+
+@(private = "file")
+explain_terminal_errors :: proc(report: ^Explain_Terminal, summary: Property_Error_Report) {
+	if summary.type_name == "" do return
+	_ = strings.builder_write_byte(report.output, '\n')
+	explain_terminal_line(report, 0, "", widgets.THEME.strong, summary.type_name)
+	explain_terminal_variants(report, "Possible errors:" if summary.complete else "Errors Formula cannot rule out:",
+		summary.variants, summary.may_return_unnamed)
+	if !summary.complete {
+		explain_terminal_variants(report, "Errors found in return statements:", summary.known_variants, summary.known_unnamed_failure)
+	}
+	if summary.may_succeed {
+		explain_terminal_line(report, 0, "", widgets.THEME.success if summary.known_may_succeed else {},
+			"The procedure can also succeed." if summary.known_may_succeed else "Formula cannot rule out success.")
+	}
+}
+
+@(private)
+property_terminal :: proc(query: ^Property_Query, options: Explain_Options, status, coverage: string,
+	capabilities: style.Capabilities, output: ^strings.Builder) -> bool {
+	allocator := memory.arena_allocator(query.program.arena)
+	report    := Explain_Terminal {.output, scratch = strings.builder_make(0, allocator), .capabilities}
+	errors    := options.property == "errors"
+	report.filesystem = options.property == "filesystem"
+	title := "Errors" if errors else "Blocking"
+	if report.filesystem do title = "Filesystem access"
+	if capabilities.width <= 0 || 2 + max(style.display_width(title), style.display_width(options.subject)) <= capabilities.width {
+		report_heading(output, capabilities, title, options.subject)
+	} else {
+		explain_terminal_line(&report, 0, "", widgets.THEME.accent, title)
+		explain_terminal_line(&report, 0, "", widgets.THEME.strong, options.subject)
+		_ = strings.builder_write_byte(output, '\n')
+	}
+	result := "Formula could not determine the result."
+	role   := widgets.THEME.warning
+	switch status {
+	case "present":
+		result = "This procedure can return an error." if errors else "This procedure can block the calling thread."
+		if report.filesystem do result = "This procedure can access the filesystem."
+		role = widgets.THEME.error
+	case "absent":
+		result = "No possible errors" if errors else "This procedure cannot access the filesystem."
+		role   = widgets.THEME.success
+	}
+	explain_terminal_line(&report, 0, "", role, result)
+	if coverage != "complete" do explain_terminal_line(&report, 0, "", widgets.THEME.warning, "What Formula could not check:")
+	if query.gap != "" {
+		gap := query.gap
+		if gap == "indirect call" do gap = "The target of an indirect call."
+		if gap == "implicit call" do gap = "The assertion handler for an implicit call."
+		if gap == "one known source path only" do gap = "Other paths to the same effect."
+		explain_terminal_line(&report, 1, "• ", {}, gap)
+		if query.gap_location.role != "" do explain_terminal_location(&report, query.program, query.gap_location, 2)
+	}
+	if query.program.unverified_assertions do explain_terminal_line(&report, 1, "• ", {}, "Some #assert conditions require running project code.")
+	if errors {
+		summary := property_error_report(query, allocator) or_return
+		explain_terminal_errors(&report, summary)
+	}
+	if query.evidence.count == 0 do return true
+	_        = strings.builder_write_byte(output, '\n')
+	heading := "Where the errors come from" if errors else "How this call can block"
+	if report.filesystem do heading = "Checked contract" if query.excluded else "How this call can access the filesystem"
+	explain_terminal_line(&report, 0, "", widgets.THEME.strong, heading)
+	caller       := u32(0)
+	depth        := 1
+	uses_default := false
+
+	for step in query.evidence.items[:query.evidence.count] {
+		if errors {
+			if caller != step.caller {
+				caller = step.caller
+				explain_terminal_line(&report, 1, "", widgets.THEME.strong, property_name(query.program, caller))
+			}
+			explain_terminal_step(&report, query.program, step, 2, "• ")
+		} else {
+			explain_terminal_step(&report, query.program, step, depth + (1 if uses_default else 0), "└ " if uses_default else "→ ")
+			uses_default = step.role == "uses_default"
+			if step.role == "call" do depth = min(depth + 1, 8)
+		}
+	}
+
+	return true
+}

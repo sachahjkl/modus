@@ -1,0 +1,32 @@
+#module commands
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/linux"
+
+@(private)
+init_paths :: proc "contextless" (directory: string) -> (destination, parent: string) {
+	destination = strings.trim_right(directory, "/")
+	if len(destination) == 0 do return directory, "/"
+	separator := strings.last_index_byte(destination, '/')
+	if separator < 0 do return destination, "."
+	return destination, destination[:max(separator, 1)]
+}
+
+@(private)
+@(contract = "blocking")
+init_publish :: proc(arena: ^memory.Arena, stage, destination: string) -> os.Error {
+	allocator        := memory.arena_allocator(arena)
+	from, from_error := strings.clone_to_cstring(stage, allocator)
+	to, to_error     := strings.clone_to_cstring(destination, allocator)
+	if from_error != .None || to_error != .None do return .Out_Of_Memory
+	switch linux.renameat2(linux.AT_FDCWD, from, linux.AT_FDCWD, to, { .NOREPLACE }) {
+		case .NONE: return .None
+		case .EEXIST: return .Already_Exists
+		case .ENOENT: return .Not_Found
+		case .EACCES, .EPERM: return .Permission_Denied
+		case .EINVAL, .ENOSYS, .EOPNOTSUPP: return .Unsupported
+		case: return .IO_Error
+	}
+}

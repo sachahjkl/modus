@@ -1,0 +1,160 @@
+#module ui
+
+#import "std:collections"
+#import "std:render"
+#import "std:text/utf8"
+
+// Round shared edges instead of rounding the widths of adjacent controls.
+pixel :: proc(state: ^Context, coordinate: int) -> int {
+	if state.scale_120 <= 0 || state.scale_120 == 120 do return coordinate
+	value := i128(coordinate) * i128(state.scale_120)
+	return int((value + (60 if value >= 0 else -60)) / 120)
+}
+
+pixel_rect :: proc(state: ^Context, bounds: Rect) -> Rect {
+	if state.scale_120 <= 0 || state.scale_120 == 120 do return bounds
+	return {pixel(state, bounds.left), pixel(state, bounds.top), pixel(state, bounds.right), pixel(state, bounds.bottom)}
+}
+
+@(private)
+clipped :: proc(state: ^Context, bounds: Rect) -> Rect {
+	if state.clips.count == 0 do return bounds
+	clip := state.clips.data[state.clips.count - 1]
+	return {max(bounds.left, clip.left), max(bounds.top, clip.top), min(bounds.right, clip.right), min(bounds.bottom, clip.bottom)}
+}
+
+// Intersect the input and paint regions. Pop only after a successful push.
+push_clip :: proc(state: ^Context, bounds: Rect) -> bool {
+	if state.error != .None do return false
+	state.error = collections.array_append(&state.clips, clipped(state, bounds))
+	return state.error == .None
+}
+
+pop_clip :: proc(state: ^Context) {
+	assert(state.clips.count > 0)
+	state.clips.count -= 1
+}
+
+hovered :: proc(state: ^Context, bounds: Rect) -> bool {
+	return state.popup == 0 && contains(clipped(state, bounds), state.x, state.y)
+}
+
+// Borrow a complete frame for this draw. Input passes never read source pixels.
+blit :: proc(state: ^Context, bounds: Rect, source: render.Image) -> bool {
+	if state.renderer == nil do return true
+	parts: [4]Rect
+	count := regions(state, clipped(state, bounds), &parts)
+
+	for part in parts[:count] {
+		if !render.blit(state.renderer, pixel_rect(state, bounds), pixel_rect(state, part), source) do return false
+	}
+
+	return true
+}
+
+// Only a command crossing an open menu needs to split its clip.
+@(private)
+regions :: proc(state: ^Context, bounds: Rect, output: ^[4]Rect) -> int {
+	panel  := state.popup_bounds
+	left   := max(bounds.left, panel.left)
+	right  := min(bounds.right, panel.right)
+	top    := max(bounds.top, panel.top)
+	bottom := min(bounds.bottom, panel.bottom)
+	if !state.popup_visible || left >= right || top >= bottom {
+		output[0] = bounds
+		return 1
+	}
+	output[0] = {bounds.left, bounds.top, bounds.right, top}
+	output[1] = {bounds.left, bottom, bounds.right, bounds.bottom}
+	output[2] = {bounds.left, top, left, bottom}
+	output[3] = {right, top, bounds.right, bottom}
+	return 4
+}
+
+fill :: proc(state: ^Context, bounds: Rect, color: Color) {
+	if state.renderer == nil do return
+	if !state.popup_visible {
+		render.fill_rectangle(state.renderer, pixel_rect(state, clipped(state, bounds)), color)
+		return
+	}
+	parts: [4]Rect
+	count := regions(state, clipped(state, bounds), &parts)
+
+	for part in parts[:count] do render.fill_rectangle(state.renderer, pixel_rect(state, part), color)
+}
+
+// Clip the visible pixels without changing the gradient endpoints.
+gradient :: proc(state: ^Context, bounds: Rect, first, last: Color, vertical: bool = false) {
+	if state.renderer == nil do return
+	parts: [4]Rect
+	count  := regions(state, clipped(state, bounds), &parts)
+	target := pixel_rect(state, bounds)
+
+	for part in parts[:count] {
+		render.fill_gradient_clipped(state.renderer, target, pixel_rect(state, part), first, last, vertical)
+	}
+}
+
+box :: proc(state: ^Context, bounds: Rect, fill_color: Color, border: Color) {
+	if state.renderer == nil || bounds.left >= bounds.right || bounds.top >= bounds.bottom do return
+	left   := bounds.left + 1
+	right  := bounds.right - 1
+	top    := bounds.top + 1
+	bottom := bounds.bottom - 1
+	if left >= right || top >= bottom {
+		fill(state, bounds, border)
+		return
+	}
+	// Disjoint strips keep the corners at the requested opacity.
+	fill(state, Rect {bounds.left, bounds.top, bounds.right, top}, border)
+	fill(state, Rect {bounds.left, bottom, bounds.right, bounds.bottom}, border)
+	fill(state, Rect {bounds.left, top, left, bottom}, border)
+	fill(state, Rect {right, top, bounds.right, bottom}, border)
+	fill(state, Rect {left, top, right, bottom}, fill_color)
+}
+
+// Draw one line at its top-left corner. The default face is Selawik.
+paint_text :: proc(state: ^Context, clip: Rect, x, y: int, text: string, color: Color, face: ^Typeface = nil) {
+	if state.renderer == nil || clip.left >= clip.right || clip.top >= clip.bottom do return
+	sync_mask_scale(state)
+	scaled := state.scale_120 > 0 && state.scale_120 != 120
+	parts: [4]Rect
+	count := regions(state, clipped(state, clip), &parts)
+
+	for index in 0..<count do parts[index] = pixel_rect(state, parts[index])
+
+	iterator := utf8.decode_grapheme_iterator_make(text)
+	table    := face if face != nil else state.face
+	if table == nil do table = &sans
+	cursor := x
+
+	for cursor < clip.right && iterator.byte_pos < len(text) {
+		cluster, _, _ := utf8.decode_grapheme_iterate(&iterator)
+		glyph         := lookup_glyph(cluster, table, state.glyph_cache)
+		next   := cursor + glyph.advance
+		origin := pixel(state, cursor)
+		row    := y
+		if scaled && glyph.width > 0 {
+			source := glyph.source
+			if len(source.data) == 0 do source = table.source
+			row   = pixel(state, y + source.baseline)
+			glyph = scaled_glyph(state, source, glyph.identifier)
+		}
+		left := origin + glyph.left
+		top  := row + glyph.top
+		if glyph.width > 0 && left + glyph.width > pixel(state, clip.left) {
+			bounds := Rect {left, top, left + glyph.width, top + glyph.height}
+
+			for part in parts[:count] {
+				region := part
+				// A rounded cell advance can leave a fraction of ink in the next cell.
+				if table == &mono {
+					region.left  = max(region.left, origin)
+					region.right = min(region.right, pixel(state, next))
+				}
+				_ = render.draw_mask(state.renderer, bounds, region, glyph.coverage, color)
+			}
+		}
+		cursor = next
+	}
+}

@@ -1,0 +1,93 @@
+#module checker
+
+#import "std:collections"
+#import "std:lang/parser"
+
+Effect_Place :: struct {
+	file: File_Id,
+	node: u32,
+}
+
+Effect_Default :: struct {
+	site:  Effect_Place,
+	field: u32,
+}
+
+// A typed procedure constant can supply defaults that differ from those of its target.
+effect_call_defaults :: proc(p: ^Program, item: Effect_Node, pending: ^collections.Stack(Effect_Node), seen: ^collections.Map(Effect_Default, bool), remaining: ^int = nil) -> bool {
+	file    := &p.files[item.file]
+	call    := file.ast.nodes[item.node]
+	binding := file.node_symbols[item.node]
+	site    := item.default_site
+	if site.node == parser.NO_NODE do site = { item.file, item.node }
+	if binding >= EXPAND_SYMBOL_BASE && binding - EXPAND_SYMBOL_BASE < p.expand_instance_count {
+		instance := &p.expand_instances[binding - EXPAND_SYMBOL_BASE]
+
+		for index in u32(0)..<instance.arg_count {
+			if !effect_spend_work(remaining) do return false
+			argument := &p.expand_args[instance.first_arg + index]
+			// A supplied argument belongs to the caller's file, not to the clone.
+			if argument.arg_node == parser.NO_NODE || argument.arg_file != instance.body_file do continue
+			if !collections.stack_push(pending, Effect_Node { argument.arg_file, argument.arg_node, site }) do return false
+		}
+
+		return true
+	}
+	if binding >= EXPAND_SYMBOL_BASE && binding < USING_FIELD_SYMBOL_BASE do return true
+	if node_sym_is_type(binding) || call.a == parser.NO_NODE do return true
+	type_id := type_unwrap_distinct(p, file.node_types[call.a])
+	if !type_id_valid(p, type_id) do return true
+	signature := &p.types[type_id]
+	if signature.kind != .Proc && signature.kind != .Closure do return true
+	if signature.kind_data.procedure_returns.metadata & PROCEDURE_SIGNATURE_DEFAULT_EXPRESSIONS == 0 do return true
+	parameter_count := signature.field_count
+	if signature.is_c_vararg do parameter_count -= 1
+	if parameter_count == 0 do return true
+
+	comptime_mask := u32(0)
+	if binding != 0 && binding < p.symbol_count && p.symbols[binding].kind == .Proc {
+		comptime_mask = p.symbols[binding].comptime_arg_mask
+	}
+	position := u32(0)
+	argument := call.b
+
+	for raw_index := u32(0); argument != parser.NO_NODE; raw_index += 1 {
+		if !effect_spend_work(remaining) do return false
+		node := file.ast.nodes[argument]
+		if node.kind == .Field_Init do break
+		argument_type := file.node_types[argument]
+		argument       = node.next
+		if (comptime_mask & (u32(1) << raw_index)) != 0 do continue
+		if position >= parameter_count || .Variadic in p.fields[signature.first_field + position].flags do continue
+		argument_type = type_unwrap_distinct(p, argument_type)
+		position     += p.types[argument_type].field_count if p.types[argument_type].kind == .Tuple else u32(1)
+	}
+
+	for index in position..<parameter_count {
+		if !effect_spend_work(remaining) do return false
+		field_index := signature.first_field + index
+		field       := &p.fields[field_index]
+		if .Has_Default not_in field.flags || .Caller_Location in field.flags || .Variadic in field.flags || field.default_node == parser.NO_NODE do continue
+		supplied := false
+
+		for named := argument; named != parser.NO_NODE; named = file.ast.nodes[named].next {
+			name := node_tok_text(p, item.file, file.ast.nodes[named].token)
+			if !effect_spend_work(remaining) do return false
+			if len(name) != len(field.name) do continue
+			if !effect_spend_work(remaining, len(name)) do return false
+			if name == field.name {
+				supplied = true
+				break
+			}
+		}
+
+		if supplied do continue
+		// Nested defaults keep the first omission site so a cycle visits each field once.
+		key := Effect_Default {site, field_index}
+		if _, visited := collections.map_get(seen, key); visited do continue
+		if collections.map_set(seen, key, true) != .None do return false
+		if !collections.stack_push(pending, Effect_Node { field.file_index, field.default_node, site }) do return false
+	}
+
+	return true
+}

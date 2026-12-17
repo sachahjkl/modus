@@ -1,0 +1,127 @@
+#module backend
+
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+#import "../checker"
+
+Stack_Call :: struct {
+	callee:   u32,
+	outgoing: u32,
+	next:     ^Stack_Call,
+}
+
+Stack_Frame :: struct {
+	bytes:   u64,
+	calls:   ^Stack_Call,
+	peak:    u64,
+	deepest: u32,
+	parent:  u32,
+	active:  bool,
+	done:    bool,
+}
+
+// Each worker owns its symbols. The merge checks edges before releasing worker arenas.
+stack_call :: proc(cg: ^Codegen, callee: u32, outgoing: u32) {
+	if cg.stack_frames == nil do return
+	frame         := &cg.stack_frames[cg.proc_symbol]
+	call, failure := memory.new(Stack_Call, memory.arena_allocator(cg.arena))
+	if failure != .None {
+		cg.failed = true
+		return
+	}
+	call^       = Stack_Call {callee, outgoing, frame.calls}
+	frame.calls = call
+}
+
+stack_scratch :: proc(cg: ^Codegen, bytes: u32) {
+	if cg.stack_frames == nil do return
+	frame     := &cg.stack_frames[cg.proc_symbol]
+	frame.peak = max(frame.peak, u64(bytes))
+}
+
+stack_budget_error :: proc(cg: ^Codegen, root: u32, reason: string, diagnostic_id: string) -> bool {
+	p      := cg.program
+	symbol := &p.symbols[root]
+	nodes  := p.files[symbol.file_index].ast.nodes
+	token  := parser.attribute_tokens(nodes, nodes[symbol.decl_node].attribute_metadata).stack_bytes
+	text   := strings.builder_make(0, context.temp_allocator)
+	defer strings.destroy(&text)
+	_, _ = strings.builder_write_string(&text, "the stack budget of ")
+	_, _ = strings.builder_write_u64(&text, p.stack_budgets[root])
+	_, _ = strings.builder_write_string(&text, " bytes ")
+	if len(reason) == 0 {
+		_, _ = strings.builder_write_string(&text, "is below the required ")
+		_, _ = strings.builder_write_u64(&text, cg.stack_frames[root].peak)
+		_, _ = strings.builder_write_string(&text, " bytes")
+	} else {
+		_, _ = strings.builder_write_string(&text, reason)
+	}
+	_, _     = strings.builder_write_string(&text, ": ")
+	current := root
+
+	for current != 0 {
+		_, _   = strings.builder_write_string(&text, p.symbols[current].name)
+		frame := &cg.stack_frames[current]
+		if frame.done {
+			current = frame.deepest
+		} else {
+			if !frame.active || frame.calls == nil do break
+			frame.active = false
+			current      = frame.calls.callee
+		}
+		if current != 0 do _, _ = strings.builder_write_string(&text, " -> ")
+	}
+
+	saved       := p.in_codegen
+	p.in_codegen = false
+	checker.program_error(p, symbol.file_index, token, strings.to_string(&text), diagnostic_id)
+	p.in_codegen = saved
+	return false
+}
+
+// Walk the emitted graph after inlining and devirtualization. Keep each outgoing area with its own callee.
+// Siblings never occupy the stack at the same time.
+verify_stack_budgets :: proc(cg: ^Codegen, reachable: []bool) -> bool {
+	if cg.stack_frames == nil do return true
+	p      := cg.program
+	frames := cg.stack_frames
+
+	for root in u32(1)..<p.symbol_count {
+		if !reachable[root] || checker.contract_flags(p, root) & parser.CONTRACT_STACK == 0 do continue
+		frames[root].parent = 0
+		current := root
+
+		for current != 0 && !frames[current].done {
+			frame       := &frames[current]
+			frame.active = true
+			if frame.bytes == 0 do return stack_budget_error(cg, root, "reaches an unknown frame", "E7002")
+			call := frame.calls
+			if call == nil {
+				frame.peak  += frame.bytes
+				frame.active = false
+				frame.done   = true
+				current      = frame.parent
+				continue
+			}
+			target := call.callee
+			if target == 0 do return stack_budget_error(cg, root, "reaches an unknown indirect call", "E7003")
+			if frames[target].active do return stack_budget_error(cg, root, "reaches a recursive call", "E7004")
+			if !frames[target].done {
+				frames[target].parent = current
+				current = target
+				continue
+			}
+			peak := u64(call.outgoing) + frames[target].peak
+			if peak > frame.peak {
+				frame.peak    = peak
+				frame.deepest = target
+			}
+			frame.calls = call.next
+		}
+
+		if frames[root].peak > p.stack_budgets[root] do return stack_budget_error(cg, root, "", "E7005")
+	}
+
+	return true
+}

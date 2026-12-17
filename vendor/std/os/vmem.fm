@@ -1,15 +1,45 @@
 #module os
 
 #import "std:memory"
+#import "std:sys/allocators"
 
 // Allocates size bytes of zero-initialized read-write virtual memory from the OS.
-memory_allocate :: proc(size: int) -> (bytes: []u8, ok: bool) {
-	return platform_memory_allocate(size)
+memory_allocate :: proc(size: int) -> (bytes: []u8, ok: bool) #allocates {
+	return allocators.memory_allocate(size)
 }
 
 // Releases a memory region previously returned by `memory_allocate`.
 memory_free :: proc(bytes: []u8) -> bool {
-	return platform_memory_free(bytes)
+	return allocators.memory_free(bytes)
+}
+
+// Returns a stateless OS page-backed Allocator using raw `memory_allocate` and `memory_free`.
+page_allocator :: proc() -> Allocator {
+	return allocators.page_allocator()
+}
+
+// Returns the thread-safe segregated size-class slab Allocator backed by OS virtual memory.
+heap_allocator :: proc "contextless" () -> Allocator {
+	return allocators.heap_allocator()
+}
+
+// Keep the public callback identical to the one stored in the allocator.
+temp_allocator_proc :: allocators.temp_allocator_proc
+
+// Returns the default thread-local temporary scratch Allocator.
+temp_allocator :: proc() -> Allocator {
+	return allocators.temp_allocator()
+}
+
+// Rewinds the calling thread's default temporary arena, releasing overflow chunks back to the OS
+// while keeping the base chunk warm for reuse.
+temp_allocator_reset_thread :: proc(location := #caller_location) {
+	allocators.temp_allocator_reset_thread(location)
+}
+
+// Releases every OS virtual memory chunk owned by the calling thread's default temporary arena.
+temp_allocator_destroy_thread :: proc(location := #caller_location) {
+	allocators.temp_allocator_destroy_thread(location)
 }
 
 // Reserves `size` bytes of address space as an arena that gets its pages as it grows. Linux backs a page when it is
@@ -17,7 +47,7 @@ memory_free :: proc(bytes: []u8) -> bool {
 // first allocation. A reservation costs no
 // memory, so a caller reserves for its worst case instead of guessing a limit that the machine can commit.
 arena_reserve :: proc(size: int) -> (arena: memory.Arena, ok: bool) {
-	if size <= 0 do return memory.Arena{}, false
+	if size <= 0 do return memory.Arena {}, false
 	return platform_arena_reserve(size)
 }
 

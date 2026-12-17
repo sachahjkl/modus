@@ -1,11 +1,10 @@
 #module checker
 
-// Thin host filesystem, console, environment, and path adapter backed by
+// Thin host filesystem, environment, and path adapter backed by
 // `std:os`, `std:sys/linux`, and `std:sys/windows`.
 
 #import "base:target"
 #import "std:memory"
-#import "std:os"
 #import "std:strings"
 #import "std:text/utf16"
 #import "std:sys/linux"
@@ -13,48 +12,46 @@
 
 // Linux x86-64 syscall numbers and open/seek flags re-exported from `std:sys/linux`
 // for compiler modules (`src/driver`, `tests/compiler`).
-SYS_READ       :: linux.SYS_READ
-SYS_WRITE      :: linux.SYS_WRITE
-SYS_CLOSE      :: linux.SYS_CLOSE
-SYS_LSEEK      :: linux.SYS_LSEEK
-SYS_MMAP       :: linux.SYS_MMAP
-SYS_MUNMAP     :: linux.SYS_MUNMAP
-SYS_IOCTL      :: linux.SYS_IOCTL
+SYS_READ :: linux.SYS_READ
+SYS_CLOSE :: linux.SYS_CLOSE
+SYS_LSEEK :: linux.SYS_LSEEK
+SYS_MMAP :: linux.SYS_MMAP
+SYS_MUNMAP :: linux.SYS_MUNMAP
 SYS_EXIT_GROUP :: linux.SYS_EXIT_GROUP
 SYS_GETDENTS64 :: linux.SYS_GETDENTS64
-SYS_OPENAT     :: linux.SYS_OPENAT
+SYS_OPENAT :: linux.SYS_OPENAT
 
-AT_FDCWD    :: uintptr(i64(linux.AT_FDCWD))
-O_RDONLY    :: uintptr(u32(linux.O_RDONLY))
-O_WRONLY    :: uintptr(u32(linux.O_WRONLY))
-O_CREAT     :: uintptr(u32(linux.O_CREAT))
-O_TRUNC     :: uintptr(u32(linux.O_TRUNC))
+AT_FDCWD :: uintptr(i64(linux.AT_FDCWD))
+O_RDONLY :: uintptr(u32(linux.O_RDONLY))
+O_WRONLY :: uintptr(u32(linux.O_WRONLY))
+O_CREAT :: uintptr(u32(linux.O_CREAT))
+O_TRUNC :: uintptr(u32(linux.O_TRUNC))
 O_DIRECTORY :: uintptr(u32(linux.O_DIRECTORY))
-O_CLOEXEC   :: uintptr(u32(linux.O_CLOEXEC))
+O_CLOEXEC :: uintptr(u32(linux.O_CLOEXEC))
 
 SEEK_SET :: uintptr(u32(linux.SEEK_SET))
 SEEK_END :: uintptr(u32(linux.SEEK_END))
 
-UTF8_ASCII_MAX          :: u32(0x80)
-UTF8_2BYTE_MAX          :: u32(0x800)
-UTF8_3BYTE_MAX          :: u32(0x10000)
-UTF8_2BYTE_PREFIX       :: u32(0xC0)
-UTF8_3BYTE_PREFIX       :: u32(0xE0)
-UTF8_4BYTE_PREFIX       :: u32(0xF0)
-UTF8_CONT_PREFIX        :: u32(0x80)
-UTF8_CONT_PAYLOAD_MASK  :: u32(0x3F)
-UTF8_2BYTE_LEAD_MASK    :: u32(0x1F)
-UTF8_3BYTE_LEAD_MASK    :: u32(0x0F)
-UTF8_4BYTE_LEAD_MASK    :: u32(0x07)
+UTF8_ASCII_MAX :: u32(0x80)
+UTF8_2BYTE_MAX :: u32(0x800)
+UTF8_3BYTE_MAX :: u32(0x10000)
+UTF8_2BYTE_PREFIX :: u32(0xC0)
+UTF8_3BYTE_PREFIX :: u32(0xE0)
+UTF8_4BYTE_PREFIX :: u32(0xF0)
+UTF8_CONT_PREFIX :: u32(0x80)
+UTF8_CONT_PAYLOAD_MASK :: u32(0x3F)
+UTF8_2BYTE_LEAD_MASK :: u32(0x1F)
+UTF8_3BYTE_LEAD_MASK :: u32(0x0F)
+UTF8_4BYTE_LEAD_MASK :: u32(0x07)
 
-HOST_IO_MAX_CHUNK      :: 0x4000_0000
-FILE_MODE_REGULAR      :: u32(0o644)
-FILE_MODE_EXECUTABLE   :: u32(0o755)
-GETDENTS_BUF_SIZE      :: 16384
+HOST_IO_MAX_CHUNK :: 0x4000_0000
+FILE_MODE_REGULAR :: u32(0o644)
+FILE_MODE_EXECUTABLE :: u32(0o755)
+GETDENTS_BUF_SIZE :: 16384
 DIRENT64_RECLEN_OFFSET :: 16
-DIRENT64_TYPE_OFFSET   :: 18
-DIRENT64_NAME_OFFSET   :: 19
-FM_LIST_INITIAL_CAP    :: 64
+DIRENT64_TYPE_OFFSET :: 18
+DIRENT64_NAME_OFFSET :: 19
+FM_LIST_INITIAL_CAP :: 64
 
 Dir_Entry_Kind :: enum u8 {
 	Regular   = 0,
@@ -74,7 +71,7 @@ win_utf8_to_utf16 :: proc(arena: ^memory.Arena, text: string, norm_sep: bool = t
 	units, encode_error := utf16.encode_alloc(text, memory.arena_allocator(arena))
 	if encode_error != .None do return nil, 0, false
 	if norm_sep {
-		for index in 0 ..< len(units) {
+		for index in 0..<len(units) {
 			if units[index] == '/' do units[index] = '\\'
 		}
 	}
@@ -99,7 +96,7 @@ sys_get_env :: proc(arena: ^memory.Arena, name: string) -> (value: string, ok: b
 		raw, aok := memory.arena_allocate_bytes(arena, int(needed + 1) * size_of(u16), align_of(u16))
 		if !aok do return "", false
 		wbuf := ([^]u16)(raw_data(raw))[:needed + 1]
-		got := windows.GetEnvironmentVariableW(wname, windows.wstring(raw_data(wbuf)), needed)
+		got  := windows.GetEnvironmentVariableW(wname, windows.wstring(raw_data(wbuf)), needed)
 		if got == 0 || got >= needed do return "", false
 		wbuf[got] = 0
 		return win_utf16_to_utf8(arena, windows.wstring(raw_data(wbuf)))
@@ -110,52 +107,18 @@ sys_get_env :: proc(arena: ^memory.Arena, name: string) -> (value: string, ok: b
 	}
 }
 
-@(private = "file")
-g_win_console_utf8_ready: bool
-
-// Writes text directly to standard output (fd=1) or standard error (fd=2).
-sys_write_fd :: proc(fd: uintptr, text: string) {
-	bytes := transmute([]u8)text
-	#if target.OS == .Windows {
-		if !g_win_console_utf8_ready {
-			g_win_console_utf8_ready = true
-			_ = windows.SetConsoleOutputCP(windows.CP_UTF8)
-			_ = windows.SetConsoleCP(windows.CP_UTF8)
-		}
-		std_dev := windows.STD_OUTPUT_HANDLE if fd == 1 else windows.STD_ERROR_HANDLE
-		handle := windows.GetStdHandle(std_dev)
-		if !windows.handle_valid(handle) do return
-		offset := 0
-		for offset < len(bytes) {
-			chunk := len(bytes) - offset
-			if chunk > HOST_IO_MAX_CHUNK do chunk = HOST_IO_MAX_CHUNK
-			written: windows.DWORD = 0
-			if !bool(windows.WriteFile(handle, rawptr(uintptr(raw_data(bytes)) + uintptr(offset)), u32(chunk), &written, nil)) || written == 0 {
-				break
-			}
-			offset += int(written)
-		}
-	} else {
-		offset := 0
-		for offset < len(bytes) {
-			res := linux.write_bytes(i32(fd), bytes[offset:])
-			if res <= 0 do break
-			offset += int(res)
-		}
-	}
-}
-
 // Allocates a NUL-terminated copy of path in arena.
 path_cstr :: proc(arena: ^memory.Arena, path: string) -> (ptr: [^]u8, ok: bool) {
 	bytes, alloc_ok := memory.arena_allocate_bytes(arena, len(path) + 1, 1)
 	if !alloc_ok do return nil, false
-	_ = memory.bytes_copy(bytes[:len(path)], transmute([]u8)path)
+	_ = memory.bytes_copy(bytes[:len(path)], transmute([]u8) path)
 	bytes[len(path)] = 0
 	return raw_data(bytes), true
 }
 
-// Reads an entire file from disk into arena.
-sys_read_file :: proc(arena: ^memory.Arena, path: string) -> (bytes: []u8, ok: bool) {
+// Reads an entire file into arena. A nonnegative limit rejects larger files before allocation.
+@(contract = "blocking")
+sys_read_file :: proc(arena: ^memory.Arena, path: string, limit: i64 = -1) -> (bytes: []u8, ok: bool) {
 	#if target.OS == .Windows {
 		wpath, _, wok := win_utf8_to_utf16(arena, path, true)
 		if !wok do return nil, false
@@ -170,7 +133,7 @@ sys_read_file :: proc(arena: ^memory.Arena, path: string) -> (bytes: []u8, ok: b
 		)
 		if !windows.handle_valid(handle) do return nil, false
 		file_size: windows.LARGE_INTEGER = 0
-		if !bool(windows.GetFileSizeEx(handle, &file_size)) || i64(file_size) < 0 {
+		if !bool(windows.GetFileSizeEx(handle, &file_size)) || i64(file_size) < 0 || (limit >= 0 && i64(file_size) > limit) {
 			_ = windows.CloseHandle(handle)
 			return nil, false
 		}
@@ -181,25 +144,28 @@ sys_read_file :: proc(arena: ^memory.Arena, path: string) -> (bytes: []u8, ok: b
 			return nil, false
 		}
 		done := 0
+
 		for done < size {
 			chunk := size - done
 			if chunk > HOST_IO_MAX_CHUNK do chunk = HOST_IO_MAX_CHUNK
-			got: windows.DWORD = 0
+			got: windows.DWORD
 			if !bool(windows.ReadFile(handle, rawptr(uintptr(raw_data(buffer)) + uintptr(done)), u32(chunk), &got, nil)) || got == 0 {
 				_ = windows.CloseHandle(handle)
 				return nil, false
 			}
 			done += int(got)
 		}
+
 		_ = windows.CloseHandle(handle)
 		return buffer, true
 	} else {
 		cpath, cok := path_cstr(arena, path)
 		if !cok do return nil, false
-		fd := linux.file_open(cpath, linux.O_RDONLY | linux.O_CLOEXEC, 0)
+		// Reject pipes at the seek below without waiting for a writer at open.
+		fd := linux.file_open(cpath, linux.O_RDONLY | linux.O_CLOEXEC | linux.O_NONBLOCK, 0)
 		if fd < 0 do return nil, false
 		size := linux.file_seek(i32(fd), 0, linux.SEEK_END)
-		if size < 0 {
+		if size < 0 || (limit >= 0 && size > limit) {
 			_ = linux.file_close(i32(fd))
 			return nil, false
 		}
@@ -209,7 +175,11 @@ sys_read_file :: proc(arena: ^memory.Arena, path: string) -> (bytes: []u8, ok: b
 			_ = linux.file_close(i32(fd))
 			return nil, false
 		}
+		#if target.OS == .Linux {
+			if len(buffer) >= 2 * HUGE_PAGE_SIZE_BYTES do advise_huge_pages(raw_data(buffer), 0, len(buffer))
+		}
 		done := 0
+
 		for done < int(size) {
 			got := linux.read_bytes(i32(fd), buffer[done:])
 			if got <= 0 {
@@ -218,6 +188,7 @@ sys_read_file :: proc(arena: ^memory.Arena, path: string) -> (bytes: []u8, ok: b
 			}
 			done += int(got)
 		}
+
 		_ = linux.file_close(i32(fd))
 		return buffer, true
 	}
@@ -231,6 +202,7 @@ sys_write_file :: proc(arena: ^memory.Arena, path: string, data: []u8, executabl
 // Writes `data` to the file `path`, which it replaces (with the mode 0755 on Linux when `executable`), and gives why the
 // system refused, or "" when it wrote: a writer names the file and the reason (`codegen.output_file_write`). Until
 // 2026-12-10 a refusal had no reason, so a build that wrote over a running program failed with no error.
+@(contract = "blocking")
 sys_write_file_failure :: proc(arena: ^memory.Arena, path: string, data: []u8, executable: bool) -> string {
 	#if target.OS == .Windows {
 		_ = executable
@@ -247,17 +219,19 @@ sys_write_file_failure :: proc(arena: ^memory.Arena, path: string, data: []u8, e
 		)
 		if !windows.handle_valid(handle) do return write_failure_windows(arena, windows.GetLastError())
 		done := 0
+
 		for done < len(data) {
 			chunk := len(data) - done
 			if chunk > HOST_IO_MAX_CHUNK do chunk = HOST_IO_MAX_CHUNK
-			written: windows.DWORD = 0
+			written: windows.DWORD
 			if !bool(windows.WriteFile(handle, rawptr(uintptr(raw_data(data)) + uintptr(done)), u32(chunk), &written, nil)) || written == 0 {
 				failure := write_failure_windows(arena, windows.GetLastError())
-				_ = windows.CloseHandle(handle)
+				_        = windows.CloseHandle(handle)
 				return failure
 			}
 			done += int(written)
 		}
+
 		_ = windows.CloseHandle(handle)
 		return ""
 	} else {
@@ -266,16 +240,18 @@ sys_write_file_failure :: proc(arena: ^memory.Arena, path: string, data: []u8, e
 		mode := FILE_MODE_REGULAR
 		if executable do mode = FILE_MODE_EXECUTABLE
 		fd := linux.file_open(cpath, linux.O_WRONLY | linux.O_CREAT | linux.O_TRUNC | linux.O_CLOEXEC, mode)
-		if fd < 0 do return write_failure_linux(arena, -i64(fd))
+		if fd < 0 do return write_failure_linux(arena, -fd)
 		done := 0
+
 		for done < len(data) {
 			written := linux.write_bytes(i32(fd), data[done:])
 			if written <= 0 {
 				_ = linux.file_close(i32(fd))
-				return write_failure_linux(arena, -i64(written)) if written < 0 else "the system wrote no byte"
+				return write_failure_linux(arena, -written) if written < 0 else "the system wrote no byte"
 			}
 			done += int(written)
 		}
+
 		_ = linux.file_close(i32(fd))
 		if executable {
 			_ = linux.file_mode_set(cpath, FILE_MODE_EXECUTABLE)
@@ -288,7 +264,7 @@ sys_write_file_failure :: proc(arena: ^memory.Arena, path: string, data: []u8, e
 @(private = "file")
 write_failure_linux :: proc(arena: ^memory.Arena, code: i64) -> string {
 	switch code {
-	case 2:  return "its folder does not exist"
+	case 2: return "its folder does not exist"
 	case 13: return "the system denies the access"
 	case 17: return "it exists and cannot be replaced"
 	case 20: return "a part of its folder is a file"
@@ -307,9 +283,9 @@ write_failure_linux :: proc(arena: ^memory.Arena, code: i64) -> string {
 @(private = "file")
 write_failure_windows :: proc(arena: ^memory.Arena, code: u32) -> string {
 	switch code {
-	case 3:   return "its folder does not exist"
-	case 5:   return "the system denies the access"
-	case 32:  return "a running program holds it"
+	case 3: return "its folder does not exist"
+	case 5: return "the system denies the access"
+	case 32: return "a running program holds it"
 	case 39, 112: return "the disk is full"
 	case 206: return "its name is too long"
 	}
@@ -319,25 +295,30 @@ write_failure_windows :: proc(arena: ^memory.Arena, code: u32) -> string {
 @(private = "file")
 write_failure_number :: proc(arena: ^memory.Arena, code: i64) -> string {
 	builder := strings.builder_make(0, memory.arena_allocator(arena))
-	_, _ = strings.builder_write_string(&builder, "the system refused it with the error ")
+	_, _     = strings.builder_write_string(&builder, "the system refused it with the error ")
 	digits: [20]u8
 	count := 0
 	value := u64(code) if code >= 0 else u64(-code)
+
 	for {
 		digits[count] = u8('0') + u8(value % 10)
-		count += 1
-		value /= 10
+		count        += 1
+		value        /= 10
 		if value == 0 do break
 	}
+
 	if code < 0 do _ = strings.builder_write_byte(&builder, '-')
+
 	for count > 0 {
 		count -= 1
-		_ = strings.builder_write_byte(&builder, digits[count])
+		_      = strings.builder_write_byte(&builder, digits[count])
 	}
+
 	return strings.to_string(&builder)
 }
 
 // Lists all `.fm` filenames in folder, sorted deterministically by raw UTF-8 bytes.
+@(contract = "blocking")
 sys_list_fm_files :: proc(arena: ^memory.Arena, folder: string) -> (names: []string, ok: bool) {
 	#if target.OS == .Windows {
 		wdir, _, wdok := win_utf8_to_utf16(arena, folder, true)
@@ -346,7 +327,7 @@ sys_list_fm_files :: proc(arena: ^memory.Arena, folder: string) -> (names: []str
 		if attrs == windows.INVALID_FILE_ATTRIBUTES || (attrs & windows.FILE_ATTRIBUTE_DIRECTORY) == 0 {
 			return nil, false
 		}
-		pattern := path_join(arena, folder, "*.fm")
+		pattern       := path_join(arena, folder, "*.fm")
 		wpat, _, wpok := win_utf8_to_utf16(arena, pattern, true)
 		if !wpok do return nil, false
 
@@ -354,7 +335,7 @@ sys_list_fm_files :: proc(arena: ^memory.Arena, folder: string) -> (names: []str
 		list_bytes, lb_ok := memory.arena_allocate_bytes(arena, list_cap * size_of(string), align_of(string))
 		if !lb_ok do return nil, false
 		result := ([^]string)(raw_data(list_bytes))[:list_cap]
-		count := 0
+		count  := 0
 
 		find_data: windows.WIN32_FIND_DATAW
 		handle := windows.FindFirstFileW(wpat, &find_data)
@@ -364,6 +345,7 @@ sys_list_fm_files :: proc(arena: ^memory.Arena, folder: string) -> (names: []str
 			}
 			return nil, false
 		}
+
 		for {
 			if (find_data.dwFileAttributes & windows.FILE_ATTRIBUTE_DIRECTORY) == 0 {
 				entry_name, decoded_ok := win_utf16_to_utf8(arena, windows.wstring(&find_data.cFileName[0]))
@@ -380,27 +362,33 @@ sys_list_fm_files :: proc(arena: ^memory.Arena, folder: string) -> (names: []str
 							return nil, false
 						}
 						next := ([^]string)(raw_data(nb))[:new_cap]
-						for ci in 0 ..< count do next[ci] = result[ci]
-						result = next
+
+						for ci in 0..<count do next[ci] = result[ci]
+
+						result   = next
 						list_cap = new_cap
 					}
 					result[count] = entry_name
-					count += 1
+					count        += 1
 				}
 			}
 			if !bool(windows.FindNextFileW(handle, &find_data)) do break
 		}
+
 		_ = windows.FindClose(handle)
 
 		for i := 1; i < count; i += 1 {
 			key := result[i]
-			j := i
-			for j > 0 && memory.bytes_compare(transmute([]u8)result[j - 1], transmute([]u8)key) > 0 {
+			j   := i
+
+			for j > 0 && memory.bytes_compare(transmute([]u8) result[j - 1], transmute([]u8) key) > 0 {
 				result[j] = result[j - 1]
-				j -= 1
+				j        -= 1
 			}
+
 			result[j] = key
 		}
+
 		return result[:count], true
 	} else {
 		cpath, cok := path_cstr(arena, folder)
@@ -410,14 +398,14 @@ sys_list_fm_files :: proc(arena: ^memory.Arena, folder: string) -> (names: []str
 
 		// Allocate 16 KiB dirent buffer and dynamically growing `.fm` filename list.
 		dir_buf, db_ok := memory.arena_allocate_bytes(arena, GETDENTS_BUF_SIZE, 8)
-		list_cap := FM_LIST_INITIAL_CAP
+		list_cap       := FM_LIST_INITIAL_CAP
 		list_bytes, lb_ok := memory.arena_allocate_bytes(arena, list_cap * size_of(string), align_of(string))
 		if !db_ok || !lb_ok {
 			_ = linux.file_close(i32(fd))
 			return nil, false
 		}
 		result := ([^]string)(raw_data(list_bytes))[:list_cap]
-		count := 0
+		count  := 0
 
 		for {
 			nread := linux.getdents64(i32(fd), dir_buf)
@@ -427,15 +415,18 @@ sys_list_fm_files :: proc(arena: ^memory.Arena, folder: string) -> (names: []str
 			}
 			if nread == 0 do break
 			pos := 0
+
 			for pos < int(nread) {
 				// Linux struct linux_dirent64: d_ino(8), d_off(8), d_reclen(2), d_type(1), d_name[]
 				reclen := int(dir_buf[pos + DIRENT64_RECLEN_OFFSET]) | (int(dir_buf[pos + DIRENT64_RECLEN_OFFSET + 1]) << 8)
 				if reclen <= 0 do break
 				name_start := pos + DIRENT64_NAME_OFFSET
-				name_end := name_start
+				name_end   := name_start
+
 				for name_end < pos + reclen && dir_buf[name_end] != 0 {
 					name_end += 1
 				}
+
 				entry_name := transmute(string)(dir_buf[name_start:name_end])
 				if strings.has_suffix(entry_name, ".fm") {
 					cloned, cloned_ok := memory.arena_clone_string(arena, entry_name)
@@ -451,28 +442,34 @@ sys_list_fm_files :: proc(arena: ^memory.Arena, folder: string) -> (names: []str
 							return nil, false
 						}
 						next := ([^]string)(raw_data(nb))[:new_cap]
-						for ci in 0 ..< count do next[ci] = result[ci]
-						result = next
+
+						for ci in 0..<count do next[ci] = result[ci]
+
+						result   = next
 						list_cap = new_cap
 					}
 					result[count] = cloned
-					count += 1
+					count        += 1
 				}
 				pos += reclen
 			}
 		}
+
 		_ = linux.file_close(i32(fd))
 
 		// Deterministic insertion sort by raw UTF-8 byte order.
 		for i := 1; i < count; i += 1 {
 			key := result[i]
-			j := i
-			for j > 0 && memory.bytes_compare(transmute([]u8)result[j - 1], transmute([]u8)key) > 0 {
+			j   := i
+
+			for j > 0 && memory.bytes_compare(transmute([]u8) result[j - 1], transmute([]u8) key) > 0 {
 				result[j] = result[j - 1]
-				j -= 1
+				j        -= 1
 			}
+
 			result[j] = key
 		}
+
 		return result[:count], true
 	}
 }
@@ -480,15 +477,16 @@ sys_list_fm_files :: proc(arena: ^memory.Arena, folder: string) -> (names: []str
 @(private)
 sort_dir_entries_sift_down :: proc(entries: []Dir_Entry, root_index: int, limit: int) {
 	current := root_index
+
 	for {
 		left := current * 2 + 1
 		if left >= limit do break
 		largest := current
-		if memory.bytes_compare(transmute([]u8)entries[left].name, transmute([]u8)entries[largest].name) > 0 {
+		if memory.bytes_compare(transmute([]u8) entries[left].name, transmute([]u8) entries[largest].name) > 0 {
 			largest = left
 		}
 		right := left + 1
-		if right < limit && memory.bytes_compare(transmute([]u8)entries[right].name, transmute([]u8)entries[largest].name) > 0 {
+		if right < limit && memory.bytes_compare(transmute([]u8) entries[right].name, transmute([]u8) entries[largest].name) > 0 {
 			largest = right
 		}
 		if largest == current do break
@@ -503,12 +501,14 @@ sort_dir_entries_sift_down :: proc(entries: []Dir_Entry, root_index: int, limit:
 sort_dir_entries :: proc(entries: []Dir_Entry) {
 	count := len(entries)
 	if count < 2 do return
+
 	for index := count / 2 - 1; index >= 0; index -= 1 {
 		sort_dir_entries_sift_down(entries, index, count)
 	}
+
 	for end := count - 1; end > 0; end -= 1 {
-		saved := entries[0]
-		entries[0] = entries[end]
+		saved       := entries[0]
+		entries[0]   = entries[end]
 		entries[end] = saved
 		sort_dir_entries_sift_down(entries, 0, end)
 	}
@@ -516,6 +516,7 @@ sort_dir_entries :: proc(entries: []Dir_Entry) {
 
 // Lists all direct child entries in folder (excluding `.` and `..`) with their entry kind,
 // sorted deterministically in raw UTF-8 byte order.
+@(contract = "blocking")
 sys_list_dir_entries :: proc(arena: ^memory.Arena, folder: string) -> (entries: []Dir_Entry, ok: bool) {
 	#if target.OS == .Windows {
 		wdir, _, wdok := win_utf8_to_utf16(arena, folder, true)
@@ -524,7 +525,7 @@ sys_list_dir_entries :: proc(arena: ^memory.Arena, folder: string) -> (entries: 
 		if attrs == windows.INVALID_FILE_ATTRIBUTES || (attrs & windows.FILE_ATTRIBUTE_DIRECTORY) == 0 {
 			return nil, false
 		}
-		pattern := path_join(arena, folder, "*")
+		pattern       := path_join(arena, folder, "*")
 		wpat, _, wpok := win_utf8_to_utf16(arena, pattern, true)
 		if !wpok do return nil, false
 
@@ -532,7 +533,7 @@ sys_list_dir_entries :: proc(arena: ^memory.Arena, folder: string) -> (entries: 
 		list_bytes, lb_ok := memory.arena_allocate_bytes(arena, list_cap * size_of(Dir_Entry), align_of(Dir_Entry))
 		if !lb_ok do return nil, false
 		result := ([^]Dir_Entry)(raw_data(list_bytes))[:list_cap]
-		count := 0
+		count  := 0
 
 		find_data: windows.WIN32_FIND_DATAW
 		handle := windows.FindFirstFileW(wpat, &find_data)
@@ -542,6 +543,7 @@ sys_list_dir_entries :: proc(arena: ^memory.Arena, folder: string) -> (entries: 
 			}
 			return nil, false
 		}
+
 		for {
 			entry_name, decoded_ok := win_utf16_to_utf8(arena, windows.wstring(&find_data.cFileName[0]))
 			if !decoded_ok {
@@ -563,15 +565,18 @@ sys_list_dir_entries :: proc(arena: ^memory.Arena, folder: string) -> (entries: 
 						return nil, false
 					}
 					next := ([^]Dir_Entry)(raw_data(nb))[:new_cap]
-					for ci in 0 ..< count do next[ci] = result[ci]
-					result = next
+
+					for ci in 0..<count do next[ci] = result[ci]
+
+					result   = next
 					list_cap = new_cap
 				}
-				result[count] = Dir_Entry{name = entry_name, kind = kind}
-				count += 1
+				result[count] = Dir_Entry {name = entry_name, .kind}
+				count        += 1
 			}
 			if !bool(windows.FindNextFileW(handle, &find_data)) do break
 		}
+
 		_ = windows.FindClose(handle)
 		sort_dir_entries(result[:count])
 		return result[:count], true
@@ -582,14 +587,14 @@ sys_list_dir_entries :: proc(arena: ^memory.Arena, folder: string) -> (entries: 
 		if fd < 0 do return nil, false
 
 		dir_buf, db_ok := memory.arena_allocate_bytes(arena, GETDENTS_BUF_SIZE, 8)
-		list_cap := FM_LIST_INITIAL_CAP
+		list_cap       := FM_LIST_INITIAL_CAP
 		list_bytes, lb_ok := memory.arena_allocate_bytes(arena, list_cap * size_of(Dir_Entry), align_of(Dir_Entry))
 		if !db_ok || !lb_ok {
 			_ = linux.file_close(i32(fd))
 			return nil, false
 		}
 		result := ([^]Dir_Entry)(raw_data(list_bytes))[:list_cap]
-		count := 0
+		count  := 0
 
 		for {
 			nread := linux.getdents64(i32(fd), dir_buf)
@@ -599,15 +604,18 @@ sys_list_dir_entries :: proc(arena: ^memory.Arena, folder: string) -> (entries: 
 			}
 			if nread == 0 do break
 			pos := 0
+
 			for pos < int(nread) {
 				reclen := int(dir_buf[pos + DIRENT64_RECLEN_OFFSET]) | (int(dir_buf[pos + DIRENT64_RECLEN_OFFSET + 1]) << 8)
 				if reclen <= 0 do break
-				dtype := dir_buf[pos + DIRENT64_TYPE_OFFSET]
+				dtype      := dir_buf[pos + DIRENT64_TYPE_OFFSET]
 				name_start := pos + DIRENT64_NAME_OFFSET
-				name_end := name_start
+				name_end   := name_start
+
 				for name_end < pos + reclen && dir_buf[name_end] != 0 {
 					name_end += 1
 				}
+
 				entry_name := transmute(string)(dir_buf[name_start:name_end])
 				if entry_name != "." && entry_name != ".." {
 					kind := Dir_Entry_Kind.Other
@@ -618,8 +626,8 @@ sys_list_dir_entries :: proc(arena: ^memory.Arena, folder: string) -> (entries: 
 					} else if dtype == linux.DT_LNK {
 						kind = .Symlink
 					} else if dtype == linux.DT_UNKNOWN {
-						stat_mark := memory.arena_mark(arena)
-						child_path := path_join(arena, folder, entry_name)
+						stat_mark        := memory.arena_mark(arena)
+						child_path       := path_join(arena, folder, entry_name)
 						child_cstr, ccok := path_cstr(arena, child_path)
 						if ccok {
 							status: linux.File_Status
@@ -649,16 +657,19 @@ sys_list_dir_entries :: proc(arena: ^memory.Arena, folder: string) -> (entries: 
 							return nil, false
 						}
 						next := ([^]Dir_Entry)(raw_data(nb))[:new_cap]
-						for ci in 0 ..< count do next[ci] = result[ci]
-						result = next
+
+						for ci in 0..<count do next[ci] = result[ci]
+
+						result   = next
 						list_cap = new_cap
 					}
-					result[count] = Dir_Entry{name = cloned, kind = kind}
-					count += 1
+					result[count] = Dir_Entry {name = cloned, .kind}
+					count        += 1
 				}
 				pos += reclen
 			}
 		}
+
 		_ = linux.file_close(i32(fd))
 		sort_dir_entries(result[:count])
 		return result[:count], true
@@ -682,10 +693,12 @@ path_is_absolute :: proc(path: string) -> bool {
 }
 
 path_last_sep :: proc(path: string) -> int {
-	bytes := transmute([]u8)path
+	bytes := transmute([]u8) path
+
 	for i := len(bytes) - 1; i >= 0; i -= 1 {
 		if path_is_sep(bytes[i]) do return i
 	}
+
 	return -1
 }
 
@@ -704,40 +717,50 @@ path_join :: proc(arena: ^memory.Arena, base: string, child: string) -> string {
 	if len(base) == 0 || base == "." do return child
 	if path_is_absolute(child) do return child
 	builder := strings.builder_make(0, memory.arena_allocator(arena))
-	_, _ = strings.builder_write_string(&builder, base)
+	_, _     = strings.builder_write_string(&builder, base)
 	if !path_is_sep(base[len(base) - 1]) do _ = strings.builder_write_byte(&builder, '/')
 	_, _ = strings.builder_write_string(&builder, child)
 	return strings.to_string(&builder)
 }
 
 path_normalize :: proc(arena: ^memory.Arena, path: string) -> string {
+	if len(path) != 0 && path[len(path) - 1] != '/' &&
+	strings.index_byte(path, '.') < 0 && strings.index_byte(path, '\\') < 0 && strings.index(path, "//") < 0 {
+		if copy, ok := memory.arena_clone_string(arena, path); ok do return copy
+	}
+	return path_normalize_components(arena, path)
+}
+
+@(private = "file")
+path_normalize_components :: proc(arena: ^memory.Arena, path: string) -> string {
 	parts_storage: [64]string
-	parts := parts_storage[:]
-	part_count := 0
-	bytes := transmute([]u8)path
-	prefix_end := 0
-	has_drive := path_has_drive_prefix(path)
+	parts        := parts_storage[:]
+	part_count   := 0
+	bytes        := transmute([]u8) path
+	prefix_end   := 0
+	has_drive    := path_has_drive_prefix(path)
 	drive_prefix := ""
-	is_unc := false
-	absolute := false
+	is_unc       := false
+	absolute     := false
 
 	if has_drive {
 		drive_prefix = path[:2]
-		prefix_end = 2
+		prefix_end   = 2
 		if len(bytes) > 2 && path_is_sep(bytes[2]) {
-			absolute = true
+			absolute   = true
 			prefix_end = 3
 		}
 	} else if len(bytes) >= 2 && path_is_sep(bytes[0]) && path_is_sep(bytes[1]) {
-		is_unc = true
-		absolute = true
+		is_unc     = true
+		absolute   = true
 		prefix_end = 2
 	} else if len(bytes) > 0 && path_is_sep(bytes[0]) {
-		absolute = true
+		absolute   = true
 		prefix_end = 1
 	}
 
 	start := prefix_end
+
 	for index := prefix_end; index <= len(bytes); index += 1 {
 		if index == len(bytes) || path_is_sep(bytes[index]) {
 			part := path[start:index]
@@ -752,13 +775,15 @@ path_normalize :: proc(arena: ^memory.Arena, path: string) -> string {
 						raw, ok := memory.arena_allocate_bytes(arena, new_cap * size_of(string), align_of(string))
 						if ok {
 							next := ([^]string)(raw_data(raw))[:new_cap]
-							for i in 0 ..< part_count do next[i] = parts[i]
+
+							for i in 0..<part_count do next[i] = parts[i]
+
 							parts = next
 						}
 					}
 					if part_count < len(parts) {
 						parts[part_count] = part
-						part_count += 1
+						part_count       += 1
 					}
 				}
 			} else {
@@ -767,18 +792,21 @@ path_normalize :: proc(arena: ^memory.Arena, path: string) -> string {
 					raw, ok := memory.arena_allocate_bytes(arena, new_cap * size_of(string), align_of(string))
 					if ok {
 						next := ([^]string)(raw_data(raw))[:new_cap]
-						for i in 0 ..< part_count do next[i] = parts[i]
+
+						for i in 0..<part_count do next[i] = parts[i]
+
 						parts = next
 					}
 				}
 				if part_count < len(parts) {
 					parts[part_count] = part
-					part_count += 1
+					part_count       += 1
 				}
 			}
 			start = index + 1
 		}
 	}
+
 	builder := strings.builder_make(0, memory.arena_allocator(arena))
 	if is_unc {
 		_, _ = strings.builder_write_string(&builder, "//")
@@ -788,10 +816,12 @@ path_normalize :: proc(arena: ^memory.Arena, path: string) -> string {
 	} else if absolute {
 		_ = strings.builder_write_byte(&builder, '/')
 	}
-	for i in 0 ..< part_count {
+
+	for i in 0..<part_count {
 		if i > 0 do _ = strings.builder_write_byte(&builder, '/')
 		_, _ = strings.builder_write_string(&builder, parts[i])
 	}
+
 	out := strings.to_string(&builder)
 	if len(out) == 0 do return "."
 	return out
@@ -806,38 +836,40 @@ path_relative :: proc(arena: ^memory.Arena, folder: string, path: string) -> (re
 	if path_has_drive_prefix(folder) != path_has_drive_prefix(path) do return "", false
 	if path_has_drive_prefix(folder) && folder[0] != path[0] do return "", false
 	folder_rest := "" if folder == "." else folder
-	path_rest := "" if path == "." else path
+	path_rest   := "" if path == "." else path
+
 	// Drop the components that both start with.
 	for len(folder_rest) > 0 && len(path_rest) > 0 {
 		folder_end := 0
+
 		for folder_end < len(folder_rest) && !path_is_sep(folder_rest[folder_end]) do folder_end += 1
+
 		path_end := 0
+
 		for path_end < len(path_rest) && !path_is_sep(path_rest[path_end]) do path_end += 1
+
 		if folder_rest[:folder_end] != path_rest[:path_end] do break
 		folder_rest = folder_rest[min(folder_end + 1, len(folder_rest)):]
-		path_rest = path_rest[min(path_end + 1, len(path_rest)):]
+		path_rest   = path_rest[min(path_end + 1, len(path_rest)):]
 	}
+
 	builder := strings.builder_make(0, memory.arena_allocator(arena))
+
 	for len(folder_rest) > 0 {
 		end := 0
+
 		for end < len(folder_rest) && !path_is_sep(folder_rest[end]) do end += 1
+
 		if folder_rest[:end] == ".." do return "", false
 		if strings.builder_len(&builder) > 0 do _ = strings.builder_write_byte(&builder, '/')
-		_, _ = strings.builder_write_string(&builder, "..")
+		_, _        = strings.builder_write_string(&builder, "..")
 		folder_rest = folder_rest[min(end + 1, len(folder_rest)):]
 	}
+
 	if len(path_rest) > 0 {
 		if strings.builder_len(&builder) > 0 do _ = strings.builder_write_byte(&builder, '/')
 		_, _ = strings.builder_write_string(&builder, path_rest)
 	}
 	if strings.builder_len(&builder) == 0 do return ".", true
 	return strings.to_string(&builder), true
-}
-
-stdout_is_terminal :: proc() -> bool {
-	return os.stream_is_terminal(.Output)
-}
-
-stderr_is_terminal :: proc() -> bool {
-	return os.stream_is_terminal(.Error)
 }

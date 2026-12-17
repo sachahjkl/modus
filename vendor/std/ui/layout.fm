@@ -1,0 +1,187 @@
+#module ui
+
+#import "std:math"
+
+Row :: struct {
+	bounds: Rect,
+	gap:    int,
+}
+
+// Advance from left to right, stopping at the edge of the row.
+column :: proc(row: ^Row, width: int = 80) -> Rect {
+	bounds         := row.bounds
+	bounds.right    = min(bounds.right, bounds.left + max(0, width))
+	row.bounds.left = min(row.bounds.right, bounds.right + row.gap)
+	return bounds
+}
+
+Grid :: struct {
+	bounds: Rect,
+	columns, rows, gap: int,
+}
+
+@(private)
+cell_span :: proc(start, stop, index, count, gap: int) -> (int, int) {
+	length  := max(0, stop - start)
+	spacing := min(max(0, gap), length / max(1, count - 1))
+	space   := length - (count - 1) * spacing
+	// Round boundaries instead of widths so the last cell ends at the far edge.
+	base := start + index * spacing
+	return base + scale_position(index, space, count), base + scale_position(index + 1, space, count)
+}
+
+@(private)
+scale_position :: proc(position, extent, total: int) -> int {
+	return int(i128(position) * i128(extent) / i128(total))
+}
+
+// Both indices start at zero. An index outside the grid gives an empty rectangle.
+cell :: proc(grid: Grid, column, row: int) -> Rect {
+	if column < 0 || column >= grid.columns || row < 0 || row >= grid.rows do return {}
+	left, right := cell_span(grid.bounds.left, grid.bounds.right, column, grid.columns, grid.gap)
+	top, bottom := cell_span(grid.bounds.top, grid.bounds.bottom, row, grid.rows, grid.gap)
+	return {left, top, right, bottom}
+}
+
+Axis :: enum { Horizontal, Vertical }
+
+@(private)
+adjust_position :: proc(state: ^Context, axis: Axis, position: ^int, minimum, maximum, step: int) {
+	event := state.event
+	if event.modifiers != {} && event.modifiers != { .Shift } do return
+	decrease := Key.Left if axis == .Horizontal else Key.Up
+	increase := Key.Right if axis == .Horizontal else Key.Down
+	amount   := step * 10 if .Shift in event.modifiers else step
+	switch event.key {
+	case .Home: position^ = minimum
+	case .End: position^ = maximum
+	case decrease: position^ = max(minimum, position^ - amount)
+	case increase: position^ += min(amount, maximum - position^)
+	case: return
+	}
+	state.consumed = true
+}
+
+@(private)
+split_panels :: proc(bounds: Rect, axis: Axis, position, thickness: int) -> (Rect, Rect, Rect) {
+	first  := bounds
+	handle := bounds
+	second := bounds
+	if axis == .Horizontal {
+		first.right  = bounds.left + position
+		handle.left  = first.right
+		handle.right = handle.left + thickness
+		second.left  = handle.right
+	} else {
+		first.bottom  = bounds.top + position
+		handle.top    = first.bottom
+		handle.bottom = handle.top + thickness
+		second.top    = handle.bottom
+	}
+	return first, handle, second
+}
+
+// Position is the size of the first panel in pixels. Horizontal puts it on the left.
+// If both minima cannot fit, share the remaining space equally.
+splitter :: proc(state: ^Context, id: int, bounds: Rect, axis: Axis, position: ^int, minimum: int = 0) -> (Rect, Rect) {
+	horizontal := axis == .Horizontal
+	length     := bounds.right - bounds.left if horizontal else bounds.bottom - bounds.top
+	thickness  := math.clamp(length, 0, 6)
+	space      := max(0, length - thickness)
+	low        := math.clamp(minimum, 0, space / 2)
+	high       := space - low
+	position^   = math.clamp(position^, low, high)
+	first, handle, second := split_panels(bounds, axis, position^, thickness)
+	over := register_control(state, id, handle, low == high, .Resize_X if horizontal else .Resize_Y)
+	if id > 0 && low < high && available(state) {
+		event := state.event
+		if state.active == id {
+			pointer := state.x - bounds.left if horizontal else state.y - bounds.top
+			switch event.kind {
+			case .Press:
+				state.drag_offset = pointer - position^
+				state.consumed    = true
+			case .Move, .Release:
+				position^      = math.clamp(pointer - state.drag_offset, low, high)
+				state.consumed = true
+			case:
+			}
+		} else if state.focus == id && event.kind == .Key_Down {
+			adjust_position(state, axis, position, low, high, 1)
+		}
+		if state.consumed do first, handle, second = split_panels(bounds, axis, position^, thickness)
+	}
+	frame_control(state, id, handle, over, low == high)
+	return first, second
+}
+
+Viewport :: struct {
+	bounds: Rect,
+	offset: int,
+}
+
+@(private)
+scrollbar :: proc(state: ^Context, id: int, track: Rect, content_height: int, offset: ^int) {
+	height  := track.bottom - track.top
+	maximum := content_height - height
+	size    := max(min(12, height / 2), scale_position(height, height, content_height))
+	travel  := height - size
+	over    := register_control(state, id, track, false, .Resize_Y)
+	if id > 0 && available(state) {
+		event := state.event
+		if state.active == id && (event.kind == .Press || event.kind == .Move || event.kind == .Release) {
+			pointer := state.y - track.top
+			top     := scale_position(offset^, travel, maximum)
+			if event.kind == .Press {
+				state.drag_offset = pointer - top if pointer >= top && pointer < top + size else size / 2
+			}
+			target := math.clamp(pointer - state.drag_offset, 0, travel)
+			// A click on the thumb must not round a large list offset to another row.
+			if travel > 0 && target != top do offset^ = maximum - scale_position(travel - target, maximum, travel)
+			state.consumed = true
+		} else if state.focus == id && event.kind == .Key_Down {
+			adjust_position(state, .Vertical, offset, 0, maximum, 26)
+		}
+	}
+	top := track.top + scale_position(offset^, travel, maximum)
+	fill(state, track, state.theme.pressed)
+	frame_control(state, id, {track.left, top, track.right, top + size}, over, false)
+}
+
+// Offset counts pixels from the top of the content. Call end_viewport only on success.
+begin_viewport :: proc(state: ^Context, id: int, bounds: Rect, content_height: int, offset: ^int) -> (Viewport, bool) {
+	height := bounds.bottom - bounds.top
+	if height <= 0 || bounds.left >= bounds.right do return {}, false
+	maximum := max(height, content_height) - height
+	area    := bounds
+	if maximum > 0 do area.right -= min(12, (bounds.right - bounds.left) / 2)
+	offset^ = math.clamp(offset^, 0, maximum)
+	if maximum > 0 {
+		if id > 0 && available(state) && state.event.kind == .Wheel && hovered(state, bounds) {
+			offset^        = int(math.clamp(i128(offset^) - i128(state.event.wheel) * 26, 0, i128(maximum)))
+			state.consumed = true
+		}
+		scrollbar(state, id, {area.right, bounds.top, bounds.right, bounds.bottom}, content_height, offset)
+	}
+	if !push_clip(state, area) do return {}, false
+	return {area, offset^}, true
+}
+
+end_viewport :: proc(state: ^Context) {
+	pop_clip(state)
+}
+
+// Return the half-open range of rows that intersect the viewport, including partial rows.
+visible_rows :: proc(view: Viewport, row_height, count: int) -> (int, int) {
+	height := view.bounds.bottom - view.bounds.top
+	if row_height <= 0 || count <= 0 || height <= 0 || view.bounds.left >= view.bounds.right do return 0, 0
+	first := min(count, view.offset / row_height)
+	limit := (i128(view.offset) + i128(height) + i128(row_height) - 1) / i128(row_height)
+	return first, int(min(i128(count), limit))
+}
+
+// Keep the full row height so clipping does not move the text of a partial row.
+row_bounds :: proc(view: Viewport, index, row_height: int) -> Rect {
+	top := view.bounds.top + index * row_height - view.offset
+	return {view.bounds.left, top, view.bounds.right, top + row_height}
+}

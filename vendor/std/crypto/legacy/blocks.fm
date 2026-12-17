@@ -1,0 +1,44 @@
+#module legacy
+
+// Expansion lets the optimizer resolve both compression calls at compile time.
+update :: proc "contextless" (
+	state: ^$State,
+	data: []u8,
+	compress: proc "contextless" (^State, []u8),
+) #expand {
+	block_size :: len(state.buffer.data)
+	if state == nil || len(data) == 0 do return
+	state.total_bytes += u64(len(data))
+	cursor := 0
+
+	if state.buffer.length > 0 {
+		needed := block_size - state.buffer.length
+		take   := len(data)
+		if needed < take do take = needed
+
+		for index in 0..<take {
+			state.buffer.data[state.buffer.length + index] = data[index]
+		}
+
+		state.buffer.length += take
+		cursor += take
+		if state.buffer.length == block_size {
+			compress(state, state.buffer.data[:])
+			state.buffer.length = 0
+		}
+	}
+
+	for cursor + block_size <= len(data) {
+		compress(state, data[cursor:cursor + block_size])
+		cursor += block_size
+	}
+
+	remaining := len(data) - cursor
+	if remaining > 0 {
+		for index in 0..<remaining {
+			state.buffer.data[index] = data[cursor + index]
+		}
+
+		state.buffer.length = remaining
+	}
+}

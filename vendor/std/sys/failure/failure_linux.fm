@@ -16,6 +16,7 @@ EINTR :: 4
 @(private)
 write_standard_error :: proc "contextless" (text: []u8) #no_bounds_check {
 	at := 0
+
 	for at < len(text) {
 		written := int(intrinsics.syscall(SYSTEM_CALL_WRITE, 2, uintptr(raw_data(text)) + uintptr(at), uintptr(len(text) - at)))
 		if written == -EINTR do continue

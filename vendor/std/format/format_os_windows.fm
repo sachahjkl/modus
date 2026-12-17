@@ -10,6 +10,7 @@ write_console_bytes :: proc(is_error: bool, data: []u8) {
 	handle := windows.standard_handle(device)
 	if !windows.handle_valid(handle) do return
 	offset := 0
+
 	for offset < len(data) {
 		written, ok := windows.write_bytes(handle, data[offset:])
 		if !ok || written == 0 do break

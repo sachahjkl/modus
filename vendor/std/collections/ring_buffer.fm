@@ -2,15 +2,15 @@
 
 // Fixed-capacity circular queue over a caller-provided slice with zero allocations.
 // Zero-initialized value is valid, empty, and has capacity 0.
-Ring_Buffer :: struct($Element: typeid) {
+Ring_Buffer :: struct ($Element: typeid) {
 	buffer: []Element,
 	head:   int,
 	count:  int,
 }
 
 // Wraps caller-provided buffer as an empty zero-allocation `Ring_Buffer`.
-ring_buffer_make :: proc "contextless" (buffer: []$Element) -> Ring_Buffer(Element) {
-	return Ring_Buffer(Element){buffer = buffer}
+ring_buffer_make :: proc "contextless" (buffer: [] $Element) -> Ring_Buffer(Element) {
+	return Ring_Buffer(Element) {buffer = buffer}
 }
 
 // Appends value to the back of ring, returning false when ring is full.
@@ -19,7 +19,7 @@ ring_push :: proc "contextless" (ring: ^Ring_Buffer($Element), value: Element) -
 	tail := ring.head + ring.count
 	if tail >= len(ring.buffer) do tail -= len(ring.buffer)
 	ring.buffer[tail] = value
-	ring.count += 1
+	ring.count       += 1
 	return true
 }
 
@@ -79,12 +79,13 @@ ring_clear :: proc "contextless" (ring: ^Ring_Buffer($Element)) {
 	if len(ring.buffer) > 0 && ring.count > 0 && size_of(Element) > 0 {
 		zero: Element
 		index := ring.head
-		for _ in 0 ..< ring.count {
+
+		for _ in 0..<ring.count {
 			ring.buffer[index] = zero
 			index += 1
 			if index == len(ring.buffer) do index = 0
 		}
 	}
-	ring.head = 0
+	ring.head  = 0
 	ring.count = 0
 }

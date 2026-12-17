@@ -1,0 +1,355 @@
+#module migration
+
+#import "../checker"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:strings"
+
+// The lexer leaves comments in token gaps. A rewrite can discard only white space.
+@(private)
+expression_clear_gaps :: proc(view: checker.Semantic_View, first, last: u32, horizontal: bool = false) -> bool {
+	allowed := " \t" if horizontal else " \t\r\n"
+	source  := checker.semantic_source(view)
+
+	for token in first..<last {
+		before := checker.semantic_token(view, token)
+		after  := checker.semantic_token(view, token + 1)
+		if strings.trim(source[before.start + before.length:after.start], allowed) != "" do return false
+	}
+
+	return true
+}
+
+@(private)
+expression_report :: proc(batch: ^checker.Batch, start, end: u32, message, text: string) {
+	source      := checker.semantic_source(batch.view)
+	replacement := text
+	if len(replacement) != 0 {
+		// Deleting delimiters can join two identifier tokens that had no gap.
+		before := start > 0 && lexer.is_identifier_part(source[start - 1]) && lexer.is_identifier_part(replacement[0])
+		after  := int(end) < len(source) && lexer.is_identifier_part(source[end]) &&
+		lexer.is_identifier_part(replacement[len(replacement) - 1])
+		if before || after {
+			prefix := " " if before else ""
+			suffix := " " if after else ""
+			padded, failure := strings.concatenate({prefix, replacement, suffix}, batch.scratch)
+			if failure != .None do return
+			replacement = padded
+		}
+	}
+	checker.report(batch, int(start), int(end - start), message, replacement)
+}
+
+@(private)
+expression_report_tokens :: proc(batch: ^checker.Batch, first, last: u32, message, replacement: string) {
+	token := checker.semantic_token(batch.view, last)
+	expression_report(batch, checker.semantic_token(batch.view, first).start, token.start + token.length, message, replacement)
+}
+
+@(private)
+expression_text :: proc(view: checker.Semantic_View, first, last: u32) -> string {
+	token := checker.semantic_token(view, last)
+	return checker.semantic_source(view)[checker.semantic_token(view, first).start:token.start + token.length]
+}
+
+// Accept only postfix forms whose first and last tokens can be proved without a parent map.
+@(private = "file")
+expression_postfix_span :: proc(view: checker.Semantic_View, node: u32, depth: int = 0) -> (first, last: u32, ok: bool) {
+	if node == parser.NO_NODE || depth == 32 do return 0, 0, false
+	entry := checker.semantic_node(view, node)
+	#partial switch entry.kind {
+	case .Expr_Ident:
+		return entry.token, entry.token, entry.b == 0
+	case .Expr_Bool, .Expr_Int, .Expr_Float:
+		return entry.token, entry.token, true
+	case .Expr_Unary:
+		if checker.semantic_token_kind(view, entry.token) != .Bang && checker.semantic_token_kind(view, entry.token) != .Tilde do return 0, 0, false
+		operand_first, operand_last, valid := expression_postfix_span(view, entry.a, depth + 1)
+		return entry.token, operand_last, valid && entry.token + 1 == operand_first
+	case .Expr_Selector, .Expr_Deref, .Expr_Call, .Expr_Index:
+		base, end, valid := expression_postfix_span(view, entry.a, depth + 1)
+		if !valid || entry.flags != 0 do return 0, 0, false
+		if entry.kind == .Expr_Selector {
+			return base, entry.token, entry.token == end + 2 && checker.semantic_token_kind(view, end + 1) == .Dot
+		}
+		if entry.token != end + 1 do return 0, 0, false
+		if entry.kind == .Expr_Deref do return base, entry.token, checker.semantic_token_kind(view, entry.token) == .Caret
+		opening := lexer.Token_Kind.Left_Paren if entry.kind == .Expr_Call else .Left_Bracket
+		if checker.semantic_token_kind(view, entry.token) != opening do return 0, 0, false
+		close := checker.semantic_group_close(view, entry.token)
+		return base, close, close > entry.token
+	}
+	return 0, 0, false
+}
+
+@(private = "file")
+expression_declared_type :: proc(batch: ^checker.Batch, node: u32) -> checker.Type_Id {
+	view    := batch.view
+	binding := checker.semantic_symbol(view, node)
+	local, is_local := checker.semantic_local(view, binding)
+	if is_local do return local.type_id
+	symbol := checker.semantic_symbol_info(view, binding)
+	if symbol.kind == .Global || symbol.kind == .Const do return symbol.type_id
+	return checker.TYPE_INVALID
+}
+
+// Plain bool can hold raw bits through transmute. Only some expressions produce 0 or 1.
+@(private)
+expression_canonical_bool :: proc(batch: ^checker.Batch, node: u32, depth: int = 0) -> bool {
+	if checker.semantic_type(batch.view, node) != checker.TYPE_BOOL || depth == 32 do return false
+	entry    := checker.semantic_node(batch.view, node)
+	operator := checker.semantic_token_kind(batch.view, entry.token)
+	#partial switch entry.kind {
+	case .Expr_Bool, .Expr_Is:
+		return true
+	case .Expr_Unary:
+		return operator == .Bang || operator == .Tilde
+	case .Expr_Binary:
+		#partial switch operator {
+		case .Equal_Equal, .Bang_Equal, .Less, .Less_Equal, .Greater, .Greater_Equal, .Keyword_In, .Keyword_Not_In:
+			return true
+		case .Logical_And, .Logical_Or:
+			return expression_canonical_bool(batch, entry.a, depth + 1) && expression_canonical_bool(batch, entry.b, depth + 1)
+		}
+	}
+	return false
+}
+
+// An enclosing expression can supply a different type hint after a rewrite.
+@(private = "file")
+expression_fixed_value :: proc(batch: ^checker.Batch, node: u32, depth: int = 0) -> bool {
+	if depth == 32 do return false
+	entry := checker.semantic_node(batch.view, node)
+	#partial switch entry.kind {
+	case .Expr_Ident:
+		return expression_declared_type(batch, node) == checker.semantic_type(batch.view, node)
+	case .Expr_Selector:
+		return entry.a != parser.NO_NODE
+	case .Expr_Unary:
+		operator := checker.semantic_token_kind(batch.view, entry.token)
+		return (operator == .Bang || operator == .Tilde) && expression_fixed_value(batch, entry.a, depth + 1)
+	case .Expr_Binary:
+		return expression_canonical_bool(batch, node)
+	case .Expr_Call:
+		selected := checker.semantic_symbol(batch.view, node)
+		if checker.node_sym_is_type(selected) do return true
+		if selected != checker.semantic_symbol(batch.view, entry.a) do return false
+		symbol := checker.semantic_symbol_info(batch.view, selected)
+		return symbol.kind == .Proc && !symbol.is_polymorphic && !symbol.is_expand
+	case .Expr_Cast:
+		return checker.semantic_token_kind(batch.view, entry.token) == .Keyword_Cast
+	}
+	return false
+}
+
+@(private = "file")
+expression_comparison_operand :: proc(view: checker.Semantic_View, value, operator: u32, right: bool) -> (first, last: u32, ok: bool) {
+	first, last, valid := expression_postfix_span(view, value)
+	entry := checker.semantic_node(view, value)
+	if entry.kind == .Expr_Binary {
+		left, left_end, left_valid := expression_postfix_span(view, entry.a)
+		right_start, right_end, right_valid := expression_postfix_span(view, entry.b)
+		if !left_valid || !right_valid || left_end + 1 != entry.token || entry.token + 1 != right_start do return 0, 0, false
+		first, last, valid = left, right_end, true
+	}
+	if !valid do return 0, 0, false
+	if (right && operator + 1 == first || !right && last + 1 == operator) && entry.kind != .Expr_Binary do return first, last, true
+	if first == 0 || checker.semantic_token_kind(view, first - 1) != .Left_Paren || checker.semantic_token_kind(view, last + 1) != .Right_Paren ||
+	checker.semantic_group_close(view, first - 1) != last + 1 do return 0, 0, false
+	first -= 1
+	last  += 1
+	return first, last, right && operator + 1 == first || !right && last + 1 == operator
+}
+
+@(private)
+check_compare_true :: proc(batch: ^checker.Batch) {
+	check_boolean_comparison(batch, .Keyword_True)
+}
+
+@(private)
+check_compare_false :: proc(batch: ^checker.Batch) {
+	check_boolean_comparison(batch, .Keyword_False)
+}
+
+// Prove full operand bounds from adjacent tokens. Keep every enclosing group.
+@(private = "file")
+expression_identity_operand :: proc(view: checker.Semantic_View, node: u32, depth: int = 0) -> (first, last: u32, valid: bool) {
+	if node == parser.NO_NODE || depth == 32 do return 0, 0, false
+	entry := checker.semantic_node(view, node)
+	#partial switch entry.kind {
+	case .Expr_Binary:
+		left, left_end, left_valid    := expression_identity_operand(view, entry.a, depth + 1)
+		right, right_end, right_valid := expression_identity_operand(view, entry.b, depth + 1)
+		if !left_valid || !right_valid || left_end + 1 != entry.token || entry.token + 1 != right do return 0, 0, false
+		first, last = left, right_end
+	case .Expr_Unary:
+		operator := checker.semantic_token_kind(view, entry.token)
+		if operator != .Bang && operator != .Tilde && operator != .Plus && operator != .Minus do return 0, 0, false
+		start, end, operand_valid := expression_identity_operand(view, entry.a, depth + 1)
+		if !operand_valid || entry.token + 1 != start do return 0, 0, false
+		first, last = entry.token, end
+	case .Expr_Char, .Expr_String, .Expr_Nil:
+		first, last = entry.token, entry.token
+	case:
+		first, last, valid = expression_postfix_span(view, node)
+		if !valid do return 0, 0, false
+	}
+
+	for first > 0 && checker.semantic_token_kind(view, first - 1) == .Left_Paren &&
+	checker.semantic_token_kind(view, last + 1) == .Right_Paren {
+		first -= 1
+		last  += 1
+	}
+
+	return first, last, true
+}
+
+@(private)
+check_boolean_identity :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for index in batch.nodes {
+		entry    := checker.semantic_node(view, index)
+		operator := checker.semantic_token_kind(view, entry.token)
+		if operator != .Logical_And && operator != .Logical_Or || checker.semantic_type(view, index) != checker.TYPE_BOOL do continue
+		neutral := lexer.Token_Kind.Keyword_True if operator == .Logical_And else .Keyword_False
+		left    := checker.semantic_node(view, entry.a)
+		right   := checker.semantic_node(view, entry.b)
+		// A neutral literal leaves the other operand evaluated exactly once.
+		// A literal replacement can take a different type from its new context.
+		literal_left := left.kind == .Expr_Bool && checker.semantic_token_kind(view, left.token) == neutral
+		if left.kind == .Expr_Bool && right.kind == .Expr_Bool ||
+		!literal_left && (right.kind != .Expr_Bool || checker.semantic_token_kind(view, right.token) != neutral) do continue
+		value         := entry.b if literal_left else entry.a
+		operand       := checker.semantic_node(view, value)
+		operand_token := checker.semantic_token_kind(view, operand.token)
+		// A logical operation returns plain bool and normalizes both paths.
+		logical := operand.kind == .Expr_Binary && (operand_token == .Logical_And || operand_token == .Logical_Or)
+		if checker.semantic_type(view, value) != checker.TYPE_BOOL ||
+		!logical && (!expression_canonical_bool(batch, value) || !expression_fixed_value(batch, value)) do continue
+
+		left_first, left_last, left_valid    := expression_identity_operand(view, entry.a)
+		right_first, right_last, right_valid := expression_identity_operand(view, entry.b)
+		if !left_valid || !right_valid || left_last + 1 != entry.token || entry.token + 1 != right_first do continue
+		first, last := left_first, left_last
+		if literal_left {
+			if !expression_clear_gaps(view, left_first, right_first) do continue
+			first, last = right_first, right_last
+		} else if !expression_clear_gaps(view, left_last, right_last) {
+			continue
+		}
+
+		// The operand keeps its groups. Removing the operator at its edge
+		// leaves the precedence of the surrounding expression intact.
+		expression_report_tokens(batch, left_first, right_last, "the boolean identity is redundant", expression_text(view, first, last))
+	}
+}
+
+@(private = "file")
+check_boolean_comparison :: proc(batch: ^checker.Batch, literal_kind: lexer.Token_Kind) {
+	view := batch.view
+
+	for index in batch.nodes {
+		entry := checker.semantic_node(view, index)
+		if checker.semantic_type(batch.view, index) != checker.TYPE_BOOL || checker.semantic_token_kind(view, entry.token) != .Equal_Equal do continue
+		left  := checker.semantic_node(view, entry.a)
+		right := checker.semantic_node(view, entry.b)
+		if left.kind == .Expr_Bool && right.kind == .Expr_Bool do continue
+		literal_left := left.kind == .Expr_Bool && checker.semantic_token_kind(view, left.token) == literal_kind
+		literal      := left if literal_left else right
+		value        := entry.b if literal_left else entry.a
+		if literal.kind != .Expr_Bool || checker.semantic_token_kind(view, literal.token) != literal_kind ||
+		checker.semantic_type(batch.view, value) != checker.TYPE_BOOL || !expression_fixed_value(batch, value) do continue
+		if literal_kind == .Keyword_True && !expression_canonical_bool(batch, value) do continue
+		first, last := expression_comparison_operand(view, value, entry.token, literal_left) or_continue
+		if literal_left {
+			if literal.token + 1 != entry.token || entry.token + 1 != first do continue
+			if !expression_clear_gaps(view, literal.token, first) do continue
+		} else {
+			if last + 1 != entry.token || entry.token + 1 != literal.token do continue
+			if !expression_clear_gaps(view, last, literal.token) do continue
+		}
+		start := literal.token if literal_left else first
+		end   := last if literal_left else literal.token
+		text  := expression_text(view, first, last)
+		if literal_kind == .Keyword_True {
+			expression_report_tokens(batch, start, end, "the comparison to `true` is redundant", text)
+		} else {
+			replacement, failure := strings.concatenate({"!", text}, batch.scratch)
+			if failure == .None do expression_report_tokens(batch, start, end, "use negation instead of comparing to `false`", replacement)
+		}
+	}
+}
+
+@(private)
+check_double_negation :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for index in batch.nodes {
+		outer := checker.semantic_node(view, index)
+		if checker.semantic_type(batch.view, index) != checker.TYPE_BOOL || checker.semantic_token_kind(view, outer.token) != .Bang do continue
+		inner := checker.semantic_node(view, outer.a)
+		if inner.kind != .Expr_Unary || checker.semantic_type(batch.view, outer.a) != checker.TYPE_BOOL || checker.semantic_token_kind(view, inner.token) != .Bang do continue
+		value := checker.semantic_node(view, inner.a)
+		if value.kind == .Expr_Bool || !expression_canonical_bool(batch, inner.a) || !expression_fixed_value(batch, inner.a) do continue
+
+		first := inner.token + 1
+		last: u32
+		if checker.semantic_token_kind(view, first) == .Left_Paren {
+			// Keep the operand's parentheses so its precedence does not change.
+			last = checker.semantic_group_close(view, first)
+			if last <= first || value.token <= first || value.token >= last do continue
+		} else {
+			begin, end, valid := expression_postfix_span(view, inner.a)
+			if !valid || begin != first do continue
+			last = end
+		}
+
+		end := last
+		if outer.token + 1 != inner.token {
+			group := outer.token + 1
+			if checker.semantic_token_kind(view, group) != .Left_Paren || group + 1 != inner.token || checker.semantic_group_close(view, group) != last + 1 do continue
+			end = last + 1
+			if !expression_clear_gaps(view, last, end) do continue
+		}
+		if !expression_clear_gaps(view, outer.token, first) do continue
+		expression_report_tokens(batch, outer.token, end, "the double boolean negation is redundant", expression_text(view, first, last))
+	}
+}
+
+@(private)
+check_redundant_conversion :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for index in batch.nodes {
+		entry   := checker.semantic_node(view, index)
+		checked := checker.semantic_type(batch.view, index)
+		if checked == checker.TYPE_INVALID || entry.flags != 0 || entry.b == parser.NO_NODE ||
+		checker.semantic_type(batch.view, entry.b) != checked || checker.semantic_node_next(view, entry.b) != parser.NO_NODE do continue
+		kind := checker.semantic_type_info(view, checked).kind
+		if kind != .Int && kind != .Float && kind != .Bool && kind != .Pointer do continue
+		// Only a binding proves its type without the surrounding conversion or a destination hint.
+		if checker.semantic_node_kind(view, entry.b) != .Expr_Ident || !expression_fixed_value(batch, entry.b) do continue
+		value := checker.semantic_node(view, entry.b).token
+		if checker.semantic_node(view, entry.b).b != 0 do continue
+
+		first := entry.token
+		last  := value
+		if entry.kind == .Expr_Call {
+			if !checker.node_sym_is_type(checker.semantic_symbol(batch.view, index)) || checker.semantic_token_kind(view, entry.token) != .Left_Paren do continue
+			if checker.semantic_node_kind(view, entry.a) != .Expr_Ident do continue
+			callee, callee_end, valid := expression_postfix_span(view, entry.a)
+			if !valid || callee_end + 1 != entry.token || entry.token + 1 != value || checker.semantic_token_kind(view, value + 1) != .Right_Paren do continue
+			first = callee
+			last  = value + 1
+		} else {
+			if checker.semantic_token_kind(view, first) != .Keyword_Cast || checker.semantic_token_kind(view, first + 1) != .Left_Paren ||
+			checker.semantic_group_close(view, first + 1) + 1 != value do continue
+			// Evaluating a type expression can perform compile-time work.
+			target := checker.semantic_node(view, entry.a)
+			if target.kind != .Type_Named || target.b != parser.NO_NODE || target.c != parser.NO_NODE || target.flags != 0 do continue
+		}
+		if !expression_clear_gaps(view, first, last) do continue
+		expression_report_tokens(batch, first, last, "the conversion keeps the same type", expression_text(view, value, value))
+	}
+}

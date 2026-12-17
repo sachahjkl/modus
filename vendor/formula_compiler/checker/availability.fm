@@ -17,13 +17,16 @@ WINDOWS_START_PATH :: "std:sys/windows/start"
 // The output path of the module whose `report` is the default `assertion_failed` of a program of Linux or Windows. The
 // loader adds it to each program of these systems (src/md/features/context.md, "The handler of the system").
 SYSTEM_FAILURE_PATH :: "std:sys/failure"
+SYSTEM_ALLOCATORS_PATH :: "std:sys/allocators"
 
 // The symbol of `start.startup` in a program of Windows, or 0.
 windows_startup_symbol :: proc(p: ^Program) -> u32 {
 	if p.target_os != "Windows" do return 0
-	for mi in 0 ..< p.module_count {
+
+	for mi in 0..<p.module_count {
 		if p.modules[mi].output_path == WINDOWS_START_PATH do return lookup_module_symbol(p, Module_Id(mi), "startup")
 	}
+
 	return 0
 }
 
@@ -35,22 +38,22 @@ symbol_is_weak_import :: proc "contextless" (p: ^Program, sym: u32) -> bool {
 
 // The first Windows that exports the foreign procedure `sym`, 0 for the floor.
 import_version :: proc(p: ^Program, sym: u32) -> u64 {
-	s := &p.symbols[sym]
-	name := s.link_name if len(s.link_name) > 0 else s.name
-	_, _, version := windows.dll_exports(windows.library_dll(s.foreign_module), name)
+	s    := &p.symbols[sym]
+	name := symbol_link_name(s)
+	_, _, version := windows.dll_exports(windows.library_dll(symbol_library(s)), name)
 	return version
 }
 
 // The foreign procedure that the expression `node` names, through a constant that holds a procedure; 0 when it names
 // none.
 import_available_target :: proc(p: ^Program, file_index: File_Id, node: u32) -> u32 {
-	f := &p.files[file_index]
+	f    := &p.files[file_index]
 	kind := f.ast.nodes[node].kind
 	if kind != .Expr_Ident && kind != .Expr_Selector do return 0
 	sym := f.node_symbols[node]
 	if sym == 0 || sym >= p.symbol_count do return 0
 	if p.symbols[sym].kind == .Const && p.symbols[sym].const_is_procedure {
-		sym = u32(p.symbols[sym].const_value)
+		sym = u32(p.symbols[sym].kind_data.constant.value)
 		if sym == 0 || sym >= p.symbol_count do return 0
 	}
 	if p.symbols[sym].kind != .Proc || !p.symbols[sym].is_foreign do return 0
@@ -73,33 +76,33 @@ import_reference :: proc(bc: ^Body_Checker, node: u32, sym: u32) {
 // The error of a use of the weak import `sym` that no guard holds, at the use: its version, the minimum of the program,
 // and the two ways out.
 import_newer_error :: proc(p: ^Program, file_index: File_Id, node: u32, sym: u32, call: bool) {
-	f := &p.files[file_index]
-	n := f.ast.nodes[node]
+	f       := &p.files[file_index]
+	n       := f.ast.nodes[node]
 	version := import_version(p, sym)
 	version_buffer: [windows.VERSION_TEXT_MOST]u8
 	minimum_buffer: [windows.VERSION_TEXT_MOST]u8
 	version_text := windows.version_text(&version_buffer, version)
-	b := strings.builder_make(0, memory.arena_allocator(p.arena))
-	_ = strings.builder_write_byte(&b, '`')
+	b   := strings.builder_make(0, memory.arena_allocator(p.arena))
+	_    = strings.builder_write_byte(&b, '`')
 	_, _ = strings.builder_write_string(&b, p.symbols[sym].name)
 	_, _ = strings.builder_write_string(&b, "` needs Windows ")
 	_, _ = strings.builder_write_string(&b, version_text)
 	if release := windows.release_name(version); len(release) > 0 {
 		_, _ = strings.builder_write_string(&b, " (")
 		_, _ = strings.builder_write_string(&b, release)
-		_ = strings.builder_write_byte(&b, ')')
+		_    = strings.builder_write_byte(&b, ')')
 	}
 	_, _ = strings.builder_write_string(&b, ", and this program supports Windows ")
 	_, _ = strings.builder_write_string(&b, windows.version_text(&minimum_buffer, program_os_minimum(p)))
 	_, _ = strings.builder_write_string(&b, " and later")
-	program_error(p, file_index, n.token, strings.to_string(&b))
+	program_error(p, file_index, n.token, strings.to_string(&b), "E6200")
 	if !program_notes_wanted(p) do return
 	help := strings.builder_make(0, memory.arena_allocator(p.arena))
-	_, _ = strings.builder_write_string(&help, "test `windows.available(")
-	_, _ = strings.builder_write_string(&help, import_written(p, file_index, node))
-	_, _ = strings.builder_write_string(&help, ")` before the call" if call else ")` before this use")
-	_, _ = strings.builder_write_string(&help, ", or raise `--os-minimum` to ")
-	_, _ = strings.builder_write_string(&help, version_text)
+	_, _  = strings.builder_write_string(&help, "test `windows.available(")
+	_, _  = strings.builder_write_string(&help, import_written(p, file_index, node))
+	_, _  = strings.builder_write_string(&help, ")` before the call" if call else ")` before this use")
+	_, _  = strings.builder_write_string(&help, ", or raise `--os-minimum` to ")
+	_, _  = strings.builder_write_string(&help, version_text)
 	program_note(p, .Help, strings.to_string(&help))
 }
 
@@ -110,7 +113,7 @@ import_written :: proc(p: ^Program, file_index: File_Id, node: u32) -> string {
 	f := &p.files[file_index]
 	n := f.ast.nodes[node]
 	if n.kind == .Expr_Selector && n.a != parser.NO_NODE && f.ast.nodes[n.a].kind == .Expr_Ident {
-		base := f.ast.tokens[f.ast.nodes[n.a].token]
+		base   := f.ast.tokens[f.ast.nodes[n.a].token]
 		member := f.ast.tokens[n.token]
 		return f.ast.source[base.start:member.start + member.length]
 	}
@@ -121,27 +124,27 @@ import_written :: proc(p: ^Program, file_index: File_Id, node: u32) -> string {
 // program. For an eager import it gives the constant of the lowering, true: each Windows of the program exports the
 // procedure. For a weak import only the running Windows knows the answer, so the call is an error, not a guess.
 comptime_import_available :: proc(ev: ^Comptime_Eval, file_index: File_Id, node: u32) -> Comptime_Value {
-	p := ev.program
-	f := &p.files[file_index]
-	n := f.ast.nodes[node]
+	p   := ev.program
+	f   := &p.files[file_index]
+	n   := f.ast.nodes[node]
 	sym := import_available_target(p, file_index, n.b) if n.b != parser.NO_NODE else 0
-	if sym != 0 && !symbol_is_weak_import(p, sym) do return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1}
+	if sym != 0 && !symbol_is_weak_import(p, sym) do return Comptime_Value { kind = .Int, type_id = TYPE_BOOL, int_val = 1 }
 	// The error names the call from its first token: `windows.available(...)`.
 	token := n.token
 	if n.a != parser.NO_NODE {
 		callee := f.ast.nodes[n.a]
-		token = callee.token
+		token   = callee.token
 		if callee.kind == .Expr_Selector && callee.a != parser.NO_NODE do token = f.ast.nodes[callee.a].token
 	}
 	if sym == 0 {
-		comptime_fail(ev, file_index, token, "`windows.available` takes a foreign procedure")
-		return Comptime_Value{}
+		comptime_fail(ev, file_index, token, "`windows.available` takes a foreign procedure", "E6201")
+		return Comptime_Value {}
 	}
 	written := import_written(p, file_index, n.b)
 	version := import_version(p, sym)
 	version_buffer: [windows.VERSION_TEXT_MOST]u8
 	version_text := windows.version_text(&version_buffer, version)
-	b := strings.builder_make(0, memory.arena_allocator(p.arena))
+	b   := strings.builder_make(0, memory.arena_allocator(p.arena))
 	_, _ = strings.builder_write_string(&b, "`#run` cannot answer `windows.available(")
 	_, _ = strings.builder_write_string(&b, written)
 	_, _ = strings.builder_write_string(&b, ")`: `")
@@ -151,15 +154,15 @@ comptime_import_available :: proc(ev: ^Comptime_Eval, file_index: File_Id, node:
 	if release := windows.release_name(version); len(release) > 0 {
 		_, _ = strings.builder_write_string(&b, " (")
 		_, _ = strings.builder_write_string(&b, release)
-		_ = strings.builder_write_byte(&b, ')')
+		_    = strings.builder_write_byte(&b, ')')
 	}
-	_, _ = strings.builder_write_string(&b, ", and only the Windows that runs the program knows whether it exports it")
+	_, _  = strings.builder_write_string(&b, ", and only the Windows that runs the program knows whether it exports it")
 	help := strings.builder_make(0, memory.arena_allocator(p.arena))
-	_, _ = strings.builder_write_string(&help, "test it in the code of the program, or raise `--os-minimum` to ")
-	_, _ = strings.builder_write_string(&help, version_text)
-	_, _ = strings.builder_write_string(&help, ", where it is true")
-	comptime_fail_help(ev, file_index, token, strings.to_string(&b), strings.to_string(&help))
-	return Comptime_Value{}
+	_, _  = strings.builder_write_string(&help, "test it in the code of the program, or raise `--os-minimum` to ")
+	_, _  = strings.builder_write_string(&help, version_text)
+	_, _  = strings.builder_write_string(&help, ", where it is true")
+	comptime_fail_help(ev, file_index, token, strings.to_string(&b), strings.to_string(&help), "E6202")
+	return Comptime_Value {}
 }
 
 // A guard in force: the weak import that a condition proves, and the guard around it, -1 for none.
@@ -196,32 +199,38 @@ Guard_Walk :: struct {
 check_import_guards :: proc(p: ^Program) {
 	if p.weak_import_count == 0 do return
 	allocator := memory.arena_allocator(p.arena)
-	walked := collections.stack_make([]u64{}, allocator)
+	walked    := collections.stack_make([]u64 {}, allocator)
 	defer collections.stack_release(&walked)
+
 	for sid := u32(1); sid < p.symbol_count; sid += 1 {
 		s := &p.symbols[sid]
 		if (s.marks & SYMBOL_MARK_WEAK_IMPORT) == 0 || s.is_foreign || s.kind != .Proc || u32(s.file_index) >= p.file_count do continue
 		root := import_guard_root(p, s.file_index, s.decl_node)
-		key := u64(u32(s.file_index)) << 32 | u64(root)
+		key  := u64(u32(s.file_index)) << 32 | u64(root)
 		seen := false
-		for index in 0 ..< walked.count {
+
+		for index in 0..<walked.count {
 			if walked.items[index] == key do seen = true
 		}
+
 		if seen do continue
-		_ = collections.stack_push(&walked, key)
-		walk := Guard_Walk{p = p, file = s.file_index}
-		walk.items = collections.stack_make([]Guard_Walk_Item{}, allocator)
-		walk.guards = collections.stack_make([]Import_Guard{}, allocator)
-		first := int(walk.items.count)
+		_     = collections.stack_push(&walked, key)
+		walk := Guard_Walk {.p, file = s.file_index}
+		walk.items  = collections.stack_make([]Guard_Walk_Item {}, allocator)
+		walk.guards = collections.stack_make([]Import_Guard {}, allocator)
+		first      := int(walk.items.count)
 		guard_walk_children(&walk, root, -1)
+
 		for low, high := first, int(walk.items.count) - 1; low < high; low, high = low + 1, high - 1 {
 			walk.items.items[low], walk.items.items[high] = walk.items.items[high], walk.items.items[low]
 		}
+
 		for walk.items.count > 0 {
 			walk.items.count -= 1
 			item := walk.items.items[walk.items.count]
 			guard_walk_node(&walk, item.node, item.guard)
 		}
+
 		collections.stack_release(&walk.items)
 		collections.stack_release(&walk.guards)
 	}
@@ -230,31 +239,34 @@ check_import_guards :: proc(p: ^Program) {
 // The top-level declaration of `file` that holds `node`, or `node` when none does, as code that `#insert` writes.
 @(private = "file")
 import_guard_root :: proc(p: ^Program, file: File_Id, node: u32) -> u32 {
-	f := &p.files[file]
+	f  := &p.files[file]
 	at := f.ast.tokens[f.ast.nodes[node].token].start
+
 	for decl := f.ast.nodes[f.ast.root].a; decl != parser.NO_NODE; decl = f.ast.nodes[decl].next {
 		dn := f.ast.nodes[decl]
 		if dn.span_end > dn.span_start && at >= dn.span_start && at < dn.span_end do return decl
 	}
+
 	return node
 }
 
 @(private = "file")
 guard_walk_push :: proc(walk: ^Guard_Walk, node: u32, guard: i32) {
-	if node != parser.NO_NODE do _ = collections.stack_push(&walk.items, Guard_Walk_Item{node = node, guard = guard})
+	if node != parser.NO_NODE do _ = collections.stack_push(&walk.items, Guard_Walk_Item { .node, .guard })
 }
 
 // Pushes each node of the list that starts at `head`.
 @(private = "file")
 guard_walk_list :: proc(walk: ^Guard_Walk, head: u32, guard: i32) {
 	f := &walk.p.files[walk.file]
+
 	for node := head; node != parser.NO_NODE; node = f.ast.nodes[node].next do guard_walk_push(walk, node, guard)
 }
 
 // Pushes the children of `node`, each a list.
 @(private = "file")
 guard_walk_children :: proc(walk: ^Guard_Walk, node: u32, guard: i32) {
-	n := walk.p.files[walk.file].ast.nodes[node]
+	n    := walk.p.files[walk.file].ast.nodes[node]
 	mask := parser.node_child_mask(n.kind)
 	if mask & parser.AST_CHILD_A != 0 do guard_walk_list(walk, n.a, guard)
 	if mask & parser.AST_CHILD_B != 0 do guard_walk_list(walk, n.b, guard)
@@ -274,27 +286,29 @@ guard_is_available_call :: proc(walk: ^Guard_Walk, node: u32) -> bool {
 // chain of `&&` of the condition names.
 @(private = "file")
 guard_after :: proc(walk: ^Guard_Walk, condition: u32, guard: i32) -> i32 {
-	f := &walk.p.files[walk.file]
+	f      := &walk.p.files[walk.file]
 	result := guard
 	// The left spine of a chain of `&&`: `a && b && c` is `(a && b) && c`.
 	node := condition
+
 	for node != parser.NO_NODE {
 		n := f.ast.nodes[node]
 		if n.kind == .Expr_Branch_Hint {
 			node = n.a
 			continue
 		}
-		is_and := n.kind == .Expr_Binary && f.ast.tokens[n.token].kind == .Logical_And
+		is_and  := n.kind == .Expr_Binary && f.ast.tokens[n.token].kind == .Logical_And
 		operand := n.b if is_and else node
 		if guard_is_available_call(walk, operand) {
 			target := import_available_target(walk.p, walk.file, f.ast.nodes[operand].b)
-			if target != 0 && collections.stack_push(&walk.guards, Import_Guard{symbol = target, outer = result}) {
+			if target != 0 && collections.stack_push(&walk.guards, Import_Guard { symbol = target, outer = result }) {
 				result = i32(walk.guards.count - 1)
 			}
 		}
 		if !is_and do break
 		node = n.a
 	}
+
 	return result
 }
 
@@ -303,6 +317,7 @@ guard_holds :: proc(walk: ^Guard_Walk, guard: i32, sym: u32) -> bool {
 	for at := guard; at >= 0; at = walk.guards.items[at].outer {
 		if walk.guards.items[at].symbol == sym do return true
 	}
+
 	return false
 }
 
@@ -312,6 +327,7 @@ guard_holds :: proc(walk: ^Guard_Walk, guard: i32, sym: u32) -> bool {
 guard_walk_node :: proc(walk: ^Guard_Walk, node: u32, guard: i32) {
 	first := int(walk.items.count)
 	guard_walk_visit(walk, node, guard)
+
 	for low, high := first, int(walk.items.count) - 1; low < high; low, high = low + 1, high - 1 {
 		walk.items.items[low], walk.items.items[high] = walk.items.items[high], walk.items.items[low]
 	}
@@ -326,6 +342,7 @@ guard_walk_visit :: proc(walk: ^Guard_Walk, node: u32, guard: i32) {
 	case .Stmt_If:
 		// The clauses of a chain of `else if`, then its last `else`: a condition guards only its own `then` block.
 		clause := node
+
 		for {
 			cn := f.ast.nodes[clause]
 			guard_walk_push(walk, cn.d, guard)

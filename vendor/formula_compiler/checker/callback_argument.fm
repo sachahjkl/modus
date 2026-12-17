@@ -1,0 +1,41 @@
+#module checker
+
+#import "std:lang/parser"
+
+// Use the call signature for argument names. An alias can rename the parameters.
+callback_argument :: proc(p: ^Program, call: Effect_Place, callee, param_index: u32, remaining: ^int) -> (Effect_Place, bool) {
+	if callee == 0 || callee >= p.symbol_count do return {}, false
+	file := &p.files[call.file]
+	node := file.ast.nodes[call.node]
+	if node.kind != .Expr_Call || node.a == parser.NO_NODE do return {}, false
+	signature := &p.types[type_unwrap_distinct(p, file.node_types[node.a])]
+	if signature.kind != .Proc || param_index >= signature.field_count do return {}, false
+	field := &p.fields[signature.first_field + param_index]
+	if .Variadic in field.flags do return {}, false
+	mask     := p.symbols[callee].comptime_arg_mask
+	position := u32(0)
+	raw      := u32(0)
+
+	for argument := node.b; argument != parser.NO_NODE; argument = file.ast.nodes[argument].next {
+		if !effect_spend_work(remaining) do return {}, false
+		skip := raw < 32 && mask & (u32(1) << raw) != 0
+		raw  += 1
+		if skip do continue
+		value := file.ast.nodes[argument]
+		if value.kind == .Field_Init {
+			name := node_tok_text(p, call.file, value.token)
+			if !effect_spend_work(remaining, len(name)) do return {}, false
+			if name == field.name do return { call.file, value.a }, true
+			continue
+		}
+		kind := &p.types[type_unwrap_distinct(p, file.node_types[argument])]
+		if kind.kind == .Tuple {
+			position += kind.field_count
+			continue
+		}
+		if position == param_index do return { call.file, argument }, true
+		position += 1
+	}
+
+	return {}, false
+}

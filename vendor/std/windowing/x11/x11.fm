@@ -1,0 +1,335 @@
+#module x11
+
+// A Linux #run host also needs this module when the target is Windows.
+// The compiler filters files with a system suffix by target.
+#import "std:bytes"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:text/strconv"
+
+// X11 protocol constants (little-endian 'l' = 0x6C, major 11, minor 0).
+X11_REQUEST_CREATE_WINDOW :: u8(1)
+X11_REQUEST_MAP_WINDOW :: u8(8)
+X11_REQUEST_CREATE_GC :: u8(55)
+X11_REQUEST_PUT_IMAGE :: u8(72)
+X11_REQUEST_CHANGE_PROP :: u8(18)
+X11_REQUEST_INTERN_ATOM :: u8(16)
+
+X11_CW_EVENT_MASK :: u32(0x00000800)
+
+X11_ATOM_STRING :: u32(31)
+X11_ATOM_WM_NAME :: u32(39)
+X11_ATOM_ATOM :: u32(4)
+
+X11_Connection :: struct {
+	socket_descriptor: i32,
+	resource_base:     u32,
+	resource_mask:     u32,
+	root_window:       u32,
+	root_visual:       u32,
+	root_depth:        u8,
+	first_keycode, last_keycode: u8,
+	window_id:        u32,
+	graphics_context: u32,
+	maximum_request_bytes:        int,
+	wm_protocols, wm_delete_atom: u32,
+	net_state, net_modal, net_name, utf8_string: u32,
+}
+
+put_u16_le :: proc "contextless" (buffer: []u8, offset: int, value: u16) {
+	bytes.unchecked_put_u16_le(buffer[offset:offset + 2], value)
+}
+
+put_u32_le :: proc "contextless" (buffer: []u8, offset: int, value: u32) {
+	bytes.unchecked_put_u32_le(buffer[offset:offset + 4], value)
+}
+
+get_u16_le :: proc "contextless" (buffer: []u8, offset: int) -> u16 {
+	return bytes.unchecked_get_u16_le(buffer[offset:offset + 2])
+}
+
+get_u32_le :: proc "contextless" (buffer: []u8, offset: int) -> u32 {
+	return bytes.unchecked_get_u32_le(buffer[offset:offset + 4])
+}
+
+display_number_parse :: proc(display: string) -> int {
+	_, suffix, found := strings.cut_byte(display, ':')
+	if !found do return -1
+	number, screen, has_screen := strings.cut_byte(suffix, '.')
+	if has_screen {
+		_, valid := strconv.parse_uint(screen, 10)
+		if !valid do return -1
+	}
+	value := strconv.parse_uint(number, 10) or { return -1 }
+	if value > 65535 do return -1
+	return int(value)
+}
+
+XAUTHORITY_NAME :: "MIT-MAGIC-COOKIE-1"
+XAUTHORITY_COOKIE_BYTES :: 16
+
+@(private)
+xauthority_field :: proc(reader: ^bytes.Byte_Reader) -> ([]u8, bool) {
+	length := bytes.read_u16_be(reader) or { return nil, false }
+	return bytes.read_bytes(reader, int(length))
+}
+
+// The result borrows the file bytes. An empty display number matches any display.
+xauthority_cookie :: proc(data: []u8, display: string) -> []u8 {
+	reader := bytes.reader_make(data)
+
+	for bytes.reader_remaining(&reader) > 0 {
+		_, family_ok := bytes.read_u16_be(&reader)
+		if !family_ok do return nil
+		_, address_ok := xauthority_field(&reader)
+		if !address_ok do return nil
+		number := xauthority_field(&reader) or { return nil }
+		name   := xauthority_field(&reader) or { return nil }
+		cookie := xauthority_field(&reader) or { return nil }
+		if len(number) != 0 && transmute(string) number != display do continue
+		if transmute(string) name == XAUTHORITY_NAME && len(cookie) == XAUTHORITY_COOKIE_BYTES do return cookie
+	}
+
+	return nil
+}
+
+// Servers without access control accept a setup request without credentials.
+@(private)
+xauthority_read :: proc(display: string, cookie: ^[XAUTHORITY_COOKIE_BYTES]u8) -> bool {
+	filename := os.get_env("XAUTHORITY")
+	if len(filename) == 0 {
+		home := os.lookup_env("HOME") or { return false }
+		defer memory.free(home)
+		filename = path.join(home, ".Xauthority")
+		if len(filename) == 0 do return false
+	}
+	defer memory.free(filename)
+	data, err := os.read_entire_file(filename)
+	if err != .None do return false
+	defer memory.free(data)
+	value := xauthority_cookie(data, display)
+	if len(value) == 0 do return false
+	_ = memory.bytes_copy(cookie[:], value)
+	return true
+}
+
+x11_connect :: proc(connection: ^X11_Connection) -> bool {
+	display_text := os.lookup_env("DISPLAY") or { return false }
+	defer memory.free(display_text)
+	display_number := display_number_parse(display_text)
+	if display_number < 0 do return false
+
+	digits: [5]u8
+	display    := strconv.format_int(digits[:], display_number) or { return false }
+	descriptor := linux.unix_stream_connect("/tmp/.X11-unix/X", display)
+	if descriptor < 0 do return false
+
+	header_bytes :: 12
+	padded_name :: (len(XAUTHORITY_NAME) + 3) &~ 3
+	handshake: [header_bytes + padded_name + XAUTHORITY_COOKIE_BYTES]u8
+	handshake[0] = 'l'
+	put_u16_le(handshake[:], 2, 11)
+	length := header_bytes
+	cookie: [XAUTHORITY_COOKIE_BYTES]u8
+	if xauthority_read(display, &cookie) {
+		put_u16_le(handshake[:], 6, u16(len(XAUTHORITY_NAME)))
+		put_u16_le(handshake[:], 8, u16(len(cookie)))
+		_      = memory.bytes_copy(handshake[header_bytes:], transmute([]u8) XAUTHORITY_NAME)
+		_      = memory.bytes_copy(handshake[header_bytes + padded_name:], cookie[:])
+		length = len(handshake)
+	}
+	if !linux.socket_write_all(descriptor, handshake[:length]) {
+		_ = linux.file_close(descriptor)
+		return false
+	}
+
+	reply_header: [8]u8
+	if !linux.socket_read_exact(descriptor, reply_header[:]) || reply_header[0] != 1 {
+		_ = linux.file_close(descriptor)
+		return false
+	}
+	additional_bytes := int(get_u16_le(reply_header[:], 6)) * 4
+	if additional_bytes < 32 {
+		_ = linux.file_close(descriptor)
+		return false
+	}
+	scratch, allocation_error := memory.allocate_bytes_non_zeroed(additional_bytes)
+	if allocation_error != .None {
+		_ = linux.file_close(descriptor)
+		return false
+	}
+	defer memory.free(scratch)
+	if !linux.socket_read_exact(descriptor, scratch) {
+		_ = linux.file_close(descriptor)
+		return false
+	}
+
+	vendor_length := int(get_u16_le(scratch, 16))
+	format_count  := int(scratch[21])
+	screen_offset := 32 + ((vendor_length + 3) &~ 3) + format_count * 8
+	if scratch[20] == 0 || screen_offset + 40 > additional_bytes || scratch[26] < 8 || scratch[27] < scratch[26] {
+		_ = linux.file_close(descriptor)
+		return false
+	}
+	connection.socket_descriptor     = descriptor
+	connection.resource_base         = get_u32_le(scratch, 4)
+	connection.resource_mask         = get_u32_le(scratch, 8)
+	connection.maximum_request_bytes = int(get_u16_le(scratch, 18)) * 4
+	connection.first_keycode         = scratch[26]
+	connection.last_keycode = scratch[27]
+	connection.root_window  = get_u32_le(scratch, screen_offset)
+	connection.root_visual  = get_u32_le(scratch, screen_offset + 32)
+	connection.root_depth   = scratch[screen_offset + 38]
+	// The protocol guarantees a contiguous resource mask, not its starting bit.
+	unit := connection.resource_mask & (~connection.resource_mask + 1)
+	connection.window_id        = connection.resource_base | unit
+	connection.graphics_context = connection.resource_base | (unit << 1)
+	return true
+}
+
+x11_intern_atom :: proc(connection: ^X11_Connection, name: string) -> u32 {
+	request: [8]u8
+	padded := (len(name) + 3) &~ 3
+	if len(name) > 65535 || padded + 8 > connection.maximum_request_bytes do return 0
+	request[0] = X11_REQUEST_INTERN_ATOM
+	put_u16_le(request[:], 2, u16(2 + padded / 4))
+	put_u16_le(request[:], 4, u16(len(name)))
+	descriptor := connection.socket_descriptor
+	padding: [3]u8
+	if !linux.socket_write_all(descriptor, request[:]) || !linux.socket_write_all(descriptor, transmute([]u8) name) || !linux.socket_write_all(descriptor, padding[:padded - len(name)]) do return 0
+	reply: [32]u8
+	if !linux.socket_read_exact(descriptor, reply[:]) || reply[0] != 1 do return 0
+	return get_u32_le(reply[:], 8)
+}
+
+// ChangeProperty counts elements, but the request length counts padded words.
+// Append subsequent chunks so each request fits the server's advertised limit.
+x11_change_property :: proc(connection: ^X11_Connection, window, property, atom: u32, format: u8, data: []u8) -> bool {
+	if format != 8 && format != 16 && format != 32 do return false
+	unit := int(format) / 8
+	if len(data) % unit != 0 || len(data) > 0xffffffff do return false
+	header: [24]u8
+	header[0] = X11_REQUEST_CHANGE_PROP
+	put_u32_le(header[:], 4, window)
+	put_u32_le(header[:], 8, property)
+	put_u32_le(header[:], 12, atom)
+	header[16]  = format
+	descriptor := connection.socket_descriptor
+	padding: [3]u8
+	offset := 0
+
+	for {
+		count := min(len(data) - offset, connection.maximum_request_bytes - 24)
+		if count < 0 || (count == 0 && offset < len(data)) do return false
+		padded := (count + 3) &~ 3
+		put_u16_le(header[:], 2, u16(6 + padded / 4))
+		put_u32_le(header[:], 20, u32(count / unit))
+		if !linux.socket_write_all(descriptor, header[:]) || !linux.socket_write_all(descriptor, data[offset:offset + count]) || !linux.socket_write_all(descriptor, padding[:padded - count]) do return false
+		offset += count
+		if offset == len(data) do return true
+		header[1] = 2 // Append
+	}
+}
+
+x11_create_window :: proc(connection: ^X11_Connection, width: int, height: int, title: string, event_mask: u32, parent: u32 = 0) -> bool {
+	// PutImage addresses the last pixel with signed 16-bit coordinates.
+	if width <= 0 || width > 32768 || height <= 0 || height > 32768 do return false
+
+	// Resolve atoms before the first window can queue events on this socket.
+	if parent == 0 {
+		connection.wm_protocols   = x11_intern_atom(connection, "WM_PROTOCOLS")
+		connection.wm_delete_atom = x11_intern_atom(connection, "WM_DELETE_WINDOW")
+		connection.net_state      = x11_intern_atom(connection, "_NET_WM_STATE")
+		connection.net_modal      = x11_intern_atom(connection, "_NET_WM_STATE_MODAL")
+		connection.net_name       = x11_intern_atom(connection, "_NET_WM_NAME")
+		connection.utf8_string    = x11_intern_atom(connection, "UTF8_STRING")
+		if connection.wm_protocols == 0 || connection.wm_delete_atom == 0 || connection.net_state == 0 || connection.net_modal == 0 || connection.net_name == 0 || connection.utf8_string == 0 do return false
+	}
+
+	create_window: [36]u8
+	create_window[0] = X11_REQUEST_CREATE_WINDOW
+	create_window[1] = connection.root_depth
+	put_u16_le(create_window[:], 2, 9)
+	put_u32_le(create_window[:], 4, connection.window_id)
+	put_u32_le(create_window[:], 8, connection.root_window)
+	put_u16_le(create_window[:], 12, 80)
+	put_u16_le(create_window[:], 14, 60)
+	put_u16_le(create_window[:], 16, u16(width))
+	put_u16_le(create_window[:], 18, u16(height))
+	put_u16_le(create_window[:], 20, 0)
+	put_u16_le(create_window[:], 22, 1)
+	put_u32_le(create_window[:], 24, connection.root_visual)
+	put_u32_le(create_window[:], 28, X11_CW_EVENT_MASK)
+	put_u32_le(create_window[:], 32, event_mask)
+	if !linux.socket_write_all(connection.socket_descriptor, create_window[:]) do return false
+
+	window      := connection.window_id
+	title_bytes := transmute([]u8) title
+	if !x11_change_property(connection, window, X11_ATOM_WM_NAME, X11_ATOM_STRING, 8, title_bytes) do return false
+	if !x11_change_property(connection, window, connection.net_name, connection.utf8_string, 8, title_bytes) do return false
+	value: [4]u8
+	put_u32_le(value[:], 0, connection.wm_delete_atom)
+	if !x11_change_property(connection, window, connection.wm_protocols, X11_ATOM_ATOM, 32, value[:]) do return false
+	if parent != 0 {
+		put_u32_le(value[:], 0, parent)
+		// Predefined atoms WM_TRANSIENT_FOR and WINDOW.
+		if !x11_change_property(connection, window, 68, 33, 32, value[:]) do return false
+		put_u32_le(value[:], 0, connection.net_modal)
+		if !x11_change_property(connection, window, connection.net_state, X11_ATOM_ATOM, 32, value[:]) do return false
+	} else {
+		// All windows on the connection share the root depth and graphics context.
+		create_gc: [16]u8
+		create_gc[0] = X11_REQUEST_CREATE_GC
+		put_u16_le(create_gc[:], 2, 4)
+		put_u32_le(create_gc[:], 4, connection.graphics_context)
+		put_u32_le(create_gc[:], 8, window)
+		if !linux.socket_write_all(connection.socket_descriptor, create_gc[:]) do return false
+	}
+
+	map_window: [8]u8
+	map_window[0] = X11_REQUEST_MAP_WINDOW
+	put_u16_le(map_window[:], 2, 2)
+	put_u32_le(map_window[:], 4, connection.window_id)
+	return linux.socket_write_all(connection.socket_descriptor, map_window[:])
+}
+
+// PutImage uses a signed 16-bit destination ordinate and a 24-byte header.
+x11_present_framebuffer :: proc(connection: ^X11_Connection, pixels: []u32, strip_packet: []u8, width: int, height: int) -> bool {
+	if width <= 0 || width > 32768 || height <= 0 || height > 32768 do return false
+	if len(pixels) < width * height do return false
+	// A scanline can exceed the server request limit. Split such rows horizontally.
+	capacity := (min(len(strip_packet), connection.maximum_request_bytes) - 24) / 4
+	if capacity <= 0 do return false
+	strip_rows := max(1, capacity / width)
+
+	for y := 0; y < height; y += strip_rows {
+		rows := min(strip_rows, height - y)
+
+		for x := 0; x < width; x += capacity {
+			columns        := min(capacity, width - x)
+			pixel_bytes    := columns * rows * 4
+			total_bytes    := 24 + pixel_bytes
+			strip_packet[0] = X11_REQUEST_PUT_IMAGE
+			strip_packet[1] = 2 // ZPixmap
+			put_u16_le(strip_packet, 2, u16(total_bytes / 4))
+			put_u32_le(strip_packet, 4, connection.window_id)
+			put_u32_le(strip_packet, 8, connection.graphics_context)
+			put_u16_le(strip_packet, 12, u16(columns))
+			put_u16_le(strip_packet, 14, u16(rows))
+			put_u16_le(strip_packet, 16, u16(x))
+			put_u16_le(strip_packet, 18, u16(y))
+			strip_packet[20] = 0
+			strip_packet[21] = connection.root_depth
+			strip_packet[22] = 0
+			strip_packet[23] = 0
+			source := ([^]u8)(&pixels[y * width + x])[:pixel_bytes]
+			_       = memory.bytes_copy(strip_packet[24:total_bytes], source)
+			if !linux.socket_write_all(connection.socket_descriptor, strip_packet[:total_bytes]) do return false
+		}
+	}
+
+	return true
+}

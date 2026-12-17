@@ -1,0 +1,113 @@
+#module prelude
+
+// Keep the order of the checker's Type_Kind. The two tables share the discriminant.
+Type_Kind :: enum u8 {
+	Invalid = 0,
+	Void,
+	Bool,
+	Int,
+	Float,
+	String,
+	Rawptr,
+	Untyped_Int,
+	Untyped_Float,
+	Untyped_Bool,
+	Untyped_String,
+	Nil,
+	Pointer,
+	Rel_Pointer,
+	Slice,
+	Rel_Slice,
+	Array,
+	Simd,
+	Struct,
+	Enum,
+	Union,
+	Bit_Set,
+	Bit_Field,
+	Distinct,
+	Proc,
+	Tuple,
+	Typeid,
+	Code,
+	Atomic,
+	Cstring,
+	Any,
+	Scope,
+	Closure,
+	Column,
+}
+
+Field_Info :: struct {
+	name:        string,
+	type:        typeid,
+	offset:      int,
+	index:       int,
+	value:       i64,
+	tag:         int,
+	notes:       []typeid,
+	owner:       typeid,
+	struct_tag:  string,
+	location:    Source_Place,
+	note_values: []any,
+}
+
+field_note :: proc "contextless" (field: Field_Info, $N: typeid) -> (N, bool) {
+	empty: N
+
+	for note in field.note_values {
+		if note.id != N do continue
+		if size_of(N) == 0 do return empty, true
+		return (^N)(note.data)^, true
+	}
+
+	return empty, false
+}
+
+Type_Info :: struct {
+	id:         typeid,
+	kind:       Type_Kind,
+	name:       string,
+	size:       int,
+	align:      int,
+	element:    typeid,
+	count:      int,
+	fields:     []Field_Info,
+	variants:   []Field_Info,
+	results:    []Field_Info,
+	signed:     bool,
+	tag_offset: int,
+	tag_size:   int,
+	underlying: typeid,
+	lower:      i64,
+	anonymous:  bool,
+}
+
+// Only a reachable runtime lookup needs this table. The interpreter resolves one type at a time.
+Type_Index :: struct {
+	id:       u32,
+	position: u32,
+}
+
+type_descriptors: struct {
+	records: []Type_Info,
+	index:   []Type_Index,
+}
+
+type_info :: proc "contextless" (id: typeid) -> ^Type_Info {
+	low  := 0
+	high := len(type_descriptors.index)
+
+	for low < high {
+		middle := low + (high - low) / 2
+		entry  := type_descriptors.index[middle]
+		if u64(entry.id) == transmute(u64) id do return &type_descriptors.records[entry.position]
+		if u64(entry.id) < transmute(u64) id {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+
+	return nil
+}

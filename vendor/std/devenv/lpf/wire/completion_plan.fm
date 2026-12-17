@@ -1,0 +1,104 @@
+#module wire
+
+#import "std:bytes"
+#import "std:memory"
+#import "std:text/utf8"
+
+QUERY_COMPLETION_PLANS :: u16(1)
+COMPLETION_ITEM_PLAN :: u8(1)
+
+Completion_Stop :: struct {
+	start, len: u32,
+}
+
+Decoded_Completion_Plan :: struct {
+	start, length: u32,
+	text:        string,
+	stop_count:  u32,
+	stop_bytes:  []u8,
+	import_at:   u32,
+	import_text: string,
+}
+
+@(private)
+valid_completion_edit :: proc "contextless" (start, length: u32, text: string, import_at: u32, import_text: string) -> bool {
+	return u64(start) + u64(length) <= 0xffffffff && import_at <= start &&
+	(import_at == 0 || len(import_text) != 0) && utf8.is_valid(text) && utf8.is_valid(import_text)
+}
+
+@(private)
+valid_completion_stop :: proc "contextless" (text: string, stop: Completion_Stop) -> bool {
+	end := u64(stop.start) + u64(stop.len)
+	return end <= u64(len(text)) &&
+	(int(stop.start) == len(text) || utf8.rune_start(text[stop.start])) &&
+	(int(end) == len(text) || utf8.rune_start(text[int(end)]))
+}
+
+// Returns binary insert_text for COMPLETION_ITEM_PLAN, or "" on invalid input or allocation failure.
+// Use only when the query sets QUERY_COMPLETION_PLANS in reserved. Stops use byte ranges in text, in Tab order.
+completion_plan :: proc(allocator: Allocator, start, length: u32, text: string, stops: []Completion_Stop, import_at: u32, import_text: string) -> string {
+	if len(stops) > 0xffffffff / 8 || len(text) > 0xffffffff || len(import_text) > 0xffffffff do return ""
+	total := 24 + 8 * len(stops) + len(text) + len(import_text)
+	if total > 0xffffffff || !valid_completion_edit(start, length, text, import_at, import_text) do return ""
+
+	for stop in stops {
+		if !valid_completion_stop(text, stop) do return ""
+	}
+
+	data, err := memory.make_slice_non_zeroed(u8, total, allocator)
+	if err != .None do return ""
+	bytes.unchecked_put_u32_le(data, start)
+	bytes.unchecked_put_u32_le(data[4:], length)
+	bytes.unchecked_put_u32_le(data[8:], u32(len(text)))
+	bytes.unchecked_put_u32_le(data[12:], u32(len(stops)))
+	bytes.unchecked_put_u32_le(data[16:], import_at)
+	bytes.unchecked_put_u32_le(data[20:], u32(len(import_text)))
+	offset := 24
+
+	for stop in stops {
+		bytes.unchecked_put_u32_le(data[offset:], stop.start)
+		bytes.unchecked_put_u32_le(data[offset + 4:], stop.len)
+		offset += 8
+	}
+
+	_ = memory.bytes_copy(data[offset:], str_bytes(text))
+	_ = memory.bytes_copy(data[offset + len(text):], str_bytes(import_text))
+	return string(data)
+}
+
+// Reads a zero-based Tab stop. The pool does not guarantee alignment for a typed slice.
+completion_stop :: proc "contextless" (plan: Decoded_Completion_Plan, index: int) -> (stop: Completion_Stop, ok: bool) {
+	if index < 0 || index >= len(plan.stop_bytes) / 8 do return {}, false
+	data := plan.stop_bytes[index * 8:]
+	return Completion_Stop {start = bytes.unchecked_get_u32_le(data), len = bytes.unchecked_get_u32_le(data[4:])}, true
+}
+
+// Borrows insert_text from a stable payload. Check absolute ranges against the query revision before applying the edits.
+// Replace first, then insert import_text at import_at. Both edits use UTF-8 byte offsets in the original document.
+decode_completion_plan :: proc "contextless" (insert_text: string) -> (plan: Decoded_Completion_Plan, ok: bool) {
+	data := str_bytes(insert_text)
+	if len(data) < 24 || len(data) > 0xffffffff do return {}, false
+	text_size   := bytes.unchecked_get_u32_le(data[8:])
+	count       := bytes.unchecked_get_u32_le(data[12:])
+	import_size := bytes.unchecked_get_u32_le(data[20:])
+	text_at     := 24 + 8 * u64(count)
+	if text_at + u64(text_size) + u64(import_size) != u64(len(data)) do return {}, false
+	split := int(text_at) + int(text_size)
+	result := Decoded_Completion_Plan {
+		start       = bytes.unchecked_get_u32_le(data),
+		length      = bytes.unchecked_get_u32_le(data[4:]),
+		text        = string(data[int(text_at):split]),
+		stop_count  = count,
+		stop_bytes  = data[24:int(text_at)],
+		import_at   = bytes.unchecked_get_u32_le(data[16:]),
+		import_text = string(data[split:]),
+	}
+	if !valid_completion_edit(result.start, result.length, result.text, result.import_at, result.import_text) do return {}, false
+
+	for index in 0..<int(count) {
+		stop, found := completion_stop(result, index)
+		if !found || !valid_completion_stop(result.text, stop) do return {}, false
+	}
+
+	return result, true
+}

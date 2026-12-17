@@ -1,0 +1,38 @@
+#module commands
+
+#import "std:os"
+#import "std:sys/windows"
+#import "std:text/utf16"
+
+@(private)
+@(contract = "blocking")
+lpf_root_identity :: proc(path: string, allocator: Allocator) -> (Lpf_Workspace_Identity, bool) {
+	scratch: utf16.Scratch
+	name, fault := utf16.scratch_encode(&scratch, path, allocator)
+	if fault != .None do return {}, false
+	defer utf16.scratch_release(&scratch)
+	share := windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
+	handle, opened := windows.file_open(windows.wstring(raw_data(name)), 0, share, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS)
+	if !opened do return {}, false
+	defer _ = windows.file_close(handle)
+	info: windows.BY_HANDLE_FILE_INFORMATION
+	if !bool(windows.GetFileInformationByHandle(handle, &info)) || info.dwFileAttributes & windows.FILE_ATTRIBUTE_DIRECTORY == 0 do return {}, false
+	return {device = u64(info.dwVolumeSerialNumber), file = u64(info.nFileIndexHigh) << 32 | u64(info.nFileIndexLow)}, true
+}
+
+@(private)
+@(contract = "blocking")
+lpf_workspace_file_identity :: proc(path: string, allocator: Allocator) -> (Lpf_Workspace_Identity, bool) {
+	_ = allocator
+	file, fault := os.open(path)
+	if fault != .None do return {}, false
+	defer _ = os.close(file)
+	info: windows.BY_HANDLE_FILE_INFORMATION
+	if !bool(windows.GetFileInformationByHandle(windows.HANDLE(file.handle), &info)) do return {}, false
+	identity := Lpf_Workspace_Identity {
+		device = u64(info.dwVolumeSerialNumber),
+		file   = u64(info.nFileIndexHigh) << 32 | u64(info.nFileIndexLow),
+	}
+	writable := info.dwFileAttributes & windows.FILE_ATTRIBUTE_READONLY == 0
+	return identity, info.nNumberOfLinks == 1 && writable
+}

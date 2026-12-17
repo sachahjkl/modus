@@ -1,0 +1,396 @@
+#module commands
+
+#import "std:collections"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:sort"
+#import "std:strings"
+#import "../checker"
+
+@(private)
+Property_Step :: struct {
+	caller, target:   u32,
+	role, path, name: string,
+	start, end:       int,
+	failures_only:    bool,
+	file:         checker.File_Id,
+	default_site: checker.Effect_Place,
+	excluded:     u64,
+	callbacks:    u32,
+	binding_site: checker.Effect_Place,
+}
+
+@(private)
+Property_Visit :: struct {
+	step:   Property_Step,
+	parent: u32,
+	failures_only: bool,
+}
+
+@(private = "file")
+Error_Witness :: struct {
+	caller, target: u32,
+	file:       checker.File_Id,
+	start, end: int,
+}
+
+@(private)
+Property_Query :: struct {
+	program:     ^checker.Program,
+	hover:       bool,
+	remaining:   int,
+	folder:      string,
+	status_type: checker.Type_Id,
+	queue:       collections.Stack(Property_Visit),
+	evidence:    collections.Stack(Property_Step),
+	outgoing:    collections.Stack(Property_Step),
+	pending:     collections.Stack(checker.Effect_Node),
+	variants:    []bool,
+	may_succeed, present, excluded: bool,
+	requested_effects: u32,
+	blocking_witness, filesystem_witness: u32,
+	implicit_call:         Property_Step,
+	error_success_unknown: bool,
+	unnamed_failure, error_unnamed_unknown: bool,
+	error_excluded: u64,
+	error_proof:    ^Error_Success_Proof,
+	frames:         ^Property_Frames,
+	binding_work:   int,
+	gap: string,
+	gap_location: Property_Step,
+	frontier:     Property_Step,
+}
+
+@(private)
+property_name :: proc(p: ^checker.Program, index: u32) -> string {
+	if index == 0 do return ""
+	symbol := &p.symbols[checker.replacement_source_procedure(p, index)]
+	return strings.concatenate({p.modules[symbol.module_index].name, ".", symbol.name}, memory.arena_allocator(p.arena)) or_else ""
+}
+
+@(private)
+property_step :: proc(q: ^Property_Query, caller, target: u32, file: checker.File_Id, index: u32, role: string, failures_only := false) -> Property_Step {
+	view := checker.semantic_view(q.program, file)
+	path := checker.semantic_path(view) if q.hover else inspection_source_path(q.program, q.folder, file)
+	name := ""
+	if target != 0 {
+		name = q.program.symbols[checker.replacement_source_procedure(q.program, target)].name if q.hover else property_name(q.program, target)
+	}
+	start, length: int
+	if q.hover || role == "declared" || role == "excluded" || role == "indirect_call" || role == "implicit_call" {
+		token        := checker.semantic_token(view, checker.semantic_node(view, index).token)
+		start, length = int(token.start), int(token.length)
+	} else {
+		start, length = checker.semantic_node_span(view, index)
+	}
+	return {caller, target, role, path, name, start, start + length, failures_only, file, {}, 0, 0, {}}
+}
+
+@(private)
+property_step_less :: proc(left, right: Property_Step) -> bool {
+	if left.path != right.path do return left.path < right.path
+	if left.start != right.start do return left.start < right.start
+	if left.end != right.end do return left.end < right.end
+	return left.name < right.name
+}
+
+@(private)
+property_result :: proc(p: ^checker.Program, index: u32) -> checker.Field_Info {
+	signature := &p.types[p.symbols[index].type_id]
+	if signature.kind != .Proc do return {}
+	results := signature.kind_data.procedure_returns
+	if results.count == 0 do return {}
+	return p.fields[results.first_field + results.count - 1]
+}
+
+@(private)
+property_target :: proc(p: ^checker.Program, view: checker.Semantic_View, index: u32) -> u32 {
+	if checker.semantic_node(view, index).kind != .Expr_Call do return 0
+	target := checker.semantic_symbol(view, index)
+	if target == 0 || target >= p.symbol_count do return 0
+	target = checker.resolve_symbol_alias(p, target)
+	if target == 0 || p.symbols[target].kind != .Proc || p.symbols[target].removed do return 0
+	return target
+}
+
+@(private)
+property_checked_body :: proc(p: ^checker.Program, caller: u32) -> u32 {
+	symbol := &p.symbols[caller]
+	if !symbol.checked || symbol.is_foreign || symbol.is_asm || symbol.is_polymorphic || symbol.is_expand || symbol.decl_node == parser.NO_NODE || u32(symbol.file_index) >= p.file_count {
+		return parser.NO_NODE
+	}
+	return p.files[symbol.file_index].ast.nodes[symbol.decl_node].c
+}
+
+@(private)
+property_body :: proc(q: ^Property_Query, visit: Property_Visit) -> bool {
+	p      := q.program
+	caller := visit.step.target
+	symbol := &p.symbols[caller]
+	body   := property_checked_body(p, caller)
+	if body == parser.NO_NODE {
+		q.gap = "body unavailable"
+		if q.hover do q.frontier = visit.step
+		return true
+	}
+	defaults := collections.map_make(checker.Effect_Default, bool, allocator = context.temp_allocator)
+	defer collections.map_destroy(&defaults)
+	calls := Property_Calls {query = q, .visit}
+	defer memory.free(calls.bindings.locals, context.temp_allocator)
+	indirect_call: Property_Step
+	implicit_call: Property_Step
+	if q.requested_effects & parser.CONTRACT_FILESYSTEM != 0 && q.implicit_call.role == "" {
+		if q.hover {
+			parameters := int(p.types[symbol.type_id].field_count)
+			if parameters > q.remaining {
+				q.gap = "hover search limit"
+				return false
+			}
+			q.remaining -= parameters
+		}
+		if checker.filesystem_implicit_call(p, caller, { symbol.file_index, symbol.decl_node }) {
+			q.implicit_call = property_step(q, caller, 0, symbol.file_index, symbol.decl_node, "implicit_call")
+		}
+	}
+	if !collections.stack_push(&q.pending, checker.Effect_Node { file = symbol.file_index, node = body }) do return false
+
+	for q.pending.count != 0 {
+		if q.hover {
+			if q.remaining == 0 {
+				q.gap = "hover search limit"
+				return false
+			}
+			q.remaining -= 1
+		}
+		q.pending.count -= 1
+		item := q.pending.items[q.pending.count]
+		view := checker.semantic_view(p, item.file)
+		node := checker.semantic_node(view, item.node)
+		if node.kind == .Expr_Proc_Lit || node.kind == .Decl_Proc || node.kind == .Expr_Run do continue
+		if node.kind == .Stmt_Const_Decl || node.kind == .Decl_Assert do continue
+		if node.kind == .Expr_Code || node.kind == .Expr_Bake_Arguments || node.kind == .Type_Proc do continue
+		if node.kind == .Stmt_Insert || node.kind == .Expr_Insert || node.kind == .Stmt_Comptime_For {
+			q.gap = "generated body unavailable"
+			if q.hover do q.frontier = visit.step
+			continue
+		}
+		if node.kind == .Stmt_When {
+			taken  := checker.semantic_symbol(view, item.node)
+			branch := node.b if taken == 1 else node.c
+			if taken != 0 && branch != parser.NO_NODE && !collections.stack_push(&q.pending, checker.Effect_Node { item.file, branch, item.default_site }) do return false
+			continue
+		}
+		if q.requested_effects & parser.CONTRACT_FILESYSTEM != 0 && q.implicit_call.role == "" &&
+		checker.filesystem_implicit_call(p, caller, {item.file, item.node}) {
+			step := property_step(q, caller, 0, item.file, item.node, "implicit_call")
+			if implicit_call.role == "" || property_step_less(step, implicit_call) do implicit_call = step
+		}
+		if node.kind == .Expr_Call {
+			binding := checker.semantic_symbol(view, item.node)
+			if binding == checker.BUILTIN_SYMBOL_BASE + checker.BUILTIN_TYPEID_OF do continue
+			expanded := binding >= checker.EXPAND_SYMBOL_BASE && binding - checker.EXPAND_SYMBOL_BASE < p.expand_instance_count
+			if !(q.hover && expanded) && !checker.effect_call_defaults(p, item, &q.pending, &defaults, &q.remaining if q.hover else nil) {
+				if q.hover && q.remaining < 0 do q.gap = "hover search limit"
+				return false
+			}
+			if expanded {
+				instance := &p.expand_instances[binding - checker.EXPAND_SYMBOL_BASE]
+				if q.hover {
+					q.gap      = "expanded body not searched"
+					q.frontier = property_step(q, caller, 0, item.file, node.a, "call")
+				} else if !collections.stack_push(&q.pending, checker.Effect_Node { instance.body_file, instance.body_node, item.default_site }) do return false
+			} else {
+				place   := checker.Effect_Place {item.file, item.node}
+				targets := property_call_targets(&calls, place, &q.binding_work) or_return
+
+				for target in targets.symbols[:targets.count] {
+					callbacks := property_call_arguments(&calls, place, target, &q.binding_work) or_return
+					step      := property_step(q, caller, target, item.file, node.a, "call")
+					step.default_site = item.default_site
+					step.callbacks    = callbacks
+					if q.hover && calls.bindings_checked && targets.count == 1 {
+						resolution := checker.effect_call_target(p, place, calls.bindings)
+						if resolution.symbol == target do step.binding_site = resolution.binding_site
+					}
+					if !collections.stack_push(&q.outgoing, step) do return false
+				}
+
+				if q.hover && q.binding_work < 0 {
+					q.gap = "hover search limit"
+					return false
+				}
+				if targets.incomplete && q.gap_location.role == "" {
+					step := property_step(q, caller, 0, item.file, node.a, "indirect_call")
+					if indirect_call.role == "" || property_step_less(step, indirect_call) do indirect_call = step
+				}
+			}
+		}
+		mask     := parser.node_child_mask(node.kind)
+		children := [4]u32 {node.a, node.b, node.c, node.d}
+
+		for slot in u32(0)..<4 {
+			if mask & (parser.AST_CHILD_A << slot) == 0 do continue
+
+			for child := children[slot]; child != parser.NO_NODE; child = checker.semantic_node(view, child).next {
+				if q.hover && int(q.pending.count) >= q.remaining {
+					q.gap = "hover search limit"
+					return false
+				}
+				if !collections.stack_push(&q.pending, checker.Effect_Node { item.file, child, item.default_site }) do return false
+			}
+		}
+	}
+
+	if indirect_call.role != "" do q.gap_location = indirect_call
+	if implicit_call.role != "" do q.implicit_call = implicit_call
+	return true
+}
+
+@(private)
+property_query :: proc(q: ^Property_Query, subject: u32, call: checker.Effect_Place = {}) -> bool {
+	errors    := q.requested_effects == 0
+	p         := q.program
+	allocator := memory.arena_allocator(p.arena)
+	proof: Error_Success_Proof
+	defer collections.map_destroy(&proof.cannot_succeed)
+	frames := Property_Frames {
+		argument_ids = collections.map_make(Property_Argument, u32, allocator = context.temp_allocator),
+		arguments    = collections.stack_make([]Property_Argument {}, context.temp_allocator),
+	}
+	defer collections.map_destroy(&frames.argument_ids)
+	defer collections.stack_release(&frames.arguments)
+	q.frames = &frames
+	defer q.frames = nil
+	q.binding_work = 256 if q.hover else 65_536
+	defer q.error_proof = nil
+	if errors {
+		q.status_type = property_result(p, subject).type_id
+		domain       := &p.types[q.status_type]
+		if domain.kind != .Enum || !domain.kind_data.enum_is_error {
+			q.gap         = "unsupported last result: expected an `@(error)` enum"
+			q.status_type = checker.TYPE_INVALID
+			return true
+		}
+		variants, failure := memory.make_slice(bool, int(domain.field_count), allocator)
+		if failure != .None do return false
+		q.variants = variants
+		proof = {
+			cannot_succeed = collections.map_make(u64, bool, allocator = context.temp_allocator),
+			remaining_work = 65_536,
+		}
+		q.error_proof = &proof
+	}
+	seen := collections.map_make(Property_Visit_Key, u64, allocator = context.temp_allocator)
+	defer collections.map_destroy(&seen)
+	witnesses := collections.map_make(Error_Witness, bool, allocator = context.temp_allocator)
+	defer collections.map_destroy(&witnesses)
+	root := Property_Step {target = subject}
+	if call.node != parser.NO_NODE {
+		// No enclosing visit supplies local bindings at the hover root.
+		calls         := Property_Calls {query = q, bindings_checked = true}
+		root.callbacks = property_call_arguments(&calls, call, subject, &q.binding_work) or_return
+	}
+	if collections.map_set(&seen, Property_Visit_Key { target = subject, callbacks = root.callbacks }, 0) != .None do return false
+	q.pending  = collections.stack_make([]checker.Effect_Node {}, allocator)
+	q.outgoing = collections.stack_make([]Property_Step {}, allocator)
+	q.evidence = collections.stack_make([]Property_Step {}, allocator)
+	q.queue    = collections.stack_make([]Property_Visit {}, allocator)
+	if !collections.stack_push(&q.queue, Property_Visit { step = root }) do return false
+
+	for position := u32(0); position < q.queue.count; position += 1 {
+		visit  := q.queue.items[position]
+		caller := visit.step.target
+		if !errors {
+			flags := checker.contract_flags(p, caller)
+			if position == 0 && q.requested_effects & parser.CONTRACT_FILESYSTEM != 0 && flags & parser.CONTRACT_NO_FILESYSTEM != 0 {
+				if p.semantic_check_passed && property_checked_body(p, caller) != parser.NO_NODE {
+					q.filesystem_witness = 1
+					q.excluded = true
+					q.requested_effects &= ~parser.CONTRACT_FILESYSTEM
+				}
+			}
+			found := flags & q.requested_effects
+			if found & parser.CONTRACT_BLOCKING != 0 do q.blocking_witness = position + 1
+			if found & parser.CONTRACT_FILESYSTEM != 0 do q.filesystem_witness = position + 1
+			q.requested_effects &= ~found
+			if q.requested_effects == 0 do return true
+			if q.hover && q.binding_work < 0 {
+				q.gap = "hover search limit"
+				return false
+			}
+		}
+		q.outgoing.count = 0
+		if errors {
+			if !property_error_body(q, visit) do return false
+		} else if !property_body(q, visit) do return false
+		edges := q.outgoing.items[:q.outgoing.count]
+		sort.heap_sort(edges, property_step_less)
+
+		for edge in edges {
+			if errors {
+				witness := Error_Witness {caller, edge.target, edge.file, edge.start, edge.end}
+				if _, recorded := collections.map_get(&witnesses, witness); !recorded {
+					if collections.map_set(&witnesses, witness, true) != .None || !collections.stack_push(&q.evidence, edge) do return false
+				}
+			}
+			if edge.target == 0 do continue
+			failures_only := visit.failures_only || edge.failures_only
+			key := Property_Visit_Key {edge.target, edge.callbacks, failures_only}
+			edge.excluded |= visit.step.excluded
+			if previous, found := collections.map_get(&seen, key); found {
+				edge.excluded &= previous
+				if edge.excluded == previous do continue
+			}
+			if collections.map_set(&seen, key, edge.excluded) != .None do return false
+			if !collections.stack_push(&q.queue, Property_Visit { edge, position, failures_only }) do return false
+		}
+	}
+
+	return true
+}
+
+@(private)
+property_effect_evidence :: proc(q: ^Property_Query, filesystem: bool) -> bool {
+	p         := q.program
+	witness   := q.filesystem_witness if filesystem else q.blocking_witness
+	q.excluded = filesystem && q.excluded
+	if witness == 0 {
+		if q.gap == "hover search limit" {
+			q.gap_location = {}
+		} else if q.gap_location.role != "" {
+			q.gap = "indirect call"
+		} else if filesystem && q.implicit_call.role != "" {
+			q.gap_location = q.implicit_call
+			q.gap = "implicit call"
+		} else if q.gap == "" {
+			q.gap = "no known source path" if filesystem else "implicit calls not covered"
+		}
+		return true
+	}
+	position      := witness - 1
+	caller        := q.queue.items[position].step.target
+	symbol        := &p.symbols[caller]
+	q.gap_location = {}
+	q.present      = !q.excluded
+	q.gap = "" if q.excluded else "one known source path only"
+
+	for cursor := position; cursor != 0; cursor = q.queue.items[cursor].parent {
+		step := q.queue.items[cursor].step
+		if !collections.stack_push(&q.evidence, step) do return false
+		site := step.default_site
+		if site.node == parser.NO_NODE || q.hover do continue
+		view      := checker.semantic_view(p, site.file)
+		target    := property_target(p, view, site.node)
+		selection := property_step(q, step.caller, target, site.file, site.node, "uses_default")
+		if target == 0 do selection.name = "indirect call"
+		if !collections.stack_push(&q.evidence, selection) do return false
+	}
+
+	for index in u32(0)..<q.evidence.count / 2 {
+		other := q.evidence.count - index - 1
+		q.evidence.items[index], q.evidence.items[other] = q.evidence.items[other], q.evidence.items[index]
+	}
+
+	role := "excluded" if q.excluded else "declared"
+	return collections.stack_push(&q.evidence, property_step(q, caller, caller, symbol.file_index, symbol.decl_node, role))
+}

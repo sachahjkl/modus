@@ -3,18 +3,19 @@
 // SROA pass: splits small aggregate copies and promotes non-address-taken
 // stack slots (slices, small structs) into SSA values.
 
+#import "base:intrinsics"
 #import "std:memory"
-#import "std:strings"
 
-SROA_MAX_FIELDS      :: 20
-SROA_MAX_SLOTS       :: 128
+SROA_MAX_FIELDS :: 20
+SROA_MAX_SLOTS :: 128
 SROA_ADDR_PEEL_DEPTH :: 4
-SROA_PHI_INIT_CAP    :: u32(64)
-SROA_MULTI_BLOCK     :: Block_Id(0xFFFF_FFFE) // sentinel: field accessed in more than one block
+SROA_NO_TRACKED_SLOT :: u8(255)
+SROA_MULTI_BLOCK :: Block_Id(0xFFFF_FFFE) // sentinel: field accessed in more than one block
 
 Sroa_Field :: struct {
 	offset: i64,
 	kind:   Ir_Type,
+	size:   u8,
 }
 
 Sroa_Slot_Info :: struct {
@@ -23,82 +24,72 @@ Sroa_Slot_Info :: struct {
 	fields:      [SROA_MAX_FIELDS]Sroa_Field,
 }
 
-Sroa_Phi :: struct {
-	blk: Block_Id,
-	vi:  u32,
-	phi: Value_Id,
+Sroa_Field_Access :: struct {
+	slot:  u8, // One-based slot index. Zero means no registered access.
+	field: u8,
 }
 
-// Checks if `value` is `slot` or nested `slot + const_disp`, returning `(slot_id, disp, ok)`.
-// Leaf procedure: resolves `.Nop` chains inline to avoid callee-saved spills on every call.
-sroa_slot_addr :: proc(function: ^Ir_Function, value_in: Value_Id) -> (slot: Value_Id, disp: i64, ok: bool) #no_bounds_check {
-	ops := function.ops
+// Checks if `value` is `slot` or nested `slot + const_disp`, returning `NO_VALUE` if it is neither.
+// Check for a replacement before calling ir_resolve on the hot path.
+sroa_slot_addr :: proc(function: ^Ir_Function, value_in: Value_Id) -> (slot: Value_Id, disp: i64) #no_bounds_check {
+	ops    := function.ops
 	vcount := function.value_count
-	v := u32(value_in)
-	if v < vcount && ops[v] == .Nop {
-		repl := function.replacements
-		for v < vcount && ops[v] == .Nop && repl[v] != NO_VALUE do v = u32(repl[v])
-	}
-	if v >= vcount do return NO_VALUE, 0, false
-	if ops[v] == .Slot do return Value_Id(v), 0, true
-	if ops[v] != .Add do return NO_VALUE, 0, false
-	op_a := function.operand_a
-	op_b := function.operand_b
-	consts := function.constants
+	v      := u32(value_in)
 	total_disp := i64(0)
-	for _ in 0 ..< SROA_ADDR_PEEL_DEPTH {
-		if v >= vcount do return NO_VALUE, 0, false
+
+	for depth in 0..<SROA_ADDR_PEEL_DEPTH {
+		if v >= vcount do return NO_VALUE, 0
 		op := ops[v]
-		if op == .Slot do return Value_Id(v), total_disp, true
-		if op != .Add do return NO_VALUE, 0, false
-		a := op_a[v]
-		if a < vcount && ops[a] == .Nop {
-			repl := function.replacements
-			for a < vcount && ops[a] == .Nop && repl[a] != NO_VALUE do a = u32(repl[a])
+		if op == .Nop {
+			v = u32(ir_resolve(function, Value_Id(v)))
+			if v >= vcount do return NO_VALUE, 0
+			op = ops[v]
 		}
-		b := op_b[v]
-		if b < vcount && ops[b] == .Nop {
-			repl := function.replacements
-			for b < vcount && ops[b] == .Nop && repl[b] != NO_VALUE do b = u32(repl[b])
-		}
+		if op == .Slot do return Value_Id(v), total_disp
+		if op != .Add || depth == SROA_ADDR_PEEL_DEPTH - 1 do return NO_VALUE, 0
+		b := function.operand_b[v]
+		if b < vcount && ops[b] == .Nop do b = u32(ir_resolve(function, Value_Id(b)))
 		if b < vcount && ops[b] == .Constant {
-			total_disp += consts[b]
-			v = a
+			total_disp += function.constants[b]
+			v = function.operand_a[v]
 			continue
 		}
+		a := function.operand_a[v]
+		if a < vcount && ops[a] == .Nop do a = u32(ir_resolve(function, Value_Id(a)))
 		if a < vcount && ops[a] == .Constant {
-			total_disp += consts[a]
+			total_disp += function.constants[a]
 			v = b
 			continue
 		}
-		return NO_VALUE, 0, false
+		return NO_VALUE, 0
 	}
-	return NO_VALUE, 0, false
+
+	return NO_VALUE, 0
 }
 
-sroa_register_field :: proc(info: ^Sroa_Slot_Info, offset: i64, kind: Ir_Type) -> bool #no_bounds_check {
+sroa_register_field :: proc(info: ^Sroa_Slot_Info, offset: i64, kind: Ir_Type) -> u32 #no_bounds_check {
 	sz := i64(ir_type_size(kind))
-	if sz == 0 || offset < 0 do return false
-	for i in u32(0) ..< info.field_count {
+	if sz == 0 || offset < 0 do return IR_NO_INDEX
+	end := offset + sz
+
+	for i in u32(0)..<info.field_count {
 		f := info.fields[i]
-		if f.offset == offset {
-			return f.kind == kind
-		}
-		fsz := i64(ir_type_size(f.kind))
-		if !(offset + sz <= f.offset || f.offset + fsz <= offset) {
-			return false
-		}
+		if f.offset == offset do return i if f.kind == kind else IR_NO_INDEX
+		if !(end <= f.offset || f.offset + i64(f.size) <= offset) do return IR_NO_INDEX
 	}
-	if info.field_count >= SROA_MAX_FIELDS do return false
-	info.fields[info.field_count] = Sroa_Field{offset = offset, kind = kind}
-	info.field_count += 1
-	return true
+
+	field := info.field_count
+	if field >= SROA_MAX_FIELDS do return IR_NO_INDEX
+	info.fields[field] = Sroa_Field {.offset, .kind, size = u8(sz)}
+	info.field_count   = field + 1
+	return field
 }
 
 sroa_find_field :: proc(info: ^Sroa_Slot_Info, offset: i64) -> u32 #no_bounds_check {
-	for i in u32(0) ..< info.field_count {
+	for i in u32(0)..<info.field_count {
 		if info.fields[i].offset == offset do return i
 	}
+
 	return IR_NO_INDEX
 }
 
@@ -107,23 +98,26 @@ sroa_find_field :: proc(info: ^Sroa_Slot_Info, offset: i64) -> u32 #no_bounds_ch
 opt_split_small_copies :: proc(function: ^Ir_Function) #no_bounds_check {
 	vcount := function.value_count
 	if vcount == 0 do return
-	if strings.index_byte(transmute(string)(([^]u8)(function.ops)[:vcount]), u8(Ir_Op.Copy)) < 0 do return
+	if ir_next_operation(function, .Copy) == vcount do return
 	split_any := false
-	for blk_i in u32(0) ..< function.block_count {
-		blk := Block_Id(blk_i)
+
+	for blk_i in u32(0)..<function.block_count {
+		blk  := Block_Id(blk_i)
 		list := &function.block_instructions[blk]
+
 		for k := u32(0); k < list.count; {
 			v := list.items[k]
 			if function.ops[v] == .Copy {
 				sz := function.operand_c[v]
 				if sz == 8 || sz == 16 {
-					dst := ir_operand(function, Value_Id(function.operand_a[v]))
-					src := ir_operand(function, Value_Id(function.operand_b[v]))
+					dst   := ir_operand(function, Value_Id(function.operand_a[v]))
+					src   := ir_operand(function, Value_Id(function.operand_b[v]))
 					words := sz / 8
-					pos := k
-					for wi in u32(0) ..< words {
+					pos   := k
+
+					for wi in u32(0)..<words {
 						off := i64(wi * 8)
-						ld := ir_value_new(function, .Load, .Integer_64, blk)
+						ld  := ir_value_new(function, .Load, .Integer_64, blk)
 						function.operand_a[ld] = u32(src)
 						function.constants[ld] = off
 						st := ir_value_new(function, .Store, .Void, blk)
@@ -135,303 +129,349 @@ opt_split_small_copies :: proc(function: ^Ir_Function) #no_bounds_check {
 						ir_insert_before(function, blk, pos, st)
 						pos += 1
 					}
+
 					ir_nop(function, v)
 					split_any = true
-					k = pos + 1
+					k         = pos + 1
 					continue
 				}
 			}
 			k += 1
 		}
 	}
+
 	if split_any do ir_nops_remove(function)
 }
 
-sroa_promote :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
-	opt_split_small_copies(function)
-	vcount := function.value_count
-	if vcount == 0 do return false
+@(private = "file")
+sroa_escape_unmapped_slot :: proc(function: ^Ir_Function, operand: u32, slot_map: [^]u8) -> u8 #no_bounds_check {
+	if slot, _ := sroa_slot_addr(function, Value_Id(operand)); slot != NO_VALUE do return slot_map[slot]
+	return 0
+}
 
-	// Fast SIMD scan over `ops` before touching any arena memory or Slot info tables.
-	op_bytes := transmute(string)(([^]u8)(function.ops)[:vcount])
-	slot_ids: [SROA_MAX_SLOTS]Value_Id = ---
-	slot_count := u32(0)
-	scan_at := 0
-	for scan_at < int(vcount) && slot_count < SROA_MAX_SLOTS {
-		found := strings.index_byte(op_bytes[scan_at:], u8(Ir_Op.Slot))
-		if found < 0 do break
-		slot_v := scan_at + found
-		slot_ids[slot_count] = Value_Id(slot_v)
-		slot_count += 1
-		scan_at = slot_v + 1
+@(private = "file")
+sroa_escape_operand :: proc(function: ^Ir_Function, operand: u32, slot_map: [^]u8, slot_infos: [^]Sroa_Slot_Info) #expand {
+	if operand < function.value_count {
+		slot_index := slot_map[operand]
+		if slot_index == 0 {
+			op := function.ops[operand]
+			if op != .Add && !(op == .Nop && function.has_replacements) do return
+			slot_index = sroa_escape_unmapped_slot(function, operand, slot_map)
+		}
+		if slot_index != 0 && slot_index != SROA_NO_TRACKED_SLOT do slot_infos[slot_index - 1].eligible = false
 	}
-	if slot_count == 0 do return false
+}
 
-	arena := function.arena
-	scan_mark := memory.arena_mark(arena)
-	// `slot_map[v]` stores `slot_index + 1` (0 means not a tracked slot) so zero-initialized bytes suffice.
-	slot_indices_raw, ok1 := memory.arena_allocate_bytes(arena, int(vcount), 1)
-	slot_infos_raw, ok_si := memory.arena_allocate_bytes(arena, int(slot_count) * size_of(Sroa_Slot_Info), align_of(Sroa_Slot_Info))
-	if !ok1 || !ok_si {
-		memory.arena_reset(arena, scan_mark)
-		return false
+@(private = "file")
+sroa_candidate_address :: proc(function: ^Ir_Function, address: Value_Id, slot_map: [^]u8) -> (slot: Value_Id, displacement: i64) #expand {
+	if u32(address) < function.value_count {
+		op := function.ops[address]
+		if op == .Slot do return address, 0
+		if (op == .Add && slot_map[address] != SROA_NO_TRACKED_SLOT) || (op == .Nop && function.has_replacements) {
+			return sroa_slot_addr(function, address)
+		}
 	}
-	slot_map := raw_data(slot_indices_raw)
-	slot_infos := ([^]Sroa_Slot_Info)(raw_data(slot_infos_raw))
-	ops := function.ops
-	for s_idx in u32(0) ..< slot_count {
-		slot_map[slot_ids[s_idx]] = u8(s_idx + 1)
-		slot_infos[s_idx].eligible = true
-	}
+	return NO_VALUE, 0
+}
 
-	// Analyze every instruction's use of every slot.
-	ops_buf: [IR_MAX_OPERANDS]Value_Id = ---
-	operands: [^]Value_Id
-	has_repl := function.has_replacements
-	if has_repl do operands = ir_operand_buffer(function, &ops_buf)
-	op_a := function.operand_a
-	op_b := function.operand_b
-	op_c := function.operand_c
+@(private = "file")
+sroa_analyze_escapes :: proc(function: ^Ir_Function, slot_map: [^]u8, slot_infos: [^]Sroa_Slot_Info, field_accesses: [^]Sroa_Field_Access, block_starts: []u32, block_accesses: []Value_Id) #no_bounds_check {
+	starts      := raw_data(block_starts)
+	accesses    := raw_data(block_accesses)
+	ops         := function.ops
+	has_repl    := function.has_replacements
+	op_a        := function.operand_a
+	op_b        := function.operand_b
+	op_c        := function.operand_c
 	extra_items := function.extra.items
-	for block in u32(0) ..< function.block_count {
-		list := &function.block_instructions[block]
-		items := list.items
-		count := list.count
-		for k in u32(0) ..< count {
-			v := items[k]
-			op := ops[v]
-			if op == .Nop || op == .Slot_End do continue
-			if op == .Load {
-				addr := Value_Id(op_a[v])
-				if has_repl || (u32(addr) < vcount && (ops[addr] == .Slot || ops[addr] == .Add)) {
-					if s, disp, sok := sroa_slot_addr(function, addr); sok && slot_map[s] != 0 {
-						si := &slot_infos[slot_map[s] - 1]
-						if (function.flags[v] & FLAG_VOLATILE) != 0 || Value_Id(op_c[v]) != NO_VALUE {
-							si.eligible = false
-						} else if !sroa_register_field(si, disp + function.constants[v], function.types[v]) {
-							si.eligible = false
+
+	used := u32(0)
+
+	for block in u32(0)..<function.block_count {
+		starts[block] = used
+		list         := &function.block_instructions[block]
+		cursor       := list.items
+		end := intrinsics.ptr_offset(cursor, int(list.count))
+
+		for uintptr(cursor) < uintptr(end) {
+			v        := cursor[0]
+			cursor    = intrinsics.ptr_offset(cursor, 1)
+			op       := ops[v]
+			val_mask := IR_OP_INFOS[int(op)] >> 24
+			if val_mask == 0 do continue
+			if op == .Slot_End {
+				accesses[used] = v
+				used += 1
+				continue
+			}
+			if op == .Load || op == .Store {
+				if op == .Store {
+					// The stored value can make another slot escape.
+					sroa_escape_operand(function, op_b[v], slot_map, slot_infos)
+				}
+				address := Value_Id(op_a[v])
+				s, disp := sroa_candidate_address(function, address, slot_map)
+				if s != NO_VALUE && slot_map[s] != 0 {
+					si := &slot_infos[slot_map[s] - 1]
+					if !si.eligible do continue
+					if (function.flags[v] & FLAG_VOLATILE) != 0 || Value_Id(op_c[v]) != NO_VALUE {
+						si.eligible = false
+					} else {
+						kind := function.types[v]
+						if op == .Store {
+							stored := Value_Id(op_b[v])
+							kind    = function.types[ir_operand(function, stored) if has_repl else stored]
 						}
-						continue
-					}
-				} else if Value_Id(op_c[v]) == NO_VALUE {
-					continue
-				}
-			} else if op == .Store {
-				// Value being stored could be a slot address (escapes!)
-				val_v := Value_Id(op_b[v])
-				if has_repl || (u32(val_v) < vcount && (ops[val_v] == .Slot || ops[val_v] == .Add)) {
-					if s, _, sok := sroa_slot_addr(function, val_v); sok && slot_map[s] != 0 {
-						slot_infos[slot_map[s] - 1].eligible = false
-					}
-				}
-				addr := Value_Id(op_a[v])
-				if has_repl || (u32(addr) < vcount && (ops[addr] == .Slot || ops[addr] == .Add)) {
-					if s, disp, sok := sroa_slot_addr(function, addr); sok && slot_map[s] != 0 {
-						si := &slot_infos[slot_map[s] - 1]
-						if (function.flags[v] & FLAG_VOLATILE) != 0 || Value_Id(op_c[v]) != NO_VALUE {
+						field := sroa_register_field(si, disp + function.constants[v], kind)
+						if field == IR_NO_INDEX {
 							si.eligible = false
 						} else {
-							val_t := function.types[ir_operand(function, val_v) if has_repl else val_v]
-							if !sroa_register_field(si, disp + function.constants[v], val_t) {
-								si.eligible = false
-							}
+							field_accesses[v] = Sroa_Field_Access {slot_map[s], u8(field)}
+							accesses[used]    = v
+							used += 1
 						}
-						continue
 					}
-				} else if Value_Id(op_c[v]) == NO_VALUE {
 					continue
 				}
-			} else if op == .Zero {
-				addr := Value_Id(op_a[v])
-				if has_repl || (u32(addr) < vcount && (ops[addr] == .Slot || ops[addr] == .Add)) {
-					if s, disp, sok := sroa_slot_addr(function, addr); sok && slot_map[s] != 0 {
-						// A volatile zeroing (`#secure`) must reach memory, so its slot stays in memory. No run test sees this
-						// rule: a promoted slot never stores the secret either (src/md/infrastructure/tests_as_code.md).
-						if (function.flags[v] & FLAG_VOLATILE) == 0 && disp >= 0 && disp + i64(op_c[v]) <= i64(op_a[s]) {
-							continue
-						}
-						slot_infos[slot_map[s] - 1].eligible = false
+				if s == NO_VALUE && u32(address) < function.value_count {
+					address_op := ops[address]
+					// An earlier promoted load can change an unresolved address.
+					if address_op == .Add || address_op == .Load || address_op == .Nop {
+						accesses[used] = v
+						used += 1
 					}
+				}
+				// Only the index remains: the base and stored value were checked above.
+				sroa_escape_operand(function, op_c[v], slot_map, slot_infos)
+				continue
+			} else if op == .Zero {
+				accesses[used] = v
+				used    += 1
+				s, disp := sroa_candidate_address(function, Value_Id(op_a[v]), slot_map)
+				if s != NO_VALUE && slot_map[s] != 0 {
+					// A volatile zeroing (`#secure`) must reach memory, so its slot stays in memory. No run test sees this
+					// rule: a promoted slot never stores the secret either (src/md/infrastructure/tests_as_code.md).
+					if (function.flags[v] & FLAG_VOLATILE) == 0 && disp >= 0 && disp + i64(op_c[v]) <= i64(op_a[s]) {
+						continue
+					}
+					slot_infos[slot_map[s] - 1].eligible = false
 				}
 				continue
 			} else if op == .Add {
 				// `slot + const` (possibly nested) is fine if only used by Load/Store/Zero/Add.
-				if _, _, sok := sroa_slot_addr(function, v); sok do continue
+				slot, _    := sroa_slot_addr(function, v)
+				slot_map[v] = SROA_NO_TRACKED_SLOT
+				if slot != NO_VALUE {
+					slot_index := slot_map[slot]
+					if slot_index != 0 do slot_map[v] = slot_index
+					continue
+				}
 			}
-			// Any other instruction referencing a slot or slot+const disqualifies that slot!
-			if !has_repl {
-				val_mask := IR_OP_INFOS[int(op)] >> 24
-				if val_mask == 0 do continue
-				if (val_mask & IR_OP_VAL_A) != 0 {
-					u := op_a[v]
-					if u < vcount {
-						u_op := ops[u]
-						if u_op == .Slot {
-							if slot_map[u] != 0 do slot_infos[slot_map[u] - 1].eligible = false
-						} else if u_op == .Add {
-							if s, _, sok := sroa_slot_addr(function, Value_Id(u)); sok && slot_map[s] != 0 {
-								slot_infos[slot_map[s] - 1].eligible = false
-							}
-						}
-					}
-				}
-				if (val_mask & IR_OP_VAL_B) != 0 {
-					u := op_b[v]
-					if u < vcount {
-						u_op := ops[u]
-						if u_op == .Slot {
-							if slot_map[u] != 0 do slot_infos[slot_map[u] - 1].eligible = false
-						} else if u_op == .Add {
-							if s, _, sok := sroa_slot_addr(function, Value_Id(u)); sok && slot_map[s] != 0 {
-								slot_infos[slot_map[s] - 1].eligible = false
-							}
-						}
-					}
-				}
-				if (val_mask & (IR_OP_VAL_C | IR_OP_VAL_LIST)) != 0 {
-					if (val_mask & IR_OP_VAL_C) != 0 {
-						u := op_c[v]
-						if u < vcount {
-							u_op := ops[u]
-							if u_op == .Slot {
-								if slot_map[u] != 0 do slot_infos[slot_map[u] - 1].eligible = false
-							} else if u_op == .Add {
-								if s, _, sok := sroa_slot_addr(function, Value_Id(u)); sok && slot_map[s] != 0 {
-									slot_infos[slot_map[s] - 1].eligible = false
-								}
-							}
-						}
-					} else {
-						list_at := op_c[v]
-						if list_at != u32(NO_VALUE) {
-							list_len := extra_items[list_at]
-							for i in u32(0) ..< list_len {
-								u := extra_items[list_at + 1 + i]
-								if u < vcount {
-									u_op := ops[u]
-									if u_op == .Slot {
-										if slot_map[u] != 0 do slot_infos[slot_map[u] - 1].eligible = false
-									} else if u_op == .Add {
-										if s, _, sok := sroa_slot_addr(function, Value_Id(u)); sok && slot_map[s] != 0 {
-											slot_infos[slot_map[s] - 1].eligible = false
-										}
-									}
-								}
-							}
-						}
-					}
-				}
-			} else {
-				operand_count := ir_value_operands(function, v, operands)
-				for i in u32(0) ..< operand_count {
-					u := operands[i]
-					u_op := ops[u]
-					if u_op == .Slot || u_op == .Add {
-						if s, _, sok := sroa_slot_addr(function, u); sok && slot_map[s] != 0 {
-							slot_infos[slot_map[s] - 1].eligible = false
-						}
-					}
+			// Other operand uses can make the referenced slot escape.
+			if (val_mask & IR_OP_VAL_A) != 0 do sroa_escape_operand(function, op_a[v], slot_map, slot_infos)
+			if (val_mask & IR_OP_VAL_B) != 0 do sroa_escape_operand(function, op_b[v], slot_map, slot_infos)
+			if (val_mask & IR_OP_VAL_C) != 0 {
+				sroa_escape_operand(function, op_c[v], slot_map, slot_infos)
+			} else if (val_mask & IR_OP_VAL_LIST) != 0 {
+				list_at := op_c[v]
+				if list_at == u32(NO_VALUE) do continue
+				list_len := extra_items[list_at]
+
+				for i in u32(0)..<list_len {
+					sroa_escape_operand(function, extra_items[list_at + 1 + i], slot_map, slot_infos)
 				}
 			}
 		}
 	}
-	// The promotion below makes phis with one operand for each predecessor, which can be longer than the buffer.
-	if has_repl do ir_operand_buffer_end(function)
+
+	starts[function.block_count] = used
+}
+
+@(private = "file")
+sroa_write_definition :: proc(row: ^[^]Value_Id, own_row: [^]Value_Id, row_size: int, field: u32, definition: Value_Id) #expand {
+	if row^ != own_row {
+		_    = memory.bytes_copy(([^]u8)(own_row)[:row_size], ([^]u8)(row^)[:row_size])
+		row^ = own_row
+	}
+	row^[field] = definition
+}
+
+sroa_promote :: proc(function: ^Ir_Function) -> bool {
+	storage: [SROA_MAX_SLOTS]Value_Id = ---
+	return sroa_promote_slots(function, sroa_prepare_slots(function, &storage))
+}
+
+sroa_prepare_slots :: proc(function: ^Ir_Function, storage: ^[SROA_MAX_SLOTS]Value_Id) -> []Value_Id {
+	opt_split_small_copies(function)
+	count := u32(0)
+
+	for slot := ir_next_operation(function, .Slot); slot < function.value_count; slot = ir_next_operation(function, .Slot, slot + 1) {
+		storage[count] = Value_Id(slot)
+		count         += 1
+		if count == SROA_MAX_SLOTS do break
+	}
+
+	return storage[:count]
+}
+
+@(private = "file")
+sroa_has_candidate :: proc(function: ^Ir_Function, slot_map: [^]u8, slot_count: u32, retry: bool) -> bool #no_bounds_check {
+	count     := function.value_count
+	remaining := slot_count
+	extra     := function.extra.items
+
+	// A call in a discarded block cannot make a slot escape.
+	for call := ir_next_operation(function, .Call); call < count; call = ir_next_operation(function, .Call, call + 1) {
+		block := function.blocks[call]
+		if u32(block) >= function.block_count || function.block_instructions[block].count == 0 do continue
+		start := function.operand_c[call]
+		if start == u32(NO_VALUE) do continue
+
+		for index in u32(0)..<extra[start] {
+			argument := extra[start + 1 + index]
+			if argument >= count || slot_map[argument] == 0 do continue
+			slot_map[argument] = 0
+			remaining         -= 1
+			if remaining == 0 do return false
+		}
+	}
+
+	if !retry do return true
+	ops       := function.ops
+	addresses := function.operand_a
+
+	for v in 0..<int(count) {
+		if ops[v] != .Load && ops[v] != .Store do continue
+		slot, _ := sroa_candidate_address(function, Value_Id(addresses[v]), slot_map)
+		if slot != NO_VALUE && slot_map[slot] != 0 do return true
+	}
+
+	return false
+}
+
+sroa_promote_slots :: proc(function: ^Ir_Function, slot_ids: []Value_Id, retry := false) -> bool #no_bounds_check {
+	slot_count := u32(len(slot_ids))
+	vcount     := function.value_count
+	if slot_count == 0 do return false
+
+	arena     := function.arena
+	scan_mark := memory.arena_mark(arena)
+	// Slots store their one-based index. Escape analysis also records the result for visited adds.
+	access_tables_raw, ok_access := memory.arena_allocate_bytes(arena, int(vcount) * (1 + size_of(Sroa_Field_Access)), 1)
+	slot_infos_raw, ok_si        := memory.arena_allocate_bytes_uninitialized(arena, int(slot_count) * size_of(Sroa_Slot_Info), align_of(Sroa_Slot_Info))
+	if !ok_access || !ok_si {
+		memory.arena_reset(arena, scan_mark)
+		return false
+	}
+	slot_map       := raw_data(access_tables_raw)
+	field_accesses := ([^]Sroa_Field_Access)(&slot_map[vcount])
+	slot_infos     := ([^]Sroa_Slot_Info)(raw_data(slot_infos_raw))
+
+	for s_idx in u32(0)..<slot_count {
+		slot_map[slot_ids[s_idx]]     = u8(s_idx + 1)
+		slot_infos[s_idx].eligible    = true
+		slot_infos[s_idx].field_count = 0
+	}
+
+	if !sroa_has_candidate(function, slot_map, slot_count, retry) {
+		memory.arena_reset(arena, scan_mark)
+		return false
+	}
+
+	starts, starts_ok     := memory.arena_allocate_slice_uninitialized(arena, u32, int(function.block_count) + 1)
+	previous_touched      := arena.touched
+	accesses, accesses_ok := memory.arena_allocate_slice_uninitialized(arena, Value_Id, int(vcount))
+	if !starts_ok || !accesses_ok {
+		memory.arena_reset(arena, scan_mark)
+		return false
+	}
+	sroa_analyze_escapes(function, slot_map, slot_infos, field_accesses, starts, accesses)
+	// Escape analysis allocates nothing and writes only the prefix of this last reservation.
+	unused := vcount - starts[function.block_count]
+	memory.arena_trim_uninitialized(arena, previous_touched, arena.used - int(unused) * size_of(Value_Id))
+	ops      := function.ops
+	op_a     := function.operand_a
+	op_c     := function.operand_c
+	has_repl := function.has_replacements
 
 	// Count promotable fields across eligible slots.
 	field_base: [SROA_MAX_SLOTS]u32 = ---
 	total_vars := u32(0)
-	for si in u32(0) ..< slot_count {
+
+	for si in u32(0)..<slot_count {
 		if slot_infos[si].eligible && slot_infos[si].field_count > 0 {
 			field_base[si] = total_vars
-			total_vars += slot_infos[si].field_count
+			total_vars    += slot_infos[si].field_count
 		} else {
 			slot_infos[si].eligible = false
 			field_base[si] = IR_NO_INDEX
 		}
 	}
+
 	if total_vars == 0 {
 		memory.arena_reset(arena, scan_mark)
 		return false
 	}
 
 	// Promote using Braun SSA over CFG (in RPO order so single-pass with phis on loop headers!).
-	cfg, cfg_ok := ir_cfg_compute(function, arena)
-	if !cfg_ok do return false
+	cfg := ir_cfg_compute(function, arena, need_idom_when_acyclic = false) or_return
 
 	blocks := function.block_count
-	var_types_raw, ok3 := memory.arena_allocate_bytes_uninitialized(arena, int(total_vars), 1)
-	var_single_raw, ok4 := memory.arena_allocate_bytes_uninitialized(arena, int(total_vars) * 4, 4)
-	var_flags_raw, ok5 := memory.arena_allocate_bytes(arena, int(total_vars) * 3, 1)
+	var_types_raw, ok3     := memory.arena_allocate_bytes_uninitialized(arena, int(total_vars), 1)
+	var_single_raw, ok4    := memory.arena_allocate_bytes_uninitialized(arena, int(total_vars) * 4, 4)
+	var_flags_raw, ok5     := memory.arena_allocate_bytes(arena, int(total_vars) * 3, 1)
 	single_defs_raw, ok_sd := memory.arena_allocate_bytes_uninitialized(arena, int(total_vars) * 4, 4)
 	if !ok3 || !ok4 || !ok5 || !ok_sd do return false
-	var_types := ([^]Ir_Type)(raw_data(var_types_raw))
+	var_types        := ([^]Ir_Type)(raw_data(var_types_raw))
 	var_single_block := ([^]Block_Id)(raw_data(var_single_raw))
 	vf_ptr := raw_data(var_flags_raw)
 	var_written_non_entry := ([^]bool)(&vf_ptr[0])
-	var_needs_phi := ([^]bool)(&vf_ptr[total_vars])
+	var_needs_phi         := ([^]bool)(&vf_ptr[total_vars])
 	var_is_local := ([^]bool)(&vf_ptr[total_vars * 2])
-	single_defs := ([^]Value_Id)(raw_data(single_defs_raw))
-	for vi in u32(0) ..< total_vars {
+	single_defs  := ([^]Value_Id)(raw_data(single_defs_raw))
+
+	for vi in u32(0)..<total_vars {
 		var_single_block[vi] = NO_BLOCK
-		single_defs[vi] = NO_VALUE
+		single_defs[vi]      = NO_VALUE
 	}
-	for si in u32(0) ..< slot_count {
+
+	for si in u32(0)..<slot_count {
 		if !slot_infos[si].eligible do continue
-		for fi in u32(0) ..< slot_infos[si].field_count {
+
+		for fi in u32(0)..<slot_infos[si].field_count {
 			var_types[field_base[si] + fi] = slot_infos[si].fields[fi].kind
 		}
 	}
 
 	// Classify promoted fields: fields accessed in only one acyclic block or never written
 	// outside entry block 0 need zero Phis across the CFG (avoiding massive Phi bloat).
-	for r in u32(0) ..< cfg.reachable_count {
+	all_fields_local     := blocks == 1 && cfg.reachable_count == 1 && cfg.block_cyclic[0] == 0
+	classification_count := u32(0) if all_fields_local else cfg.reachable_count
+
+	for r in u32(0)..<classification_count {
 		blk := cfg.order[r]
-		list := &function.block_instructions[blk]
-		items := list.items
-		count := list.count
-		for k in u32(0) ..< count {
-			v := items[k]
-			op := ops[v]
-			if op == .Load {
-				addr := Value_Id(op_a[v])
-				if u32(addr) < vcount && (ops[addr] == .Slot || ops[addr] == .Add || (has_repl && ops[addr] == .Nop)) {
-					if s, disp, sok := sroa_slot_addr(function, addr); sok && u32(s) < vcount && slot_map[s] != 0 {
-						si := u32(slot_map[s] - 1)
-						if slot_infos[si].eligible {
-							fi := sroa_find_field(&slot_infos[si], disp + function.constants[v])
-							if fi != IR_NO_INDEX {
-								vi := field_base[si] + fi
-								if var_single_block[vi] == NO_BLOCK do var_single_block[vi] = blk
-								else if var_single_block[vi] != blk do var_single_block[vi] = SROA_MULTI_BLOCK
-							}
-						}
-					}
-				}
-			} else if op == .Store {
-				addr := Value_Id(op_a[v])
-				if u32(addr) < vcount && (ops[addr] == .Slot || ops[addr] == .Add || (has_repl && ops[addr] == .Nop)) {
-					if s, disp, sok := sroa_slot_addr(function, addr); sok && u32(s) < vcount && slot_map[s] != 0 {
-						si := u32(slot_map[s] - 1)
-						if slot_infos[si].eligible {
-							fi := sroa_find_field(&slot_infos[si], disp + function.constants[v])
-							if fi != IR_NO_INDEX {
-								vi := field_base[si] + fi
-								if var_single_block[vi] == NO_BLOCK do var_single_block[vi] = blk
-								else if var_single_block[vi] != blk do var_single_block[vi] = SROA_MULTI_BLOCK
-								if blk != 0 do var_written_non_entry[vi] = true
-							}
-						}
-					}
+
+		for k in starts[blk]..<starts[u32(blk) + 1] {
+			v      := accesses[k]
+			op     := ops[v]
+			access := field_accesses[v]
+			if access.slot != 0 {
+				base := field_base[access.slot - 1]
+				if base != IR_NO_INDEX {
+					vi := base + u32(access.field)
+					if var_single_block[vi] == NO_BLOCK do var_single_block[vi] = blk
+					else if var_single_block[vi] != blk do var_single_block[vi] = SROA_MULTI_BLOCK
+					if op == .Store && blk != 0 do var_written_non_entry[vi] = true
 				}
 			} else if op == .Zero {
 				addr := Value_Id(op_a[v])
 				if u32(addr) < vcount && (ops[addr] == .Slot || ops[addr] == .Add || (has_repl && ops[addr] == .Nop)) {
-					if s, disp, sok := sroa_slot_addr(function, addr); sok && u32(s) < vcount && slot_map[s] != 0 {
+					if s, disp := sroa_slot_addr(function, addr); u32(s) < vcount && slot_map[s] != 0 {
 						si := u32(slot_map[s] - 1)
 						if slot_infos[si].eligible {
 							z_end := disp + i64(op_c[v])
-							for fi in u32(0) ..< slot_infos[si].field_count {
+
+							for fi in u32(0)..<slot_infos[si].field_count {
 								foff := slot_infos[si].fields[fi].offset
 								if foff >= disp && foff < z_end {
 									vi := field_base[si] + fi
@@ -446,49 +486,61 @@ sroa_promote :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 			}
 		}
 	}
+
 	entry_has_no_preds := function.block_predecessors[0].count == 0
-	phis_in_block := u32(0)
-	for vi in u32(0) ..< total_vars {
-		sb := var_single_block[vi]
-		is_loc := u32(sb) < blocks && cfg.block_cyclic[sb] == 0
-		var_is_local[vi] = is_loc
-		needs_phi := !is_loc && (var_written_non_entry[vi] || !entry_has_no_preds)
+	phis_in_block      := u32(0)
+
+	for vi in u32(0)..<total_vars {
+		sb     := var_single_block[vi]
+		is_loc := all_fields_local || (u32(sb) < blocks && cfg.block_cyclic[sb] == 0)
+		var_is_local[vi]  = is_loc
+		needs_phi        := !is_loc && (var_written_non_entry[vi] || !entry_has_no_preds)
 		var_needs_phi[vi] = needs_phi
 		if needs_phi do phis_in_block += 1
 	}
 
-	// Allocate per-(block, phi_var) table ONLY for variables that actually need phis across blocks.
+	// Reserve rows only for variables that need phis across blocks.
 	defs: [^]Value_Id
+	block_defs: [^][^]Value_Id
 	phi_var_slot: [^]u32
 	phi_vars: [^]u32
-	sroa_phis: [^]Sroa_Phi
-	sroa_phi_cap := u32(0)
+	row_size       := int(phis_in_block) * size_of(Value_Id)
 	sroa_phi_count := u32(0)
 	if phis_in_block > 0 {
-		multi_pred_blocks := u32(0)
-		for r in u32(0) ..< cfg.reachable_count {
-			if function.block_predecessors[cfg.order[r]].count >= 2 do multi_pred_blocks += 1
+		operand_words := u64(0)
+
+		for r in u32(0)..<cfg.reachable_count {
+			count := function.block_predecessors[cfg.order[r]].count
+			if count < 2 do continue
+			sroa_phi_count += phis_in_block
+			operand_words  += u64(count) + 1
 		}
-		// Pre-reserve value capacity once for all SROA phis and entry zero constants so `ir_value_new` avoids repeated grows.
-		ir_values_grow(function, multi_pred_blocks * phis_in_block + total_vars)
-		defs_raw, ok2 := memory.arena_allocate_bytes_uninitialized(arena, int(blocks * phis_in_block) * 4, 4)
+
+		required := u64(function.extra.count) + operand_words * u64(phis_in_block)
+		if required > 0xffff_ffff do return false
+		if required > u64(function.extra.capacity) && !u32_list_grow(arena, &function.extra, u32(required)) do return false
+		ir_values_grow(function, sroa_phi_count + total_vars)
+		defs_raw, ok2   := memory.arena_allocate_bytes_uninitialized(arena, (int(blocks) + 1) * row_size, align_of(Value_Id))
+		rows, ok_rows   := memory.arena_allocate_slice_uninitialized(arena, [^]Value_Id, int(blocks))
 		pvs_raw, ok_pvs := memory.arena_allocate_bytes_uninitialized(arena, int(total_vars) * 4, 4)
-		pv_raw, ok_pv := memory.arena_allocate_bytes_uninitialized(arena, int(phis_in_block) * 4, 4)
-		sroa_phi_cap = max(multi_pred_blocks * phis_in_block, SROA_PHI_INIT_CAP)
-		sroa_phi_raw, ok_sp := memory.arena_allocate_bytes_uninitialized(arena, int(sroa_phi_cap) * size_of(Sroa_Phi), align_of(Sroa_Phi))
-		if !ok2 || !ok_pvs || !ok_pv || !ok_sp do return false
-		defs = ([^]Value_Id)(raw_data(defs_raw))
-		for i in u32(0) ..< blocks * phis_in_block {
-			defs[i] = NO_VALUE
-		}
+		pv_raw, ok_pv   := memory.arena_allocate_bytes_uninitialized(arena, int(phis_in_block) * 4, 4)
+		if !ok2 || !ok_rows || !ok_pvs || !ok_pv do return false
+		defs       = ([^]Value_Id)(raw_data(defs_raw))
+		block_defs = raw_data(rows)
+		missing   := ([^]Value_Id)(&defs[int(blocks) * int(phis_in_block)])
+
+		for slot in u32(0)..<phis_in_block do missing[slot] = NO_VALUE
+
+		for block in u32(0)..<blocks do block_defs[block] = missing
+
 		phi_var_slot = ([^]u32)(raw_data(pvs_raw))
-		phi_vars = ([^]u32)(raw_data(pv_raw))
-		sroa_phis = ([^]Sroa_Phi)(raw_data(sroa_phi_raw))
-		pvi := u32(0)
-		for vi in u32(0) ..< total_vars {
+		phi_vars     = ([^]u32)(raw_data(pv_raw))
+		pvi         := u32(0)
+
+		for vi in u32(0)..<total_vars {
 			if var_needs_phi[vi] {
 				phi_var_slot[vi] = pvi
-				phi_vars[pvi] = vi
+				phi_vars[pvi]    = vi
 				pvi += 1
 			}
 		}
@@ -496,51 +548,56 @@ sroa_promote :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 		ir_values_grow(function, total_vars)
 	}
 
-	// Place phis at the start of every multi-predecessor reachable block ONLY for vars needing them. Each such block
-	// gets the same count of phis, which go to its start in one move of its list, the last made first: an insertion at
-	// the start for each phi moved the block once for each, 4.5% of a release build of `src/driver`, whose inlining
-	// makes long blocks with many slots (2026-12-10).
-	for r in u32(0) ..< cfg.reachable_count {
-		blk := cfg.order[r]
-		preds := &function.block_predecessors[blk]
+	possible_phis := sroa_phi_count
+	sroa_phi_count = 0
+
+	for r in u32(0)..<cfg.reachable_count {
+		blk     := cfg.order[r]
+		preds   := &function.block_predecessors[blk]
+		own_row := ([^]Value_Id)(&defs[int(blk) * int(phis_in_block)])
+		row     := own_row
+
 		if preds.count >= 2 {
 			if phis_in_block > 0 {
-				ir_block_open_front(function, blk, phis_in_block)
-				blk_base := u32(blk) * phis_in_block
-				for pvi in u32(0) ..< phis_in_block {
-					vi := phi_vars[pvi]
-					phi := ir_value_new(function, .Phi, var_types[vi], blk)
-					plist := ir_list_add(function, preds.count)
-					function.operand_c[phi] = plist
-					function.block_instructions[blk].items[phis_in_block - 1 - pvi] = phi
-					defs[blk_base + pvi] = phi
-					if sroa_phi_count == sroa_phi_cap {
-						new_cap := sroa_phi_cap * 2
-						nraw, nok := memory.arena_allocate_bytes_uninitialized(arena, int(new_cap) * size_of(Sroa_Phi), align_of(Sroa_Phi))
-						if !nok do return false
-						_ = memory.bytes_copy(nraw[:int(sroa_phi_count) * size_of(Sroa_Phi)], ([^]u8)(sroa_phis)[:int(sroa_phi_count) * size_of(Sroa_Phi)])
-						sroa_phis = ([^]Sroa_Phi)(raw_data(nraw))
-						sroa_phi_cap = new_cap
+				first     := function.value_count
+				first_row := block_defs[preds.items[0]]
+
+				for slot in u32(0)..<phis_in_block {
+					value := first_row[slot]
+
+					for index := u32(1); index < preds.count && value != NO_VALUE; index += 1 {
+						if block_defs[preds.items[index]][slot] != value do value = NO_VALUE
 					}
-					sroa_phis[sroa_phi_count] = Sroa_Phi{blk = blk, vi = vi, phi = phi}
-					sroa_phi_count += 1
+
+					if value == NO_VALUE {
+						value  = ir_value_new(function, .Phi, var_types[phi_vars[slot]], blk)
+						plist := ir_list_add(function, preds.count)
+						function.operand_c[value] = plist
+						// Keep the field index until back edges have definitions.
+						function.extra.items[plist + 1] = slot
+					}
+					row[slot] = value
+				}
+
+				count := function.value_count - first
+				if count > 0 {
+					sroa_phi_count += count
+					ir_block_open_front(function, blk, count)
+					items := function.block_instructions[blk].items
+
+					for index in u32(0)..<count do items[count - 1 - index] = Value_Id(first + index)
 				}
 			}
 		} else if preds.count == 1 {
 			if phis_in_block > 0 {
-				pred := preds.items[0]
-				blk_base := u32(blk) * phis_in_block
-				pred_base := u32(pred) * phis_in_block
-				for pvi in u32(0) ..< phis_in_block {
-					defs[blk_base + pvi] = defs[pred_base + pvi]
-				}
+				row = block_defs[preds.items[0]]
 			}
 		} else {
-			for vi in u32(0) ..< total_vars {
+			for vi in u32(0)..<total_vars {
 				if !var_is_local[vi] {
 					z := ir_constant_new(function, var_types[vi], 0)
 					if var_needs_phi[vi] {
-						defs[u32(blk) * phis_in_block + phi_var_slot[vi]] = z
+						row[phi_var_slot[vi]] = z
 					} else {
 						single_defs[vi] = z
 					}
@@ -549,65 +606,60 @@ sroa_promote :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 		}
 
 		// Walk instructions in block `blk` in order, replacing Loads/Stores/Zeros on promoted slots.
-		list := &function.block_instructions[blk]
-		for k in u32(0) ..< list.count {
-			v := list.items[k]
+		for k in starts[blk]..<starts[u32(blk) + 1] {
+			v  := accesses[k]
 			op := function.ops[v]
-			if op == .Load {
-				addr := Value_Id(function.operand_a[v])
-				if u32(addr) < function.value_count && (function.ops[addr] == .Slot || function.ops[addr] == .Add || function.ops[addr] == .Nop) {
-					if s, disp, sok := sroa_slot_addr(function, addr); sok && u32(s) < vcount && slot_map[s] != 0 {
-						si := u32(slot_map[s] - 1)
-						if slot_infos[si].eligible {
-							fi := sroa_find_field(&slot_infos[si], disp + function.constants[v])
-							if fi != IR_NO_INDEX {
-								vi := field_base[si] + fi
-								cur := defs[u32(blk) * phis_in_block + phi_var_slot[vi]] if var_needs_phi[vi] else single_defs[vi]
-								if cur == NO_VALUE do cur = ir_constant_new(function, var_types[vi], 0)
-								ir_replace_with(function, v, cur)
-							}
-						}
-					}
+			if op == .Load || op == .Store {
+				access := field_accesses[v]
+				if access.slot == 0 {
+					addr       := Value_Id(function.operand_a[v])
+					address_op := function.ops[addr]
+					if address_op != .Add && address_op != .Nop do continue
+					slot, displacement := sroa_slot_addr(function, addr)
+					if u32(slot) >= vcount || slot_map[slot] == 0 do continue
+					slot_index := slot_map[slot]
+					if field_base[slot_index - 1] == IR_NO_INDEX do continue
+					field := sroa_find_field(&slot_infos[slot_index - 1], displacement + function.constants[v])
+					if field == IR_NO_INDEX do continue
+					access = Sroa_Field_Access {slot_index, u8(field)}
 				}
-			} else if op == .Store {
-				addr := Value_Id(function.operand_a[v])
-				if u32(addr) < function.value_count && (function.ops[addr] == .Slot || function.ops[addr] == .Add || function.ops[addr] == .Nop) {
-					if s, disp, sok := sroa_slot_addr(function, addr); sok && u32(s) < vcount && slot_map[s] != 0 {
-						si := u32(slot_map[s] - 1)
-						if slot_infos[si].eligible {
-							fi := sroa_find_field(&slot_infos[si], disp + function.constants[v])
-							if fi != IR_NO_INDEX {
-								vi := field_base[si] + fi
-								stored := ir_operand(function, Value_Id(function.operand_b[v]))
-								if var_needs_phi[vi] {
-									defs[u32(blk) * phis_in_block + phi_var_slot[vi]] = stored
-								} else {
-									single_defs[vi] = stored
-								}
-								ir_nop(function, v)
-							}
-						}
+				base := field_base[access.slot - 1]
+				if base == IR_NO_INDEX do continue
+				vi := base + u32(access.field)
+				if op == .Load {
+					cur := row[phi_var_slot[vi]] if var_needs_phi[vi] else single_defs[vi]
+					if cur == NO_VALUE do cur = ir_constant_new(function, var_types[vi], 0)
+					ir_replace_with(function, v, cur)
+				} else {
+					stored := ir_operand(function, Value_Id(function.operand_b[v]))
+					if var_needs_phi[vi] {
+						sroa_write_definition(&row, own_row, row_size, phi_var_slot[vi], stored)
+					} else {
+						single_defs[vi] = stored
 					}
+					ir_nop(function, v)
 				}
 			} else if op == .Zero {
 				addr := Value_Id(function.operand_a[v])
 				if u32(addr) < function.value_count && (function.ops[addr] == .Slot || function.ops[addr] == .Add || function.ops[addr] == .Nop) {
-					if s, disp, sok := sroa_slot_addr(function, addr); sok && u32(s) < vcount && slot_map[s] != 0 {
+					if s, disp := sroa_slot_addr(function, addr); u32(s) < vcount && slot_map[s] != 0 {
 						si := u32(slot_map[s] - 1)
 						if slot_infos[si].eligible {
 							z_end := disp + i64(function.operand_c[v])
-							for fi in u32(0) ..< slot_infos[si].field_count {
+
+							for fi in u32(0)..<slot_infos[si].field_count {
 								foff := slot_infos[si].fields[fi].offset
 								if foff >= disp && foff < z_end {
 									vi := field_base[si] + fi
-									z := ir_constant_new(function, var_types[vi], 0)
+									z  := ir_constant_new(function, var_types[vi], 0)
 									if var_needs_phi[vi] {
-										defs[u32(blk) * phis_in_block + phi_var_slot[vi]] = z
+										sroa_write_definition(&row, own_row, row_size, phi_var_slot[vi], z)
 									} else {
 										single_defs[vi] = z
 									}
 								}
 							}
+
 							ir_nop(function, v)
 						}
 					}
@@ -615,29 +667,41 @@ sroa_promote :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 			} else if op == .Slot_End {
 				// A promoted slot has no bytes left, so the end of its scope marks nothing.
 				s := ir_operand(function, Value_Id(function.operand_a[v]))
-				if u32(s) < vcount && slot_map[s] != 0 && slot_infos[slot_map[s] - 1].eligible {
+				if u32(s) < vcount && function.ops[s] == .Slot && slot_map[s] != 0 && slot_infos[slot_map[s] - 1].eligible {
 					ir_nop(function, v)
+				}
+			}
+		}
+
+		if phis_in_block > 0 do block_defs[blk] = row
+	}
+
+	// Back edges now have definitions. The block prefix holds the phis in reverse field order.
+	if sroa_phi_count > 0 {
+		for r in u32(0)..<cfg.reachable_count {
+			block := cfg.order[r]
+			preds := &function.block_predecessors[block]
+			if preds.count < 2 do continue
+			items := function.block_instructions[block].items
+
+			for position in u32(0)..<function.block_instructions[block].count {
+				phi := items[position]
+				if u32(phi) < vcount || function.ops[phi] != .Phi do break
+				start := function.operand_c[phi] + 1
+				slot  := function.extra.items[start]
+
+				for index in u32(0)..<preds.count {
+					value := block_defs[preds.items[index]][slot]
+					if value == NO_VALUE do value = ir_constant_new(function, var_types[phi_vars[slot]], 0)
+					function.extra.items[start + index] = u32(value)
 				}
 			}
 		}
 	}
 
-	// Wire up phi operands from each predecessor's outgoing defs.
-	for spi in u32(0) ..< sroa_phi_count {
-		sp := sroa_phis[spi]
-		preds := &function.block_predecessors[sp.blk]
-		plist := function.operand_c[sp.phi]
-		pvi := phi_var_slot[sp.vi]
-		for pi in u32(0) ..< preds.count {
-			pred := preds.items[pi]
-			val := defs[u32(pred) * phis_in_block + pvi]
-			if val == NO_VALUE do val = ir_constant_new(function, var_types[sp.vi], 0)
-			function.extra.items[plist + 1 + pi] = u32(val)
-		}
-	}
-
+	function.skipped_phis += possible_phis - sroa_phi_count
 	sroa_remove_trivial_phis(function, arena, sroa_phi_count)
-	ir_resolve_operands(function)
+	ir_nops_remove(function)
 	return true
 }
 
@@ -645,77 +709,84 @@ sroa_promote :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 // Kept out of `sroa_promote` so both procedures keep compact register frames with minimal spills.
 @(private = "file")
 sroa_remove_trivial_phis :: proc(function: ^Ir_Function, arena: ^memory.Arena, hint_count: u32) #no_bounds_check {
-	phi_cap := max(hint_count + 16, u32(32))
+	if hint_count == 0 {
+		if ir_next_operation(function, .Phi) == function.value_count do return
+	}
+	phi_cap        := max(hint_count + 16, u32(32))
 	phi_raw, ok_pl := memory.arena_allocate_bytes_uninitialized(arena, int(phi_cap) * 4, 4)
 	if !ok_pl do return
-	phi_list := ([^]Value_Id)(raw_data(phi_raw))
+	phi_list  := ([^]Value_Id)(raw_data(phi_raw))
 	phi_count := u32(0)
-	ops := function.ops
-	op_c := function.operand_c
-	for block in u32(0) ..< function.block_count {
-		list := &function.block_instructions[block]
+	ops       := function.ops
+	op_c      := function.operand_c
+
+	for block in u32(0)..<function.block_count {
+		list  := &function.block_instructions[block]
 		items := list.items
 		count := list.count
-		for k in u32(0) ..< count {
+
+		for k in u32(0)..<count {
 			v := items[k]
 			if ops[v] != .Phi do break
 			if op_c[v] == u32(NO_VALUE) do continue
 			if phi_count == phi_cap {
 				new_cap := phi_cap * 2
-				nraw, nok := memory.arena_allocate_bytes_uninitialized(arena, int(new_cap) * 4, 4)
-				if !nok do break
-				_ = memory.bytes_copy(nraw[:int(phi_count) * 4], ([^]u8)(phi_list)[:int(phi_count) * 4])
+				nraw    := memory.arena_allocate_bytes_uninitialized(arena, int(new_cap) * 4, 4) or_break
+				_        = memory.bytes_copy(nraw[:int(phi_count) * 4], ([^]u8)(phi_list)[:int(phi_count) * 4])
 				phi_list = ([^]Value_Id)(raw_data(nraw))
-				phi_cap = new_cap
+				phi_cap  = new_cap
 			}
 			phi_list[phi_count] = v
 			phi_count += 1
 		}
 	}
+
 	if phi_count == 0 do return
 	changed := true
+	vcount  := function.value_count
+	extra   := function.extra.items
+
 	for changed {
 		changed = false
 		pi_idx := u32(0)
+
 		for pi_idx < phi_count {
 			v := phi_list[pi_idx]
 			if v == NO_VALUE {
 				pi_idx += 1
 				continue
 			}
-			plist := function.operand_c[v]
-			extra := function.extra.items
-			pcount := extra[plist]
-			same := NO_VALUE
+			plist   := op_c[v]
+			pcount  := extra[plist]
+			inputs  := &extra[plist + 1]
+			same    := NO_VALUE
 			trivial := true
 			permanent_non_trivial := false
-			cur_ops := function.ops
-			vcount := function.value_count
-			for pi in u32(0) ..< pcount {
-				raw := extra[plist + 1 + pi]
-				if raw < vcount && cur_ops[raw] == .Nop {
-					repl := function.replacements
-					resolved := raw
-					for resolved < vcount && cur_ops[resolved] == .Nop && repl[resolved] != NO_VALUE do resolved = u32(repl[resolved])
-					extra[plist + 1 + pi] = resolved
-					raw = resolved
-				}
-				op := Value_Id(raw)
+
+			for pi in u32(0)..<pcount {
+				raw := ir_resolve_input(function, &inputs[pi])
+				op  := Value_Id(raw)
 				if op == v || op == same do continue
 				if same != NO_VALUE {
 					trivial = false
 					// A phi with two distinct non-Phi operands can never become trivial in any later round.
-					if (raw >= vcount || cur_ops[raw] != .Phi) && (u32(same) >= vcount || cur_ops[same] != .Phi) {
+					if (raw >= vcount || ops[raw] != .Phi) && (u32(same) >= vcount || ops[same] != .Phi) {
 						permanent_non_trivial = true
 					}
 					break
 				}
 				same = op
 			}
+
 			if trivial {
-				if same == NO_VALUE do same = ir_constant_new(function, function.types[v], 0)
+				if same == NO_VALUE {
+					same   = ir_constant_new(function, function.types[v], 0)
+					vcount = function.value_count
+					ops    = function.ops
+					op_c   = function.operand_c
+				}
 				ir_replace_with(function, v, same)
-				phi_count -= 1
+				phi_count       -= 1
 				phi_list[pi_idx] = phi_list[phi_count]
 				changed = true
 			} else {

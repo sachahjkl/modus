@@ -30,25 +30,25 @@ control_init :: proc "contextless" (buf: []u8, ed_cap: u32, prov_cap: u32) -> (g
 	if !size_ok || u64(len(buf)) < req_size do return {}, false
 
 	// Zero the 16 KiB control block so all atomics and reserved fields start at 0.
-	for i in 0 ..< int(CONTROL_HEADER_SIZE) {
+	for i in 0..<int(CONTROL_HEADER_SIZE) {
 		buf[i] = 0
 	}
 
-	ctrl := control_ptr(buf)
+	ctrl      := control_ptr(buf)
 	ctrl.magic = CONTROL_MAGIC
-	ctrl.version_major = PROTO_MAJOR
-	ctrl.version_minor = PROTO_MINOR
-	ctrl.total_size = req_size
-	ctrl.ed_ring_offset = CONTROL_HEADER_SIZE
-	ctrl.ed_ring_capacity = ed_cap
-	ctrl.prov_ring_offset = CONTROL_HEADER_SIZE + ed_cap
+	ctrl.version_major      = PROTO_MAJOR
+	ctrl.version_minor      = PROTO_MINOR
+	ctrl.total_size         = req_size
+	ctrl.ed_ring_offset     = CONTROL_HEADER_SIZE
+	ctrl.ed_ring_capacity   = ed_cap
+	ctrl.prov_ring_offset   = CONTROL_HEADER_SIZE + ed_cap
 	ctrl.prov_ring_capacity = prov_cap
 	ctrl.max_docs = MAX_DOCS
-	ctrl.flags = 0
+	ctrl.flags    = 0
 	ctrl.host_state.store(u32(Host_State.Init), .Release)
 	ctrl.provider_state.store(u32(Provider_State.Init), .Release)
 
-	return Control_Geometry{
+	return Control_Geometry {
 		total_size = req_size,
 		ed_off     = CONTROL_HEADER_SIZE,
 		ed_cap     = ed_cap,
@@ -66,14 +66,14 @@ control_attach :: proc "contextless" (buf: []u8) -> (geom: Control_Geometry, ok:
 	if ctrl.max_docs != MAX_DOCS do return {}, false
 	if ctrl.ed_ring_offset != CONTROL_HEADER_SIZE do return {}, false
 
-	ed_cap := ctrl.ed_ring_capacity
+	ed_cap   := ctrl.ed_ring_capacity
 	prov_cap := ctrl.prov_ring_capacity
 	req_size, size_ok := region_required_size(ed_cap, prov_cap)
 	if !size_ok do return {}, false
 	if ctrl.prov_ring_offset != CONTROL_HEADER_SIZE + ed_cap do return {}, false
 	if ctrl.total_size != req_size || u64(len(buf)) < req_size do return {}, false
 
-	return Control_Geometry{
+	return Control_Geometry {
 		total_size = req_size,
 		ed_off     = ctrl.ed_ring_offset,
 		ed_cap     = ed_cap,

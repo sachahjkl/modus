@@ -1,0 +1,150 @@
+#module vulkan
+
+#import "std:render/device"
+#import "std:sys/dynlib"
+#import "std:memory"
+vk :: #import "bindings"
+
+// The driver requires Vulkan 1.3 with dynamic rendering for the embedded SPIR-V 1.6 shaders.
+driver :: proc() -> device.Driver {
+	return {backend = .Vulkan, open = open, close = close, submit = submit, attach = attach}
+}
+
+@(private)
+Renderer :: struct {
+	allocator:   Allocator,
+	library:     dynlib.Library,
+	api:         Commands,
+	instance:    vk.Instance,
+	physical:    vk.PhysicalDevice,
+	logical:     vk.Device,
+	family:      u32,
+	queue:       vk.Queue,
+	properties:  vk.PhysicalDeviceMemoryProperties,
+	max_storage: int,
+	extent:      vk.Extent2D,
+	pool:        vk.CommandPool,
+	command:     vk.CommandBuffer,
+	fence:       vk.Fence,
+	set_layout:  vk.DescriptorSetLayout,
+	descriptor_pool: vk.DescriptorPool,
+	set:      vk.DescriptorSet,
+	layout:   vk.PipelineLayout,
+	pipeline: vk.Pipeline,
+	upload, readback: Buffer,
+	target:       Target,
+	image_memory: vk.DeviceMemory,
+	can_present:  bool,
+	window:       Window,
+}
+
+@(private)
+open :: proc(width, height, workers: int, allocator: Allocator) -> rawptr {
+	if width <= 0 || height <= 0 || width > 0x7fffffff || height > 0x7fffffff do return nil
+	r, err := memory.new(Renderer, allocator)
+	if err != .None do return nil
+	r.allocator = allocator
+	r.extent    = {u32(width), u32(height)}
+	if !initialize(r) {
+		close(r)
+		return nil
+	}
+	return r
+}
+
+@(private)
+initialize :: proc(r: ^Renderer) -> bool {
+	library, loaded := dynlib.load_library(LOADER)
+	if !loaded do return false
+	r.library = library
+	if !load_commands(library, &r.api) do return false
+	app  := vk.ApplicationInfo {sType = .APPLICATION_INFO, apiVersion = vk.API_VERSION_1_3}
+	info := vk.InstanceCreateInfo {sType = .INSTANCE_CREATE_INFO, pApplicationInfo = &app}
+	extensions: [2]cstring
+	r.can_present = supports_window(r, extensions[:]) && load_presentation(library, &r.api)
+	if r.can_present {
+		info.enabledExtensionCount   = 2
+		info.ppEnabledExtensionNames = &extensions[0]
+	}
+	if r.api.CreateInstance(&info, nil, &r.instance) != .SUCCESS do return false
+	count: u32
+	if r.api.EnumeratePhysicalDevices(r.instance, &count, nil) != .SUCCESS || count == 0 do return false
+	adapters, err := memory.make_slice(vk.PhysicalDevice, int(count), r.allocator)
+	if err != .None do return false
+	defer memory.free(adapters, r.allocator)
+	if r.api.EnumeratePhysicalDevices(r.instance, &count, raw_data(adapters)) != .SUCCESS do return false
+
+	for adapter in adapters[:count] {
+		if create_device(r, adapter) do break
+	}
+
+	if r.logical == nil do return false
+	r.api.GetPhysicalDeviceMemoryProperties(r.physical, &r.properties)
+	r.api.GetDeviceQueue(r.logical, r.family, 0, &r.queue)
+	pool := vk.CommandPoolCreateInfo {sType = .COMMAND_POOL_CREATE_INFO, queueFamilyIndex = r.family}
+	if r.api.CreateCommandPool(r.logical, &pool, nil, &r.pool) != .SUCCESS do return false
+	command := vk.CommandBufferAllocateInfo {sType = .COMMAND_BUFFER_ALLOCATE_INFO, commandPool = r.pool, level = .PRIMARY, commandBufferCount = 1}
+	if r.api.AllocateCommandBuffers(r.logical, &command, &r.command) != .SUCCESS do return false
+	fence := vk.FenceCreateInfo {sType = .FENCE_CREATE_INFO}
+	return r.api.CreateFence(r.logical, &fence, nil, &r.fence) == .SUCCESS && create_pipeline(r)
+}
+
+@(private)
+create_device :: proc(r: ^Renderer, adapter: vk.PhysicalDevice) -> bool {
+	properties: vk.PhysicalDeviceProperties
+	r.api.GetPhysicalDeviceProperties(adapter, &properties)
+	limit := properties.limits.maxImageDimension2D
+	if properties.apiVersion < vk.API_VERSION_1_3 || max(r.extent.width, r.extent.height) > limit do return false
+	rendering := vk.PhysicalDeviceDynamicRenderingFeatures {sType = .PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES}
+	features  := vk.PhysicalDeviceFeatures2 {sType = .PHYSICAL_DEVICE_FEATURES_2, pNext = &rendering}
+	r.api.GetPhysicalDeviceFeatures2(adapter, &features)
+	if !rendering.dynamicRendering do return false
+	families: [32]vk.QueueFamilyProperties
+	count := u32(len(families))
+	r.api.GetPhysicalDeviceQueueFamilyProperties(adapter, &count, &families[0])
+
+	for family, index in families[:count] {
+		if .GRAPHICS not_in family.queueFlags do continue
+		priority: f32 = 1
+		queue        := vk.DeviceQueueCreateInfo {sType = .DEVICE_QUEUE_CREATE_INFO, queueFamilyIndex = u32(index), queueCount = 1, pQueuePriorities = &priority}
+		info         := vk.DeviceCreateInfo {sType = .DEVICE_CREATE_INFO, pNext = &rendering, queueCreateInfoCount = 1, pQueueCreateInfos = &queue}
+		extension: cstring = "VK_KHR_swapchain"
+		present := r.can_present && supports_swapchain(r, adapter)
+		if present {
+			info.enabledExtensionCount   = 1
+			info.ppEnabledExtensionNames = &extension
+		}
+		logical: vk.Device
+		if r.api.CreateDevice(adapter, &info, nil, &logical) != .SUCCESS do return false
+		r.logical     = logical
+		r.physical    = adapter
+		r.family      = u32(index)
+		r.max_storage = int(properties.limits.maxStorageBufferRange)
+		r.can_present = present
+		return true
+	}
+
+	return false
+}
+
+@(private)
+close :: proc(handle: rawptr) {
+	if handle == nil do return
+	r := (^Renderer)(handle)
+	if r.logical != nil {
+		r.api.DeviceWaitIdle(r.logical)
+		detach(r)
+		destroy_target(r)
+		destroy_buffer(r, &r.upload)
+		r.api.DestroyPipeline(r.logical, r.pipeline, nil)
+		r.api.DestroyPipelineLayout(r.logical, r.layout, nil)
+		r.api.DestroyDescriptorPool(r.logical, r.descriptor_pool, nil)
+		r.api.DestroyDescriptorSetLayout(r.logical, r.set_layout, nil)
+		r.api.DestroyFence(r.logical, r.fence, nil)
+		r.api.DestroyCommandPool(r.logical, r.pool, nil)
+		r.api.DestroyDevice(r.logical, nil)
+	}
+	if r.instance != nil do r.api.DestroyInstance(r.instance, nil)
+	if r.library != nil do dynlib.unload_library(r.library)
+	memory.free(r, r.allocator)
+}

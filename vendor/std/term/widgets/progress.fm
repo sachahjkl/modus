@@ -15,19 +15,19 @@ Spinner :: struct {
 }
 
 // Braille of 6 dots, ten frames: the spinner of a single task.
-SPINNER_BRAILLE_SIX :: Spinner{frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", period = 80 * temporal.Millisecond}
+SPINNER_BRAILLE_SIX :: Spinner {frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", period = 80 * temporal.Millisecond}
 
 // Braille of 8 dots, eight frames.
-SPINNER_BRAILLE_EIGHT :: Spinner{frames = "⣾⣽⣻⢿⡿⣟⣯⣷", period = 80 * temporal.Millisecond}
+SPINNER_BRAILLE_EIGHT :: Spinner {frames = "⣾⣽⣻⢿⡿⣟⣯⣷", period = 80 * temporal.Millisecond}
 
 // Quarter circles, four frames.
-SPINNER_QUARTER_CIRCLES :: Spinner{frames = "◐◓◑◒", period = 120 * temporal.Millisecond}
+SPINNER_QUARTER_CIRCLES :: Spinner {frames = "◐◓◑◒", period = 120 * temporal.Millisecond}
 
 // Quadrants, four frames.
-SPINNER_QUADRANTS :: Spinner{frames = "▖▘▝▗", period = 120 * temporal.Millisecond}
+SPINNER_QUADRANTS :: Spinner {frames = "▖▘▝▗", period = 120 * temporal.Millisecond}
 
 // The styles of spinner, so the jobs of one region can each take another one.
-SPINNER_STYLES :: [4]Spinner{SPINNER_BRAILLE_SIX, SPINNER_QUARTER_CIRCLES, SPINNER_QUADRANTS, SPINNER_BRAILLE_EIGHT}
+SPINNER_STYLES :: [4]Spinner {SPINNER_BRAILLE_SIX, SPINNER_QUARTER_CIRCLES, SPINNER_QUADRANTS, SPINNER_BRAILLE_EIGHT}
 
 // Returns the frame of spinner at elapsed, the time since the spinner started.
 spinner_frame :: proc "contextless" (spinner: Spinner, elapsed: temporal.Duration) -> string {
@@ -35,22 +35,24 @@ spinner_frame :: proc "contextless" (spinner: Spinner, elapsed: temporal.Duratio
 	if count == 0 do return ""
 	step := i64(0)
 	if spinner.period > 0 && elapsed > 0 do step = i64(elapsed) / i64(spinner.period)
-	target := int(step % i64(count))
-	index := 0
+	target   := int(step % i64(count))
+	index    := 0
 	position := 0
+
 	for position < len(spinner.frames) {
 		_, size := utf8.decode_rune_in_string(spinner.frames[position:])
 		if size <= 0 do size = 1
 		if index == target do return spinner.frames[position:position + size]
-		index += 1
+		index    += 1
 		position += size
 	}
+
 	return ""
 }
 
 // Writes the frame of spinner at elapsed, then a space and label.
 spinner_line :: proc(spinner: Spinner, elapsed: temporal.Duration, label: string, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
-	output := style.Output{writer = writer}
+	output := style.Output {writer = writer}
 	style.output_span(&output, theme.accent, spinner_frame(spinner, elapsed), capabilities)
 	if len(label) > 0 {
 		style.output_write(&output, " ")
@@ -79,24 +81,24 @@ Rate_Average :: struct {
 // Adds a sample: done units at elapsed time.
 rate_average_add :: proc "contextless" (average: ^Rate_Average, done: i64, elapsed: temporal.Duration) {
 	if average.samples == 0 {
-		average.last_done = done
+		average.last_done    = done
 		average.last_elapsed = elapsed
-		average.samples = 1
+		average.samples      = 1
 		return
 	}
 	interval := elapsed - average.last_elapsed
 	if interval <= 0 do return
 	seconds := temporal.duration_seconds(interval)
 	instant := f64(done - average.last_done) / seconds
-	weight := f64(interval) / f64(interval + RATE_WINDOW)
+	weight  := f64(interval) / f64(interval + RATE_WINDOW)
 	if average.samples == 1 {
 		average.per_second = instant
 	} else {
 		average.per_second += (instant - average.per_second) * weight
 	}
-	average.last_done = done
+	average.last_done    = done
 	average.last_elapsed = elapsed
-	average.samples += 1
+	average.samples     += 1
 }
 
 // ============================================================================
@@ -122,17 +124,17 @@ BAR_WIDTH :: 30
 // The state of a task for its progress bar.
 Progress :: struct {
 	done:    i64,
-	total:   i64,               // 0 when unknown: the line shows the count and the rate, with no bar
+	total:   i64, // 0 when unknown: the line shows the count and the rate, with no bar
 	unit:    Progress_Unit,
-	noun:    string,            // after the count, as "files"; empty for none
-	rate:    f64,               // units each second, from `Rate_Average`; 0 hides the rate and the time left
+	noun:    string, // after the count, as "files"; empty for none
+	rate:    f64, // units each second, from `Rate_Average`; 0 hides the rate and the time left
 	elapsed: temporal.Duration, // 0 hides it
-	width:   int,               // columns of the bar; 0 for `BAR_WIDTH`
+	width:   int, // columns of the bar; 0 for `BAR_WIDTH`
 	glyphs:  Bar_Glyphs,
 }
 
 @(private = "file")
-BLOCK_EIGHTHS :: [8]string{"", "▏", "▎", "▍", "▌", "▋", "▊", "▉"}
+BLOCK_EIGHTHS :: [8]string {"", "▏", "▎", "▍", "▌", "▋", "▊", "▉"}
 
 // Writes a bar of width cells, done of total filled in fill_style. The
 // empty part takes the track style, or the attribute dim with no color: the
@@ -141,17 +143,17 @@ output_bar :: proc(output: ^style.Output, done: i64, total: i64, width: int, gly
 	filled := clamp(done, 0, total)
 	// Eighths of a cell: the resolution of the block glyphs; the line glyphs round it to halves.
 	filled_eighths := int(filled * i64(width) * 8 / total)
-	full := filled_eighths / 8
-	part := filled_eighths % 8
-	empty := width - full
-	fill_glyph := "━"
+	full        := filled_eighths / 8
+	part        := filled_eighths % 8
+	empty       := width - full
+	fill_glyph  := "━"
 	track_glyph := "━"
-	part_glyph := ""
+	part_glyph  := ""
 	if glyphs == .Blocks {
-		fill_glyph = "█"
+		fill_glyph  = "█"
 		track_glyph = "·"
-		eighths := BLOCK_EIGHTHS
-		part_glyph = eighths[part]
+		eighths    := BLOCK_EIGHTHS
+		part_glyph  = eighths[part]
 	} else if part >= 4 {
 		part_glyph = "╸"
 	}
@@ -167,7 +169,7 @@ output_bar :: proc(output: ^style.Output, done: i64, total: i64, width: int, gly
 	}
 	if empty > 0 {
 		track := theme.track
-		if capabilities.colors == .None do track = style.Style{attributes = {.Dim}}
+		if capabilities.colors == .None do track = style.Style { attributes = { .Dim } }
 		style.sequence_make(&sequence, track.foreground, track.background, track.attributes, capabilities)
 		style.output_write(output, style.sequence_text(&sequence))
 		style.output_repeat(output, track_glyph, empty)
@@ -189,7 +191,7 @@ output_amount :: proc(output: ^style.Output, unit: Progress_Unit, value: i64, st
 // and its time left, separated by `SEPARATOR`:
 // `━━━━━━━━━━━━━━━━━━━━━━━━──────  312/406 files  ·  56/s  ·  21 s  ·  2 s left`.
 progress_bar :: proc(progress: Progress, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
-	output := style.Output{writer = writer}
+	output := style.Output {writer = writer}
 	buffer: [32]u8
 	known := progress.total > 0
 	if known {
@@ -198,13 +200,15 @@ progress_bar :: proc(progress: Progress, theme: Theme, capabilities: style.Capab
 		style.output_write(&output, "  ")
 	}
 	if progress.unit == .Bytes && known {
-		// "14.2/19.8 MiB": the unit once, after the total.
-		done_text := format_size(buffer[:], progress.done)
-		unit_start := len(done_text)
-		for unit_start > 0 && done_text[unit_start - 1] != ' ' do unit_start -= 1
-		style.output_span(&output, theme.number, done_text[:max(unit_start - 1, 0)], capabilities)
+		scale, suffix := size_scale(progress.total)
+		text := Text_Buffer {bytes = buffer[:]}
+		text_add_size_value(&text, progress.done, scale)
+		style.output_span(&output, theme.number, text_string(&text), capabilities)
 		style.output_write(&output, "/")
-		style.output_write(&output, format_size(buffer[:], progress.total))
+		text.length = 0
+		text_add_size_value(&text, progress.total, scale)
+		text_add(&text, suffix)
+		style.output_write(&output, text_string(&text))
 	} else {
 		output_amount(&output, progress.unit, progress.done, theme.number, capabilities)
 		if known {
@@ -228,17 +232,17 @@ progress_bar :: proc(progress: Progress, theme: Theme, capabilities: style.Capab
 	}
 	if progress.elapsed > 0 {
 		line: [48]u8
-		text := Text_Buffer{bytes = line[:]}
+		text := Text_Buffer {bytes = line[:]}
 		text_add(&text, SEPARATOR)
 		text_add(&text, format_duration(buffer[:], progress.elapsed))
 		style.output_span(&output, theme.muted, text_string(&text), capabilities)
 	}
 	if known && progress.rate > 0 && progress.done < progress.total {
 		left_seconds := f64(progress.total - progress.done) / progress.rate
-		whole := i64(left_seconds)
+		whole        := i64(left_seconds)
 		if f64(whole) < left_seconds do whole += 1
 		line: [48]u8
-		text := Text_Buffer{bytes = line[:]}
+		text := Text_Buffer {bytes = line[:]}
 		text_add(&text, SEPARATOR)
 		text_add(&text, format_duration(buffer[:], temporal.Duration(whole) * temporal.Second))
 		text_add(&text, " left")
@@ -255,12 +259,12 @@ progress_bar :: proc(progress: Progress, theme: Theme, capabilities: style.Capab
 // `done` and its time, until the region stops; the others go on.
 Job :: struct {
 	label:       string,
-	label_width: int,               // the columns of the label, so the bars of several jobs line up; 0 for its width
-	spinner:     Spinner,           // its own style, so the jobs of one region differ
-	color:       style.Color,       // its spinner and its bar while it runs; the accent when not defined
+	label_width: int, // the columns of the label, so the bars of several jobs line up; 0 for its width
+	spinner:     Spinner, // its own style, so the jobs of one region differ
+	color:       style.Color, // its spinner and its bar while it runs; the accent when not defined
 	done:        i64,
 	total:       i64,
-	width:       int,               // the columns of the bar; 0 for `BAR_WIDTH`
+	width:       int, // the columns of the bar; 0 for `BAR_WIDTH`
 	finished:    bool,
 	spent:       temporal.Duration, // the time it took, after `done`
 }
@@ -271,9 +275,9 @@ Job :: struct {
 // a full bar in the success color, `done` and its time,
 // `✓ linux-amd64     ██████████████████████████████ done  3.3 s`.
 job_line :: proc(job: Job, elapsed: temporal.Duration, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
-	output := style.Output{writer = writer}
+	output    := style.Output {writer = writer}
 	job_style := theme.accent
-	if job.color.defined do job_style = style.Style{foreground = job.color}
+	if job.color.defined do job_style = style.Style { foreground = job.color }
 	if job.finished {
 		style.output_span(&output, theme.success, "✓", capabilities)
 	} else {
@@ -286,9 +290,9 @@ job_line :: proc(job: Job, elapsed: temporal.Duration, theme: Theme, capabilitie
 	total := max(job.total, 1)
 	buffer: [32]u8
 	line: [48]u8
-	text := Text_Buffer{bytes = line[:]}
+	text := Text_Buffer {bytes = line[:]}
 	if job.finished {
-		output_bar(&output, total, total, width, .Blocks, style.Style{foreground = theme.success.foreground}, theme, capabilities)
+		output_bar(&output, total, total, width, .Blocks, style.Style {foreground = theme.success.foreground}, theme, capabilities)
 		style.output_write(&output, " ")
 		style.output_span(&output, theme.success, "done", capabilities)
 		text_add(&text, "  ")

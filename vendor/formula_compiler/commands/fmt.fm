@@ -1,10 +1,11 @@
 #module commands
 
 // Canonical Formula source formatter (`formula fmt [--check] [-w] <path...>`).
-// Uses `std:lang/lexer` to normalize line endings, tab indentation (including
+// Uses `std:lang/lexer` to normalize line endings, indentation (including
 // `switch`/`case` alignment), blank lines, and intra-line operator/punctuation
 // spacing while preserving all comments, strings, character literals, and raw strings.
 
+#import "std:devenv/editorconfig"
 #import "std:lang/lexer"
 #import "std:memory"
 #import "std:os"
@@ -24,65 +25,94 @@ Fmt_Block_Kind :: enum u8 {
 
 @(private = "file")
 fmt_trim_horiz :: proc "contextless" (text: string) -> string {
-	bytes := transmute([]u8)text
-	lo := 0
+	bytes := transmute([]u8) text
+	lo    := 0
+
 	for lo < len(bytes) && (bytes[lo] == ' ' || bytes[lo] == '\t') {
 		lo += 1
 	}
+
 	hi := len(bytes)
+
 	for hi > lo && (bytes[hi - 1] == ' ' || bytes[hi - 1] == '\t') {
 		hi -= 1
 	}
+
 	return text[lo:hi]
 }
 
 @(private = "file")
 fmt_trim_right_horiz :: proc "contextless" (text: string) -> string {
-	bytes := transmute([]u8)text
-	hi := len(bytes)
+	bytes := transmute([]u8) text
+	hi    := len(bytes)
+
 	for hi > 0 && (bytes[hi - 1] == ' ' || bytes[hi - 1] == '\t') {
 		hi -= 1
 	}
+
 	return text[:hi]
 }
 
-@(private = "file")
-fmt_normalize_newlines :: proc(arena: ^memory.Arena, raw_source: string) -> string {
-	bytes := transmute([]u8)raw_source
-	has_cr := false
-	for ch in bytes {
-		if ch == '\r' {
-			has_cr = true
-			break
-		}
-	}
-	if !has_cr do return raw_source
+// Give the lexer LF line boundaries without changing token offsets.
+// The renderer copies literal and protected bytes from the original source.
+@(private)
+fmt_newline_view :: proc(source: string, allocator: Allocator) -> (string, bool) {
+	first := strings.index_byte(source, '\r')
+	if first < 0 do return source, true
+	bytes, error := memory.make_slice(u8, len(source), allocator)
+	if error != .None do return "", false
+	copy(bytes, transmute([]u8) source)
 
-	b := strings.builder_make(len(bytes), memory.arena_allocator(arena))
-	i := 0
-	for i < len(bytes) {
-		if bytes[i] == '\r' {
-			_ = strings.builder_write_byte(&b, '\n')
-			if i + 1 < len(bytes) && bytes[i + 1] == '\n' {
-				i += 2
-			} else {
-				i += 1
-			}
-		} else {
-			_ = strings.builder_write_byte(&b, bytes[i])
-			i += 1
+	for index := first; index < len(bytes); index += 1 {
+		if bytes[index] == '\r' {
+			bytes[index] = ' ' if index + 1 < len(bytes) && bytes[index + 1] == '\n' else '\n'
 		}
 	}
-	return strings.to_string(&b)
+
+	return transmute(string) bytes, true
+}
+
+@(private = "file")
+fmt_write_indent :: proc(output: ^strings.Builder, levels, indent_size, tab_width: int, use_spaces: bool) -> bool {
+	if levels == 0 do return true
+	if !use_spaces && indent_size == tab_width {
+		_, error := strings.builder_write_repeated(output, '\t', levels)
+		return error == .None
+	}
+	if indent_size > 0x7fff_ffff_ffff_ffff / levels do return false
+	columns := levels * indent_size
+	tabs    := 0
+	if !use_spaces {
+		tabs     = columns / tab_width
+		columns %= tab_width
+	}
+	// Token positions cannot represent a line that starts beyond this offset.
+	if tabs + columns > 0xffff_ffff - output.length do return false
+	_, tab_error := strings.builder_write_repeated(output, '\t', tabs)
+	if tab_error != .None do return false
+	_, space_error := strings.builder_write_repeated(output, ' ', columns)
+	return space_error == .None
+}
+
+@(private = "file")
+fmt_write_line_end :: proc(output: ^strings.Builder, newline: string) -> int {
+	// A blank line after a protected bare CR must not absorb that CR.
+	ending := newline
+	if newline == "\n" && output.length > 0 && output.buffer[output.length - 1] == '\r' {
+		ending = "\r\n"
+	}
+	written, _ := strings.builder_write_string(output, ending)
+	return written
 }
 
 @(private = "file")
 fmt_update_block_comment_depth :: proc "contextless" (depth: int, text: string) -> int {
-	bytes := transmute([]u8)text
-	d := depth
-	i := 0
+	bytes := transmute([]u8) text
+	d     := depth
+	i     := 0
+
 	for i + 1 < len(bytes) {
-		if d == 0 && bytes[i] == '/' && bytes[i + 1] == '/' {
+		if d == 0 && (bytes[i] == '/' && bytes[i + 1] == '/' || bytes[i] == '#' && bytes[i + 1] == '+') {
 			break
 		}
 		if bytes[i] == '/' && bytes[i + 1] == '*' {
@@ -95,17 +125,20 @@ fmt_update_block_comment_depth :: proc "contextless" (depth: int, text: string) 
 			i += 1
 		}
 	}
+
 	return d
 }
 
 @(private = "file")
 fmt_stack_indent :: proc "contextless" (stack: []Fmt_Block_Kind) -> int {
 	indent := 0
+
 	for entry in stack {
 		if entry != .Switch {
 			indent += 1
 		}
 	}
+
 	return indent
 }
 
@@ -113,18 +146,18 @@ fmt_stack_indent :: proc "contextless" (stack: []Fmt_Block_Kind) -> int {
 fmt_is_binary_or_assign_op :: proc "contextless" (k: lexer.Token_Kind) -> bool {
 	switch k {
 	case .Assign, .Colon_Assign, .Colon_Colon, .Arrow,
-	     .Plus, .Minus, .Star, .Slash, .Percent, .Percent_Percent,
-	     .Plus_Pipe, .Minus_Pipe, .Star_Pipe,
-	     .Plus_Question, .Minus_Question, .Star_Question,
-	     .Ampersand, .Pipe, .Tilde, .Ampersand_Tilde,
-	     .Shift_Left, .Shift_Right,
-	     .Equal_Equal, .Bang_Equal, .Less, .Less_Equal, .Greater, .Greater_Equal,
-	     .Logical_And, .Logical_Or,
-	     .Plus_Assign, .Minus_Assign, .Star_Assign, .Slash_Assign,
-	     .Percent_Assign, .Percent_Percent_Assign,
-	     .Ampersand_Assign, .Pipe_Assign, .Tilde_Assign, .Ampersand_Tilde_Assign,
-	     .Shift_Left_Assign, .Shift_Right_Assign,
-	     .Logical_And_Assign, .Logical_Or_Assign:
+		.Plus, .Minus, .Star, .Slash, .Percent, .Percent_Percent,
+		.Plus_Pipe, .Minus_Pipe, .Star_Pipe,
+		.Plus_Question, .Minus_Question, .Star_Question,
+		.Ampersand, .Pipe, .Tilde, .Ampersand_Tilde,
+		.Shift_Left, .Shift_Right,
+		.Equal_Equal, .Bang_Equal, .Less, .Less_Equal, .Greater, .Greater_Equal,
+		.Logical_And, .Logical_Or,
+		.Plus_Assign, .Minus_Assign, .Star_Assign, .Slash_Assign,
+		.Percent_Assign, .Percent_Percent_Assign,
+		.Ampersand_Assign, .Pipe_Assign, .Tilde_Assign, .Ampersand_Tilde_Assign,
+		.Shift_Left_Assign, .Shift_Right_Assign,
+		.Logical_And_Assign, .Logical_Or_Assign:
 		return true
 	case:
 		return false
@@ -141,14 +174,14 @@ fmt_prev_allows_unary :: proc "contextless" (prev: lexer.Token_Kind) -> bool {
 	if fmt_is_binary_or_assign_op(prev) do return true
 	switch prev {
 	case .Left_Paren, .Left_Bracket, .Left_Brace,
-	     .Comma, .Colon, .Semicolon,
-	     .Dot_Dot, .Dot_Dot_Less, .Dot_Dot_Equal,
-	     .Bang, .Directive,
-	     .Keyword_Return, .Keyword_If, .Keyword_Else, .Keyword_Do,
-	     .Keyword_For, .Keyword_In, .Keyword_Not_In,
-	     .Keyword_Switch, .Keyword_Case, .Keyword_Defer,
-	     .Keyword_Using, .Keyword_Where, .Keyword_Push_Context,
-	     .Keyword_Or_Else, .Keyword_Cast, .Keyword_Transmute, .Keyword_Distinct:
+		.Comma, .Colon, .Semicolon,
+		.Dot_Dot, .Dot_Dot_Less, .Dot_Dot_Equal,
+		.Bang, .Directive,
+		.Keyword_Return, .Keyword_If, .Keyword_Else, .Keyword_Do,
+		.Keyword_For, .Keyword_In, .Keyword_Not_In,
+		.Keyword_Switch, .Keyword_Case, .Keyword_Defer,
+		.Keyword_Using, .Keyword_Where, .Keyword_Push_Context,
+		.Keyword_Or_Else, .Keyword_Cast, .Keyword_Transmute, .Keyword_Distinct:
 		return true
 	case:
 		return false
@@ -159,8 +192,8 @@ fmt_prev_allows_unary :: proc "contextless" (prev: lexer.Token_Kind) -> bool {
 fmt_is_block_header_token :: proc "contextless" (source: string, tok: lexer.Token) -> bool {
 	switch tok.kind {
 	case .Keyword_If, .Keyword_Else, .Keyword_For, .Keyword_Switch,
-	     .Keyword_Proc, .Keyword_Struct, .Keyword_Enum, .Keyword_Union,
-	     .Keyword_Bit_Field, .Keyword_Push_Context, .Keyword_Defer:
+		.Keyword_Proc, .Keyword_Struct, .Keyword_Enum, .Keyword_Union,
+		.Keyword_Bit_Field, .Keyword_Push_Context, .Keyword_Defer:
 		return true
 	case .Directive:
 		text := lexer.token_text(source, tok)
@@ -176,10 +209,7 @@ fmt_is_or_block_lbrace :: proc "contextless" (source: string, tokens: []lexer.To
 	if ti > line_tok_start && tokens[ti - 1].kind == .Identifier && lexer.token_text(source, tokens[ti - 1]) == "or" {
 		return true
 	}
-	if ti >= line_tok_start + 2 && tokens[ti - 1].kind == .Identifier && tokens[ti - 2].kind == .Identifier && lexer.token_text(source, tokens[ti - 2]) == "or" {
-		return true
-	}
-	return false
+	return ti >= line_tok_start + 2 && tokens[ti - 1].kind == .Identifier && tokens[ti - 2].kind == .Identifier && lexer.token_text(source, tokens[ti - 2]) == "or"
 }
 
 @(private = "file")
@@ -191,8 +221,8 @@ fmt_is_tight_keyword :: proc "contextless" (k: lexer.Token_Kind) -> bool {
 fmt_is_value_keyword :: proc "contextless" (k: lexer.Token_Kind) -> bool {
 	switch k {
 	case .Keyword_True, .Keyword_False, .Keyword_Nil, .Keyword_Context,
-	     .Keyword_Break, .Keyword_Continue, .Keyword_Fallthrough,
-	     .Keyword_Or_Return, .Keyword_Or_Break, .Keyword_Or_Continue:
+		.Keyword_Break, .Keyword_Continue, .Keyword_Fallthrough,
+		.Keyword_Or_Return, .Keyword_Or_Break, .Keyword_Or_Continue:
 		return true
 	case:
 		return false
@@ -212,7 +242,6 @@ fmt_needs_space :: proc "contextless" (
 	prev_was_unary: bool,
 	curr_is_unary: bool,
 	line_has_block_header: bool,
-	curr_is_block_lbrace: bool,
 	in_brackets: bool,
 ) -> bool {
 	// Never put a space after opening delimiters or `@`, or before closing delimiters / `,` / `;` / `.?`.
@@ -224,11 +253,12 @@ fmt_needs_space :: proc "contextless" (
 		if curr == .Right_Brace do return false
 		return line_has_block_header
 	}
-	if curr == .Right_Brace {
-		return line_has_block_header
-	}
+	if curr == .Right_Brace do return line_has_block_header
 
 	// Unary prefix operators bind tightly to their operand (`-x`, `!ok`, `&val`, `~mask`).
+	if prev == .Bang && curr == .Left_Brace && line_has_block_header do return true
+	if prev == .Minus && curr == .Minus || prev == .Bang && curr == .Assign do return true
+	if prev == .Ampersand && (curr == .Ampersand || curr == .Tilde) do return true
 	if prev_was_unary do return false
 	if prev == .Bang do return false
 
@@ -258,17 +288,12 @@ fmt_needs_space :: proc "contextless" (
 		return true
 	}
 	if curr == .Dot_Dot {
-		if prev == .Colon || prev == .Comma || prev == .Keyword_Case {
-			return true
-		}
-		return false
+		return prev == .Colon || prev == .Comma || prev == .Keyword_Case
 	}
 
 	// Colon: tight inside slice `[lo:hi]`, space after outside (`x: int`, `case .A: return 1`).
 	if curr == .Colon do return false
-	if prev == .Colon {
-		return !in_brackets
-	}
+	if prev == .Colon do return !in_brackets
 
 	// Comma and semicolon always get a trailing space.
 	if prev == .Comma || prev == .Semicolon do return true
@@ -306,23 +331,13 @@ fmt_needs_space :: proc "contextless" (
 
 	// `]` followed by type (`[]u8`, `[N]T`, `[]struct`) has no space; followed by `{` or operator/keyword gets a space.
 	if prev == .Right_Bracket {
-		if curr == .Left_Brace {
-			return curr_is_block_lbrace
-		}
 		if curr == .Identifier || curr == .Left_Bracket || curr == .Caret || curr == .Keyword_Struct || curr == .Keyword_Union || curr == .Keyword_Enum || curr == .Keyword_Proc || curr == .Keyword_Bit_Set || curr == .Keyword_Bit_Field || curr == .Directive {
 			return false
 		}
 		return true
 	}
 
-	// `{` spacing: space before block `{`, tight for compound literals `Foo{...}`.
-	if curr == .Left_Brace {
-		if curr_is_block_lbrace do return true
-		if prev == .Identifier || prev == .Right_Bracket || prev == .Left_Brace {
-			return false
-		}
-		return true
-	}
+	if curr == .Left_Brace do return true
 
 	// Directive `#module foo`, `#import "std:os"`, `#no_bounds_check` gets space after.
 	if prev == .Directive do return true
@@ -342,83 +357,162 @@ fmt_needs_space :: proc "contextless" (
 
 // Formats a Formula source string into canonical form using `std:lang/lexer`.
 // Preserves all comments, string literals, character literals, and raw strings.
-format_source :: proc(arena: ^memory.Arena, raw_source: string) -> (formatted: string, ok: bool) {
-	source := fmt_normalize_newlines(arena, raw_source)
-	if len(source) == 0 do return "", true
+@(private)
+format_source :: proc(arena: ^memory.Arena, source: string, style: Fmt_Style = {}) -> (formatted: string, status: Fmt_Status) {
+	if len(source) == 0 do return "", .Ready
 
-	toks := lexer.tokenize(source, memory.arena_allocator(arena)) or_return
+	allocator := memory.arena_allocator(arena)
+	line_view, view_ok := fmt_newline_view(source, allocator)
+	if !view_ok do return "", .Cannot_Format
+	toks, ok := lexer.tokenize(line_view, allocator)
+	if !ok do return "", .Cannot_Format
 	tokens := toks.tokens
-	bytes := transmute([]u8)source
-	src_len := len(bytes)
+	if checker.analysis_generated(line_view, tokens) do return source, .Ready
+	protected, protection_status := fmt_find_protection(line_view, tokens, allocator)
+	if protection_status != .Ready do return "", protection_status
+	bytes       := transmute([]u8) line_view
+	src_len     := len(bytes)
+	tab_width   := style.tab_width if style.tab_width > 0 else 4
+	indent_size := style.indent_size if style.indent_size > 0 else tab_width
+	newline     := "\r\n" if style.crlf else "\n"
 
-	out := strings.builder_make(src_len + 64, memory.arena_allocator(arena))
+	insertions, group_error := memory.make_slice(bool, src_len, allocator)
+	if group_error != .None do return "", .Cannot_Format
+	fmt_groups(arena, line_view, toks, insertions)
+	positions, token_error := memory.make_slice(lexer.Token, len(tokens), allocator)
+	if token_error != .None do return "", .Cannot_Format
+	out := strings.builder_make(src_len + 64, allocator)
 
 	block_stack: [FMT_MAX_STACK]Fmt_Block_Kind
-	stack_depth := 0
-	pending_switch := false
+	stack_depth      := 0
+	pending_switch   := false
 	in_block_comment := 0
-	blank_lines := 0
+	blank_lines      := 0
 	has_emitted_line := false
 	tok_idx := 0
-	cursor := 0
+	cursor  := 0
+	protected_index := 0
+	trim_end        := 0
+	final_newline_size := 0
 
 	for cursor < src_len {
 		line_start := cursor
-		line_end := cursor
+		line_end   := cursor
+
 		for line_end < src_len && bytes[line_end] != '\n' {
 			line_end += 1
 		}
-		next_cursor := line_end + 1 if line_end < src_len else src_len
 
-		// Inside a multi-line `/* ... */` block comment: preserve content, strip trailing spaces.
-		if in_block_comment > 0 {
-			line_text := fmt_trim_right_horiz(source[line_start:line_end])
-			_, _ = strings.builder_write_string(&out, line_text)
-			_ = strings.builder_write_byte(&out, '\n')
-			in_block_comment = fmt_update_block_comment_depth(in_block_comment, line_text)
-			has_emitted_line = true
-			blank_lines = 0
-			cursor = next_cursor
-			continue
-		}
+		next_cursor := line_end + 1 if line_end < src_len else src_len
 
 		// Collect tokens starting on this line.
 		for tok_idx < len(tokens) && tokens[tok_idx].kind != .End_Of_File && int(tokens[tok_idx].start) < line_start {
 			tok_idx += 1
 		}
+
 		line_tok_start := tok_idx
-		line_tok_end := tok_idx
+		line_tok_end   := tok_idx
+
 		for line_tok_end < len(tokens) && tokens[line_tok_end].kind != .End_Of_File && int(tokens[line_tok_end].start) < line_end {
-			t := tokens[line_tok_end]
+			t     := tokens[line_tok_end]
 			t_end := int(t.start + t.length)
 			// Multi-line token (e.g. raw string literal): extend line_end to cover it cleanly.
 			if t_end > line_end {
 				line_end = t_end
+
 				for line_end < src_len && bytes[line_end] != '\n' {
 					line_end += 1
 				}
+
 				next_cursor = line_end + 1 if line_end < src_len else src_len
 			}
 			line_tok_end += 1
 		}
-		tok_idx = line_tok_end
+
+		if line_end < src_len && line_end > line_start && source[line_end - 1] == '\r' && source[line_end] == '\n' {
+			line_end -= 1
+		}
+
+		tok_idx        = line_tok_end
+		protected_end := line_start
+		if protected_index < len(protected) && line_start >= protected[protected_index].start {
+			region       := &protected[protected_index]
+			protected_end = min(next_cursor, region.end)
+			if line_start == region.start do region.render_start = out.length
+			if protected_end == region.end {
+				region.render_end = out.length + protected_end - line_start
+				protected_index  += 1
+			}
+		} else if in_block_comment == 0 && insertions[line_start] && blank_lines == 0 {
+			_ = fmt_write_line_end(&out, newline)
+		}
+
+		copy_line    := protected_end == next_cursor || in_block_comment > 0
+		render_start := out.length
+		if protected_end > line_start {
+			_, _ = strings.builder_write_string(&out, source[line_start:protected_end])
+		}
+		if copy_line {
+			// A block comment can close before a delimiter on the same line.
+			// Record every token on the copied line for alignment and indentation.
+			for ti := line_tok_start; ti < line_tok_end; ti += 1 {
+				positions[ti]       = tokens[ti]
+				positions[ti].start = u32(render_start + int(tokens[ti].start) - line_start)
+			}
+
+			if line_tok_start < line_tok_end {
+				last := tokens[line_tok_end - 1]
+				in_block_comment = fmt_update_block_comment_depth(0, source[int(last.start + last.length):line_end])
+			} else {
+				in_block_comment = fmt_update_block_comment_depth(in_block_comment, source[line_start:line_end])
+			}
+			final_newline_size = 0
+			if protected_end < next_cursor {
+				trailing := source[protected_end:line_end]
+				if !style.keep_trailing do trailing = fmt_trim_right_horiz(trailing)
+				_, _ = strings.builder_write_string(&out, trailing)
+				final_newline_size = fmt_write_line_end(&out, newline)
+			}
+			trim_end         = out.length
+			has_emitted_line = true
+			blank_lines      = 0
+			if in_block_comment == 0 && fmt_trim_horiz(source[line_start:line_end]) == "" do blank_lines = 1
+		}
 
 		// Blank line or comment-only line.
 		if line_tok_start == line_tok_end {
+			if copy_line {
+				cursor = next_cursor
+				continue
+			}
 			trimmed := fmt_trim_horiz(source[line_start:line_end])
 			if len(trimmed) == 0 {
-				if has_emitted_line && blank_lines == 0 {
-					_ = strings.builder_write_byte(&out, '\n')
-					blank_lines += 1
+				if style.keep_trailing && line_start < line_end {
+					_, _     = strings.builder_write_string(&out, source[line_start:line_end])
+					_, _     = strings.builder_write_string(&out, newline)
+					trim_end = out.length
+					final_newline_size = len(newline)
+					has_emitted_line   = true
+					blank_lines        = 1
+				} else if has_emitted_line && blank_lines == 0 {
+					_ = fmt_write_line_end(&out, newline)
+					blank_lines = 1
 				}
 			} else {
 				indent := fmt_stack_indent(block_stack[:stack_depth])
-				for _ in 0 ..< indent do _ = strings.builder_write_byte(&out, '\t')
-				_, _ = strings.builder_write_string(&out, trimmed)
-				_ = strings.builder_write_byte(&out, '\n')
-				in_block_comment = fmt_update_block_comment_depth(in_block_comment, trimmed)
-				has_emitted_line = true
-				blank_lines = 0
+				if !fmt_write_indent(&out, indent, indent_size, tab_width, style.use_spaces) do return "", .Cannot_Format
+				comment := trimmed
+				if style.keep_trailing {
+					leading_size := len(fmt_trim_right_horiz(source[line_start:line_end])) - len(trimmed)
+					comment       = source[line_start + leading_size:line_end]
+				}
+				_, _     = strings.builder_write_string(&out, comment)
+				_, _     = strings.builder_write_string(&out, newline)
+				trim_end = out.length
+				final_newline_size = len(newline)
+				in_block_comment   = fmt_update_block_comment_depth(in_block_comment, trimmed)
+				has_emitted_line   = true
+				blank_lines        = 0
 			}
 			cursor = next_cursor
 			continue
@@ -450,84 +544,102 @@ format_source :: proc(arena: ^memory.Arena, raw_source: string) -> (formatted: s
 			popped_leading_close = true
 		}
 
-		indent := fmt_stack_indent(block_stack[:stack_depth])
-		for _ in 0 ..< indent do _ = strings.builder_write_byte(&out, '\t')
+		if !copy_line {
+			indent := fmt_stack_indent(block_stack[:stack_depth])
 
-		leading_gap := fmt_trim_horiz(source[line_start : int(tokens[line_tok_start].start)])
-		if len(leading_gap) > 0 {
-			_, _ = strings.builder_write_string(&out, leading_gap)
-			_ = strings.builder_write_byte(&out, ' ')
-		}
+			if protected_end == line_start {
+				if !fmt_write_indent(&out, indent, indent_size, tab_width, style.use_spaces) do return "", .Cannot_Format
 
-		line_has_block_header := false
-		last_lbrace_idx := -1
-		for ti := line_tok_start; ti < line_tok_end; ti += 1 {
-			if fmt_is_block_header_token(source, tokens[ti]) {
-				line_has_block_header = true
+				leading_gap := fmt_trim_horiz(source[line_start:int(tokens[line_tok_start].start)])
+				if len(leading_gap) > 0 {
+					_, _ = strings.builder_write_string(&out, leading_gap)
+					_    = strings.builder_write_byte(&out, ' ')
+				}
 			}
-			if tokens[ti].kind == .Left_Brace {
-				last_lbrace_idx = ti
-				if fmt_is_or_block_lbrace(source, tokens, line_tok_start, ti) {
+
+			line_has_block_header := false
+
+			for ti := line_tok_start; ti < line_tok_end; ti += 1 {
+				if fmt_is_block_header_token(source, tokens[ti]) ||
+				tokens[ti].kind == .Left_Brace && fmt_is_or_block_lbrace(source, tokens, line_tok_start, ti) {
 					line_has_block_header = true
-				}
-			}
-		}
-
-		prev_was_unary := false
-		line_bracket_depth := 0
-		for ti := line_tok_start; ti < line_tok_end; ti += 1 {
-			tok := tokens[ti]
-			curr_is_unary := false
-			if fmt_is_unary_op(tok.kind) {
-				if ti == line_tok_start {
-					curr_is_unary = true
-				} else {
-					curr_is_unary = fmt_prev_allows_unary(tokens[ti - 1].kind)
+					break
 				}
 			}
 
-			if ti > line_tok_start {
-				prev_tok := tokens[ti - 1]
-				prev_end := int(prev_tok.start + prev_tok.length)
-				gap := fmt_trim_horiz(source[prev_end : int(tok.start)])
-				if len(gap) > 0 {
-					_ = strings.builder_write_byte(&out, ' ')
-					_, _ = strings.builder_write_string(&out, gap)
-					_ = strings.builder_write_byte(&out, ' ')
-				} else {
-					is_block_lbrace := (line_has_block_header && ti == last_lbrace_idx) || fmt_is_or_block_lbrace(source, tokens, line_tok_start, ti)
-					if fmt_needs_space(prev_tok.kind, tok.kind, prev_was_unary, curr_is_unary, line_has_block_header, is_block_lbrace, line_bracket_depth > 0) {
-						_ = strings.builder_write_byte(&out, ' ')
+			// Copy unchanged runs together. Most lines need no edits inside the run.
+			run_start      := max(int(tokens[line_tok_start].start), protected_end)
+			prev_was_unary := false
+			line_bracket_depth := 0
+
+			for ti := line_tok_start; ti < line_tok_end; ti += 1 {
+				tok := tokens[ti]
+				curr_is_unary := false
+				if fmt_is_unary_op(tok.kind) {
+					if ti == line_tok_start {
+						curr_is_unary = true
+					} else {
+						curr_is_unary = fmt_prev_allows_unary(tokens[ti - 1].kind)
 					}
 				}
+
+				if ti > line_tok_start {
+					prev_tok := tokens[ti - 1]
+					prev_end := int(prev_tok.start + prev_tok.length)
+					gap      := source[prev_end:int(tok.start)]
+					space    := fmt_needs_space(prev_tok.kind, tok.kind, prev_was_unary, curr_is_unary, line_has_block_header, line_bracket_depth > 0)
+					if prev_end >= protected_end && !(space && gap == " " || !space && gap == "") {
+						_, _     = strings.builder_write_string(&out, source[run_start:prev_end])
+						comment := fmt_trim_horiz(gap)
+						if len(comment) > 0 {
+							_    = strings.builder_write_byte(&out, ' ')
+							_, _ = strings.builder_write_string(&out, comment)
+						}
+						if space || len(comment) > 0 do _ = strings.builder_write_byte(&out, ' ')
+						run_start = int(tok.start)
+					}
+				}
+
+				positions[ti] = tok
+				if int(tok.start) < protected_end {
+					positions[ti].start = u32(render_start + int(tok.start) - line_start)
+				} else {
+					positions[ti].start = u32(out.length + int(tok.start) - run_start)
+				}
+				prev_was_unary = curr_is_unary
+				if tok.kind == .Left_Bracket {
+					line_bracket_depth += 1
+				} else if tok.kind == .Right_Bracket && line_bracket_depth > 0 {
+					line_bracket_depth -= 1
+				}
 			}
 
-			_, _ = strings.builder_write_string(&out, lexer.token_text(source, tok))
-			prev_was_unary = curr_is_unary
-			if tok.kind == .Left_Bracket {
-				line_bracket_depth += 1
-			} else if tok.kind == .Right_Bracket && line_bracket_depth > 0 {
-				line_bracket_depth -= 1
+			last_tok := tokens[line_tok_end - 1]
+			last_end := int(last_tok.start + last_tok.length)
+			_, _      = strings.builder_write_string(&out, source[run_start:last_end])
+			if last_end < line_end {
+				tail     := source[last_end:line_end]
+				trailing := fmt_trim_horiz(tail)
+				if len(trailing) > 0 {
+					_    = strings.builder_write_byte(&out, ' ')
+					_, _ = strings.builder_write_string(&out, trailing)
+					in_block_comment = fmt_update_block_comment_depth(in_block_comment, trailing)
+				}
+				if style.keep_trailing {
+					_, _ = strings.builder_write_string(&out, tail[len(fmt_trim_right_horiz(tail)):])
+				}
 			}
+
+			_, _     = strings.builder_write_string(&out, newline)
+			trim_end = out.length
+			final_newline_size = len(newline)
+			has_emitted_line   = true
+			blank_lines        = 0
 		}
-
-		last_tok := tokens[line_tok_end - 1]
-		last_end := int(last_tok.start + last_tok.length)
-		if last_end < line_end {
-			trailing := fmt_trim_horiz(source[last_end:line_end])
-			if len(trailing) > 0 {
-				_ = strings.builder_write_byte(&out, ' ')
-				_, _ = strings.builder_write_string(&out, trailing)
-				in_block_comment = fmt_update_block_comment_depth(in_block_comment, trailing)
-			}
-		}
-
-		_ = strings.builder_write_byte(&out, '\n')
-		has_emitted_line = true
-		blank_lines = 0
 
 		// Update block indentation stack for all tokens on this line.
 		start_update := line_tok_start + 1 if popped_leading_close else line_tok_start
+
 		for ti := start_update; ti < line_tok_end; ti += 1 {
 			k := tokens[ti].kind
 			if k == .Keyword_Switch {
@@ -565,6 +677,7 @@ format_source :: proc(arena: ^memory.Arena, raw_source: string) -> (formatted: s
 				}
 			}
 		}
+
 		if first_kind == .Keyword_Case && stack_depth > 0 && block_stack[stack_depth - 1] == .Switch && stack_depth < FMT_MAX_STACK {
 			block_stack[stack_depth] = .Switch_Case
 			stack_depth += 1
@@ -573,103 +686,94 @@ format_source :: proc(arena: ^memory.Arena, raw_source: string) -> (formatted: s
 		cursor = next_cursor
 	}
 
-	result := strings.to_string(&out)
-	// Ensure at most one trailing newline at EOF.
-	rbytes := transmute([]u8)result
-	trim_end := len(rbytes)
-	for trim_end > 1 && rbytes[trim_end - 1] == '\n' && rbytes[trim_end - 2] == '\n' {
-		trim_end -= 1
+	if style.no_final_newline do trim_end -= final_newline_size
+	positions[len(tokens) - 1] = {kind = .End_Of_File, start = u32(trim_end)}
+	rendered := strings.to_string(&out)[:trim_end]
+	output, aligned_ok := fmt_align(arena, rendered, positions, protected, tab_width)
+	if !aligned_ok do return "", .Cannot_Format
+	if output != source {
+		// Whitespace can merge tokens such as a unary minus and a subtraction.
+		output_view, output_view_ok := fmt_newline_view(output, allocator)
+		if !output_view_ok do return "", .Cannot_Format
+		checked, checked_ok := lexer.tokenize(output_view, allocator)
+		if !checked_ok || len(tokens) != len(checked.tokens) do return "", .Cannot_Format
+
+		for token, index in tokens {
+			other := checked.tokens[index]
+			if token.kind != other.kind || lexer.token_text(source, token) != lexer.token_text(output, other) do return "", .Cannot_Format
+		}
 	}
-	return result[:trim_end], true
+	return output, .Ready
 }
 
 @(private = "file")
-fmt_process_file :: proc(arena: ^memory.Arena, path: string, check_only: bool, write_in_place: bool, any_changed: ^bool, streams: Streams) -> bool {
+fmt_process_path :: proc(arena: ^memory.Arena, path: string, run: ^Fmt_Run) -> bool {
+	if !os.is_dir(path) do return fmt_queue_file(arena, path, run)
+
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 
-	raw_bytes := checker.sys_read_file(arena, path) or_else nil
-	if raw_bytes == nil {
-		write_error_prefix(streams)
-		checker.sys_write_fd(STDERR_FD, "cannot read file: ")
-		checker.sys_write_fd(STDERR_FD, path)
-		checker.sys_write_fd(STDERR_FD, "\n")
+	entries, listed := checker.sys_list_dir_entries(arena, path)
+	if !listed {
+		fmt_file_error(run.streams, "cannot list folder: ", path)
 		return false
 	}
-	source := transmute(string)raw_bytes
-	formatted, fmt_ok := format_source(arena, source)
-	if !fmt_ok {
-		write_error_prefix(streams)
-		checker.sys_write_fd(STDERR_FD, "failed to lex file: ")
-		checker.sys_write_fd(STDERR_FD, path)
-		checker.sys_write_fd(STDERR_FD, "\n")
-		return false
+	all_ok := true
+
+	for entry in entries {
+		if len(entry.name) == 0 || entry.name[0] == '.' do continue
+		child_mark := memory.arena_mark(arena)
+		child      := checker.path_join(arena, path, entry.name)
+		if entry.kind == .Directory {
+			if !skip_directory(entry.name) && !os.exists(checker.path_join(arena, child, ".git")) {
+				if !fmt_process_path(arena, child, run) do all_ok = false
+			}
+		} else if entry.kind == .Regular && strings.has_suffix(entry.name, ".fm") && !strings.has_suffix(entry.name, ".generated.fm") {
+			if !fmt_queue_file(arena, child, run) do all_ok = false
+		}
+		memory.arena_reset(arena, child_mark)
 	}
 
-	changed := formatted != source
-	if check_only {
-		if changed {
-			any_changed^ = true
-			checker.sys_write_fd(STDOUT_FD, path)
-			checker.sys_write_fd(STDOUT_FD, "\n")
-		}
-		return true
-	}
-	if write_in_place {
-		if changed {
-			if !checker.sys_write_file(arena, path, transmute([]u8)formatted, false) {
-				write_error_prefix(streams)
-				checker.sys_write_fd(STDERR_FD, "cannot write file: ")
-				checker.sys_write_fd(STDERR_FD, path)
-				checker.sys_write_fd(STDERR_FD, "\n")
-				return false
-			}
-		}
-		return true
-	}
-	checker.sys_write_fd(STDOUT_FD, formatted)
-	return true
-}
-
-@(private = "file")
-fmt_process_path :: proc(arena: ^memory.Arena, path: string, check_only: bool, write_in_place: bool, any_changed: ^bool, streams: Streams) -> bool {
-	if os.is_dir(path) {
-		entries, ok := checker.sys_list_dir_entries(arena, path)
-		if !ok do return false
-		all_ok := true
-		for entry in entries {
-			if len(entry.name) == 0 || entry.name[0] == '.' do continue
-			child := checker.path_join(arena, path, entry.name)
-			if entry.kind == .Directory {
-				if !fmt_process_path(arena, child, check_only, write_in_place, any_changed, streams) {
-					all_ok = false
-				}
-			} else if entry.kind == .Regular && strings.has_suffix(entry.name, ".fm") {
-				if !fmt_process_file(arena, child, check_only, write_in_place, any_changed, streams) {
-					all_ok = false
-				}
-			}
-		}
-		return all_ok
-	}
-	return fmt_process_file(arena, path, check_only, write_in_place, any_changed, streams)
+	return all_ok
 }
 
 // Entry point for `formula fmt [--check] [-w] <path...>`.
-command_fmt :: proc(arena: ^memory.Arena, paths: []string, check_only: bool, write_in_place: bool, streams: Streams) -> int {
+command_fmt :: proc(arena: ^memory.Arena, paths: []string, check_only: bool, write_in_place: bool, streams: Streams, threads: int = 0) -> int {
 	if len(paths) == 0 {
-		write_error_prefix(streams)
-		checker.sys_write_fd(STDERR_FD, "formula fmt needs a path: formula fmt --help lists its arguments\n")
+		command_error(streams, {problem = .Operation, detail = "formula fmt needs a path", help = "formula fmt --help lists its arguments"})
 		return 2
 	}
-	any_changed := false
-	all_ok := true
-	for path in paths {
-		if !fmt_process_path(arena, path, check_only, write_in_place, &any_changed, streams) {
-			all_ok = false
-		}
+	run := Fmt_Run {.streams, all_ok = true}
+	defer editorconfig.destroy(&run.configuration)
+	if check_only {
+		run.mode = .Check
+	} else if write_in_place {
+		run.mode = .Write
 	}
-	if !all_ok do return 1
-	if check_only && any_changed do return 1
+	if len(paths) == 1 && !os.is_dir(paths[0]) {
+		if !fmt_queue_file(arena, paths[0], &run) do return 1
+	} else {
+		fmt_process_paths(arena, paths, &run, threads)
+	}
+	if !run.all_ok || (check_only && run.any_changed) do return 1
 	return 0
+}
+
+@(private = "file")
+fmt_process_paths :: proc(arena: ^memory.Arena, paths: []string, run: ^Fmt_Run, threads: int) {
+	requested := threads if threads > 0 else int(checker.default_thread_count())
+	pool: Fmt_Pool
+	if requested > 1 {
+		pool.requested  = min(requested, len(pool.workers))
+		pool.mode       = run.mode
+		pool.path_arena = memory.growing_arena_make(os.page_allocator())
+		run.pool        = &pool
+	}
+	defer fmt_stop_pool(&pool)
+
+	for path in paths {
+		if !fmt_process_path(arena, path, run) do run.all_ok = false
+	}
+
+	if run.pool != nil do fmt_flush_files(arena, run)
 }

@@ -33,23 +33,23 @@ Message_Subject :: struct {
 }
 
 subject_name :: proc "contextless" (name: string) -> Message_Subject {
-	return Message_Subject{kind = .Name, name = name}
+	return Message_Subject {kind = .Name, .name}
 }
 
 subject_member :: proc "contextless" (name: string) -> Message_Subject {
-	return Message_Subject{kind = .Member, name = name}
+	return Message_Subject {kind = .Member, .name}
 }
 
 subject_type :: proc "contextless" (type_id: Type_Id) -> Message_Subject {
-	return Message_Subject{kind = .Type, type_id = type_id}
+	return Message_Subject {kind = .Type, .type_id}
 }
 
 subject_value :: proc "contextless" (value: i64) -> Message_Subject {
-	return Message_Subject{kind = .Value, value = value}
+	return Message_Subject {kind = .Value, .value}
 }
 
 subject_construct :: proc "contextless" (kind: parser.Node_Kind) -> Message_Subject {
-	return Message_Subject{kind = .Construct, value = i64(kind)}
+	return Message_Subject {kind = .Construct, value = i64(kind)}
 }
 
 // A message as its parts, which a failure keeps and a report writes: `texts[0]`, `subjects[0]`, `texts[1]`,
@@ -61,24 +61,24 @@ Message_Parts :: struct {
 
 // `before`, one subject, `after`.
 message_one :: proc "contextless" (before: string, first: Message_Subject, after: string) -> Message_Parts {
-	return Message_Parts{texts = {before, after, "", ""}, subjects = {first, {}, {}}}
+	return Message_Parts {texts = {before, after, "", ""}, subjects = {first, {}, {}}}
 }
 
 // `before`, a subject, `middle`, a subject, `after`.
 message_two :: proc "contextless" (before: string, first: Message_Subject, middle: string, second: Message_Subject, after: string) -> Message_Parts {
-	return Message_Parts{texts = {before, middle, after, ""}, subjects = {first, second, {}}}
+	return Message_Parts {texts = {before, middle, after, ""}, subjects = {first, second, {}}}
 }
 
 // Three subjects between four texts.
 message_three :: proc "contextless" (before: string, first: Message_Subject, middle: string, second: Message_Subject, last: string, third: Message_Subject, after: string) -> Message_Parts {
-	return Message_Parts{texts = {before, middle, last, after}, subjects = {first, second, third}}
+	return Message_Parts {texts = {before, middle, last, after}, subjects = {first, second, third}}
 }
 
 // Writes `name` between backticks.
 name_marked :: proc(builder: ^strings.Builder, name: string) {
-	_ = strings.builder_write_byte(builder, '`')
+	_    = strings.builder_write_byte(builder, '`')
 	_, _ = strings.builder_write_string(builder, name)
-	_ = strings.builder_write_byte(builder, '`')
+	_    = strings.builder_write_byte(builder, '`')
 }
 
 // Writes a subject: a name, a type or a value between backticks, a construct as words with its article.
@@ -90,105 +90,107 @@ subject_write :: proc(p: ^Program, builder: ^strings.Builder, subject: Message_S
 	case .Member:
 		_, _ = strings.builder_write_string(builder, "`.")
 		_, _ = strings.builder_write_string(builder, subject.name)
-		_ = strings.builder_write_byte(builder, '`')
+		_    = strings.builder_write_byte(builder, '`')
 	case .Type:
 		type_name_marked(p, builder, subject.type_id)
 	case .Value:
-		_ = strings.builder_write_byte(builder, '`')
+		_    = strings.builder_write_byte(builder, '`')
 		_, _ = strings.builder_write_i64(builder, subject.value)
-		_ = strings.builder_write_byte(builder, '`')
+		_    = strings.builder_write_byte(builder, '`')
 	case .Construct:
 		words := trace.construct_words(parser.node_kind_name(parser.Node_Kind(subject.value)))
 		vowel := len(words) > 0 && (words[0] == 'a' || words[0] == 'e' || words[0] == 'i' || words[0] == 'o' || words[0] == 'u')
-		_, _ = strings.builder_write_string(builder, "an " if vowel else "a ")
-		_, _ = strings.builder_write_string(builder, words)
+		_, _   = strings.builder_write_string(builder, "an " if vowel else "a ")
+		_, _   = strings.builder_write_string(builder, words)
 	}
 }
 
 // Writes the text of a message from its parts.
 message_write :: proc(p: ^Program, builder: ^strings.Builder, parts: ^Message_Parts) {
-	for index in 0 ..< 3 {
+	for index in 0..<3 {
 		_, _ = strings.builder_write_string(builder, parts.texts[index])
 		subject_write(p, builder, parts.subjects[index])
 	}
+
 	_, _ = strings.builder_write_string(builder, parts.texts[3])
 }
 
 // Reports an error from the parts of its message, whose text is built only when a reader sees the error.
-program_error_message :: proc(p: ^Program, file_index: File_Id, token: u32, parts: Message_Parts) {
+program_error_message :: proc(p: ^Program, file_index: File_Id, token: u32, parts: Message_Parts, id: string) {
 	if !program_error_shown(p) {
-		program_error(p, file_index, token, UNSHOWN)
+		program_error(p, file_index, token, UNSHOWN, id)
 		return
 	}
 	message := strings.builder_make(0, context.temp_allocator)
 	written := parts
 	message_write(p, &message, &written)
-	program_error(p, file_index, token, strings.to_string(&message))
+	program_error(p, file_index, token, strings.to_string(&message), id)
 	strings.destroy(&message)
 }
 
 // An error of the code generator itself (a refused allocation, a writer), given on the main thread while no worker of
 // the code generator runs: `in_codegen` drops the errors of the guesses of the lowering, not this one.
-codegen_error_message :: proc(p: ^Program, parts: Message_Parts) {
-	saved := p.in_codegen
+codegen_error_message :: proc(p: ^Program, parts: Message_Parts, id: string) {
+	saved       := p.in_codegen
 	p.in_codegen = false
-	program_error_message(p, NO_FILE, 0, parts)
+	program_error_message(p, NO_FILE, 0, parts, id)
 	p.in_codegen = saved
 }
 
 // `before`, `name` between backticks, then `after`: ``\`total_cont\` is not declared``.
-program_error_named :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, name: string, after: string) {
-	program_error_message(p, file_index, token, message_one(before, subject_name(name), after))
+program_error_named :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, name: string, after: string, id: string) {
+	program_error_message(p, file_index, token, message_one(before, subject_name(name), after), id)
 }
 
 // `before`, two names between backticks with `middle` between them, then `after`:
 // ``the module `strings` has no declaration `lenght` ``.
-program_error_named_two :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, first: string, middle: string, second: string, after: string) {
-	program_error_message(p, file_index, token, message_two(before, subject_name(first), middle, subject_name(second), after))
+program_error_named_two :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, first: string, middle: string, second: string, after: string, id: string) {
+	program_error_message(p, file_index, token, message_two(before, subject_name(first), middle, subject_name(second), after), id)
 }
 
 // The type `owner` has no `what` of the name `name`: ``\`Point\` has no field \`wieght\` ``.
-program_error_lacks :: proc(p: ^Program, file_index: File_Id, token: u32, owner: Type_Id, what: string, name: string) {
+program_error_lacks :: proc(p: ^Program, file_index: File_Id, token: u32, owner: Type_Id, what: string, name: string, id: string) {
 	if !program_error_shown(p) {
-		program_error(p, file_index, token, UNSHOWN)
+		program_error(p, file_index, token, UNSHOWN, id)
 		return
 	}
 	message := strings.builder_make(0, context.temp_allocator)
 	type_name_marked(p, &message, owner)
 	_, _ = strings.builder_write_string(&message, " has no ")
 	_, _ = strings.builder_write_string(&message, what)
-	_ = strings.builder_write_byte(&message, ' ')
+	_    = strings.builder_write_byte(&message, ' ')
 	name_marked(&message, name)
-	program_error(p, file_index, token, strings.to_string(&message))
+	program_error(p, file_index, token, strings.to_string(&message), id)
 	strings.destroy(&message)
 }
 
 // `before`, the name of a type between backticks, then `after`: ``cannot index a value of the type `int` ``.
-program_error_typed :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, type_id: Type_Id, after: string) {
-	program_error_message(p, file_index, token, message_one(before, subject_type(type_id), after))
+program_error_typed :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, type_id: Type_Id, after: string, id: string) {
+	program_error_message(p, file_index, token, message_one(before, subject_type(type_id), after), id)
 }
 
 // `before`, two types between backticks with `middle` between them, then `after`: ``\`Shape\` has no variant \`f64\` ``.
-program_error_typed_two :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, first: Type_Id, middle: string, second: Type_Id, after: string) {
-	program_error_message(p, file_index, token, message_two(before, subject_type(first), middle, subject_type(second), after))
+program_error_typed_two :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, first: Type_Id, middle: string, second: Type_Id, after: string, id: string) {
+	program_error_message(p, file_index, token, message_two(before, subject_type(first), middle, subject_type(second), after), id)
 }
 
 // `name` between backticks, `middle`, then a type between backticks: ``\`99999999999\` does not fit in \`u8\` ``.
-program_error_named_typed :: proc(p: ^Program, file_index: File_Id, token: u32, name: string, middle: string, type_id: Type_Id) {
-	program_error_message(p, file_index, token, message_two("", subject_name(name), middle, subject_type(type_id), ""))
+program_error_named_typed :: proc(p: ^Program, file_index: File_Id, token: u32, name: string, middle: string, type_id: Type_Id, id: string) {
+	program_error_message(p, file_index, token, message_two("", subject_name(name), middle, subject_type(type_id), ""), id)
 }
 
 // `before`, a value between backticks, `middle`, a type between backticks, then `after`:
 // ``the index `5` is past the end of `[4]int` ``.
-program_error_value_typed :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, value: i64, middle: string, type_id: Type_Id, after: string) {
-	program_error_message(p, file_index, token, message_two(before, subject_value(value), middle, subject_type(type_id), after))
+program_error_value_typed :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, value: i64, middle: string, type_id: Type_Id, after: string, id: string) {
+	program_error_message(p, file_index, token, message_two(before, subject_value(value), middle, subject_type(type_id), after), id)
 }
+
 // `before`, a type, `middle`, a name, then `after`: ``a procedure of the type `proc(...)` has no parameter `sise` ``.
-program_error_type_named :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, type_id: Type_Id, middle: string, name: string, after: string) {
-	program_error_message(p, file_index, token, message_two(before, subject_type(type_id), middle, subject_name(name), after))
+program_error_type_named :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, type_id: Type_Id, middle: string, name: string, after: string, id: string) {
+	program_error_message(p, file_index, token, message_two(before, subject_type(type_id), middle, subject_name(name), after), id)
 }
 
 // `before`, a name, `middle`, a type, then `after`: ``the field `x` has no note of the type `Json_Name` ``.
-program_error_name_type :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, name: string, middle: string, type_id: Type_Id, after: string) {
-	program_error_message(p, file_index, token, message_two(before, subject_name(name), middle, subject_type(type_id), after))
+program_error_name_type :: proc(p: ^Program, file_index: File_Id, token: u32, before: string, name: string, middle: string, type_id: Type_Id, after: string, id: string) {
+	program_error_message(p, file_index, token, message_two(before, subject_name(name), middle, subject_type(type_id), after), id)
 }

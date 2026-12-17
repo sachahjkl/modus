@@ -2,116 +2,19 @@
 
 // Content-hashed build cache (`--cache auto|always|never|verify`).
 // Keys compiled outputs by the identity of the compiler, normalized build options, and
-// source file contents; stores per-invocation manifests for fast warm hits (src/md/features/modules.md).
+// source contents and diagnostic policy; stores manifests for fast warm hits (src/md/features/modules.md).
 
 #import "base:intrinsics"
 #import "base:target"
+#import "std:devenv/editorconfig"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
 #import "std:temporal"
 #import "std:vendor"
+#import "../buildcache"
 #import "../backend"
 #import "../checker"
-
-Cache_Hash :: struct {
-	lo: u64,
-	hi: u64,
-}
-
-CACHE_HASH_SEED_LO        :: u64(0xcbf29ce484222325)
-CACHE_HASH_SEED_HI        :: u64(0x84222325cbf29ce4)
-CACHE_HASH_PRIME_1        :: u64(0x9e3779b185ebca87)
-CACHE_HASH_PRIME_2        :: u64(0xc2b2ae3d27d4eb4f)
-CACHE_HASH_OFFSET_1       :: u64(0x517cc1b727220a95)
-CACHE_HASH_OFFSET_2       :: u64(0x9e3779b97f4a7c15)
-CACHE_HASH_SHIFT_LO       :: 29
-CACHE_HASH_SHIFT_HI       :: 31
-CACHE_HASH_BLOCK_SHIFT_LO :: 27
-MURMUR3_MIX_1             :: u64(0xff51afd7ed558ccd)
-MURMUR3_MIX_2             :: u64(0xc4ceb9fe1a85ec53)
-MURMUR3_SHIFT             :: 33
-CACHE_HEX_HALF_LEN        :: 16
-CACHE_HEX_LEN             :: 32
-CACHE_HEX_TOP_SHIFT       :: 60
-
-cache_hash_init :: proc() -> Cache_Hash {
-	return Cache_Hash{lo = CACHE_HASH_SEED_LO, hi = CACHE_HASH_SEED_HI}
-}
-
-cache_hash_u64 :: proc(h: ^Cache_Hash, v: u64) #no_bounds_check {
-	a := (h.lo ~ v) * CACHE_HASH_PRIME_1
-	b := (h.hi ~ (v + CACHE_HASH_OFFSET_1)) * CACHE_HASH_PRIME_2
-	h.lo = a ~ (b >> CACHE_HASH_SHIFT_LO)
-	h.hi = b ~ (a >> CACHE_HASH_SHIFT_HI)
-}
-
-cache_hash_bytes :: proc(h: ^Cache_Hash, data: []u8) #no_bounds_check {
-	n := len(data)
-	cache_hash_u64(h, u64(n))
-	lo := h.lo
-	hi := h.hi
-	i := 0
-	for i + 16 <= n {
-		w0 := intrinsics.unaligned_load((^u64)(&data[i]))
-		w1 := intrinsics.unaligned_load((^u64)(&data[i + 8]))
-		lo = (lo ~ w0) * CACHE_HASH_PRIME_1
-		hi = (hi ~ w1) * CACHE_HASH_PRIME_2
-		lo ~= hi >> CACHE_HASH_BLOCK_SHIFT_LO
-		hi ~= lo >> CACHE_HASH_SHIFT_HI
-		i += 16
-	}
-	for i + 8 <= n {
-		w0 := intrinsics.unaligned_load((^u64)(&data[i]))
-		lo = (lo ~ w0) * CACHE_HASH_PRIME_1
-		hi = (hi ~ (w0 + CACHE_HASH_OFFSET_2)) * CACHE_HASH_PRIME_2
-		i += 8
-	}
-	if i < n {
-		tail := u64(0)
-		shift := u64(0)
-		for i < n {
-			tail |= u64(data[i]) << shift
-			shift += 8
-			i += 1
-		}
-		lo = (lo ~ tail) * CACHE_HASH_PRIME_1
-		hi = (hi ~ (tail + CACHE_HASH_OFFSET_1)) * CACHE_HASH_PRIME_2
-	}
-	h.lo = lo ~ (hi >> CACHE_HASH_SHIFT_LO)
-	h.hi = hi ~ (lo >> CACHE_HASH_SHIFT_HI)
-}
-
-cache_hash_string :: proc(h: ^Cache_Hash, s: string) {
-	cache_hash_bytes(h, transmute([]u8)s)
-}
-
-cache_hash_hex :: proc(arena: ^memory.Arena, h_in: Cache_Hash) -> string {
-	// Final avalanche before hex formatting.
-	lo := h_in.lo
-	hi := h_in.hi
-	lo ~= lo >> MURMUR3_SHIFT
-	lo *= MURMUR3_MIX_1
-	lo ~= lo >> MURMUR3_SHIFT
-	lo *= MURMUR3_MIX_2
-	lo ~= lo >> MURMUR3_SHIFT
-	hi ~= hi >> MURMUR3_SHIFT
-	hi *= MURMUR3_MIX_1
-	hi ~= hi >> MURMUR3_SHIFT
-	hi *= MURMUR3_MIX_2
-	hi ~= hi >> MURMUR3_SHIFT
-
-	buf, ok := memory.arena_allocate_bytes_uninitialized(arena, CACHE_HEX_LEN, 1)
-	if !ok do return ""
-	digits := transmute([]u8)(string("0123456789abcdef"))
-	for i in 0 ..< CACHE_HEX_HALF_LEN {
-		buf[i] = digits[int((lo >> u64(CACHE_HEX_TOP_SHIFT - i * 4)) & 0xF)]
-	}
-	for i in 0 ..< CACHE_HEX_HALF_LEN {
-		buf[CACHE_HEX_HALF_LEN + i] = digits[int((hi >> u64(CACHE_HEX_TOP_SHIFT - i * 4)) & 0xF)]
-	}
-	return transmute(string)(buf[:CACHE_HEX_LEN])
-}
 
 resolve_cache_dir :: proc(arena: ^memory.Arena) -> (dir: string, ok: bool) {
 	if explicit, has := environment_value(arena, "FORMULA_CACHE_DIR"); has && len(explicit) > 0 {
@@ -139,14 +42,12 @@ resolve_cache_dir :: proc(arena: ^memory.Arena) -> (dir: string, ok: bool) {
 }
 
 cache_write_file_atomic :: proc(arena: ^memory.Arena, dest_path: string, data: []u8) -> bool {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_, _ = strings.builder_write_string(&b, dest_path)
-	_, _ = strings.builder_write_string(&b, ".tmp.")
-	_, _ = strings.builder_write_u64(&b, u64(os.pid()))
+	b        := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _      = strings.builder_write_string(&b, dest_path)
+	_, _      = strings.builder_write_string(&b, ".tmp.")
+	_, _      = strings.builder_write_u64(&b, u64(os.pid()))
 	tmp_path := strings.to_string(&b)
-	if !checker.sys_write_file(arena, tmp_path, data, false) {
-		return false
-	}
+	if !checker.sys_write_file(arena, tmp_path, data, false) do return false
 	if os.rename(tmp_path, dest_path) != .None {
 		_ = os.remove(tmp_path)
 		return false
@@ -171,21 +72,21 @@ EXECUTABLE_STATUS_SETTLED_NANOSECONDS :: i64(2_000_000_000)
 // The record of the identity of the executable whose status is status, in the cache folder.
 @(private = "file")
 compiler_identity_record_path :: proc(arena: ^memory.Arena, cache_folder: string, status: Executable_Status) -> string {
-	h := cache_hash_init()
-	cache_hash_string(&h, "compiler identity record")
-	cache_hash_u64(&h, status.device)
-	cache_hash_u64(&h, status.inode)
-	cache_hash_u64(&h, u64(status.size))
-	cache_hash_u64(&h, u64(status.modification))
-	cache_hash_u64(&h, u64(status.change))
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	h := buildcache.cache_hash_init()
+	buildcache.cache_hash_string(&h, "compiler identity record")
+	buildcache.cache_hash_u64(&h, status.device)
+	buildcache.cache_hash_u64(&h, status.inode)
+	buildcache.cache_hash_u64(&h, u64(status.size))
+	buildcache.cache_hash_u64(&h, u64(status.modification))
+	buildcache.cache_hash_u64(&h, u64(status.change))
+	b   := strings.builder_make(0, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&b, cache_folder)
 	_, _ = strings.builder_write_string(&b, "/compiler_")
-	_, _ = strings.builder_write_string(&b, cache_hash_hex(arena, h))
+	_, _ = strings.builder_write_string(&b, buildcache.cache_hash_hex(arena, h))
 	return strings.to_string(&b)
 }
 
-@(private = "file")
+@(private)
 executable_status_equal :: proc(left: Executable_Status, right: Executable_Status) -> bool {
 	return left.device == right.device && left.inode == right.inode && left.size == right.size && left.modification == right.modification && left.change == right.change
 }
@@ -193,15 +94,15 @@ executable_status_equal :: proc(left: Executable_Status, right: Executable_Statu
 // The identity of the compiler: the hash of the bytes of the executable that runs. It reads the record of the status of
 // the executable when the cache folder has one; else it hashes the executable, and records the identity when the status
 // is settled and did not change during the read. False when the executable cannot be read: then nothing is cached.
-compiler_identity :: proc(arena: ^memory.Arena, cache_folder: string) -> (identity: Cache_Hash, ok: bool) {
+compiler_identity :: proc(arena: ^memory.Arena, cache_folder: string) -> (identity: buildcache.Cache_Hash, ok: bool) {
 	file, opened := executable_open()
-	if !opened do return Cache_Hash{}, false
+	if !opened do return buildcache.Cache_Hash {}, false
 	defer _ = os.close(file)
 	before, known := executable_status(file)
-	if !known || before.size <= 0 do return Cache_Hash{}, false
-	started := i64(temporal.instant_to_unix_nanoseconds(temporal.instant_now()))
+	if !known || before.size <= 0 do return buildcache.Cache_Hash {}, false
+	started     := i64(temporal.instant_to_unix_nanoseconds(temporal.instant_now()))
 	record_path := compiler_identity_record_path(arena, cache_folder, before)
-	mark := memory.arena_mark(arena)
+	mark        := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 	if record, found := checker.sys_read_file(arena, record_path); found && len(record) == 16 {
 		identity.lo = intrinsics.unaligned_load((^u64)(&record[0]))
@@ -209,110 +110,128 @@ compiler_identity :: proc(arena: ^memory.Arena, cache_folder: string) -> (identi
 		return identity, true
 	}
 	content, allocated := memory.arena_allocate_bytes_uninitialized(arena, int(before.size), 16)
-	if !allocated do return Cache_Hash{}, false
+	if !allocated do return buildcache.Cache_Hash {}, false
 	read := 0
+
 	for read < len(content) {
 		count, error := os.read_at(file, content[read:], i64(read))
-		if error != .None || count <= 0 do return Cache_Hash{}, false
+		if error != .None || count <= 0 do return buildcache.Cache_Hash {}, false
 		read += count
 	}
-	identity = cache_hash_init()
-	cache_hash_string(&identity, FORMULA_VERSION)
-	cache_hash_u64(&identity, 1 if target.OS == .Windows else 2)
-	cache_hash_bytes(&identity, content)
+
+	identity = buildcache.cache_hash_init()
+	buildcache.cache_hash_string(&identity, FORMULA_VERSION)
+	buildcache.cache_hash_u64(&identity, 1 if target.OS == .Windows else 2)
+	buildcache.cache_hash_bytes(&identity, content)
 	after, still_known := executable_status(file)
 	settled := started - before.modification >= EXECUTABLE_STATUS_SETTLED_NANOSECONDS && started - before.change >= EXECUTABLE_STATUS_SETTLED_NANOSECONDS
 	if still_known && settled && executable_status_equal(before, after) {
 		record: [16]u8
 		intrinsics.unaligned_store((^u64)(&record[0]), identity.lo)
 		intrinsics.unaligned_store((^u64)(&record[8]), identity.hi)
-		_ = cache_write_file_atomic(arena, record_path, record[:])
+		_ = cache_write_file_atomic(arena, record_path, record)
 	}
 	return identity, true
 }
+
 // The options of a build, without the identity of the compiler: the key of an invocation, which names its manifest.
-cache_hash_sorted_pairs :: proc(arena: ^memory.Arena, h: ^Cache_Hash, pairs: []Cli_Pair) {
+cache_hash_sorted_pairs :: proc(arena: ^memory.Arena, h: ^buildcache.Cache_Hash, pairs: []Cli_Pair) -> bool {
 	fast: [64]Cli_Pair
 	sorted := fast[:]
-	n := len(pairs)
+	n      := len(pairs)
 	if n > len(fast) {
-		raw, ok := memory.arena_allocate_bytes(arena, n * size_of(Cli_Pair), align_of(Cli_Pair))
-		if ok {
-			sorted = ([^]Cli_Pair)(raw_data(raw))[:n]
-		} else {
-			n = len(fast)
-		}
+		sorted = memory.arena_allocate_slice(arena, Cli_Pair, n) or_return
 	}
-	for i in 0 ..< n do sorted[i] = pairs[i]
+
+	for i in 0..<n do sorted[i] = pairs[i]
+
 	for i := 1; i < n; i += 1 {
 		key := sorted[i]
-		j := i
-		for j > 0 && memory.bytes_compare(transmute([]u8)sorted[j - 1].name, transmute([]u8)key.name) > 0 {
+		j   := i
+
+		for j > 0 && memory.bytes_compare(transmute([]u8) sorted[j - 1].name, transmute([]u8) key.name) > 0 {
 			sorted[j] = sorted[j - 1]
-			j -= 1
+			j        -= 1
 		}
+
 		sorted[j] = key
 	}
-	cache_hash_u64(h, u64(n))
-	for i in 0 ..< n {
-		cache_hash_string(h, sorted[i].name)
-		cache_hash_string(h, sorted[i].value)
+
+	buildcache.cache_hash_u64(h, u64(n))
+
+	for i in 0..<n {
+		buildcache.cache_hash_string(h, sorted[i].name)
+		buildcache.cache_hash_string(h, sorted[i].value)
 	}
-}
 
-compute_build_options_hash :: proc(arena: ^memory.Arena, target_os: backend.Target_OS, os_minimum: u64, release_mode: bool, no_simd: bool, machine: ^backend.Machine, emit_obj: bool, pins_path: string, library: string, collections: []Cli_Pair, defines: []Cli_Pair) -> Cache_Hash {
-	h := cache_hash_init()
-	cache_hash_u64(&h, u64(target_os))
-	cache_hash_u64(&h, os_minimum)
-	cache_hash_u64(&h, 1 if release_mode else 0)
-	cache_hash_u64(&h, 1 if no_simd else 0)
-	cache_hash_u64(&h, u64(machine.architecture))
-	cache_hash_u64(&h, u64(machine.level))
-	cache_hash_u64(&h, 1 if emit_obj else 0)
-	cache_hash_string(&h, library)
-	cache_hash_string(&h, pins_path)
-	cache_hash_sorted_pairs(arena, &h, defines)
-	cache_hash_sorted_pairs(arena, &h, collections)
-	return h
-}
-
-cache_is_real_source_path :: proc(path: string) -> bool {
-	if len(path) == 0 do return false
-	if path[0] == '<' do return false
-	if strings.has_prefix(path, "base:") do return false
 	return true
+}
+
+compute_build_options_hash :: proc(arena: ^memory.Arena, target_os: backend.Target_OS, os_minimum: u64, release_mode: bool, no_simd: bool, machine: ^backend.Machine, emit_obj: bool, pins_path: string, library: string, collections: []Cli_Pair, defines: []Cli_Pair) -> (hash: buildcache.Cache_Hash, ok: bool) {
+	h := buildcache.cache_hash_init()
+	buildcache.cache_hash_u64(&h, u64(target_os))
+	buildcache.cache_hash_u64(&h, os_minimum)
+	buildcache.cache_hash_u64(&h, 1 if release_mode else 0)
+	buildcache.cache_hash_u64(&h, 1 if no_simd else 0)
+	buildcache.cache_hash_u64(&h, u64(machine.architecture))
+	buildcache.cache_hash_u64(&h, u64(machine.level))
+	buildcache.cache_hash_u64(&h, 1 if emit_obj else 0)
+	buildcache.cache_hash_string(&h, library)
+	buildcache.cache_hash_string(&h, pins_path)
+	if !cache_hash_sorted_pairs(arena, &h, defines) || !cache_hash_sorted_pairs(arena, &h, collections) do return {}, false
+	return h, true
 }
 
 cache_program_has_load :: proc(p: ^checker.Program) -> bool {
 	for fi := u32(0); fi < p.file_count; fi += 1 {
 		f := &p.files[fi]
 		if f.origin_file != checker.File_Id(fi) do continue
-		if !cache_is_real_source_path(f.path) do continue
+		if !f.source_input do continue
 		src := f.ast.source
+
 		for tok in f.ast.tokens {
 			if tok.kind == .Directive && tok.length == 5 {
-				if src[tok.start : tok.start + tok.length] == "#load" do return true
+				if src[tok.start:tok.start + tok.length] == "#load" do return true
 			}
 		}
 	}
+
 	return false
 }
 
-// Whether a loaded program has a `#run`, which the cache never stores: its output is what its code does at compile
-// time. The lexer flags each file with a `#run` (or a `typeid`), so only the tokens of a flagged file are read.
-cache_program_has_run :: proc(p: ^checker.Program) -> bool {
+Cache_Pin :: struct {
+	name: string,
+	path: string,
+	tree: string,
+}
+
+cache_verify_pin :: proc(arena: ^memory.Arena, table: ^vendor.Pin_Table, pin: Cache_Pin) -> bool {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	verified, _, ok := vendor.pins_verify_collection(table, pin.name, pin.path, memory.arena_allocator(arena))
+	return ok && verified == pin.tree
+}
+
+// A pack's compile-time inputs are not known. The analyzer driver uses the compiler's own standard
+// library table builders, whose external inputs use the tracked `#load` path.
+cache_program_has_run :: proc(p: ^checker.Program, driver_library: string = "") -> bool {
 	for fi := u32(0); fi < p.file_count; fi += 1 {
 		f := &p.files[fi]
 		if f.origin_file != checker.File_Id(fi) do continue
-		if !f.ast.has_typeid_or_run || !cache_is_real_source_path(f.path) do continue
+		if !f.ast.has_typeid_or_run || !f.source_input do continue
+		if driver_library != "" && p.modules[f.module_index].collection == "std" &&
+		len(f.path) > len(driver_library) && strings.has_prefix(f.path, driver_library) &&
+		checker.path_is_sep(f.path[len(driver_library)]) do continue
 		src := f.ast.source
+
 		for tok in f.ast.tokens {
 			if tok.kind == .Directive && tok.length == 4 {
-				d := src[tok.start : tok.start + tok.length]
+				d := src[tok.start:tok.start + tok.length]
 				if d == "#run" do return true
 			}
 		}
 	}
+
 	return false
 }
 
@@ -320,23 +239,35 @@ cache_program_has_run :: proc(p: ^checker.Program) -> bool {
 // identity of the compiler and the key of the options are computed once, and only when a manifest or a program that
 // can be cached needs them.
 Build_Cache :: struct {
-	folder:     string,
-	options:    Cache_Hash, // the options of the build, without the identity of the compiler
-	manifest:   string,     // the manifest of the invocation: the options, the folder and the root
-	key:        Cache_Hash, // the options with the identity of the compiler, when `keyed`
-	keyed:      bool,
-	unreadable: bool, // the executable of the compiler cannot be read: nothing is cached
+	warning_options: []checker.Warning_Option,
+	rules: []checker.Rule,
+	analysis_configuration: editorconfig.Cache,
+	folder:      string,
+	options:     buildcache.Cache_Hash, // the options of the build, without the identity of the compiler
+	invocation:  string, // the options, the working folder and the source root
+	manifest:    string, // the manifest of the invocation: the options, the folder and the root
+	key:         buildcache.Cache_Hash, // the options with the identity of the compiler, when `keyed`
+	keyed:       bool,
+	unreadable:  bool, // the executable of the compiler cannot be read: nothing is cached
+	object_key:  string,
+	object_path: string,
+	file_count:  u32,
+	loaded_file_count: u32,
+}
+
+cache_destroy :: proc(cache: ^Build_Cache) {
+	editorconfig.destroy(&cache.analysis_configuration)
 }
 
 // The key of the options with the identity of the compiler, which each key of an output starts from. False when the
 // identity cannot be read.
-build_cache_key :: proc(arena: ^memory.Arena, cache: ^Build_Cache) -> (key: Cache_Hash, ok: bool) {
+build_cache_key :: proc(arena: ^memory.Arena, cache: ^Build_Cache) -> (key: buildcache.Cache_Hash, ok: bool) {
 	if !cache.keyed && !cache.unreadable {
 		identity, identified := compiler_identity(arena, cache.folder)
 		if identified {
 			cache.key = cache.options
-			cache_hash_u64(&cache.key, identity.lo)
-			cache_hash_u64(&cache.key, identity.hi)
+			buildcache.cache_hash_u64(&cache.key, identity.lo)
+			buildcache.cache_hash_u64(&cache.key, identity.hi)
 			cache.keyed = true
 		} else {
 			cache.unreadable = true
@@ -347,100 +278,158 @@ build_cache_key :: proc(arena: ^memory.Arena, cache: ^Build_Cache) -> (key: Cach
 
 // The line of a manifest that names the key of the options it was written with: `O`, a tab, the key, a newline.
 @(private = "file")
-cache_manifest_key_line :: proc(arena: ^memory.Arena, key: Cache_Hash) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+cache_manifest_key_line :: proc(arena: ^memory.Arena, key: buildcache.Cache_Hash) -> string {
+	b   := strings.builder_make(0, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&b, "O\t")
-	_, _ = strings.builder_write_string(&b, cache_hash_hex(arena, key))
-	_ = strings.builder_write_byte(&b, '\n')
+	_, _ = strings.builder_write_string(&b, buildcache.cache_hash_hex(arena, key))
+	_    = strings.builder_write_byte(&b, '\n')
 	return strings.to_string(&b)
 }
 
-compute_program_content_key :: proc(arena: ^memory.Arena, opts_h: Cache_Hash, p: ^checker.Program) -> string {
+@(private)
+cache_hash_analysis_policy :: proc(arena: ^memory.Arena, hash: ^buildcache.Cache_Hash, configuration: ^editorconfig.Cache, path: string, rules: []checker.Rule, options: []checker.Warning_Option = nil) {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	policy := checker.analysis_policy(configuration, path, memory.arena_allocator(arena), {.rules}, options)
+
+	for index in 0..<len(checker.analysis_rules()) + len(rules) {
+		severity := checker.analysis_severity(&policy, index)
+		buildcache.cache_hash_u64(hash, u64(severity))
+	}
+}
+
+compute_program_content_key :: proc(arena: ^memory.Arena, opts_h: buildcache.Cache_Hash, p: ^checker.Program) -> string {
 	h := opts_h
 	real_count := u64(0)
+
 	for fi := u32(0); fi < p.file_count; fi += 1 {
 		f := &p.files[fi]
 		if f.origin_file != checker.File_Id(fi) do continue
-		if !cache_is_real_source_path(f.path) do continue
+		if !f.source_input do continue
 		real_count += 1
-		cache_hash_string(&h, f.path)
-		cache_hash_bytes(&h, transmute([]u8)f.ast.source)
+		buildcache.cache_hash_string(&h, f.path)
+		buildcache.cache_hash_bytes(&h, transmute([]u8) f.ast.source)
+		if p.modules[f.module_index].warnings {
+			cache_hash_analysis_policy(arena, &h, p.analysis_configuration, f.path, p.analysis_pack.rules, p.warning_options)
+		}
 	}
-	cache_hash_u64(&h, real_count)
+
+	buildcache.cache_hash_u64(&h, real_count)
 	// Include `#load` resource inputs sorted by path so resource edits invalidate the cache.
 	load_count := int(p.loaded_file_count)
 	if load_count > 0 {
-		l_raw, l_ok := memory.arena_allocate_bytes(arena, load_count * 4, 4)
-		if !l_ok do load_count = 0
-		l_order := ([^]u32)(raw_data(l_raw))[:load_count] if l_ok else nil
-		for i in 0 ..< load_count do l_order[i] = u32(i)
+		l_order, allocated := memory.arena_allocate_slice(arena, u32, load_count)
+		if !allocated do return ""
+
+		for i in 0..<load_count do l_order[i] = u32(i)
+
 		for i := 1; i < load_count; i += 1 {
-			k := l_order[i]
+			k  := l_order[i]
 			kp := p.loaded_files[k].path
-			j := i
-			for j > 0 && memory.bytes_compare(transmute([]u8)p.loaded_files[l_order[j - 1]].path, transmute([]u8)kp) > 0 {
+			j  := i
+
+			for j > 0 && memory.bytes_compare(transmute([]u8) p.loaded_files[l_order[j - 1]].path, transmute([]u8) kp) > 0 {
 				l_order[j] = l_order[j - 1]
-				j -= 1
+				j         -= 1
 			}
+
 			l_order[j] = k
 		}
-		for i in 0 ..< load_count {
+
+		for i in 0..<load_count {
 			lf := p.loaded_files[l_order[i]]
-			cache_hash_string(&h, lf.path)
-			cache_hash_bytes(&h, lf.bytes)
+			buildcache.cache_hash_string(&h, lf.path)
+			buildcache.cache_hash_bytes(&h, lf.bytes)
 		}
 	}
-	cache_hash_u64(&h, u64(load_count))
+	buildcache.cache_hash_u64(&h, u64(load_count))
 	// Include pins.lex and verified external collection tree hashes in the content key.
 	if len(p.pins_path) > 0 {
-		cache_hash_u64(&h, 1)
-		cache_hash_string(&h, p.pins_path)
-		cache_hash_bytes(&h, p.pins_raw_bytes)
+		buildcache.cache_hash_u64(&h, 1)
+		buildcache.cache_hash_string(&h, p.pins_path)
+		buildcache.cache_hash_bytes(&h, p.pins_raw_bytes)
 		p_cap := max(int(p.collection_count), 1)
-		p_raw, p_ok := memory.arena_allocate_bytes(arena, p_cap * 4, 4)
-		p_order := ([^]u32)(raw_data(p_raw))[:p_cap] if p_ok else nil
+		p_order, allocated := memory.arena_allocate_slice(arena, u32, p_cap)
+		if !allocated do return ""
 		p_count := 0
-		for ci := u32(0); ci < p.collection_count && p_ok; ci += 1 {
+
+		for ci in u32(0)..<p.collection_count {
 			if p.collections[ci].origin == .Vendor && p.collections[ci].vendor_used {
 				p_order[p_count] = ci
-				p_count += 1
+				p_count         += 1
 			}
 		}
+
 		for i := 1; i < p_count; i += 1 {
-			k := p_order[i]
+			k  := p_order[i]
 			kn := p.collections[k].name
-			j := i
-			for j > 0 && memory.bytes_compare(transmute([]u8)p.collections[p_order[j - 1]].name, transmute([]u8)kn) > 0 {
+			j  := i
+
+			for j > 0 && memory.bytes_compare(transmute([]u8) p.collections[p_order[j - 1]].name, transmute([]u8) kn) > 0 {
 				p_order[j] = p_order[j - 1]
-				j -= 1
+				j         -= 1
 			}
+
 			p_order[j] = k
 		}
-		for i in 0 ..< p_count {
+
+		for i in 0..<p_count {
 			col := p.collections[p_order[i]]
-			cache_hash_string(&h, col.name)
-			cache_hash_string(&h, col.path)
-			cache_hash_string(&h, col.pin_tree_hex)
+			buildcache.cache_hash_string(&h, col.name)
+			buildcache.cache_hash_string(&h, col.path)
+			buildcache.cache_hash_string(&h, col.pin_tree_hex)
 		}
-		cache_hash_u64(&h, u64(p_count))
+
+		buildcache.cache_hash_u64(&h, u64(p_count))
 	} else {
-		cache_hash_u64(&h, 0)
-		cache_hash_u64(&h, 0)
+		buildcache.cache_hash_u64(&h, 0)
+		buildcache.cache_hash_u64(&h, 0)
 	}
-	return cache_hash_hex(arena, h)
+	return buildcache.cache_hash_hex(arena, h)
 }
 
 cache_object_path :: proc(arena: ^memory.Arena, cache_dir: string, key_hex: string) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_, _ = strings.builder_write_string(&b, cache_dir)
-	_, _ = strings.builder_write_string(&b, "/obj_")
-	_, _ = strings.builder_write_string(&b, key_hex)
-	_, _ = strings.builder_write_string(&b, ".bin")
-	return strings.to_string(&b)
+	if len(key_hex) != buildcache.CACHE_HEX_LEN do return ""
+	return strings.concatenate({cache_dir, "/obj_", key_hex, ".bin"}, memory.arena_allocator(arena)) or_else ""
+}
+
+cache_restore_output :: proc(arena: ^memory.Arena, object_path: string, output_path: string, executable: bool, checked_program: ^checker.Program = nil) -> bool {
+	if object_path == "" do return false
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	bytes := checker.sys_read_file(arena, object_path) or_return
+	// The loader reads the pins but does not verify their trees.
+	if checked_program != nil {
+		for collection in checked_program.collections[:checked_program.collection_count] {
+			if collection.origin != .Vendor || !collection.vendor_used do continue
+			pin := Cache_Pin {collection.name, collection.path, collection.pin_tree_hex}
+			if !cache_verify_pin(arena, &checked_program.pin_table, pin) do return false
+		}
+	}
+	return checker.sys_write_file(arena, output_path, bytes, executable)
+}
+
+cache_key_program :: proc(arena: ^memory.Arena, cache: ^Build_Cache, program: ^checker.Program) -> bool {
+	// The loader fixes the sources, warning ownership and pins. Each new resource adds a file to the input list.
+	if cache.object_path != "" && cache.file_count == program.file_count &&
+	cache.loaded_file_count == program.loaded_file_count do return true
+	options_key      := build_cache_key(arena, cache) or_return
+	cache.object_key  = compute_program_content_key(arena, options_key, program)
+	cache.object_path = cache_object_path(arena, cache.folder, cache.object_key)
+	cache.file_count  = program.file_count
+	cache.loaded_file_count = program.loaded_file_count
+	return cache.object_path != ""
+}
+
+cache_try_program_hit :: proc(arena: ^memory.Arena, cache: ^Build_Cache, program: ^checker.Program, root_path: string, output_path: string, executable: bool, checked: bool = false) -> bool {
+	if !cache_key_program(arena, cache, program) do return false
+	if !cache_restore_output(arena, cache.object_path, output_path, executable, program if checked else nil) do return false
+	cache_write_manifest(arena, cache.manifest, cache.key, root_path, program)
+	return true
 }
 
 cache_manifest_path :: proc(arena: ^memory.Arena, cache_dir: string, inv_hex: string) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b   := strings.builder_make(0, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&b, cache_dir)
 	_, _ = strings.builder_write_string(&b, "/inv_")
 	_, _ = strings.builder_write_string(&b, inv_hex)
@@ -448,109 +437,124 @@ cache_manifest_path :: proc(arena: ^memory.Arena, cache_dir: string, inv_hex: st
 	return strings.to_string(&b)
 }
 
-cache_write_manifest :: proc(arena: ^memory.Arena, manifest_path: string, key: Cache_Hash, root_path: string, p: ^checker.Program) {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_, _ = strings.builder_write_string(&b, "V4\n")
+cache_write_manifest :: proc(arena: ^memory.Arena, manifest_path: string, key: buildcache.Cache_Hash, root_path: string, p: ^checker.Program) {
+	b   := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "V5\n")
 	_, _ = strings.builder_write_string(&b, cache_manifest_key_line(arena, key))
 	root_is_dir := os.is_dir(root_path)
+
 	for mi := u32(0); mi < p.module_count; mi += 1 {
 		mod := &p.modules[mi]
 		if mod.is_intrinsics || mod.file_count == 0 do continue
 		if mi == 0 && !root_is_dir do continue
 		first_f := &p.files[mod.first_file]
-		if !cache_is_real_source_path(first_f.path) do continue
-		folder := checker.path_folder(first_f.path)
-		names, lok := checker.sys_list_fm_files(arena, folder)
-		if !lok do continue
+		if !first_f.source_input do continue
+		folder        := checker.path_folder(first_f.path)
+		names, listed := checker.sys_list_fm_files(arena, folder)
+		if !listed do return
 		_, _ = strings.builder_write_string(&b, "D\t")
 		_, _ = strings.builder_write_string(&b, folder)
+
 		for nm in names {
-			_ = strings.builder_write_byte(&b, '\t')
+			_    = strings.builder_write_byte(&b, '\t')
 			_, _ = strings.builder_write_string(&b, nm)
 		}
+
 		_ = strings.builder_write_byte(&b, '\n')
 	}
+
 	for fi := u32(0); fi < p.file_count; fi += 1 {
 		f := &p.files[fi]
 		if f.origin_file != checker.File_Id(fi) do continue
-		if !cache_is_real_source_path(f.path) do continue
-		_, _ = strings.builder_write_string(&b, "F\t")
+		if !f.source_input do continue
+		// The warm lookup only needs EditorConfig for sources that get diagnostics.
+		_, _ = strings.builder_write_string(&b, "A\t" if p.modules[f.module_index].warnings else "F\t")
 		_, _ = strings.builder_write_string(&b, f.path)
-		_ = strings.builder_write_byte(&b, '\n')
+		_    = strings.builder_write_byte(&b, '\n')
 	}
+
 	load_count := int(p.loaded_file_count)
 	if load_count > 0 {
-		l_raw, l_ok := memory.arena_allocate_bytes(arena, load_count * 4, 4)
-		if !l_ok do load_count = 0
-		l_order := ([^]u32)(raw_data(l_raw))[:load_count] if l_ok else nil
-		for i in 0 ..< load_count do l_order[i] = u32(i)
+		l_order, allocated := memory.arena_allocate_slice(arena, u32, load_count)
+		if !allocated do return
+
+		for i in 0..<load_count do l_order[i] = u32(i)
+
 		for i := 1; i < load_count; i += 1 {
-			k := l_order[i]
+			k  := l_order[i]
 			kp := p.loaded_files[k].path
-			j := i
-			for j > 0 && memory.bytes_compare(transmute([]u8)p.loaded_files[l_order[j - 1]].path, transmute([]u8)kp) > 0 {
+			j  := i
+
+			for j > 0 && memory.bytes_compare(transmute([]u8) p.loaded_files[l_order[j - 1]].path, transmute([]u8) kp) > 0 {
 				l_order[j] = l_order[j - 1]
-				j -= 1
+				j         -= 1
 			}
+
 			l_order[j] = k
 		}
-		for i in 0 ..< load_count {
+
+		for i in 0..<load_count {
 			_, _ = strings.builder_write_string(&b, "L\t")
 			_, _ = strings.builder_write_string(&b, p.loaded_files[l_order[i]].path)
-			_ = strings.builder_write_byte(&b, '\n')
+			_    = strings.builder_write_byte(&b, '\n')
 		}
 	}
 	if len(p.pins_path) > 0 {
-		_, _ = strings.builder_write_string(&b, "K\t")
-		_, _ = strings.builder_write_string(&b, p.pins_path)
-		_ = strings.builder_write_byte(&b, '\n')
+		_, _   = strings.builder_write_string(&b, "K\t")
+		_, _   = strings.builder_write_string(&b, p.pins_path)
+		_      = strings.builder_write_byte(&b, '\n')
 		p_cap := max(int(p.collection_count), 1)
-		p_raw, p_ok := memory.arena_allocate_bytes(arena, p_cap * 4, 4)
-		p_order := ([^]u32)(raw_data(p_raw))[:p_cap] if p_ok else nil
+		p_order, allocated := memory.arena_allocate_slice(arena, u32, p_cap)
+		if !allocated do return
 		p_count := 0
-		for ci := u32(0); ci < p.collection_count && p_ok; ci += 1 {
+
+		for ci in u32(0)..<p.collection_count {
 			if p.collections[ci].origin == .Vendor && p.collections[ci].vendor_used {
 				p_order[p_count] = ci
-				p_count += 1
+				p_count         += 1
 			}
 		}
+
 		for i := 1; i < p_count; i += 1 {
-			k := p_order[i]
+			k  := p_order[i]
 			kn := p.collections[k].name
-			j := i
-			for j > 0 && memory.bytes_compare(transmute([]u8)p.collections[p_order[j - 1]].name, transmute([]u8)kn) > 0 {
+			j  := i
+
+			for j > 0 && memory.bytes_compare(transmute([]u8) p.collections[p_order[j - 1]].name, transmute([]u8) kn) > 0 {
 				p_order[j] = p_order[j - 1]
-				j -= 1
+				j         -= 1
 			}
+
 			p_order[j] = k
 		}
-		for i in 0 ..< p_count {
+
+		for i in 0..<p_count {
 			col := p.collections[p_order[i]]
 			_, _ = strings.builder_write_string(&b, "P\t")
 			_, _ = strings.builder_write_string(&b, col.name)
-			_ = strings.builder_write_byte(&b, '\t')
+			_    = strings.builder_write_byte(&b, '\t')
 			_, _ = strings.builder_write_string(&b, col.path)
-			_ = strings.builder_write_byte(&b, '\t')
+			_    = strings.builder_write_byte(&b, '\t')
 			_, _ = strings.builder_write_string(&b, col.pin_tree_hex)
-			_ = strings.builder_write_byte(&b, '\n')
+			_    = strings.builder_write_byte(&b, '\n')
 		}
 	}
-	_ = cache_write_file_atomic(arena, manifest_path, transmute([]u8)strings.to_string(&b))
+	_ = cache_write_file_atomic(arena, manifest_path, transmute([]u8) strings.to_string(&b))
 }
 
 // Writes the output of a warm hit: the manifest of the invocation names each input, and the key of its options and of
 // their contents names an output in the cache. Found is whether the invocation has a manifest; the identity of the
 // compiler is read only then.
 cache_try_warm_hit :: proc(arena: ^memory.Arena, cache: ^Build_Cache, expected_pins_path: string, output_path: string, executable: bool) -> (hit: bool, found: bool) {
-	cache_dir := cache.folder
-	mark := memory.arena_mark(arena)
+	cache_dir    := cache.folder
+	mark         := memory.arena_mark(arena)
 	m_bytes, mok := checker.sys_read_file(arena, cache.manifest)
 	if !mok {
 		memory.arena_reset(arena, mark)
 		return false, false
 	}
-	m_str := transmute(string)m_bytes
-	if !strings.has_prefix(m_str, "V4\n") {
+	m_str := transmute(string) m_bytes
+	if !strings.has_prefix(m_str, "V5\n") {
 		memory.arena_reset(arena, mark)
 		return false, true
 	}
@@ -564,21 +568,25 @@ cache_try_warm_hit :: proc(arena: ^memory.Arena, cache: ^Build_Cache, expected_p
 	h := options_key
 	real_count := u64(0)
 	load_count := u64(0)
-	pin_count := u64(0)
-	saw_load := false
-	saw_pins := false
+	pin_count  := u64(0)
+	saw_load   := false
+	saw_pins   := false
 	pin_table: vendor.Pin_Table
+	pins: []Cache_Pin
 	pos := 3 + len(key_line)
+
 	for pos < len(m_bytes) {
 		line_start := pos
+
 		for pos < len(m_bytes) && m_bytes[pos] != '\n' do pos += 1
+
 		line := m_str[line_start:pos]
 		if pos < len(m_bytes) && m_bytes[pos] == '\n' do pos += 1
 		if len(line) < 2 || line[1] != '\t' {
 			memory.arena_reset(arena, mark)
 			return false, true
 		}
-		tag := line[0]
+		tag  := line[0]
 		rest := line[2:]
 		if tag == 'D' {
 			folder, expected_files, has_tab := strings.cut_byte(rest, '\t')
@@ -595,7 +603,8 @@ cache_try_warm_hit :: proc(arena: ^memory.Arena, cache: ^Build_Cache, expected_p
 				}
 			} else {
 				rem := expected_files
-				for ni in 0 ..< len(names) {
+
+				for ni in 0..<len(names) {
 					part, tail, more := strings.cut_byte(rem, '\t')
 					if part != names[ni] || (ni + 1 < len(names) && !more) || (ni + 1 == len(names) && more) {
 						memory.arena_reset(arena, mark)
@@ -604,21 +613,22 @@ cache_try_warm_hit :: proc(arena: ^memory.Arena, cache: ^Build_Cache, expected_p
 					rem = tail
 				}
 			}
-		} else if tag == 'F' {
+		} else if tag == 'F' || tag == 'A' {
 			if saw_load || saw_pins {
 				memory.arena_reset(arena, mark)
 				return false, true
 			}
-			fpath := rest
-			f_mark := memory.arena_mark(arena)
+			fpath       := rest
+			f_mark      := memory.arena_mark(arena)
 			fbytes, fok := checker.sys_read_file(arena, fpath)
 			if !fok {
 				memory.arena_reset(arena, mark)
 				return false, true
 			}
 			real_count += 1
-			cache_hash_string(&h, fpath)
-			cache_hash_bytes(&h, fbytes)
+			buildcache.cache_hash_string(&h, fpath)
+			buildcache.cache_hash_bytes(&h, fbytes)
+			if tag == 'A' do cache_hash_analysis_policy(arena, &h, &cache.analysis_configuration, fpath, cache.rules, cache.warning_options)
 			memory.arena_reset(arena, f_mark)
 		} else if tag == 'L' {
 			if saw_pins {
@@ -626,19 +636,19 @@ cache_try_warm_hit :: proc(arena: ^memory.Arena, cache: ^Build_Cache, expected_p
 				return false, true
 			}
 			if !saw_load {
-				cache_hash_u64(&h, real_count)
+				buildcache.cache_hash_u64(&h, real_count)
 				saw_load = true
 			}
-			lpath := rest
-			l_mark := memory.arena_mark(arena)
+			lpath       := rest
+			l_mark      := memory.arena_mark(arena)
 			lbytes, lok := checker.sys_read_file(arena, lpath)
 			if !lok {
 				memory.arena_reset(arena, mark)
 				return false, true
 			}
 			load_count += 1
-			cache_hash_string(&h, lpath)
-			cache_hash_bytes(&h, lbytes)
+			buildcache.cache_hash_string(&h, lpath)
+			buildcache.cache_hash_bytes(&h, lbytes)
 			memory.arena_reset(arena, l_mark)
 		} else if tag == 'K' {
 			if saw_pins {
@@ -646,10 +656,10 @@ cache_try_warm_hit :: proc(arena: ^memory.Arena, cache: ^Build_Cache, expected_p
 				return false, true
 			}
 			if !saw_load {
-				cache_hash_u64(&h, real_count)
+				buildcache.cache_hash_u64(&h, real_count)
 				saw_load = true
 			}
-			cache_hash_u64(&h, load_count)
+			buildcache.cache_hash_u64(&h, load_count)
 			if rest != expected_pins_path {
 				memory.arena_reset(arena, mark)
 				return false, true
@@ -660,10 +670,10 @@ cache_try_warm_hit :: proc(arena: ^memory.Arena, cache: ^Build_Cache, expected_p
 				return false, true
 			}
 			pin_table = loaded_table
-			saw_pins = true
-			cache_hash_u64(&h, 1)
-			cache_hash_string(&h, rest)
-			cache_hash_bytes(&h, raw_pins)
+			saw_pins  = true
+			buildcache.cache_hash_u64(&h, 1)
+			buildcache.cache_hash_string(&h, rest)
+			buildcache.cache_hash_bytes(&h, raw_pins)
 		} else if tag == 'P' {
 			if !saw_pins {
 				memory.arena_reset(arena, mark)
@@ -675,20 +685,29 @@ cache_try_warm_hit :: proc(arena: ^memory.Arena, cache: ^Build_Cache, expected_p
 				memory.arena_reset(arena, mark)
 				return false, true
 			}
-			verified_hex, _, vok := vendor.pins_verify_collection(&pin_table, cname, cfolder, memory.arena_allocator(arena))
-			if !vok || verified_hex != expected_hex {
+			if pins == nil {
+				allocated: bool
+				pins, allocated = memory.arena_allocate_slice(arena, Cache_Pin, int(pin_table.pin_count))
+				if !allocated {
+					memory.arena_reset(arena, mark)
+					return false, true
+				}
+			}
+			if pin_count >= u64(len(pins)) {
 				memory.arena_reset(arena, mark)
 				return false, true
 			}
-			cache_hash_string(&h, cname)
-			cache_hash_string(&h, cfolder)
-			cache_hash_string(&h, expected_hex)
+			pins[pin_count] = Cache_Pin {cname, cfolder, expected_hex}
+			buildcache.cache_hash_string(&h, cname)
+			buildcache.cache_hash_string(&h, cfolder)
+			buildcache.cache_hash_string(&h, expected_hex)
 			pin_count += 1
 		} else {
 			memory.arena_reset(arena, mark)
 			return false, true
 		}
 	}
+
 	if real_count == 0 {
 		memory.arena_reset(arena, mark)
 		return false, true
@@ -698,23 +717,33 @@ cache_try_warm_hit :: proc(arena: ^memory.Arena, cache: ^Build_Cache, expected_p
 		return false, true
 	}
 	if !saw_load {
-		cache_hash_u64(&h, real_count)
+		buildcache.cache_hash_u64(&h, real_count)
 	}
 	if !saw_pins {
-		cache_hash_u64(&h, load_count)
-		cache_hash_u64(&h, 0)
-		cache_hash_u64(&h, 0)
+		buildcache.cache_hash_u64(&h, load_count)
+		buildcache.cache_hash_u64(&h, 0)
+		buildcache.cache_hash_u64(&h, 0)
 	} else {
-		cache_hash_u64(&h, pin_count)
+		buildcache.cache_hash_u64(&h, pin_count)
 	}
-	key_hex := cache_hash_hex(arena, h)
+	key_hex  := buildcache.cache_hash_hex(arena, h)
 	obj_path := cache_object_path(arena, cache_dir, key_hex)
-	obj_bytes, ook := checker.sys_read_file(arena, obj_path)
-	if !ook {
-		memory.arena_reset(arena, mark)
-		return false, true
+	// Do not hash the vendor trees if the older manifest names no cached output.
+	if pin_count > 0 {
+		if obj_path == "" || !os.exists(obj_path) {
+			memory.arena_reset(arena, mark)
+			return false, true
+		}
+
+		for pin in pins[:pin_count] {
+			if !cache_verify_pin(arena, &pin_table, pin) {
+				memory.arena_reset(arena, mark)
+				return false, true
+			}
+		}
 	}
-	wrote := checker.sys_write_file(arena, output_path, obj_bytes, executable)
+
+	wrote := cache_restore_output(arena, obj_path, output_path, executable)
 	memory.arena_reset(arena, mark)
 	return wrote, true
 }

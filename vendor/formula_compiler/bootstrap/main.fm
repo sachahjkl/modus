@@ -11,13 +11,15 @@
 #import "std:command_line"
 #import "std:os"
 #import "std:strings"
+#import "std:sys/posix"
 #import "std:sys/windows"
 #import "../checker"
 #import "../commands"
 #import "../ir"
+#import "../trace"
 
-MAX_ARGUMENTS     :: 256
-MAX_COLLECTIONS   :: 8
+MAX_ARGUMENTS :: 256
+MAX_COLLECTIONS :: 8
 ARGUMENTS_RESERVE :: 64 * commands.MIB
 
 USAGE :: "usage: bootstrap [--threads N] build <root> -o <path> [-O] [--cache <mode>] [--collection name=dir]\n"
@@ -32,11 +34,15 @@ USAGE :: "usage: bootstrap [--threads N] build <root> -o <path> [-O] [--cache <m
 	}
 } else {
 	main :: proc(argument_count: int, argument_values: [^][^]u8) -> int {
+		// The seed passes the original Linux argv but does not emit the environment store.
+		posix.environ = ([^]cstring)(&argument_values[argument_count + 1])
 		arguments: [MAX_ARGUMENTS]string
 		count := min(argument_count, MAX_ARGUMENTS)
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			arguments[index] = commands.cstr_to_string(argument_values[index])
 		}
+
 		return run_with_allocators(arguments[:count])
 	}
 }
@@ -46,7 +52,7 @@ USAGE :: "usage: bootstrap [--threads N] build <root> -o <path> [-O] [--cache <m
 // the main thread is enough (src/md/infrastructure/compiler_architecture.md, "The job system").
 run_with_allocators :: proc(arguments: []string) -> int {
 	status := 0
-	push_context(allocator = os.heap_allocator(), temp_allocator = os.temp_allocator()) {
+	push_context (allocator = os.heap_allocator(), temp_allocator = os.temp_allocator()) {
 		status = run(arguments)
 		os.temp_allocator_destroy_thread()
 	}
@@ -54,38 +60,41 @@ run_with_allocators :: proc(arguments: []string) -> int {
 }
 
 refuse :: proc(word: string) -> int {
-	checker.sys_write_fd(commands.STDERR_FD, "error: ")
-	checker.sys_write_fd(commands.STDERR_FD, word)
-	checker.sys_write_fd(commands.STDERR_FD, " is not accepted by bootstrap\n")
-	checker.sys_write_fd(commands.STDERR_FD, USAGE)
+	_ = os.write_standard_error("error: ")
+	_ = os.write_standard_error(word)
+	_ = os.write_standard_error(" is not accepted by bootstrap\n")
+	_ = os.write_standard_error(USAGE)
 	return 2
 }
 
 run :: proc(arguments: []string) -> int {
-	checker.run_on_ir = ir.interpret_run
+	checker.run_on_ir        = ir.interpret_run
 	checker.run_modify_on_ir = ir.interpret_run_modify
 	options: commands.Build_Options
 	options.target.target = commands.default_target()
 	collections: [MAX_COLLECTIONS]command_line.Pair
 	collection_count := 0
-	seen_build := false
+	seen_build       := false
 	index := 1
+
 	for index < len(arguments) {
-		word := arguments[index]
-		index += 1
-		value := ""
+		word        := arguments[index]
+		index       += 1
+		value       := ""
 		takes_value := word == "--threads" || word == "-o" || word == "--out" || word == "--cache" || word == "--collection"
 		if takes_value {
 			if index >= len(arguments) do return refuse(word)
-			value = arguments[index]
+			value  = arguments[index]
 			index += 1
 		}
 		if word == "--threads" {
 			threads_count := 0
-			for digit in transmute([]u8)value {
+
+			for digit in transmute([]u8) value {
 				if digit < '0' || digit > '9' do return refuse(value)
 				threads_count = threads_count * 10 + int(digit - '0')
 			}
+
 			options.schedule.threads = threads_count
 		} else if !seen_build {
 			if word != "build" do return refuse(word)
@@ -103,7 +112,7 @@ run :: proc(arguments: []string) -> int {
 		} else if word == "--collection" {
 			name, folder, found := strings.cut_byte(value, '=')
 			if !found || collection_count >= MAX_COLLECTIONS do return refuse(value)
-			collections[collection_count] = command_line.Pair{name = name, value = folder}
+			collections[collection_count] = command_line.Pair {.name, value = folder}
 			collection_count += 1
 		} else if len(word) > 0 && word[0] != '-' && len(options.root) == 0 {
 			options.root = word
@@ -111,10 +120,36 @@ run :: proc(arguments: []string) -> int {
 			return refuse(word)
 		}
 	}
+
 	if !seen_build || len(options.root) == 0 || len(options.out) == 0 {
-		checker.sys_write_fd(commands.STDERR_FD, USAGE)
+		_ = os.write_standard_error(USAGE)
 		return 2
 	}
 	options.modules.collection = collections[:collection_count]
-	return commands.build(options, commands.Streams{}).exit_code
+	log   := trace.trace_make()
+	kinds := trace.kind_bit(.Diagnostic) | trace.kind_bit(.Internal_Error) | trace.kind_bit(.Command_Error)
+	_      = trace.add_sink(&log, trace.Sink {.kinds, receive = bootstrap_diagnostic})
+	return commands.build(options, commands.Streams {trace = &log}).exit_code
+}
+
+// The seed cannot compile the terminal widgets, which use #run.
+bootstrap_diagnostic :: proc(data: rawptr, record: ^trace.Record) {
+	_        = data
+	builder := strings.builder_make(0, context.temp_allocator)
+	#partial switch trace.Kind(record.kind) {
+	case .Diagnostic:
+		diagnostic := (^trace.Diagnostic)(record.fields)
+		if diagnostic.severity == .Silent do return
+		trace.diagnostic_text(&builder, diagnostic, false)
+	case .Internal_Error:
+		trace.internal_error_text(&builder, (^trace.Internal_Error)(record.fields), false)
+	case .Command_Error:
+		failure := (^trace.Command_Error)(record.fields)
+		_, _     = strings.builder_write_string(&builder, "error: ")
+		_, _     = strings.builder_write_string(&builder, failure.detail)
+		if failure.problem == .Arena do _, _ = strings.builder_write_string(&builder, "failed to reserve the compiler arena")
+		_, _ = strings.builder_write_string(&builder, failure.subject)
+		_, _ = strings.builder_write_string(&builder, "\n")
+	}
+	_ = os.write_standard_error(strings.to_string(&builder))
 }

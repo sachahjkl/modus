@@ -11,27 +11,27 @@
 // Values are the bits of their canonical 64-bit form.
 @(private = "file")
 Chain_Set :: struct {
-	points:  bool,
-	signed:  bool,
-	base:    u64,
-	mask:    u64,
-	low:     u64,
-	high:    u64,
+	points: bool,
+	signed: bool,
+	base:   u64,
+	mask:   u64,
+	low:    u64,
+	high:   u64,
 }
 
 // The test of one block, or of the chain that it heads: `value` in `set` goes to `match`, out of it to `other`.
 // `lowest` and `highest` are the bounds of the type of `value`.
 @(private = "file")
 Chain_Link :: struct {
-	value:     Value_Id,
-	compare:   Value_Id,
-	set:       Chain_Set,
-	match:     Block_Id,
-	other:     Block_Id,
-	lowest:    u64,
-	highest:   u64,
-	links:     u32, // the comparisons that the chain holds
-	valid:     bool,
+	value:   Value_Id,
+	compare: Value_Id,
+	set:     Chain_Set,
+	match:   Block_Id,
+	other:   Block_Id,
+	lowest:  u64,
+	highest: u64,
+	links:   u32, // the comparisons that the chain holds
+	valid:   bool,
 }
 
 // The order of `signed` as the order of signed integers: an unsigned value flips its top bit.
@@ -44,11 +44,11 @@ chain_key :: proc(value: u64, signed: bool) -> i64 {
 @(private = "file")
 chain_bounds :: proc(kind: Ir_Type, signed: bool) -> (lowest: u64, highest: u64) {
 	#partial switch kind {
-	case .Signed_8:    return u64(i64(-128)), 127
-	case .Unsigned_8:  return 0, 255
-	case .Signed_16:   return u64(i64(-32768)), 32767
+	case .Signed_8: return u64(i64(-128)), 127
+	case .Unsigned_8: return 0, 255
+	case .Signed_16: return u64(i64(-32768)), 32767
 	case .Unsigned_16: return 0, 65535
-	case .Signed_32:   return u64(i64(min(i32))), u64(max(i32))
+	case .Signed_32: return u64(i64(min(i32))), u64(max(i32))
 	case .Unsigned_32: return 0, u64(max(u32))
 	}
 	if signed do return u64(min(i64)), u64(max(i64))
@@ -64,14 +64,14 @@ chain_link_of :: proc(function: ^Ir_Function, block: Block_Id) -> Chain_Link #no
 	if u32(compare) >= function.value_count do return {}
 	op := function.ops[compare]
 	if op < .Equal || op > .Greater_Equal do return {}
-	value := ir_operand(function, Value_Id(function.operand_a[compare]))
+	value    := ir_operand(function, Value_Id(function.operand_a[compare]))
 	constant := ir_operand(function, Value_Id(function.operand_b[compare]))
 	if ir_is_constant(function, value) {
 		value, constant = constant, value
 		#partial switch op {
-		case .Less:          op = .Greater
-		case .Less_Equal:    op = .Greater_Equal
-		case .Greater:       op = .Less
+		case .Less: op = .Greater
+		case .Less_Equal: op = .Greater_Equal
+		case .Greater: op = .Less
 		case .Greater_Equal: op = .Less_Equal
 		}
 	}
@@ -79,15 +79,15 @@ chain_link_of :: proc(function: ^Ir_Function, block: Block_Id) -> Chain_Link #no
 	kind := function.types[value]
 	if kind < .Signed_8 || kind > .Integer_64 do return {}
 	signed := (function.flags[compare] & FLAG_SIGNED) != 0
-	link := Chain_Link{value = value, compare = compare, match = Block_Id(function.operand_b[term]), other = Block_Id(function.operand_c[term]), links = 1, valid = true}
+	link   := Chain_Link {.value, .compare, match = Block_Id(function.operand_b[term]), other = Block_Id(function.operand_c[term]), links = 1, valid = true}
 	link.lowest, link.highest = chain_bounds(kind, signed)
-	k := u64(function.constants[constant])
-	set := Chain_Set{signed = signed}
+	k   := u64(function.constants[constant])
+	set := Chain_Set {.signed}
 	#partial switch op {
 	case .Equal, .Not_Equal:
 		set.points = true
-		set.base = k
-		set.mask = 1
+		set.base   = k
+		set.mask   = 1
 		if op == .Not_Equal do link.match, link.other = link.other, link.match
 	case .Less:
 		if k == link.lowest do return {}
@@ -111,7 +111,7 @@ chain_as_points :: proc(set: Chain_Set) -> (points: Chain_Set, ok: bool) {
 	span := set.high - set.low
 	if span > 63 do return {}, false
 	mask := max(u64) if span == 63 else (u64(1) << (span + 1)) - 1
-	return Chain_Set{points = true, signed = set.signed, base = set.low, mask = mask}, true
+	return Chain_Set {points = true, signed = set.signed, base = set.low, .mask}, true
 }
 
 // The union of two sets of points of one word.
@@ -122,10 +122,10 @@ chain_points_union :: proc(a: Chain_Set, b: Chain_Set) -> (union_set: Chain_Set,
 		low, high = b, a
 		if a.base - b.base > 63 do return {}, false
 	}
-	shift := high.base - low.base
+	shift       := high.base - low.base
 	highest_bit := u64(63) - u64(intrinsics.count_leading_zeros(high.mask))
 	if highest_bit + shift > 63 do return {}, false
-	return Chain_Set{points = true, signed = low.signed, base = low.base, mask = low.mask | (high.mask << shift)}, true
+	return Chain_Set {points = true, signed = low.signed, base = low.base, mask = low.mask | (high.mask << shift)}, true
 }
 
 // The union of the sets of two links, or false when it has no form here.
@@ -145,7 +145,7 @@ chain_union :: proc(a: Chain_Set, b: Chain_Set) -> (union_set: Chain_Set, ok: bo
 	// (`chain_write`).
 	if chain_key(second.low, a.signed) <= chain_key(first.high, a.signed) || second.low == first.high + 1 {
 		high := first.high if chain_key(first.high, a.signed) > chain_key(second.high, a.signed) else second.high
-		return Chain_Set{signed = a.signed, low = first.low, high = high}, true
+		return Chain_Set {signed = a.signed, low = first.low, .high}, true
 	}
 	return {}, false
 }
@@ -154,10 +154,10 @@ chain_union :: proc(a: Chain_Set, b: Chain_Set) -> (union_set: Chain_Set, ok: bo
 @(private = "file")
 chain_intersection :: proc(a: Chain_Set, b: Chain_Set) -> (intersection: Chain_Set, ok: bool) {
 	if a.points || b.points || a.signed != b.signed do return {}, false
-	low := a.low if chain_key(a.low, a.signed) > chain_key(b.low, a.signed) else b.low
+	low  := a.low if chain_key(a.low, a.signed) > chain_key(b.low, a.signed) else b.low
 	high := a.high if chain_key(a.high, a.signed) < chain_key(b.high, a.signed) else b.high
 	if chain_key(low, a.signed) > chain_key(high, a.signed) do return {}, false
-	return Chain_Set{signed = a.signed, low = low, high = high}, true
+	return Chain_Set {signed = a.signed, .low, .high}, true
 }
 
 // The value that `compare` compares with a constant, or `NO_VALUE`.
@@ -176,11 +176,13 @@ chain_compared_value :: proc(function: ^Ir_Function, compare: Value_Id) -> Value
 @(private = "file")
 chain_has_phi :: proc(function: ^Ir_Function, block: Block_Id) -> bool #no_bounds_check {
 	list := &function.block_instructions[block]
-	for k in u32(0) ..< list.count {
+
+	for k in u32(0)..<list.count {
 		op := function.ops[list.items[k]]
 		if op == .Phi do return true
 		if op != .Nop do return false
 	}
+
 	return false
 }
 
@@ -243,7 +245,8 @@ opt_compare_chains :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 	block_count := function.block_count
 	work: Chain_Work
 	changed := false
-	for block_index in u32(0) ..< block_count {
+
+	for block_index in u32(0)..<block_count {
 		head := Block_Id(block_index)
 		list := &function.block_instructions[head]
 		if list.count == 0 do continue
@@ -264,6 +267,7 @@ opt_compare_chains :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 		if work.links == nil && !chain_work_make(function, &work) do return changed
 		if chain_tree_write(function, head, value, &work) do changed = true
 	}
+
 	return changed
 }
 
@@ -273,12 +277,12 @@ chain_work_make :: proc(function: ^Ir_Function, work: ^Chain_Work) -> bool {
 	raw_links, ok1 := memory.arena_allocate_bytes(function.arena, count * size_of(Chain_Link), align_of(Chain_Link))
 	raw_owner, ok2 := memory.arena_allocate_bytes(function.arena, count * 4, 4)
 	raw_stack, ok3 := memory.arena_allocate_bytes_uninitialized(function.arena, count * 8, 4)
-	raw_tree, ok4 := memory.arena_allocate_bytes_uninitialized(function.arena, count * 4, 4)
+	raw_tree, ok4  := memory.arena_allocate_bytes_uninitialized(function.arena, count * 4, 4)
 	if !ok1 || !ok2 || !ok3 || !ok4 do return false
 	work.links = ([^]Chain_Link)(raw_data(raw_links))[:count]
 	work.owner = ([^]u32)(raw_data(raw_owner))[:count]
 	work.stack = ([^]u32)(raw_data(raw_stack))[:count * 2]
-	work.tree = ([^]Block_Id)(raw_data(raw_tree))[:count]
+	work.tree  = ([^]Block_Id)(raw_data(raw_tree))[:count]
 	return true
 }
 
@@ -286,34 +290,40 @@ chain_work_make :: proc(function: ^Ir_Function, work: ^Chain_Work) -> bool {
 // the links that their parents could not take.
 @(private = "file")
 chain_tree_write :: proc(function: ^Ir_Function, head: Block_Id, value: Value_Id, work: ^Chain_Work) -> bool #no_bounds_check {
+	if function.types[value] == .Unsigned_8 && chain_byte_switch(function, head, value) do return true
 	// The links of the tree after their own links: each frame of the stack is a block and whether its links are pushed.
 	tree_count := u32(0)
-	top := u32(1)
+	top        := u32(1)
 	work.stack[0] = u32(head)
 	work.stack[1] = 0
+
 	for top > 0 {
 		frame := (top - 1) * 2
 		block := Block_Id(work.stack[frame])
 		if work.stack[frame + 1] == 0 {
 			work.stack[frame + 1] = 1
-			term := ir_terminator(function, block)
-			targets := [2]Block_Id{Block_Id(function.operand_b[term]), Block_Id(function.operand_c[term])}
+			term    := ir_terminator(function, block)
+			targets := [2]Block_Id {Block_Id(function.operand_b[term]), Block_Id(function.operand_c[term])}
+
 			for target in targets {
 				if target != head && chain_member(function, target, value) && function.block_predecessors[target].items[0] == block {
-					work.stack[top * 2] = u32(target)
+					work.stack[top * 2]     = u32(target)
 					work.stack[top * 2 + 1] = 0
 					top += 1
 				}
 			}
+
 			continue
 		}
 		top -= 1
 		work.tree[tree_count] = block
-		tree_count += 1
+		tree_count       += 1
 		work.links[block] = chain_link_merged(function, block, work)
 	}
+
 	changed := false
-	for index in u32(0) ..< tree_count {
+
+	for index in u32(0)..<tree_count {
 		block := work.tree[index]
 		if work.owner[block] != 0 || work.links[block].links < 2 do continue
 		if chain_write(function, block, work.links[block]) {
@@ -322,20 +332,152 @@ chain_tree_write :: proc(function: ^Ir_Function, head: Block_Id, value: Value_Id
 			work.links[block].valid = false
 		}
 	}
+
 	if !changed do return false
+
 	// The comparisons of the links that a written chain took move to its head.
-	for index in u32(0) ..< tree_count {
+	for index in u32(0)..<tree_count {
 		block := work.tree[index]
 		if work.owner[block] == 0 do continue
 		root := chain_root(work.owner, block)
 		if work.owner[root] != 0 || work.links[root].links < 2 || !work.links[root].valid do continue
-		list := &function.block_instructions[block]
-		compare := list.items[0]
+		list         := &function.block_instructions[block]
+		compare      := list.items[0]
 		list.items[0] = list.items[1]
-		list.count = 1
-		root_list := &function.block_instructions[root]
+		list.count    = 1
+		root_list    := &function.block_instructions[root]
 		ir_insert_before(function, root, root_list.count - 1, compare)
 	}
+
+	return true
+}
+
+@(private = "file")
+Byte_Switch_Link :: struct {
+	block: Block_Id,
+	link:  Chain_Link,
+	match: u32,
+	other: u32,
+}
+
+@(private = "file")
+chain_byte_switch :: proc(function: ^Ir_Function, head: Block_Id, value: Value_Id) -> bool #no_bounds_check {
+	links: [32]Byte_Switch_Link = ---
+	links[0]     = {block = head, link = chain_link_of(function, head)}
+	link_count  := u32(1)
+	extra_block := NO_BLOCK
+
+	for index := u32(0); index < link_count; index += 1 {
+		node := &links[index]
+		if !node.link.valid || node.link.set.signed do return false
+		term := ir_terminator(function, node.block)
+		if (function.flags[term] & (FLAG_BRANCH_LIKELY | FLAG_BRANCH_UNLIKELY)) != 0 do return false
+		node.match = IR_NO_INDEX
+		node.other = IR_NO_INDEX
+
+		for target, match in [node.link.other, node.link.match] {
+			if target == head || u32(target) >= function.block_count do return false
+			predecessors := function.block_predecessors[target]
+			if predecessors.count != 1 || predecessors.items[0] != node.block do continue
+			plain := chain_member(function, target, value)
+			if !plain {
+				if extra_block != NO_BLOCK do continue
+				list := function.block_instructions[target]
+				if list.count != 3 do continue
+				extra := list.items[0]
+				op    := function.ops[extra]
+				if op != .Add && op != .Subtract do continue
+				kind := function.types[extra]
+				if kind < .Signed_8 || kind > .Integer_64 do continue
+				if function.ops[list.items[2]] != .Branch || ir_operand(function, Value_Id(function.operand_a[list.items[2]])) != list.items[1] do continue
+				if chain_compared_value(function, list.items[1]) != value do continue
+				extra_block = target
+			}
+			if link_count == len(links) do return false
+			if match == 0 do node.other = link_count
+			else do node.match = link_count
+			links[link_count] = {block = target, link = chain_link_of(function, target)}
+			link_count       += 1
+		}
+	}
+
+	if link_count < 8 do return false
+
+	table: [256]Block_Id
+	targets: [33]Block_Id
+	target_count := 0
+
+	for byte in 0..<len(table) {
+		index := u32(0)
+
+		for {
+			node     := &links[index]
+			link     := node.link
+			contains := false
+			if link.set.points {
+				offset  := u64(byte) - link.set.base
+				contains = offset < 64 && (link.set.mask & (u64(1) << offset)) != 0
+			} else {
+				contains = u64(byte) >= link.set.low && u64(byte) <= link.set.high
+			}
+			next := node.match if contains else node.other
+			if next != IR_NO_INDEX {
+				index = next
+				continue
+			}
+			target     := link.match if contains else link.other
+			table[byte] = target
+			seen       := false
+
+			for previous in targets[:target_count] do seen |= previous == target
+
+			if !seen {
+				if chain_has_phi(function, target) do return false
+				targets[target_count] = target
+				target_count         += 1
+			}
+			break
+		}
+	}
+
+	if target_count < 4 do return false
+
+	term := ir_terminator(function, head)
+	old  := [2]Block_Id {Block_Id(function.operand_b[term]), Block_Id(function.operand_c[term])}
+
+	for target in old {
+		predecessors := &function.block_predecessors[target]
+
+		for index in u32(0)..<predecessors.count {
+			if predecessors.items[index] == head {
+				opt_remove_pred_at(function, target, index)
+				break
+			}
+		}
+	}
+
+	for node in links[1:link_count] {
+		list := &function.block_instructions[node.block]
+
+		for position in u32(0)..<list.count - 1 {
+			ir_insert_before(function, head, function.block_instructions[head].count - 1, list.items[position])
+		}
+
+		list.items[0] = list.items[list.count - 1]
+		list.count    = 1
+	}
+
+	list := ir_list_add(function, len(table))
+
+	for target, index in table do function.extra.items[list + 1 + u32(index)] = u32(target)
+
+	for target in targets[:target_count] do block_list_push(function.arena, &function.block_predecessors[target], head)
+
+	function.ops[term]       = .Switch
+	function.operand_a[term] = u32(value)
+	function.operand_b[term] = u32(table[0])
+	function.operand_c[term] = list
+	function.flags[term]     = 0
 	return true
 }
 
@@ -347,33 +489,33 @@ chain_link_merged :: proc(function: ^Ir_Function, block: Block_Id, work: ^Chain_
 	link := chain_link_of(function, block)
 	if !link.valid do return link
 	block_count := function.block_count
+
 	for {
-		next := link.other
+		next       := link.other
 		union_form := true
-		candidate := work.links[link.other] if u32(link.other) < block_count else Chain_Link{}
+		candidate  := work.links[link.other] if u32(link.other) < block_count else Chain_Link {}
 		if !candidate.valid || candidate.match != link.match {
-			next = link.match
+			next       = link.match
 			union_form = false
-			candidate = work.links[link.match] if u32(link.match) < block_count else Chain_Link{}
+			candidate  = work.links[link.match] if u32(link.match) < block_count else Chain_Link {}
 			if !candidate.valid || candidate.other != link.other do break
 		}
 		if next == block || work.owner[next] != 0 || candidate.value != link.value do break
 		predecessors := &function.block_predecessors[next]
 		if predecessors.count != 1 || chain_root(work.owner, predecessors.items[0]) != block do break
 		if union_form {
-			set, ok := chain_union(link.set, candidate.set)
-			if !ok do break
-			link.set = set
+			set       := chain_union(link.set, candidate.set) or_break
+			link.set   = set
 			link.other = candidate.other
 		} else {
-			set, ok := chain_intersection(link.set, candidate.set)
-			if !ok do break
-			link.set = set
+			set       := chain_intersection(link.set, candidate.set) or_break
+			link.set   = set
 			link.match = candidate.match
 		}
-		link.links += candidate.links
+		link.links      += candidate.links
 		work.owner[next] = u32(block) + 1
 	}
+
 	return link
 }
 
@@ -382,13 +524,17 @@ chain_link_merged :: proc(function: ^Ir_Function, block: Block_Id, work: ^Chain_
 @(private = "file")
 chain_root :: proc(owner: []u32, block: Block_Id) -> Block_Id #no_bounds_check {
 	root := block
+
 	for owner[root] != 0 do root = Block_Id(owner[root] - 1)
+
 	at := block
+
 	for owner[at] != 0 {
-		next := Block_Id(owner[at] - 1)
+		next     := Block_Id(owner[at] - 1)
 		owner[at] = u32(root) + 1
-		at = next
+		at        = next
 	}
+
 	return root
 }
 
@@ -405,27 +551,27 @@ chain_write :: proc(function: ^Ir_Function, head: Block_Id, link: Chain_Link) ->
 	ordered := !set.points
 	if set.points {
 		// Points next to each other are an interval.
-		trailing := u64(intrinsics.count_trailing_zeros(set.mask))
-		set.base += trailing
+		trailing  := u64(intrinsics.count_trailing_zeros(set.mask))
+		set.base  += trailing
 		set.mask >>= trailing
 		if set.mask & (set.mask + 1) == 0 {
 			length := u64(intrinsics.count_ones(set.mask))
-			set = Chain_Set{signed = set.signed, low = set.base, high = set.base + length - 1}
+			set     = Chain_Set {signed = set.signed, low = set.base, high = set.base + length - 1}
 		}
 	}
-	term := ir_terminator(function, head)
-	kind := function.types[link.value]
+	term      := ir_terminator(function, head)
+	kind      := function.types[link.value]
 	condition := NO_VALUE
-	bit_test := false
+	bit_test  := false
 	if set.points {
 		count := intrinsics.count_ones(set.mask)
 		if count == 2 {
-			second := set.base + (u64(63) - u64(intrinsics.count_leading_zeros(set.mask)))
+			second     := set.base + (u64(63) - u64(intrinsics.count_leading_zeros(set.mask)))
 			difference := set.base ~ second
 			if difference & (difference - 1) != 0 do return false
 			// The two points differ in the one bit `difference`: with it set, both are the point that has it.
-			bit := ir_constant_new(function, kind, i64(difference))
-			joined := chain_value(function, head, .Bit_Or, kind, link.value, bit)
+			bit      := ir_constant_new(function, kind, i64(difference))
+			joined   := chain_value(function, head, .Bit_Or, kind, link.value, bit)
 			condition = chain_value(function, head, .Equal, .Unsigned_8, joined, ir_constant_new(function, kind, i64(set.base | difference)))
 		} else {
 			bit_test = true
@@ -461,21 +607,24 @@ chain_write :: proc(function: ^Ir_Function, head: Block_Id, link: Chain_Link) ->
 		condition = chain_value(function, head, .Less_Equal, .Unsigned_8, offset, ir_constant_new(function, .Integer_64, i64(span)))
 		if bit_test {
 			// In the span, the bit of the mask at the offset.
-			test := ir_block_add(function)
-			mask := ir_constant_new(function, .Integer_64, i64(set.mask))
+			test    := ir_block_add(function)
+			mask    := ir_constant_new(function, .Integer_64, i64(set.mask))
 			shifted := ir_value_new(function, .Shift_Right, .Integer_64, test)
 			function.operand_a[shifted] = u32(mask)
 			function.operand_b[shifted] = u32(offset)
 			function.operand_c[shifted] = 64
-			function.flags[shifted] = FLAG_SHIFT_IN_RANGE
+			function.flags[shifted]     = FLAG_SHIFT_IN_RANGE
 			ir_block_append(function, test, shifted)
 			low_bit := ir_value_new(function, .Bit_And, .Integer_64, test)
 			function.operand_a[low_bit] = u32(shifted)
-			function.operand_b[low_bit] = u32(ir_constant_new(function, .Integer_64, 1))
+			// A new constant can move the operand tables.
+			one := ir_constant_new(function, .Integer_64, 1)
+			function.operand_b[low_bit] = u32(one)
 			ir_block_append(function, test, low_bit)
 			taken := ir_value_new(function, .Not_Equal, .Unsigned_8, test)
 			function.operand_a[taken] = u32(low_bit)
-			function.operand_b[taken] = u32(ir_constant_new(function, .Integer_64, 0))
+			zero := ir_constant_new(function, .Integer_64, 0)
+			function.operand_b[taken] = u32(zero)
 			ir_block_append(function, test, taken)
 			branch := ir_value_new(function, .Branch, .Void, test)
 			function.operand_a[branch] = u32(taken)
@@ -488,16 +637,19 @@ chain_write :: proc(function: ^Ir_Function, head: Block_Id, link: Chain_Link) ->
 		}
 	}
 	// The head leaves its old targets for the targets of the chain.
-	old := [2]Block_Id{Block_Id(function.operand_b[term]), Block_Id(function.operand_c[term])}
+	old := [2]Block_Id {Block_Id(function.operand_b[term]), Block_Id(function.operand_c[term])}
+
 	for target in old {
 		predecessors := &function.block_predecessors[target]
-		for index in u32(0) ..< predecessors.count {
+
+		for index in u32(0)..<predecessors.count {
 			if predecessors.items[index] == head {
 				opt_remove_pred_at(function, target, index)
 				break
 			}
 		}
 	}
+
 	function.operand_a[term] = u32(condition)
 	function.operand_b[term] = u32(match)
 	function.operand_c[term] = u32(other)

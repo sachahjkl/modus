@@ -1,0 +1,224 @@
+#module checker
+
+#import "base:target"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:threads"
+
+TOKENS_PER_DECL_EST :: u32(18)
+SYM_HASH_PRESIZE_MIN_DECLS :: u32(64)
+MODULE_REGISTRATION_MIN_SYMBOLS :: 64
+
+Module_Registration :: struct {
+	module_index:     Module_Id,
+	symbol_count:     u32,
+	estimated_count:  u32,
+	next_symbol:      u32,
+	last_file:        File_Id,
+	last_token:       u32,
+	declares_builtin: bool,
+	has_duplicates:   bool,
+	skip_body_range:  bool,
+}
+
+@(private = "file")
+Registration_Wave :: struct {
+	program:     ^Program,
+	modules:     []Module_Registration,
+	next_module: Atomic(u32),
+}
+
+// Pass 1 registers the top-level declarations of each file. A workspace uses the same pass.
+register_declarations :: proc(p: ^Program) {
+	#if target.OS == .Linux {
+		pages: Declaration_Pages
+		worker, started := start_declaration_pages(p, &pages)
+		register_modules(p)
+		if started {
+			handles := [worker]
+			profile_join(p.native_profile, .Check, handles, first_job = PAGE_WORKER_SLOT)
+		}
+	} else {
+		register_modules(p)
+	}
+}
+
+@(private = "file")
+register_modules :: proc(p: ^Program) {
+	parallel     := p.thread_count >= 2 && !p.parallel_mode && p.arena != nil
+	module_count := int(p.module_count)
+	plans: [CAP_MODULES]Module_Registration = ---
+	index := 0
+
+	for index < module_count {
+		if p.table_full do return
+		count        := 0
+		symbol_count := 0
+
+		// A module needs an adjacent candidate because a serial module can change the next symbol index.
+		if parallel && index + 1 < module_count && module_registration_candidate(&p.modules[index + 1]) {
+			for index + count < module_count {
+				plan         := plan_module_registration(p, Module_Id(index + count)) or_break
+				plans[count]  = plan
+				count        += 1
+				symbol_count += int(plan.symbol_count)
+			}
+		}
+
+		// Register the first ineligible module once, without trying to plan it again.
+		serial_end := min(module_count, index + count + 1)
+		if count > 1 && symbol_count >= MODULE_REGISTRATION_MIN_SYMBOLS &&
+		register_module_wave(p, plans[:count], symbol_count) {
+			index += count
+		}
+
+		for index < serial_end {
+			if p.table_full do return
+			register_module_serial(p, Module_Id(index))
+			index += 1
+		}
+	}
+}
+
+@(private = "file")
+register_module_serial :: proc(p: ^Program, module_index: Module_Id) {
+	module := &p.modules[module_index]
+	if module.is_intrinsics do return
+	estimated_tokens := u32(0)
+
+	for file_index in module.first_file..<module.first_file + module.file_count {
+		estimated_tokens += u32(len(p.files[file_index].ast.tokens))
+	}
+
+	estimated_count := estimated_tokens / TOKENS_PER_DECL_EST
+	if estimated_count > SYM_HASH_PRESIZE_MIN_DECLS {
+		module_reserve_sym_hash(p, module_index, estimated_count)
+	}
+
+	for file_index in module.first_file..<module.first_file + module.file_count {
+		if p.table_full do return
+		register_file_decls(p, module_index, File_Id(file_index))
+	}
+}
+
+@(private = "file")
+module_registration_candidate :: proc(module: ^Module_Info) -> bool {
+	// The loader's base and platform modules have non-procedure declarations or special registration.
+	return !module.is_intrinsics && !module.implicit && module.collection != "base" && module.file_count != 0 &&
+	module.symbol_count == 0 && len(module.sym_hash) == 0
+}
+
+@(private = "file")
+plan_module_registration :: proc(p: ^Program, module_index: Module_Id) -> (Module_Registration, bool) #no_bounds_check {
+	module := &p.modules[module_index]
+	if !module_registration_candidate(module) do return {}, false
+	count := u32(0)
+	estimated_tokens := u32(0)
+
+	for file_index in module.first_file..<module.first_file + module.file_count {
+		file := &p.files[file_index]
+		if file.origin_file != File_Id(file_index) || file.module_index != module_index do return {}, false
+		estimated_tokens += u32(len(file.ast.tokens))
+		chunks      := file.prepared_procedures
+		declaration := file.ast.nodes[file.ast.root].a
+
+		for declaration != parser.NO_NODE {
+			if len(chunks) != 0 && declaration == chunks[0][0].declaration {
+				records    := chunks[0]
+				count      += u32(len(records))
+				declaration = file.ast.nodes[records[len(records) - 1].declaration].next
+				chunks      = chunks[1:]
+				continue
+			}
+			node := &file.ast.nodes[declaration]
+			if node.kind != .Decl_Import {
+				if !plain_procedure(node) do return {}, false
+				count += 1
+			}
+			declaration = node.next
+		}
+	}
+
+	return Module_Registration {
+		.module_index,
+		symbol_count    = count,
+		estimated_count = estimated_tokens / TOKENS_PER_DECL_EST,
+	}, count != 0
+}
+
+@(private = "file")
+register_module_wave :: proc(p: ^Program, plans: []Module_Registration, symbol_count: int) -> bool {
+	end_symbol := int(p.symbol_count) + symbol_count
+	if end_symbol > CAP_SYMBOLS do return false
+	mark         := memory.arena_mark(p.arena)
+	first_symbol := p.symbol_count
+
+	for &plan, index in plans {
+		module_reserve_sym_hash(p, plan.module_index, max(plan.symbol_count, plan.estimated_count))
+		if u32(len(p.modules[plan.module_index].sym_hash)) < plan.symbol_count * MODULE_SLOTS_PER_SYMBOL {
+			for previous in plans[:index + 1] do p.modules[previous.module_index].sym_hash = nil
+
+			memory.arena_reset(p.arena, mark)
+			return false
+		}
+		plan.next_symbol = first_symbol
+		first_symbol    += plan.symbol_count
+	}
+
+	program_table_commit_range(p, .Symbols, 0, end_symbol)
+	wave         := Registration_Wave {program = p, modules = plans}
+	worker_count := min(int(p.thread_count), min(len(plans), int(MAX_COMPILER_THREADS)))
+	handles: [MAX_COMPILER_THREADS]threads.Thread
+	spawned := 0
+
+	for slot in 1..<worker_count {
+		worker, started := profile_spawn(p.native_profile, spawned, slot, registration_worker_entry, rawptr(&wave))
+		if started {
+			handles[spawned] = worker
+			spawned         += 1
+		}
+	}
+
+	main_start := profile_time(p.native_profile)
+	registration_worker_run(&wave)
+	profile_join(p.native_profile, .Check, handles[:spawned], main_start)
+
+	p.symbol_count = u32(end_symbol)
+
+	for plan in plans {
+		module := &p.modules[plan.module_index]
+		if plan.declares_builtin do p.declares_builtin_type_name = true
+		program_set_place(p, plan.last_file, plan.last_token)
+		record_procedure_run(&p.plain_procedures, module.first_symbol, plan.next_symbol)
+		if !plan.skip_body_range do record_procedure_run(&p.small_body_roots, module.first_symbol, plan.next_symbol)
+		if plan.has_duplicates do report_duplicate_procedures(p, module, module.first_symbol, plan.next_symbol)
+	}
+
+	return true
+}
+
+@(private = "file")
+registration_worker_entry :: proc "contextless" (raw: rawptr) {
+	push_context () {
+		registration_worker_run((^Registration_Wave)(raw))
+	}
+}
+
+@(private = "file")
+registration_worker_run :: proc(wave: ^Registration_Wave) {
+	p := wave.program
+
+	for {
+		index := wave.next_module.add(1, .Relaxed)
+		if int(index) >= len(wave.modules) do return
+		plan       := &wave.modules[index]
+		module     := &p.modules[plan.module_index]
+		end_symbol := plan.next_symbol + plan.symbol_count
+
+		for file_index in module.first_file..<module.first_file + module.file_count {
+			register_file_decls(p, plan.module_index, File_Id(file_index), plan)
+		}
+
+		assert(plan.next_symbol == end_symbol)
+	}
+}

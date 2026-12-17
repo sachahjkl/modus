@@ -1,0 +1,41 @@
+#module ir
+
+#import "../checker"
+
+// Keep intermediate magnitudes in SSA. Only the leaves and the destination need record storage.
+lower_quantity :: proc(lower: ^Lowerer, node: u32) -> Value_Id {
+	p       := lower.program
+	file    := &p.files[lower.file_index]
+	base    := lower.scalar_levels.count
+	current := node
+
+	for file.ast.nodes[current].kind == .Expr_Binary && checker.type_is_quantity(p, file.node_types[current]) {
+		if !lower_push(lower, &lower.scalar_levels, current) {
+			lower.scalar_levels.count = base
+			return NO_VALUE
+		}
+		current = file.ast.nodes[current].a
+	}
+
+	operand := file.node_types[current]
+	value   := NO_VALUE
+	if checker.type_is_quantity(p, operand) {
+		address := lower_value_copy(lower, current, operand)
+		if !lower.failed do value = lower_load(lower, address, .Float_64, 0)
+	} else if type_is_int128(p, operand) {
+		low, high := lower_expr_i128(lower, current, operand)
+		if !lower.failed do value = lower_i128_to_float(lower, low, high, checker.type_is_signed(p, operand), checker.TYPE_F64)
+	} else {
+		value = lower_convert(lower, lower_expr_scalar(lower, current), operand, checker.TYPE_F64)
+	}
+
+	for lower.scalar_levels.count > base {
+		lower.scalar_levels.count -= 1
+		if lower.failed do continue
+		level := file.ast.nodes[lower.scalar_levels.items[lower.scalar_levels.count]]
+		right := lower_quantity(lower, level.b)
+		if !lower.failed do value = lower_arithmetic(lower, file.ast.tokens[level.token].kind, .Float_64, true, value, right, level.token)
+	}
+
+	return value
+}

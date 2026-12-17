@@ -78,13 +78,16 @@ platform_environ_list :: proc(allocator: Allocator, location: Source_Place) -> (
 	list := collections.array_make(string, 32, allocator, location)
 	defer collections.destroy(&list, location)
 
-	offset := 0
+	offset   := 0
 	fail_err := Error.None
+
 	for block[offset] != 0 {
 		entry_start := offset
+
 		for block[offset] != 0 {
 			offset += 1
 		}
+
 		entry_len := offset - entry_start
 		if entry_len > 0 {
 			decoded, dec_err := windows_utf16_decode(([^]u16)(block)[entry_start:offset], allocator, location)
@@ -101,20 +104,5 @@ platform_environ_list :: proc(allocator: Allocator, location: Source_Place) -> (
 		offset += 1
 	}
 
-	items := collections.to_slice(&list)
-	if fail_err != .None {
-		for item in items do memory.free(item, allocator, location)
-		return nil, fail_err
-	}
-	if len(items) == 0 do return nil, .None
-
-	result, slice_err := memory.make_slice_non_zeroed(string, len(items), allocator, location)
-	if slice_err != .None {
-		for item in items do memory.free(item, allocator, location)
-		return nil, allocator_error_to_os_error(slice_err)
-	}
-	for index in 0 ..< len(items) {
-		result[index] = items[index]
-	}
-	return result, .None
+	return finish_string_list(collections.to_slice(&list), fail_err, allocator, location)
 }

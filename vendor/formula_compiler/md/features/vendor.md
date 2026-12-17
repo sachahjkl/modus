@@ -1,6 +1,6 @@
 # Vendored inputs of a project
 
-Status: **Decided on 2026-12-10 (the owner approved the design in a session). Steps 1 to 5 (`std:encoding/lex`, `std:hash/tree`, `std:vendor`, `std:net/git`, `std:vendor/fetch`, `formula vendor add|update|sync|check|list|hash|remove`, and `BASE_CONTRACT` / `library/base_contract.fm`) landed on 2026-12-11; step 6 (Modus migration) remains in modus.** It replaces "The sources that a project does not own" of [modules.md](modules.md), `--pins` and `formula pins`.
+Status: **All six steps landed on 2026-12-11.** This design replaces "The sources that a project does not own" of [modules.md](modules.md), `--pins` and `formula pins`.
 
 ## Purpose
 
@@ -15,6 +15,8 @@ A project names each source that it does not own, keeps an exact copy of it, and
 
 ## The layout of a project
 
+Git records whether a regular file is executable. Nix includes that bit in the archive hash, but MODTREEC v3 hashes only paths and contents. Extract executable files with mode `0755` on Linux. Ignore special permission bits and archive ownership.
+
 ```
 project/
   lexicon.lex      what the project takes, and from where
@@ -28,6 +30,46 @@ project/
 - **The root of a project is the nearest folder above the root source module that holds `lexicon.lex`**, as `go.mod` and `Cargo.toml` mark a project. A compile with no such folder has no project and no inputs: it builds as before.
 - **The folder is `vendor/`, not `modules/`.** In formula a module is the binary, and its source is a source module ([modules.md](modules.md), "The terms"). `vendor/` is the word of Go, Cargo and PHP for a committed copy.
 - **The project commits `vendor/`.** A clone builds with no network, and a review sees each changed line of an input. A project that does not commit it runs `formula vendor sync` after a clone.
+
+## Project templates
+
+`formula init mon_app` creates a minimal program. Explicit `--template minimal` selects the same
+offline template. `--template ui` adds a small interactive form built entirely from the
+[standard widgets](ui.md) and their native window host. It shares the minimal template's
+empty manifests. Both work from the compiler distribution without a package fetch.
+`--template trame` adds a pinned Trame release through the same operation as
+`formula vendor add trame github:sachahjkl/trame@<version>`. All templates write `src/main.fm`,
+`lexicon.lex` and `pins.lex`. Stage the new project beside its destination and refuse to replace
+existing files. Adding Trame to an existing project never creates or replaces its entry point.
+
+With `--source <checkout>`, take the local Git HEAD through `vendor_add_local`. The project records
+the upstream and commit, never the machine's directory. This is also the release test for a Trame
+candidate before the public tag exists.
+
+The Trame release owns `templates/formula/main.fm`. Copy its bytes without evaluating a generator.
+It declares `#module main`, imports `trame:platform` and displays a pixel buffer. It needs no Nix,
+Rust, native Trame archive or image decoder. The application owns its event loop. With `--smoke`
+it must present a frame and exit, reporting failure if opening the window or presenting fails.
+
+The dependency root can supply `collections.lex`, a data record:
+
+```lex
+{ root = "src", collections = { vendor = "vendor" } }
+```
+
+Resolve the consumer's input name to `root` inside the verified tree. Resolve the other collections
+only for imports originating in that tree. Two packages can thus use `vendor:` without exposing
+private imports to each other or the caller. Reject absolute paths, escapes and missing directories.
+Without a descriptor the input folder itself is the root. Keep the whole tree under its original
+pin: fetching only `src` loses both the template and the sibling `vendor` folder. This rule belongs
+to the loader, so `check`, `build`, `run` and the editor agree even without `init`.
+
+The release test starts in an empty folder. Run `formula init mon_app --template trame`, then
+`formula run mon_app/src main -- --smoke` with a virtual display and no network. Repeat with an
+existing project and `vendor add`. A successful build alone misses unresolved Linux imports:
+in 0.20.0 the static ELF reaches the trap in `emit_foreign_stub` on `getenv` in
+`platform.choose_backend`. System imports must resolve for both `build` and `run`; an unresolved
+import must fail at build time. Keep programs without system imports independent of a system linker.
 
 ## The files
 
@@ -97,6 +139,12 @@ With no input `std`, `std:` is the library that the compiler installed. With one
 
 ## The inputs of an input
 
+Modus computes its catalog in a Lex `let` expression. Its final `lexicon` declares literal inputs.
+Only the read-only transitive check can project this record. It balances the bindings, subjects and
+outputs without executing them. It parses the complete inputs with the data reader. A computed input,
+duplicate field, malformed delimiter or trailing expression fails the check. Never write a projection
+back to an input: doing so loses its catalog. The project's own manifest and all pins remain data.
+
 **One copy for each name, which the project chooses.** The names of the inputs are one flat set, as a parent of modus decides for its sub-lexicons. No solver.
 
 - **A missing input**: when `vendor/raylib/lexicon.lex` takes `json` and the project names none, `formula vendor check` fails with the command that adds it, from the source in the lexicon of `raylib`.
@@ -120,6 +168,8 @@ With no input `std`, `std:` is the library that the compiler installed. With one
 - **The fetch**: `std:net/git` reads the references of a repository over the smart HTTP of git (`info/refs`, packet lines) to turn a branch or a tag into a commit, with no clone. The tree comes as an archive (`/archive/<commit>.tar.gz` on GitHub), unpacked, then hashed: a tree that is not the hash that the pin records is refused. An update records the new hash that it computed.
 
 ## The modules of the library
+
+An offline generator uses `vendor_add_local` with the GitHub repository name, a checkout and a full commit ID. Git reads the commit, not the index or the working files. The checkout can be a linked worktree. Disable lazy object fetches: a missing object is an error. Give the archive a wrapper directory so a tree with one folder keeps that folder. The local and downloaded archives share extraction, hashing and manifest updates. Only the GitHub source and revision belong in the project.
 
 | Module | What |
 |---|---|
@@ -154,7 +204,7 @@ Each step is one landing, with its tests and the full suite.
 3. `formula vendor check`, `list`, `hash` and `remove`; `formula pins` goes; the hook runs `check`. Done on 2026-12-11 (`library/vendor/commands.fm`, `src/commands/vendor.fm`).
 4. `std:net/git`, `formula vendor add`, `update` and `sync`. Done on 2026-12-11 (`library/net/git/git.fm`, `library/vendor/fetch/fetch.fm`, `src/commands/vendor.fm`).
 5. `std` as an input, with `BASE_CONTRACT` and `base_contract.fm`. Done on 2026-12-11 (`library/base_contract.fm`, `base:runtime.BASE_CONTRACT`, `src/checker/loader.fm`).
-6. Modus vendors `std` and builds its modules with `std:binary/modus` (step 5 of [../infrastructure/backends.md](../infrastructure/backends.md), landing 7), in place of its own writer.
+6. Modus vendors `std` and uses `std:binary/modus` to write modules. Done in Modus commit `90c1a4937`.
 
 ## The test that breaks this design
 

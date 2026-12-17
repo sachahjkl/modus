@@ -1,0 +1,290 @@
+#module commands
+
+#import "std:devenv/editorconfig"
+#import "std:hash"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:threads"
+#import "../checker"
+
+@(private)
+Fmt_Run :: struct {
+	configuration: editorconfig.Cache,
+	pool:        ^Fmt_Pool,
+	mode:        Fmt_Mode,
+	streams:     Streams,
+	all_ok:      bool,
+	any_changed: bool,
+}
+
+@(private)
+Fmt_Mode :: enum {
+	Preview,
+	Check,
+	Write,
+}
+
+@(private)
+Fmt_Status :: enum {
+	Retry,
+	Cannot_Read,
+	Cannot_Format,
+	Unmatched_Directive,
+	Ready,
+}
+
+@(private = "file")
+Fmt_File_Result :: struct {
+	status:      Fmt_Status,
+	formatted:   string,
+	source_hash: u64,
+	changed:     bool,
+}
+
+@(private = "file")
+Fmt_Job :: struct {
+	path:   string,
+	style:  Fmt_Style,
+	result: Fmt_File_Result,
+}
+
+@(private = "file")
+Fmt_Worker :: struct {
+	pool:   ^Fmt_Pool,
+	thread: threads.Thread,
+	start:  sync.Sema,
+}
+
+@(private = "file")
+FMT_MAX_WORKERS :: 64
+
+@(private = "file")
+FMT_JOBS_PER_WORKER :: 4
+
+@(private)
+Fmt_Pool :: struct {
+	workers:    [FMT_MAX_WORKERS]Fmt_Worker,
+	jobs:       [FMT_MAX_WORKERS * FMT_JOBS_PER_WORKER]Fmt_Job,
+	path_arena: memory.Growing_Arena,
+	requested:  int,
+	spawned:    int,
+	count:      int,
+	next:       Atomic(int),
+	done:       sync.Sema,
+	stopping:   bool,
+	mode:       Fmt_Mode,
+}
+
+@(private = "file")
+fmt_prepare_file :: proc(arena: ^memory.Arena, path: string, style: Fmt_Style, fingerprint: bool = false) -> Fmt_File_Result {
+	raw := checker.sys_read_file(arena, path) or_else nil
+	if raw == nil do return { status = .Cannot_Read }
+	source := transmute(string) raw
+	formatted, status := format_source(arena, source, style)
+	if status != .Ready do return { .status }
+	result := Fmt_File_Result {status = .Ready, .formatted, changed = formatted != source}
+	if fingerprint && result.changed do result.source_hash = hash.xxh3_64(raw)
+	return result
+}
+
+@(private)
+fmt_file_error :: proc(streams: Streams, message: string, path: string) {
+	command_error(streams, {problem = .Operation, detail = message, subject = path})
+}
+
+@(private = "file")
+fmt_publish_file :: proc(arena: ^memory.Arena, path: string, result: Fmt_File_Result, run: ^Fmt_Run) -> bool {
+	switch result.status {
+	case .Retry:
+		return false
+	case .Cannot_Read:
+		fmt_file_error(run.streams, "cannot read file: ", path)
+		return false
+	case .Cannot_Format:
+		fmt_file_error(run.streams, "cannot format file without changing tokens: ", path)
+		return false
+	case .Unmatched_Directive:
+		fmt_file_error(run.streams, "unmatched format directive: ", path)
+		return false
+	case .Ready:
+	}
+	switch run.mode {
+	case .Check:
+		if result.changed {
+			run.any_changed = true
+			artifact(run.streams, path)
+			artifact(run.streams, "\n")
+		}
+	case .Write:
+		if result.changed && !checker.sys_write_file(arena, path, transmute([]u8) result.formatted, false) {
+			fmt_file_error(run.streams, "cannot write file: ", path)
+			return false
+		}
+	case .Preview:
+		artifact(run.streams, result.formatted)
+	}
+	return true
+}
+
+@(private)
+fmt_process_file :: proc(arena: ^memory.Arena, path: string, style: Fmt_Style, run: ^Fmt_Run) -> bool {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+
+	result := fmt_prepare_file(arena, path, style)
+	return fmt_publish_file(arena, path, result, run)
+}
+
+@(private = "file")
+fmt_worker_batch :: proc(pool: ^Fmt_Pool, arena: ^memory.Arena, temp_arena: ^memory.Growing_Arena) {
+	allocator := os.heap_allocator()
+
+	for {
+		index := pool.next.add(1, .Relaxed)
+		if index >= pool.count do return
+		job    := &pool.jobs[index]
+		result := fmt_prepare_file(arena, job.path, job.style, pool.mode == .Write)
+		if result.status == .Ready && (pool.mode == .Preview || (pool.mode == .Write && result.changed)) {
+			formatted, err := strings.clone(result.formatted, allocator)
+			if err == .None {
+				result.formatted = formatted
+			} else {
+				result = Fmt_File_Result {}
+			}
+		} else {
+			result.formatted = ""
+		}
+		job.result = result
+		memory.arena_clear(arena)
+		memory.growing_arena_clear(temp_arena)
+	}
+}
+
+@(private = "file")
+fmt_worker_run :: proc(worker: ^Fmt_Worker, temp_arena: ^memory.Growing_Arena) {
+	arena, reserved := os.arena_reserve(COMMAND_ARENA_RESERVE)
+	defer os.arena_release(arena)
+
+	for {
+		sync.sema_wait(&worker.start)
+		if worker.pool.stopping do return
+		if reserved do fmt_worker_batch(worker.pool, &arena, temp_arena)
+		sync.sema_post(&worker.pool.done)
+	}
+}
+
+@(private = "file")
+fmt_worker_entry :: proc "contextless" (raw: rawptr) {
+	push_context () {
+		temp_arena := memory.growing_arena_make(os.page_allocator())
+		push_context (allocator = os.heap_allocator(), temp_allocator = memory.growing_arena_allocator(&temp_arena)) {
+			fmt_worker_run((^Fmt_Worker)(raw), &temp_arena)
+		}
+		memory.growing_arena_destroy(&temp_arena)
+	}
+}
+
+@(private)
+fmt_stop_pool :: proc(pool: ^Fmt_Pool) {
+	pool.stopping = true
+
+	for &worker in pool.workers[:pool.spawned] {
+		sync.sema_post(&worker.start)
+	}
+
+	for &worker in pool.workers[:pool.spawned] {
+		_ = threads.thread_join(&worker.thread)
+	}
+
+	memory.growing_arena_destroy(&pool.path_arena)
+}
+
+@(private = "file")
+fmt_start_pool :: proc(pool: ^Fmt_Pool) {
+	for index in 0..<min(pool.requested, pool.count) {
+		worker       := &pool.workers[index]
+		worker.pool   = pool
+		thread       := threads.thread_spawn(fmt_worker_entry, rawptr(worker)) or_break
+		worker.thread = thread
+		pool.spawned += 1
+	}
+
+	if pool.spawned == 0 do pool.requested = 0
+}
+
+// All reads finish before any write. Aliases had identical bytes before the batch.
+// A matching hash asks for a serial retry, even if the files only share a hash.
+@(private = "file")
+fmt_must_retry :: proc(jobs: []Fmt_Job, index: int, mode: Fmt_Mode) -> bool {
+	result := jobs[index].result
+	if result.status == .Retry do return true
+	if mode != .Write || !result.changed do return false
+
+	for prior in jobs[:index] {
+		if prior.result.status == .Retry do return true
+		if prior.result.changed && prior.result.source_hash == result.source_hash do return true
+	}
+
+	return false
+}
+
+@(private)
+fmt_flush_files :: proc(arena: ^memory.Arena, run: ^Fmt_Run) {
+	pool := run.pool
+	if pool.count == 0 do return
+	defer {
+		pool.count = 0
+		memory.growing_arena_clear(&pool.path_arena)
+	}
+
+	if pool.count > 1 {
+		if pool.spawned == 0 do fmt_start_pool(pool)
+		pool.next.store(0, .Relaxed)
+
+		active := min(pool.spawned, pool.count)
+
+		for &worker in pool.workers[:active] {
+			sync.sema_post(&worker.start)
+		}
+
+		for _ in 0..<active {
+			sync.sema_wait(&pool.done)
+		}
+	}
+
+	jobs := pool.jobs[:pool.count]
+
+	for &job, index in jobs {
+		mark := memory.arena_mark(arena)
+		ok   := false
+		if fmt_must_retry(jobs, index, run.mode) {
+			ok = fmt_process_file(arena, job.path, job.style, run)
+		} else {
+			ok = fmt_publish_file(arena, job.path, job.result, run)
+		}
+		if !ok do run.all_ok = false
+		if len(job.result.formatted) > 0 {
+			memory.free(transmute([]u8) job.result.formatted, os.heap_allocator())
+		}
+		memory.arena_reset(arena, mark)
+	}
+}
+
+@(private)
+fmt_queue_file :: proc(arena: ^memory.Arena, path: string, run: ^Fmt_Run) -> bool {
+	style := fmt_resolve_style(arena, path, run)
+	pool  := run.pool
+	if pool == nil || pool.requested <= 1 do return fmt_process_file(arena, path, style, run)
+
+	saved, ok := memory.growing_arena_clone_string(&pool.path_arena, path)
+	if !ok {
+		fmt_flush_files(arena, run)
+		return fmt_process_file(arena, path, style, run)
+	}
+	pool.jobs[pool.count] = Fmt_Job {path = saved, .style}
+	pool.count += 1
+	if pool.count == pool.requested * FMT_JOBS_PER_WORKER do fmt_flush_files(arena, run)
+	return true
+}

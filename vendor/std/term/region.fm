@@ -42,13 +42,14 @@ Region_Stream :: enum u8 {
 
 // How a region draws.
 Region_Options :: struct {
-	render:            Region_Render,
-	user_data:         rawptr,
-	frames_per_second: int,           // 0 or more than 30 for 30
-	manual:            bool,          // no thread: the caller calls `region_tick`, as a test does
-	stream:            Region_Stream, // the standard stream it draws on; its capabilities and width are detected
-	writer:            io.Writer,     // instead of stream, a writer of the caller, as the fake terminal of a test
-	capabilities:      Capabilities,  // the capabilities of writer
+	render:    Region_Render,
+	user_data: rawptr,
+	frames_per_second: int, // 0 or more than 30 for 30
+	manual:       bool, // no thread: the caller calls `region_tick`, as a test does
+	stream:       Region_Stream, // the standard stream it draws on; its capabilities and width are detected
+	writer:       io.Writer, // instead of stream, a writer of the caller, as the fake terminal of a test
+	capabilities: Capabilities, // the capabilities of writer, or of stream when use_provided_capabilities is true
+	use_provided_capabilities: bool, // skip detection on stream; the width still follows resizes
 }
 
 // A live region. Start it with `region_start`, stop it with `region_stop`;
@@ -57,10 +58,10 @@ Region :: struct {
 	options:      Region_Options,
 	capabilities: Capabilities,
 	writer:       io.Writer,
-	file:         os.File,            // the standard stream, when the region draws on one
+	file:         os.File, // the standard stream, when the region draws on one
 	stream:       os.Standard_Stream, // that stream, whose width the region reads at each tick
-	active:       bool,               // the output is a terminal: the region draws
-	guarded:      bool,               // it hid the cursor of a standard stream: a signal shows it again
+	active:       bool, // the output is a terminal: the region draws
+	guarded:      bool, // it hid the cursor of a standard stream: a signal shows it again
 	lock:         sync.Mutex,
 	frame:        strings.Builder, // the text that the render procedure writes on a tick
 	shown:        strings.Builder, // the lines on the screen
@@ -91,20 +92,19 @@ BELOW_CLEAR :: "\r\x1b[J"
 // terminal. The allocator holds the lines of the region; the thread of the
 // region uses it, so it must allow that (`os.heap_allocator` does).
 region_start :: proc(region: ^Region, options: Region_Options, allocator: Allocator = context.allocator, location := #caller_location) {
-	region^ = Region{options = options, location = location}
+	region^ = Region {options = options, location = location, capabilities = options.capabilities}
 	if io.Stream(options.writer).procedure == nil {
 		region.stream = .Output if options.stream == .Output else .Error
-		region.file = os.stdout if options.stream == .Output else os.stderr
+		region.file   = os.stdout if options.stream == .Output else os.stderr
 		region.writer = os.file_to_writer(&region.file)
-		region.capabilities = detect(region.stream)
+		if !options.use_provided_capabilities do region.capabilities = detect(region.stream)
 	} else {
 		region.writer = options.writer
-		region.capabilities = options.capabilities
 	}
-	region.active = region.capabilities.terminal && options.render != nil
-	region.frame = strings.builder_make(0, allocator, location)
-	region.shown = strings.builder_make(0, allocator, location)
-	region.update = strings.builder_make(0, allocator, location)
+	region.active  = region.capabilities.terminal && options.render != nil
+	region.frame   = strings.builder_make(0, allocator, location)
+	region.shown   = strings.builder_make(0, allocator, location)
+	region.update  = strings.builder_make(0, allocator, location)
 	region.started = temporal.monotonic_now()
 	if !region.active do return
 	_, _ = io.write_string(region.writer, CURSOR_HIDE)
@@ -121,9 +121,10 @@ region_start :: proc(region: ^Region, options: Region_Options, allocator: Alloca
 @(private = "file")
 region_thread :: proc(data: rawptr) {
 	region := (^Region)(data)
-	rate := region.options.frames_per_second
+	rate   := region.options.frames_per_second
 	if rate <= 0 || rate > MAXIMUM_FRAMES_PER_SECOND do rate = MAXIMUM_FRAMES_PER_SECOND
 	period := temporal.Second / temporal.Duration(rate)
+
 	for region.stopping.load(.Acquire) == 0 {
 		region_tick(region, temporal.monotonic_since(region.started))
 		_ = sync.futex_wait_with_timeout(&region.stopping, 0, period)
@@ -147,15 +148,17 @@ update_add_count :: proc(region: ^Region, prefix: string, count: int, final: str
 @(private = "file")
 update_add_line :: proc(region: ^Region, line: string) {
 	limit := region.capabilities.width - 1 if region.capabilities.width > 1 else 0
-	_ = style.write_cut(line, limit, strings.builder_to_writer(&region.update))
+	_      = style.write_cut(line, limit, strings.builder_to_writer(&region.update))
 }
 
 @(private = "file")
 next_line :: proc "contextless" (text: string, position: ^int) -> (line: string, ok: bool) {
 	if position^ > len(text) do return "", false
 	start := position^
-	end := start
+	end   := start
+
 	for end < len(text) && text[end] != '\n' do end += 1
+
 	position^ = end + 1
 	return text[start:end], true
 }
@@ -198,15 +201,16 @@ region_tick :: proc(region: ^Region, elapsed: temporal.Duration) {
 	if len(frame) > 0 && frame[len(frame) - 1] == '\n' do frame = frame[:len(frame) - 1]
 	shown := strings.to_string(&region.shown)
 	if frame == shown do return
-	count := lines_of(frame)
+	count       := lines_of(frame)
 	shown_count := region.shown_count
 
 	update_add(region, SYNCHRONIZED_BEGIN)
 	// The line of the cursor; the lines that stay the same are never written again.
-	cursor := max(shown_count - 1, 0)
+	cursor         := max(shown_count - 1, 0)
 	frame_position := 0
 	shown_position := 0
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		line, _ := next_line(frame, &frame_position)
 		if index < shown_count {
 			old_line, _ := next_line(shown, &shown_position)
@@ -218,12 +222,14 @@ region_tick :: proc(region: ^Region, elapsed: temporal.Duration) {
 			// Down over the lines on the screen, then new lines below them.
 			existing := min(index, shown_count - 1) - cursor
 			if existing > 0 do update_add_count(region, "\x1b[", existing, "B")
-			for _ in 0 ..< index - max(cursor, shown_count - 1) do update_add(region, "\n")
+
+			for _ in 0..<index - max(cursor, shown_count - 1) do update_add(region, "\n")
 		}
 		cursor = index
 		update_add(region, LINE_CLEAR)
 		update_add_line(region, line)
 	}
+
 	if count < shown_count {
 		// Clear the lines that the frame no longer has, then rest on its last line.
 		if cursor < count {
@@ -247,9 +253,10 @@ region_tick :: proc(region: ^Region, elapsed: temporal.Duration) {
 // Writes the lines of the region again from the start of the line of the cursor.
 @(private = "file")
 update_redraw :: proc(region: ^Region) {
-	shown := strings.to_string(&region.shown)
+	shown    := strings.to_string(&region.shown)
 	position := 0
-	for index in 0 ..< region.shown_count {
+
+	for index in 0..<region.shown_count {
 		line, _ := next_line(shown, &position)
 		if index > 0 do update_add(region, "\n")
 		update_add_line(region, line)

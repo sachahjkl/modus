@@ -1,0 +1,653 @@
+#module ui
+
+#import "std:collections"
+#import "std:memory"
+#import "std:sort"
+#import "std:strings"
+#import "std:text/unicode"
+#import "std:text/utf8"
+
+// Each record precedes its removed and inserted bytes. The previous size
+// allows backward traversal without a separate index or alignment padding.
+Text_Edit :: struct {
+	previous_size, first, removed, inserted: int,
+	caret, anchor, end_caret: int,
+}
+
+// Optionally supply a borrowed UTF-8 buffer and its length. Offsets count bytes.
+// Set history_allocator and history_limit_bytes before editing. The defaults use
+// the context allocator and no limit. Keep allocators alive until text_field_destroy.
+// Only a failed text allocation prevents an edit and sets error.
+Text_Field :: struct {
+	buffer: []u8,
+	length, caret, anchor: int,
+	scroll, first_line:    int,
+	storage: collections.Array(u8),
+	history_allocator:   Allocator,
+	history_limit_bytes: int,
+	history: []u8,
+	history_start, undo_bytes, redo_bytes, last_size: int,
+	error:    memory.Allocator_Error,
+	goal_x:   int,
+	vertical: bool,
+	view_width, view_rows, caret_line, caret_end, visible_start, visible_x: int,
+	view_cache: ^Glyph_Cache,
+	view_face:  ^Typeface,
+}
+
+// Clears text, selection, history and scrolling. Keeps all storage for reuse.
+text_field_reset :: proc(field: ^Text_Field) {
+	field.storage.count = 0
+	field^ = Text_Field {
+		buffer = field.buffer, storage = field.storage, history = field.history,
+		history_allocator = field.history_allocator, history_limit_bytes = field.history_limit_bytes,
+	}
+}
+
+// Releases owned storage and forgets the borrowed buffer.
+text_field_destroy :: proc(field: ^Text_Field) {
+	memory.free(field.history, field.history_allocator)
+	collections.array_destroy(&field.storage)
+	field^ = {}
+}
+
+// Returns a view valid until the next edit, reset or destruction.
+value :: proc(field: ^Text_Field) -> string {
+	return transmute(string) field.buffer[:field.length]
+}
+
+@(private)
+editor_word :: proc(cluster: string) -> bool {
+	point, _ := utf8.decode_rune(cluster)
+	return point == '_' || unicode.is_letter(point) || unicode.is_digit(point)
+}
+
+// The forward iterator also gives the preceding boundary for contextual
+// clusters such as pairs of regional indicators.
+@(private)
+editor_step :: proc(text: string, offset: int, forward, words: bool) -> int {
+	// Only a backward word search can cross arbitrarily many empty rows.
+	base := 0
+	if forward {
+		base = offset
+	} else if !words && offset > 0 {
+		if text[offset - 1] >= 32 && text[offset - 1] < 127 && (offset == 1 || text[offset - 2] < 128) do return offset - 1
+		base = editor_start(text, offset - 1)
+	}
+	iterator := utf8.decode_grapheme_iterator_make(text[base:])
+	previous := base
+	in_word  := false
+
+	for iterator.byte_pos < len(text) - base {
+		cluster, position, _ := utf8.decode_grapheme_iterate(&iterator)
+		start := base + position.byte_index
+		if !forward && start >= offset do break
+		if words {
+			word   := editor_word(cluster)
+			first  := word && !in_word
+			in_word = word
+			if !first do continue
+		}
+		if forward && start > offset do return start
+		previous = start
+	}
+
+	if forward do return len(text)
+	return previous
+}
+
+@(private)
+history_write :: proc(field: ^Text_Field, offset: int, source: []u8) {
+	if len(source) == 0 do return
+	start := field.history_start + offset
+	if start >= len(field.history) do start -= len(field.history)
+	count := memory.bytes_copy(field.history[start:], source)
+	if count < len(source) do memory.bytes_copy(field.history, source[count:])
+}
+
+@(private)
+history_read :: proc(field: ^Text_Field, offset: int, destination: []u8) {
+	if len(destination) == 0 do return
+	start := field.history_start + offset
+	if start >= len(field.history) do start -= len(field.history)
+	count := memory.bytes_copy(destination, field.history[start:])
+	if count < len(destination) do memory.bytes_copy(destination[count:], field.history)
+}
+
+@(private)
+history_edit :: proc(field: ^Text_Field, offset: int) -> Text_Edit {
+	edit: Text_Edit
+	history_read(field, offset, (transmute([^]u8) & edit)[:size_of(Text_Edit)])
+	return edit
+}
+
+@(private)
+history_grow :: proc(field: ^Text_Field, capacity: int) -> bool {
+	old := len(field.history)
+	bytes, error := memory.resize_bytes(field.history, capacity, 1, field.history_allocator)
+	if error == .Mode_Not_Implemented {
+		bytes, error = memory.make_slice(u8, capacity, field.history_allocator)
+		if error != .None do return false
+		memory.bytes_copy(bytes, field.history)
+		memory.free(field.history, field.history_allocator)
+	}
+	if error != .None do return false
+	// Only a successful resize changes the wrap point.
+	if field.history_start != 0 do sort.rotate(bytes[:old], field.history_start)
+	field.history       = bytes
+	field.history_start = 0
+	return true
+}
+
+@(private)
+history_reserve :: proc(field: ^Text_Field, size: int) -> bool {
+	limit := field.history_limit_bytes
+	if size <= 0 || (limit != 0 && size > limit) do return false
+	required := field.undo_bytes + size
+	capacity := len(field.history)
+	if required <= capacity || capacity == limit && limit > 0 do return true
+	target := max(256, max(required, 2 * capacity))
+	if limit > 0 do target = min(target, limit)
+	if history_grow(field, target) do return true
+	// A small arena can fit the records but not the growth margin.
+	if required < target && history_grow(field, required) do return true
+	if size <= capacity do return true
+	return size < min(target, required) && history_grow(field, size)
+}
+
+@(private)
+history_record :: proc(field: ^Text_Field, edit: ^Text_Edit, insertion: string) -> bool {
+	field.redo_bytes = 0
+	size := size_of(Text_Edit) + edit.removed + edit.inserted
+	if !history_reserve(field, size) {
+		// Undo cannot cross an edit whose bytes were not saved.
+		field.history_start = 0
+		field.undo_bytes    = 0
+		field.last_size     = 0
+		return false
+	}
+
+	for field.undo_bytes > len(field.history) - size {
+		oldest := history_edit(field, 0)
+		drop   := size_of(Text_Edit) + oldest.removed + oldest.inserted
+		field.history_start = (field.history_start + drop) % len(field.history)
+		field.undo_bytes   -= drop
+	}
+
+	if field.undo_bytes > 0 do edit.previous_size = field.last_size
+	offset := field.undo_bytes + size_of(Text_Edit)
+	history_write(field, offset, field.buffer[edit.first:edit.first + edit.removed])
+	history_write(field, offset + edit.removed, transmute([]u8) insertion)
+	field.last_size   = size
+	field.undo_bytes += size
+	return true
+}
+
+@(private)
+editor_replace :: proc(state: ^Context, field: ^Text_Field, first, last: int, insertion: string, cut: bool = false) -> bool {
+	field.error = .None
+	if value(field)[first:last] == insertion {
+		field.caret  = last
+		field.anchor = last
+		return false
+	}
+
+	// Do not consume redo or invalidate a borrowed paste before the text fits.
+	required := field.length - (last - first) + len(insertion)
+	storage  := collections.Array(u8) {allocator = state.allocator}
+	if required < 0 {
+		field.error = .Out_Of_Memory
+	} else if required > len(field.buffer) {
+		field.error = collections.array_reserve(&storage, required)
+	}
+	if field.error != .None {
+		state.error = field.error
+		return false
+	}
+	if field.history_allocator.procedure == nil do field.history_allocator = state.allocator
+	edit     := Text_Edit {0, first, last - first, len(insertion), field.caret, field.anchor, 0}
+	recorded := history_record(field, &edit, insertion)
+	end      := first + len(insertion)
+	source   := transmute([]u8) insertion
+	if storage.capacity > 0 {
+		buffer := storage.data[:storage.capacity]
+		memory.bytes_copy(buffer, field.buffer[:first])
+		memory.bytes_copy(buffer[first:], source)
+		memory.bytes_copy(buffer[end:], field.buffer[last:field.length])
+		collections.array_destroy(&field.storage)
+		field.storage = storage
+		field.buffer  = buffer
+	} else if cut {
+		sort.rotate(field.buffer[first:field.length], last - first)
+		state.clipboard.copy = transmute(string) field.buffer[required:field.length]
+	} else if end <= last {
+		memory.bytes_copy(field.buffer[first:], source)
+		memory.bytes_copy(field.buffer[end:], field.buffer[last:field.length])
+	} else if recorded {
+		memory.bytes_copy(field.buffer[end:], field.buffer[last:field.length])
+		history_read(field, field.undo_bytes - len(insertion), field.buffer[first:end])
+	} else {
+		// The source can be part of the text or the cut bytes after it.
+		// Stage the extra bytes in the free tail before moving the suffix.
+		split := last - first
+		if uintptr(raw_data(source)) >= uintptr(raw_data(field.buffer)) + uintptr(field.length) {
+			memory.bytes_copy(field.buffer[first:], source[:split])
+			memory.bytes_copy(field.buffer[field.length:], source[split:])
+		} else {
+			memory.bytes_copy(field.buffer[field.length:], source[split:])
+			memory.bytes_copy(field.buffer[first:], source[:split])
+		}
+		if last < field.length do sort.rotate(field.buffer[last:required], field.length - last)
+	}
+	field.length = required
+	if field.storage.capacity > 0 do field.storage.count = field.length
+	// An insertion or deletion can join clusters across the edit.
+	field.caret = end
+	if end > 0 && end < required && (field.buffer[end] >= 128 || field.buffer[end - 1] >= 128 || field.buffer[end - 1] == '\r') {
+		start    := editor_start(value(field), end)
+		iterator := utf8.decode_grapheme_iterator_make(value(field)[start:])
+
+		for iterator.byte_pos < end - start {
+			_, _, _ = utf8.decode_grapheme_iterate(&iterator)
+		}
+
+		field.caret = start + iterator.byte_pos
+	}
+	if first <= field.visible_start do field.visible_start = 0
+	field.anchor = field.caret
+	if recorded {
+		edit.end_caret = field.caret
+		history_write(field, field.undo_bytes - field.last_size, (transmute([^]u8) & edit)[:size_of(Text_Edit)])
+	}
+	return true
+}
+
+@(private)
+editor_restore :: proc(field: ^Text_Field, redo: bool) -> bool {
+	if (redo && field.redo_bytes == 0) || (!redo && field.undo_bytes == 0) do return false
+	offset := field.undo_bytes if redo else field.undo_bytes - field.last_size
+	edit   := history_edit(field, offset)
+	size   := size_of(Text_Edit) + edit.removed + edit.inserted
+	offset += size_of(Text_Edit)
+	removed, inserted := edit.removed, edit.inserted
+	if redo {
+		offset += removed
+		field.undo_bytes += size
+		field.redo_bytes -= size
+		field.last_size   = size
+	} else {
+		removed, inserted = inserted, removed
+		field.undo_bytes -= size
+		field.redo_bytes += size
+		field.last_size   = edit.previous_size if field.undo_bytes > 0 else 0
+	}
+	memory.bytes_copy(field.buffer[edit.first + inserted:], field.buffer[edit.first + removed:field.length])
+	history_read(field, offset, field.buffer[edit.first:edit.first + inserted])
+	field.length += inserted - removed
+	if field.storage.capacity > 0 do field.storage.count = field.length
+	field.error  = .None
+	field.caret  = edit.end_caret if redo else edit.caret
+	field.anchor = edit.end_caret if redo else edit.anchor
+	if edit.first <= field.visible_start do field.visible_start = 0
+	return true
+}
+
+@(private)
+editor_start :: proc(text: string, offset: int) -> int {
+	return strings.last_index_byte(text[:offset], '\n') + 1
+}
+
+// The caret stops before either LF or CRLF. The next row starts after LF.
+@(private)
+editor_line :: proc(text: string, start: int) -> (stop, next: int) {
+	index := strings.index_byte(text[start:], '\n')
+	if index < 0 do return len(text), len(text) + 1
+	stop = start + index
+	next = stop + 1
+	if stop > start && text[stop - 1] == '\r' do stop -= 1
+	return stop, next
+}
+
+@(private)
+editor_position :: proc(field: ^Text_Field, start, stop, target: int, nearest: bool = false) -> (int, int) {
+	if target <= 0 do return start, 0
+	text     := value(field)
+	iterator := utf8.decode_grapheme_iterator_make(text[start:stop])
+	x        := 0
+
+	for iterator.byte_pos < stop - start {
+		previous := iterator.byte_pos
+		point    := text[start + previous]
+		advance: int
+		if point >= 32 && point < 127 && (start + previous + 1 == stop || text[start + previous + 1] < 128) {
+			table  := field.view_face if field.view_face != nil else &sans
+			advance = CELL_WIDTH if table == &mono else table.glyphs[point].advance
+			iterator.byte_pos += 1
+		} else {
+			cluster, _, _ := utf8.decode_grapheme_iterate(&iterator)
+			advance        = lookup_glyph(cluster, field.view_face, field.view_cache).advance
+		}
+		threshold := (advance + 1) / 2 if nearest else advance
+		if x + threshold > target do return start + previous, x
+		x += advance
+	}
+
+	return stop, x
+}
+
+@(private)
+editor_vertical :: proc(field: ^Text_Field, down: bool) {
+	text  := value(field)
+	start := editor_start(text, field.caret)
+	if !field.vertical {
+		field.goal_x   = text_width(text[start:field.caret], field.view_face, field.view_cache)
+		field.vertical = true
+	}
+	if down {
+		_, next := editor_line(text, start)
+		if next > len(text) do return
+		start = next
+	} else {
+		if start == 0 do return
+		start = editor_start(text, start - 1)
+	}
+	stop, _       := editor_line(text, start)
+	field.caret, _ = editor_position(field, start, stop, field.goal_x, true)
+}
+
+@(private)
+editor_valid :: proc(text: string, multiline: bool) -> bool {
+	if len(text) == 0 || !utf8.is_valid(text) do return false
+
+	for point, index in text {
+		if multiline {
+			if point == '\n' || point == '\t' do continue
+			if point == '\r' && index + 1 < len(text) && text[index + 1] == '\n' do continue
+		}
+		if point < 32 || (point >= 127 && point <= 159) || point == 0x2028 || point == 0x2029 do return false
+	}
+
+	return true
+}
+
+@(private)
+editor_input :: proc(state: ^Context, field: ^Text_Field, multiline: bool) -> bool {
+	event := state.event
+	text  := value(field)
+	first := min(field.caret, field.anchor)
+	last  := max(field.caret, field.anchor)
+	if event.kind == .Text || event.kind == .Paste {
+		state.consumed = true
+		if !editor_valid(event.text, multiline) do return false
+		field.vertical = false
+		return editor_replace(state, field, first, last, event.text)
+	}
+	if event.kind != .Key_Down || .Alt in event.modifiers || .Super in event.modifiers do return false
+	control  := .Ctrl in event.modifiers
+	vertical := event.key == .Up || event.key == .Down
+	if vertical && (!multiline || control) do return false
+	if event.key == .Enter && (!multiline || control) do return false
+	if !vertical do field.vertical = false
+	state.consumed = true
+	switch event.key {
+	case .Enter:
+		return editor_replace(state, field, first, last, "\n")
+	case .Up, .Down:
+		editor_vertical(field, event.key == .Down)
+	case .Home:
+		field.caret = editor_start(text, field.caret) if multiline && !control else 0
+	case .End:
+		if multiline && !control {
+			field.caret, _ = editor_line(text, field.caret)
+		} else {
+			field.caret = field.length
+		}
+	case .Left, .Right:
+		if (.Shift not_in event.modifiers) && (.Ctrl not_in event.modifiers) && first != last {
+			field.caret = first
+			if event.key == .Right do field.caret = last
+		} else {
+			field.caret = editor_step(text, field.caret, event.key == .Right, (.Ctrl in event.modifiers))
+		}
+	case .Delete, .Backspace:
+		if first == last {
+			if event.key == .Delete {
+				last = editor_step(text, last, true, (.Ctrl in event.modifiers))
+			} else {
+				first = editor_step(text, first, false, (.Ctrl in event.modifiers))
+			}
+		}
+		return editor_replace(state, field, first, last, "")
+	case:
+		if !control || (.Shift in event.modifiers && event.key != .Z) || event.repeated {
+			state.consumed = false
+			return false
+		}
+		switch event.key {
+		case .A:
+			field.anchor = 0
+			field.caret  = field.length
+		case .C, .X:
+			if first == last do return false
+			if event.key == .X {
+				return editor_replace(state, field, first, last, "", true)
+			}
+			state.clipboard.copy = text[first:last]
+		case .V:
+			state.clipboard.paste = true
+		case .Z, .Y:
+			return editor_restore(field, event.key == .Y || (.Shift in event.modifiers))
+		case:
+			state.consumed = false
+		}
+		return false
+	}
+	if (.Shift not_in event.modifiers) do field.anchor = field.caret
+	return false
+}
+
+@(private)
+editor_pointer :: proc(field: ^Text_Field, line, x: int, extend, double_click: bool) {
+	stop, _  := editor_line(value(field), line)
+	text     := value(field)[line:stop]
+	iterator := utf8.decode_grapheme_iterator_make(text)
+	left     := 0
+	start    := 0
+	in_word  := false
+
+	for iterator.byte_pos < len(text) {
+		cluster, position, _ := utf8.decode_grapheme_iterate(&iterator)
+		width := lookup_glyph(cluster, field.view_face, field.view_cache).advance
+		if double_click {
+			word := editor_word(cluster)
+			if word != in_word do start = position.byte_index
+			in_word = word
+			if x < left + width {
+				field.anchor = line + start
+				field.caret  = line + iterator.byte_pos
+
+				for iterator.byte_pos < len(text) {
+					next, _, _ := utf8.decode_grapheme_iterate(&iterator)
+					if editor_word(next) != word do break
+					field.caret = line + iterator.byte_pos
+				}
+
+				return
+			}
+		} else if x < left + (width + 1) / 2 {
+			iterator.byte_pos = position.byte_index
+			break
+		}
+		left += width
+	}
+
+	field.caret = line + iterator.byte_pos
+	if !extend do field.anchor = field.caret
+}
+
+@(private)
+editor_scroll :: proc(text: string, start, rows: int) -> int {
+	line := start
+
+	for remaining := rows; remaining < 0 && line > 0; remaining += 1 {
+		line = editor_start(text, line - 1)
+	}
+
+	for remaining := rows; remaining > 0; remaining -= 1 {
+		_, next := editor_line(text, line)
+		if next > len(text) do break
+		line = next
+	}
+
+	return line
+}
+
+// Anchor the viewport by byte offset. A wheel pass can leave the caret offscreen.
+@(private)
+editor_reveal :: proc(field: ^Text_Field, width, rows: int, multiline: bool) {
+	text := value(field)
+	field.view_width = width
+	field.view_rows  = rows
+	start := editor_start(text, field.caret) if multiline else 0
+	// Reuse the measured prefix while typing to the right of the viewport.
+	left, measured := field.visible_start, field.visible_x
+	if field.caret_line != start || left <= start || left > field.caret {
+		left, measured = start, 0
+	}
+	field.caret_line = start
+	stop := len(text)
+	if multiline {
+		stop, _   = editor_line(text, start)
+		earliest := editor_scroll(text, start, 1 - rows)
+		field.first_line = editor_start(text, min(start, max(earliest, field.first_line)))
+	} else {
+		field.first_line = 0
+	}
+	caret       := measured + text_width(text[left:field.caret], field.view_face, field.view_cache)
+	field.scroll = max(caret - width, min(field.scroll, caret))
+	if field.scroll > 0 && caret - field.scroll < width {
+		field.scroll = max(0, min(field.scroll, caret + text_width(text[field.caret:stop], field.view_face, field.view_cache) - width))
+	}
+	if field.scroll < measured do left, measured = start, 0
+	field.visible_start, field.visible_x = editor_position(field, left, stop, field.scroll - measured)
+	field.visible_x += measured
+	field.caret_end  = stop
+}
+
+@(private)
+editor_paint :: proc(state: ^Context, field: ^Text_Field, clip: Rect, color: Color, focused, multiline: bool) {
+	text   := value(field)
+	start  := field.first_line
+	top    := clip.top
+	height := line_height(state.face)
+	if !multiline do top += (clip.bottom - clip.top - height) / 2
+	first := min(field.caret, field.anchor)
+	last  := max(field.caret, field.anchor)
+
+	for top < clip.bottom && start <= len(text) {
+		measured         := field.visible_x
+		stop, next, left := field.caret_end, len(text) + 1, field.visible_start
+		if start == field.caret_line {
+			if stop < len(text) {
+				next = stop + 1
+				if text[stop] == '\r' do next += 1
+			}
+		} else {
+			stop, next     = editor_line(text, start)
+			left, measured = editor_position(field, start, stop, field.scroll)
+		}
+		origin   := clip.left + measured - field.scroll
+		line_top := max(top, clip.top)
+		bottom   := min(top + height, clip.bottom)
+		if focused && first < last && first <= stop && last > left {
+			right, _ := editor_position(field, left, stop, clip.right - origin)
+			from     := origin + text_width(text[left:min(right, max(left, first))], field.view_face, field.view_cache)
+			if first > right do from = clip.right
+			to := origin + text_width(text[left:min(right, last)], field.view_face, field.view_cache)
+			if last > right do to = clip.right if right < stop else to + text_width(" ", field.view_face)
+			fill(state, Rect {max(clip.left, from), line_top, min(clip.right, to), bottom}, state.theme.selection)
+		}
+		paint_text(state, clip, origin, top, text[left:stop], color)
+		if focused && start == field.caret_line {
+			x := origin + text_width(text[left:field.caret], field.view_face, field.view_cache)
+			fill(state, Rect {x, line_top, x + 1, bottom}, state.theme.accent)
+		}
+		if !multiline do break
+		start = next
+		top  += height
+	}
+}
+
+@(private)
+editor_control :: proc(state: ^Context, id: int, bounds: Rect, field: ^Text_Field, disabled, multiline: bool) -> bool {
+	hover   := register_control(state, id, bounds, disabled, .Text)
+	focused := id > 0 && !disabled && state.focus == id
+	clip    := Rect {bounds.left + 4, bounds.top + 1, bounds.right - 4, bounds.bottom - 1}
+	width   := max(0, clip.right - clip.left - 1)
+	height  := line_height(state.face)
+	rows    := max(1, (clip.bottom - clip.top) / height) if multiline else 1
+	reveal  := field.view_width != width || field.view_rows != rows
+	if field.view_cache != state.glyph_cache || field.view_face != state.face {
+		reveal = true
+		field.view_face     = state.face
+		field.view_cache    = state.glyph_cache
+		field.visible_start = 0
+		field.vertical      = false
+	}
+	changed := false
+	if id > 0 && !disabled && available(state) {
+		event := state.event
+		if multiline && hover && event.kind == .Wheel {
+			if reveal do editor_reveal(field, width, rows, multiline)
+			text  := value(field)
+			delta := -max(-len(text), min(event.wheel, len(text)))
+			line  := editor_scroll(text, field.first_line, delta)
+			if delta > 0 {
+				bottom := editor_scroll(text, line, rows - 1)
+				line    = editor_scroll(text, bottom, 1 - rows)
+			}
+			field.first_line = line
+			state.consumed   = true
+			reveal = false
+		} else if state.active == id && (event.kind == .Press || event.kind == .Move || event.kind == .Release) {
+			if event.kind != .Release {
+				if reveal do editor_reveal(field, width, rows, multiline)
+				row := max(0, state.y - clip.top) / height if multiline else 0
+				if multiline && state.y < clip.top do row = -1
+				start  := editor_scroll(value(field), field.first_line, min(row, rows))
+				extend := .Shift in event.modifiers || event.kind == .Move
+				editor_pointer(field, start, state.x - clip.left + field.scroll, extend, event.kind == .Press && event.clicks >= 2)
+				field.vertical = false
+				reveal         = true
+			}
+			state.consumed = true
+		} else if focused {
+			changed = editor_input(state, field, multiline)
+			reveal  = reveal || state.consumed
+		}
+	}
+	if reveal do editor_reveal(field, width, rows, multiline)
+	if state.renderer == nil do return changed
+	border := state.theme.border
+	color  := state.theme.text
+	if focused do border = state.theme.accent
+	if disabled do color = state.theme.muted
+	surface := state.theme.surface
+	if hover && !disabled do surface = state.theme.hover
+	box(state, bounds, surface, border)
+	if clip.right > clip.left && clip.bottom > clip.top {
+		editor_paint(state, field, clip, color, focused, multiline)
+	}
+	return changed
+}
+
+// Handles one event and draws a single line. Returns true only for text changes.
+text_field :: proc(context_pointer: ^Context, id: int, bounds: Rect, field: ^Text_Field, disabled: bool = false) -> bool {
+	return editor_control(context_pointer, id, bounds, field, disabled, false)
+}
+
+// Edits unwrapped UTF-8 lines. Enter inserts LF. Pasted CRLF stays intact.
+// Home and End move to line boundaries. Hold Ctrl for document boundaries.
+text_area :: proc(state: ^Context, id: int, bounds: Rect, field: ^Text_Field, disabled: bool = false) -> bool {
+	return editor_control(state, id, bounds, field, disabled, true)
+}

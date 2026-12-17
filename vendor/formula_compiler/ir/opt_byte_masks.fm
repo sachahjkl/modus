@@ -1,0 +1,106 @@
+#module ir
+
+@(private = "file")
+byte_splat :: proc(function: ^Ir_Function, value: Value_Id) -> i64 #no_bounds_check {
+	if function.ops[value] != .Vector_Broadcast || function.types[value] != .Vector_128 || function.operand_c[value] != u32(Ir_Type.Unsigned_8) do return -1
+	scalar := ir_operand(function, Value_Id(function.operand_a[value]))
+	if !ir_is_constant(function, scalar) do return -1
+	return function.constants[scalar] & 255
+}
+
+@(private = "file")
+byte_equality :: proc(function: ^Ir_Function, value: Value_Id) -> bool #no_bounds_check {
+	return function.ops[value] == .Vector_Value && function.types[value] == .Vector_128 &&
+	function.flags[value] == u8(Vector_Op.Equal) && function.operand_c[value] == u32(Ir_Type.Unsigned_8)
+}
+
+// A comparison produces full-bit lanes. Converting to bool and testing for nonzero preserves their sign bits.
+fold_boolean_mask :: proc(function: ^Ir_Function, result, mask: Value_Id) -> bool #no_bounds_check {
+	if function.types[mask] != .Unsigned_16 || function.operand_c[mask] != u32(Ir_Type.Unsigned_8) do return false
+	test := ir_operand(function, Value_Id(function.operand_a[mask]))
+	if !byte_equality(function, test) || byte_splat(function, ir_operand(function, Value_Id(function.operand_b[test]))) != 0 do return false
+	normalized := ir_operand(function, Value_Id(function.operand_a[test]))
+	if function.ops[normalized] != .Vector_Value || function.flags[normalized] != u8(Vector_Op.Bit_And) do return false
+	if byte_splat(function, ir_operand(function, Value_Id(function.operand_b[normalized]))) != 1 do return false
+	comparison := ir_operand(function, Value_Id(function.operand_a[normalized]))
+	if !byte_equality(function, comparison) do return false
+	function.ops[result]       = .Vector_Mask
+	function.operand_a[result] = u32(comparison)
+	function.operand_b[result] = u32(NO_VALUE)
+	function.operand_c[result] = u32(Ir_Type.Unsigned_8)
+	function.flags[result]     = 0
+	return true
+}
+
+@(private = "file")
+counted_mask :: proc(function: ^Ir_Function, value: Value_Id) -> Value_Id #no_bounds_check {
+	if function.ops[value] != .Convert || function.types[value] != .Integer_64 do return NO_VALUE
+	count := Value_Id(function.operand_a[value])
+	if function.ops[count] != .Count_Ones || function.types[count] != .Unsigned_16 || function.operand_c[count] != 16 do return NO_VALUE
+	mask := Value_Id(function.operand_a[count])
+	if function.ops[mask] != .Vector_Mask || function.operand_c[mask] != u32(Ir_Type.Unsigned_8) do return NO_VALUE
+	return Value_Id(function.operand_a[mask])
+}
+
+// Each byte can equal at most one distinct constant. Never merge repeated tests.
+@(private = "file")
+disjoint_byte_tests :: proc(function: ^Ir_Function, left, right: Value_Id) -> bool #no_bounds_check {
+	if !byte_equality(function, right) do return false
+	input  := function.operand_a[right]
+	target := byte_splat(function, Value_Id(function.operand_b[right]))
+	if target < 0 do return false
+	current := left
+
+	for _ in 0..<8 {
+		combined := function.ops[current] == .Vector_Value && function.flags[current] == u8(Vector_Op.Bit_Or)
+		test     := Value_Id(function.operand_b[current]) if combined else current
+		if !byte_equality(function, test) || function.operand_a[test] != input do return false
+		other := byte_splat(function, Value_Id(function.operand_b[test]))
+		if other < 0 || other == target do return false
+		if !combined do return true
+		current = Value_Id(function.operand_a[current])
+	}
+
+	return false
+}
+
+opt_byte_mask_counts :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	changed := false
+
+	for block in u32(0)..<function.block_count {
+		list := &function.block_instructions[block]
+		if list.count > 256 do continue
+
+		for index := u32(0); index < list.count; index += 1 {
+			sum := list.items[index]
+			if function.ops[sum] != .Add || function.types[sum] != .Integer_64 do continue
+			right := counted_mask(function, Value_Id(function.operand_b[sum]))
+			if right == NO_VALUE do continue
+			left := counted_mask(function, Value_Id(function.operand_a[sum]))
+			if left == NO_VALUE || !disjoint_byte_tests(function, left, right) do continue
+			union_mask := ir_value_new(function, .Vector_Value, .Vector_128, Block_Id(block))
+			function.flags[union_mask]     = u8(Vector_Op.Bit_Or)
+			function.operand_a[union_mask] = u32(left)
+			function.operand_b[union_mask] = u32(right)
+			function.operand_c[union_mask] = u32(Ir_Type.Integer_64)
+			mask := ir_value_new(function, .Vector_Mask, .Unsigned_16, Block_Id(block))
+			function.operand_a[mask] = u32(union_mask)
+			function.operand_c[mask] = u32(Ir_Type.Unsigned_8)
+			count := ir_value_new(function, .Count_Ones, .Unsigned_16, Block_Id(block))
+			function.operand_a[count] = u32(mask)
+			function.operand_c[count] = 16
+			ir_insert_before(function, Block_Id(block), index, union_mask)
+			ir_insert_before(function, Block_Id(block), index + 1, mask)
+			ir_insert_before(function, Block_Id(block), index + 2, count)
+			index += 3
+			function.ops[sum]       = .Convert
+			function.flags[sum]     = FLAG_DST_SIGNED
+			function.operand_a[sum] = u32(count)
+			function.operand_b[sum] = u32(NO_VALUE)
+			function.operand_c[sum] = u32(NO_VALUE)
+			changed = true
+		}
+	}
+
+	return changed
+}

@@ -49,21 +49,22 @@ init :: proc "contextless" (key: []u8) -> State {
 		defer {
 			#secure hashed_key = {}
 		}
-		for index in 0 ..< sha256.DIGEST_SIZE {
+
+		for index in 0..<sha256.DIGEST_SIZE {
 			key_block[index] = hashed_key[index]
 		}
 	} else {
-		for index in 0 ..< len(key) {
+		for index in 0..<len(key) {
 			key_block[index] = key[index]
 		}
 	}
 
-	for index in 0 ..< sha256.BLOCK_SIZE {
+	for index in 0..<sha256.BLOCK_SIZE {
 		inner_pad[index] = key_block[index] ~ 0x36
 		outer_pad[index] = key_block[index] ~ 0x5C
 	}
 
-	result := State{
+	result := State {
 		inner = sha256.init(),
 		outer = sha256.init(),
 	}
@@ -80,7 +81,7 @@ update :: proc "contextless" (state: ^State, data: []u8) {
 
 // Finalizes a streaming `State`, returns its 32-byte MAC, and wipes state with `#secure`.
 final :: proc "contextless" (state: ^State) -> Digest {
-	if state == nil do return Digest{}
+	if state == nil do return Digest {}
 	defer {
 		#secure state^ = {}
 	}
@@ -137,21 +138,22 @@ init_384 :: proc "contextless" (key: []u8) -> State_384 {
 		defer {
 			#secure hashed_key = {}
 		}
-		for index in 0 ..< sha512.DIGEST_384_SIZE {
+
+		for index in 0..<sha512.DIGEST_384_SIZE {
 			key_block[index] = hashed_key[index]
 		}
 	} else {
-		for index in 0 ..< len(key) {
+		for index in 0..<len(key) {
 			key_block[index] = key[index]
 		}
 	}
 
-	for index in 0 ..< sha512.BLOCK_SIZE {
+	for index in 0..<sha512.BLOCK_SIZE {
 		inner_pad[index] = key_block[index] ~ 0x36
 		outer_pad[index] = key_block[index] ~ 0x5C
 	}
 
-	result := State_384{
+	result := State_384 {
 		inner = sha512.init_384(),
 		outer = sha512.init_384(),
 	}
@@ -168,7 +170,7 @@ update_384 :: proc "contextless" (state: ^State_384, data: []u8) {
 
 // Finalizes a streaming HMAC-SHA384 `State_384`, returns its 48-byte MAC, and wipes state with `#secure`.
 final_384 :: proc "contextless" (state: ^State_384) -> Digest_384 {
-	if state == nil do return Digest_384{}
+	if state == nil do return Digest_384 {}
 	defer {
 		#secure state^ = {}
 	}

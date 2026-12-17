@@ -12,22 +12,38 @@ UTF8_CONTINUATION_MASK :: u8(0xC0)
 UTF8_CONTINUATION_TAG :: u8(0x80)
 
 @(private = "file")
-write_head_word :: proc(builder: ^strings.Builder, severity: Severity, message: string, color: bool) {
-	if color do _, _ = strings.builder_write_string(builder, "\x1b[1;31m")
-	_, _ = strings.builder_write_string(builder, "warning:" if severity == .Warning else "error:")
+severity_color :: proc(severity: Severity) -> string {
+	switch severity {
+	case .Error: return "\x1b[1;31m"
+	case .Warning: return "\x1b[1;33m"
+	case .Suggestion, .Silent: return "\x1b[1;36m"
+	}
+	return ""
+}
+
+@(private = "file")
+write_head_word :: proc(builder: ^strings.Builder, severity: Severity, rule_id: string, message: string, color: bool) {
+	if color do _, _ = strings.builder_write_string(builder, severity_color(severity))
+	_, _ = strings.builder_write_string(builder, severity_name(severity))
+	if rule_id != "" {
+		_    = strings.builder_write_byte(builder, '[')
+		_, _ = strings.builder_write_string(builder, rule_id)
+		_    = strings.builder_write_byte(builder, ']')
+	}
+	_ = strings.builder_write_byte(builder, ':')
 	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m\x1b[1m")
-	_ = strings.builder_write_byte(builder, ' ')
+	_    = strings.builder_write_byte(builder, ' ')
 	_, _ = strings.builder_write_string(builder, message)
 	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m")
 	_ = strings.builder_write_byte(builder, '\n')
 }
 
-// Writes the text of diagnostic: `path:line:column: error: message`, then the line of the source under a muted gutter
-// and a marker under the span; `path: error: message` for an error about a whole file; `error: message` with no file.
-// Its notes follow, each on its line (src/md/features/diagnostics.md, "The form").
+// Writes `path:line:column: error[E6008]: message` with an optional location and rule ID.
+// The source line, span marker and notes follow when present.
 diagnostic_text :: proc(builder: ^strings.Builder, diagnostic: ^Diagnostic, color: bool) {
 	diagnostic_head_write(builder, diagnostic, color)
-	for index in 0 ..< len(diagnostic.notes) do note_text(builder, &diagnostic.notes[index], color)
+
+	for index in 0..<len(diagnostic.notes) do note_text(builder, &diagnostic.notes[index], color)
 }
 
 // Writes a note: four spaces, its label, its message, then the place of the declaration that it names,
@@ -36,9 +52,9 @@ note_text :: proc(builder: ^strings.Builder, note: ^Note, color: bool) {
 	_, _ = strings.builder_write_string(builder, "    ")
 	if color do _, _ = strings.builder_write_string(builder, "\x1b[1;36m" if note.kind == .Help else "\x1b[1m")
 	_, _ = strings.builder_write_string(builder, note_kind_name(note.kind))
-	_ = strings.builder_write_byte(builder, ':')
+	_    = strings.builder_write_byte(builder, ':')
 	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m")
-	_ = strings.builder_write_byte(builder, ' ')
+	_    = strings.builder_write_byte(builder, ' ')
 	_, _ = strings.builder_write_string(builder, note.message)
 	if note.declared_line > 0 {
 		_, _ = strings.builder_write_string(builder, "  ")
@@ -53,52 +69,54 @@ note_declaration_text :: proc(builder: ^strings.Builder, note: ^Note) {
 	_, _ = strings.builder_write_string(builder, "(declared at ")
 	if len(note.declared_path) > 0 {
 		_, _ = strings.builder_write_string(builder, note.declared_path)
-		_ = strings.builder_write_byte(builder, ':')
+		_    = strings.builder_write_byte(builder, ':')
 	} else {
 		_, _ = strings.builder_write_string(builder, "line ")
 	}
 	_, _ = strings.builder_write_i64(builder, i64(note.declared_line))
-	_ = strings.builder_write_byte(builder, ')')
+	_    = strings.builder_write_byte(builder, ')')
 }
 
 // Writes the head of diagnostic and its line of source.
 @(private = "file")
 diagnostic_head_write :: proc(builder: ^strings.Builder, diagnostic: ^Diagnostic, color: bool) {
 	if len(diagnostic.path) == 0 {
-		write_head_word(builder, diagnostic.severity, diagnostic.message, color)
+		write_head_word(builder, diagnostic.severity, diagnostic.rule_id, diagnostic.message, color)
 		return
 	}
 	if color do _, _ = strings.builder_write_string(builder, "\x1b[1m")
 	_, _ = strings.builder_write_string(builder, diagnostic.path)
-	if diagnostic.line == 0 {
-		_, _ = strings.builder_write_string(builder, ": ")
-		write_head_word(builder, diagnostic.severity, diagnostic.message, color)
-		return
+	if diagnostic.line != 0 {
+		_    = strings.builder_write_byte(builder, ':')
+		_, _ = strings.builder_write_i64(builder, i64(diagnostic.line))
+		_    = strings.builder_write_byte(builder, ':')
+		_, _ = strings.builder_write_i64(builder, i64(diagnostic.column))
 	}
-	_ = strings.builder_write_byte(builder, ':')
-	_, _ = strings.builder_write_i64(builder, i64(diagnostic.line))
-	_ = strings.builder_write_byte(builder, ':')
-	_, _ = strings.builder_write_i64(builder, i64(diagnostic.column))
 	_, _ = strings.builder_write_string(builder, ": ")
-	write_head_word(builder, diagnostic.severity, diagnostic.message, color)
-	if diagnostic.length == 0 || len(diagnostic.source) == 0 do return
-	source_lines_write(builder, diagnostic.source, diagnostic.line, diagnostic.offset, diagnostic.length, color)
+	write_head_word(builder, diagnostic.severity, diagnostic.rule_id, diagnostic.message, color)
+	if diagnostic.line == 0 || diagnostic.length == 0 || len(diagnostic.source) == 0 do return
+	source_lines_write(builder, diagnostic.source, diagnostic.line, diagnostic.offset, diagnostic.length, color, diagnostic.severity)
 }
 
 // Writes the line `line` of `text` that holds `place` under a muted gutter, then a marker under the `length` bytes from
 // `place` on that line.
 @(private = "file")
-source_lines_write :: proc(builder: ^strings.Builder, text: string, line: int, place: int, length: int, color: bool) {
+source_lines_write :: proc(builder: ^strings.Builder, text: string, line: int, place: int, length: int, color: bool, severity: Severity = .Error) {
 	if len(text) == 0 do return
-	source := transmute([]u8)text
-	offset := min(place, len(source))
+	source     := transmute([]u8) text
+	offset     := min(place, len(source))
 	line_start := offset
+
 	for line_start > 0 && source[line_start - 1] != '\n' do line_start -= 1
+
 	line_end := offset
+
 	for line_end < len(source) && source[line_end] != '\n' && source[line_end] != '\r' do line_end += 1
+
 	end_offset := min(offset + length, line_end)
 	if end_offset <= offset do end_offset = offset + 1
 	width := 1
+
 	for number := line; number >= 10; number /= 10 do width += 1
 
 	// The line of the source under a muted gutter: `  <line> | <source>`.
@@ -108,24 +126,30 @@ source_lines_write :: proc(builder: ^strings.Builder, text: string, line: int, p
 	_, _ = strings.builder_write_string(builder, " | ")
 	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m")
 	_, _ = strings.builder_write_string(builder, text[line_start:line_end])
-	_ = strings.builder_write_byte(builder, '\n')
+	_    = strings.builder_write_byte(builder, '\n')
 
 	// The marker under the span: `     | <indent>^~~~`, a tab kept as a tab so the marker lines up.
 	if color do _, _ = strings.builder_write_string(builder, "\x1b[2m")
 	_, _ = strings.builder_write_string(builder, "  ")
-	for _ in 0 ..< width do _ = strings.builder_write_byte(builder, ' ')
+
+	for _ in 0..<width do _ = strings.builder_write_byte(builder, ' ')
+
 	_, _ = strings.builder_write_string(builder, " | ")
 	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m")
+
 	for index := line_start; index < offset; index += 1 {
 		if source[index] & UTF8_CONTINUATION_MASK != UTF8_CONTINUATION_TAG {
 			_ = strings.builder_write_byte(builder, '\t' if source[index] == '\t' else ' ')
 		}
 	}
-	if color do _, _ = strings.builder_write_string(builder, "\x1b[1;31m")
+
+	if color do _, _ = strings.builder_write_string(builder, severity_color(severity))
 	_ = strings.builder_write_byte(builder, '^')
+
 	for index := offset + 1; index < end_offset; index += 1 {
 		if source[index] & UTF8_CONTINUATION_MASK != UTF8_CONTINUATION_TAG do _ = strings.builder_write_byte(builder, '~')
 	}
+
 	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m")
 	_ = strings.builder_write_byte(builder, '\n')
 }
@@ -137,25 +161,25 @@ ISSUES_URL :: "https://github.com/sachahjkl/formula/issues"
 // (`call`). The kind itself is a fact for the developers of formula.
 construct_words :: proc(kind: string) -> string {
 	switch kind {
-	case "Expr_Call", "Expr_Bake_Arguments":                                   return "call"
-	case "Expr_Binary", "Expr_Unary":                                          return "operation"
+	case "Expr_Call", "Expr_Bake_Arguments": return "call"
+	case "Expr_Binary", "Expr_Unary": return "operation"
 	case "Expr_Int", "Expr_Float", "Expr_String", "Expr_Char", "Expr_Bool", "Expr_Compound": return "literal"
-	case "Expr_Proc_Lit":                                                      return "procedure literal"
-	case "Expr_Ident":                                                         return "name"
-	case "Expr_Index":                                                         return "index"
-	case "Expr_Slice":                                                         return "slice"
-	case "Expr_Selector":                                                      return "field access"
-	case "Expr_Cast", "Expr_Transmute":                                        return "conversion"
-	case "Expr_Ternary":                                                       return "conditional expression"
-	case "Expr_Deref":                                                         return "dereference"
-	case "Expr_Type_Assert", "Expr_Maybe_Unwrap", "Expr_Is":                   return "type assertion"
-	case "Stmt_Assign":                                                        return "assignment"
+	case "Expr_Proc_Lit": return "procedure literal"
+	case "Expr_Ident": return "name"
+	case "Expr_Index": return "index"
+	case "Expr_Slice": return "slice"
+	case "Expr_Selector": return "field access"
+	case "Expr_Cast", "Expr_Transmute": return "conversion"
+	case "Expr_Ternary": return "conditional expression"
+	case "Expr_Deref": return "dereference"
+	case "Expr_Type_Assert", "Expr_Maybe_Unwrap", "Expr_Is": return "type assertion"
+	case "Stmt_Assign": return "assignment"
 	case "Stmt_For", "Stmt_For_Range", "Stmt_For_In", "Stmt_For_Zip", "Stmt_Comptime_For": return "loop"
-	case "Stmt_If":                                                            return "if statement"
-	case "Stmt_Switch", "Expr_Switch":                                         return "switch"
-	case "Stmt_Return":                                                        return "return"
-	case "Stmt_Defer":                                                         return "defer"
-	case "Stmt_Var_Decl", "Stmt_Const_Decl":                                   return "declaration"
+	case "Stmt_If": return "if statement"
+	case "Stmt_Switch", "Expr_Switch": return "switch"
+	case "Stmt_Return": return "return"
+	case "Stmt_Defer": return "defer"
+	case "Stmt_Var_Decl", "Stmt_Const_Decl": return "declaration"
 	}
 	if strings.has_prefix(kind, "Stmt_") do return "statement"
 	if strings.has_prefix(kind, "Expr_") do return "expression"
@@ -211,8 +235,8 @@ internal_error_object :: proc(builder: ^strings.Builder, failure: ^Internal_Erro
 		_, _ = strings.builder_write_string(builder, " values")
 	} else if len(failure.construct) > 0 && len(failure.construct_name) > 0 {
 		// The construct by its name: `the call of intrinsics.refuse_lowering`, `the conversion to Action`, `the name total`.
-		_, _ = strings.builder_write_string(builder, "the ")
-		_, _ = strings.builder_write_string(builder, construct_noun(failure))
+		_, _   = strings.builder_write_string(builder, "the ")
+		_, _   = strings.builder_write_string(builder, construct_noun(failure))
 		joint := " "
 		if failure.conversion do joint = " to "
 		else if failure.construct == "Expr_Call" do joint = " of "
@@ -255,9 +279,9 @@ internal_error_text :: proc(builder: ^strings.Builder, failure: ^Internal_Error,
 	if color do _, _ = strings.builder_write_string(builder, "\x1b[1m")
 	_, _ = strings.builder_write_string(builder, failure.path)
 	if failure.line > 0 {
-		_ = strings.builder_write_byte(builder, ':')
+		_    = strings.builder_write_byte(builder, ':')
 		_, _ = strings.builder_write_i64(builder, i64(failure.line))
-		_ = strings.builder_write_byte(builder, ':')
+		_    = strings.builder_write_byte(builder, ':')
 		_, _ = strings.builder_write_i64(builder, i64(failure.column))
 	}
 	_, _ = strings.builder_write_string(builder, ": ")
@@ -285,14 +309,14 @@ internal_error_text :: proc(builder: ^strings.Builder, failure: ^Internal_Error,
 		_, _ = strings.builder_write_string(builder, ISSUES_URL)
 		_, _ = strings.builder_write_string(builder, ".\n")
 	}
-	_, _ = strings.builder_write_string(builder, "    note: for formula developers: the ")
+	_, _   = strings.builder_write_string(builder, "    note: for formula developers: the ")
 	stage := "lowering"
 	if len(failure.machine) > 0 do stage = "legalization"
 	else if len(failure.allocation) > 0 do stage = "verifier of the allocation"
 	_, _ = strings.builder_write_string(builder, stage)
 	_, _ = strings.builder_write_string(builder, " stopped at ")
 	_, _ = strings.builder_write_string(builder, failure.compiler_file)
-	_ = strings.builder_write_byte(builder, ':')
+	_    = strings.builder_write_byte(builder, ':')
 	_, _ = strings.builder_write_i64(builder, i64(failure.compiler_line))
 	if len(failure.construct) > 0 {
 		_, _ = strings.builder_write_string(builder, " (")

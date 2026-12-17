@@ -1,0 +1,46 @@
+#module os
+
+#import "std:sys/linux"
+#import "std:temporal"
+
+@(private)
+linux_child_process_policy :: proc(desc: Process_Desc, parent: linux.Pid) -> i64 {
+	if desc.kill_with_parent {
+		error := linux.prctl(linux.PR_SET_PDEATHSIG, uint(i32(linux.Signal.SIGKILL)), 0, 0, 0)
+		if error != .NONE do return -i64(i32(error))
+		// If the parent exited before prctl, the kernel cannot deliver the signal.
+		if linux.getppid() != parent do return -i64(i32(linux.Errno.ESRCH))
+	}
+	if desc.kill_tree {
+		_, error := linux.setsid()
+		if error != .NONE do return -i64(i32(error))
+	}
+	return 0
+}
+
+@(private)
+linux_wait_group_leader :: proc(child: ^Process, timeout: temporal.Duration) -> (state: Process_State, err: Error) {
+	// Keep the PID reserved until close so a later group kill cannot target a reused PGID.
+	options: linux.Wait_Options = {.WEXITED, .WNOWAIT}
+	if timeout >= 0 do options |= { .WNOHANG }
+	started := linux.monotonic_nanoseconds()
+
+	for {
+		information: linux.Sig_Info
+		error := linux.waitid(.PID, linux.Id(child.pid), &information, options)
+		if error == .EINTR do continue
+		if error != .NONE do return {}, linux_errno_to_error(-i64(i32(error)))
+		if information.pid != 0 {
+			normal       := information.code == i32(linux.Sig_Child_Code.EXITED)
+			code         := int(information.status) if normal else 128 + int(information.status)
+			child.running = false
+			child.exited  = true
+			child.exit_code = code
+			return Process_State {pid = int(child.pid), exited = true, exit_code = code, success = code == 0}
+		}
+		now       := linux.monotonic_nanoseconds()
+		remaining := i64(timeout) - (now - started)
+		if started < 0 || now < 0 || remaining <= 0 do return Process_State { pid = int(child.pid) }, .Timeout
+		_ = linux.sleep_nanoseconds(1_000_000 if remaining > 1_000_000 else remaining)
+	}
+}

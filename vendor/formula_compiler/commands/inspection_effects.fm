@@ -1,0 +1,259 @@
+#module commands
+
+#import "std:collections"
+#import "std:lang/parser"
+#import "std:memory"
+#import "../checker"
+
+@(private = "file")
+Inspection_Effect_Visit :: struct {
+	symbol: u32,
+	source: u32,
+	edge:   u32,
+}
+
+@(private = "file")
+Inspection_Effect_Aliases :: struct {
+	first: u32,
+	next:  u32,
+}
+
+@(private)
+inspection_default_references :: proc(program: ^checker.Program, file: checker.File_Id, call: u32, owner: ^Inspection_Row,
+	symbols, types: []^Inspection_Row, aliases: ^collections.Map(Inspection_Alias_Key, u32),
+	pending: ^collections.Stack(checker.Effect_Node),
+	seen: ^collections.Map(checker.Effect_Default, bool)) -> bool {
+	if checker.semantic_symbol(checker.semantic_view(program, file), call) == checker.BUILTIN_SYMBOL_BASE + checker.BUILTIN_TYPEID_OF do return true
+	if collections.map_len(seen) != 0 do collections.map_clear(seen)
+	if !checker.effect_call_defaults(program, { file, call, {} }, pending, seen) do return false
+	token := program.files[file].ast.nodes[call].token - owner.first_token
+
+	for pending.count != 0 {
+		pending.count -= 1
+		item    := pending.items[pending.count]
+		view    := checker.semantic_view(program, item.file)
+		node    := checker.semantic_node(view, item.node)
+		binding := checker.semantic_symbol(view, item.node)
+		#partial switch node.kind {
+		case .Expr_Run, .Expr_Proc_Lit, .Decl_Proc, .Type_Proc:
+			continue
+		case .Expr_Call:
+			if binding == checker.BUILTIN_SYMBOL_BASE + checker.BUILTIN_TYPEID_OF do continue
+			if checker.semantic_type(view, item.node) != checker.TYPE_INVALID &&
+			!checker.effect_call_defaults(program, item, pending, seen) do return false
+		case .Expr_Selector:
+			base := checker.semantic_node(view, node.a)
+			if base.kind != .Expr_Ident || checker.semantic_type(view, node.a) != checker.TYPE_INVALID do break
+			module, imported := checker.lookup_import(program, item.file, checker.semantic_token_text(view, base.token), false)
+			if !imported do break
+			visible := checker.lookup_module_symbol(program, module, checker.semantic_token_text(view, node.token))
+			if binding != visible && (binding == 0 || binding >= program.symbol_count || visible == 0 ||
+				checker.resolve_symbol_alias(program, binding) != checker.resolve_symbol_alias(program, visible)) do break
+			fallthrough
+		case .Expr_Ident, .Type_Named:
+			target := inspection_reference_target(binding, symbols, types)
+			if target != nil && collections.array_append(&owner.references, { .target, .token, role = "default reference" }) != .None do return false
+			if binding > 0 && binding < program.symbol_count && program.symbols[binding].kind == .Proc {
+				alias := symbols[inspection_alias_at(program, aliases, item.file, node, binding)]
+				if alias != nil && alias != target && collections.array_append(&owner.references,
+					{target = alias, .token, role = "default reference"}) != .None do return false
+			}
+		}
+
+		mask     := parser.node_child_mask(node.kind)
+		children := [4]u32 {node.a, node.b, node.c, node.d}
+
+		for slot in u32(0)..<4 {
+			if mask & (parser.AST_CHILD_A << slot) == 0 do continue
+
+			for child := children[slot]; child != parser.NO_NODE; child = checker.semantic_node_next(view, child) {
+				if !collections.stack_push(pending, checker.Effect_Node { item.file, child, item.default_site }) do return false
+			}
+		}
+	}
+
+	return true
+}
+
+@(private = "file")
+inspection_effect_role :: proc(program: ^checker.Program, call: checker.Effect_Call) -> string {
+	if call.default_site.node != parser.NO_NODE do return "default call"
+	view    := checker.semantic_view(program, call.origin.file)
+	binding := checker.semantic_symbol(view, call.origin.node)
+	if binding >= checker.EXPAND_SYMBOL_BASE && binding - checker.EXPAND_SYMBOL_BASE < program.expand_instance_count {
+		if program.expand_instances[binding - checker.EXPAND_SYMBOL_BASE].macro_sym == call.callee do return "expansion"
+	}
+	if program.files[call.origin.file].origin_file != call.origin.file do return "expanded call"
+	if binding != 0 && binding < program.symbol_count && checker.resolve_symbol_alias(program, binding) == call.callee do return "call"
+	return "resolved call"
+}
+
+@(private = "file")
+inspection_effect_token :: proc(program: ^checker.Program, owner: ^Inspection_Row, call: checker.Effect_Call) -> u32 {
+	file  := call.file
+	token := program.files[file].ast.nodes[call.node].token
+
+	caller_file := program.symbols[call.caller].file_index
+
+	for file != caller_file {
+		next_file, next_token := checker.source_place_next(program, file) or_break
+		file  = next_file
+		token = next_token
+	}
+
+	position := program.files[file].ast.tokens[token].start
+	if file == caller_file && position >= owner.start && position < owner.end {
+		return token - owner.first_token
+	}
+	return 0
+}
+
+@(private)
+inspection_effects :: proc(program: ^checker.Program, snapshot: ^Inspection, rows: []^Inspection_Row,
+	aliases: ^collections.Map(Inspection_Alias_Key, u32), work: Allocator) -> bool {
+	sources, failure := memory.make_slice(checker.Effect_Source, int(program.symbol_count), work)
+	if failure != .None do return false
+	flags, flag_error := memory.make_slice(u32, int(program.symbol_count), work)
+	if flag_error != .None do return false
+	aliases_by_target, alias_error := memory.make_slice(Inspection_Effect_Aliases, int(program.symbol_count), work)
+	if alias_error != .None do return false
+	calls := collections.stack_make([]checker.Effect_Call {}, work)
+	if !checker.effect_calls(program, sources, &calls, check_allocation = true, check_nonblocking = true, check_filesystem = true) do return false
+
+	for index in u32(0)..<calls.count {
+		call := &calls.items[index]
+		if call.callee != 0 do call.callee = checker.resolve_symbol_alias(program, call.callee)
+	}
+
+	guarded := collections.map_make(u32, bool, allocator = work)
+	if !inspection_callback_calls(program, snapshot, rows, sources, &calls, &guarded, work) do return false
+
+	for index in 0..<len(sources) do sources[index].last_call = 0
+
+	filesystem_unknown :: u32(1 << 30)
+
+	for index in u32(0)..<calls.count {
+		call := &calls.items[index]
+		if call.filesystem_only {
+			flags[call.caller] |= filesystem_unknown
+			continue
+		}
+		call.previous = sources[call.callee].last_call
+		sources[call.callee].last_call = index + 1
+		owner := rows[call.caller]
+		if call.callee == 0 {
+			if rows[checker.replacement_source_procedure(program, call.caller)] != nil do snapshot.indirect = true
+			continue
+		}
+		if owner == nil do continue
+		source := checker.replacement_source_procedure(program, call.callee)
+		target := rows[source]
+		role   := inspection_effect_role(program, call^)
+		if source != call.callee && role == "call" do role = "specialized call"
+		if role == "call" do continue
+		token := inspection_effect_token(program, owner, call^)
+		if target != nil {
+			if role == "expansion" do snapshot.expanded = true
+			if collections.array_append(&owner.references, { .target, .token, .role }) != .None do return false
+		}
+		view    := checker.semantic_view(program, call.origin.file)
+		node    := checker.semantic_node(view, call.origin.node)
+		binding := checker.semantic_symbol(view, node.a)
+		if binding != 0 && binding < program.symbol_count && checker.resolve_symbol_alias(program, binding) == call.callee {
+			alias      := rows[inspection_alias_at(program, aliases, call.origin.file, checker.semantic_node(view, node.a), call.callee)]
+			alias_role := "default reference" if role == "default call" else "alias use"
+			if alias != nil && collections.array_append(&owner.references, { target = alias, .token, role = alias_role }) != .None do return false
+		}
+	}
+
+	unknown :: u32(1 << 31)
+	flags[0] = unknown
+
+	for symbol in u32(1)..<program.symbol_count {
+		entry := &program.symbols[symbol]
+		if entry.kind != .Proc || entry.removed do continue
+		if entry.alias_target != 0 {
+			row := rows[symbol]
+			if row == nil || row.generic do continue
+			target := checker.resolve_symbol_alias(program, symbol)
+			if target == symbol || program.symbols[target].removed || program.symbols[target].kind != .Proc {
+				row.effect_gap = true
+				snapshot.unavailable_effects = true
+				continue
+			}
+			aliases_by_target[symbol].next  = aliases_by_target[target].first
+			aliases_by_target[target].first = symbol
+			continue
+		}
+		flags[symbol] |= checker.contract_flags(program, symbol)
+		if (!entry.checked && !entry.is_expand) || entry.is_foreign || entry.is_asm || entry.is_polymorphic ||
+		u32(entry.file_index) >= program.file_count || entry.decl_node == parser.NO_NODE ||
+		program.files[entry.file_index].ast.nodes[entry.decl_node].c == parser.NO_NODE {
+			flags[symbol] |= unknown
+		}
+	}
+
+	queue := collections.stack_make([]Inspection_Effect_Visit {}, work)
+	visited, visit_error := memory.make_slice(bool, int(program.symbol_count), work)
+	if visit_error != .None do return false
+
+	for mask, property in ([6]u32 {
+			parser.CONTRACT_BLOCKING, parser.CONTRACT_ALLOCATES, parser.CONTRACT_REQUIRES_ACTIVE, parser.CONTRACT_FILESYSTEM, unknown, filesystem_unknown,
+		}) {
+		queue.count = 0
+
+		for declared, symbol in flags {
+			visited[symbol] = declared & mask != 0
+			if !visited[symbol] do continue
+			if !collections.stack_push(&queue, Inspection_Effect_Visit { u32(symbol), u32(symbol), 0 }) do return false
+		}
+
+		for cursor := u32(0); cursor < queue.count; cursor += 1 {
+			visit := queue.items[cursor]
+			row   := rows[visit.symbol]
+			if row != nil && !row.generic && program.symbols[visit.symbol].alias_target == 0 {
+				if mask == filesystem_unknown {
+					row.filesystem_gap = true
+					snapshot.unavailable_effects = true
+				} else if mask == unknown {
+					if visit.source == 0 do snapshot.indirect = true
+					row.effect_gap = true
+					snapshot.unavailable_effects = true
+				} else if program.files[program.symbols[visit.symbol].file_index].origin_file == program.symbols[visit.symbol].file_index {
+					proof        := &row.effects[property]
+					proof.present = true
+					proof.source  = rows[visit.source]
+					if visit.edge != 0 {
+						call         := calls.items[visit.edge - 1]
+						proof.through = rows[checker.replacement_source_procedure(program, call.callee)]
+						proof.role    = inspection_effect_role(program, call)
+					}
+				}
+			}
+
+			for alias := aliases_by_target[visit.symbol].first; alias != 0; alias = aliases_by_target[alias].next {
+				if mask == filesystem_unknown {
+					rows[alias].filesystem_gap   = true
+					snapshot.unavailable_effects = true
+				} else if mask == unknown {
+					rows[alias].effect_gap       = true
+					snapshot.unavailable_effects = true
+				} else {
+					rows[alias].effects[property] = {source = rows[visit.source], through = row, role = "alias", present = true}
+				}
+			}
+
+			for edge := sources[visit.symbol].last_call; edge != 0; edge = calls.items[edge - 1].previous {
+				if mask == parser.CONTRACT_REQUIRES_ACTIVE {
+					if _, active := collections.map_get(&guarded, edge); active do continue
+				}
+				caller := calls.items[edge - 1].caller
+				if visited[caller] || mask == parser.CONTRACT_REQUIRES_ACTIVE && flags[caller] & parser.CONTRACT_ACTIVE != 0 do continue
+				visited[caller] = true
+				if !collections.stack_push(&queue, Inspection_Effect_Visit { caller, visit.source, edge }) do return false
+			}
+		}
+	}
+
+	return true
+}

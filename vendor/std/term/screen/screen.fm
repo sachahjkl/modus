@@ -66,8 +66,8 @@ CELL_BYTES :: 12
 // One column of a row.
 Cell :: struct {
 	bytes:      [CELL_BYTES]u8,
-	length:     u8,   // 0 for an empty cell, which shows a space
-	width:      u8,   // the columns of its character: 1 or 2; 0 for an empty cell
+	length:     u8, // 0 for an empty cell, which shows a space
+	width:      u8, // the columns of its character: 1 or 2; 0 for an empty cell
 	right_half: bool, // the second column of a wide character: it shows nothing of its own
 	look:       Look,
 }
@@ -89,28 +89,28 @@ FAULT_BYTES :: 96
 // A terminal in memory. The rows grow as the cursor goes down; with a height,
 // the rows above the last height rows scroll away, and the cursor cannot go up to them.
 Screen :: struct {
-	width:          int,
-	height:         int,                     // the rows that show; 0 for no limit
-	cells:          collections.Array(Cell), // the rows one after the other, width cells each
-	row:            int,                     // the row of the cursor, from the first row ever written
-	column:         int,                     // the column of the cursor; width after the last column, so the next character wraps
-	top:            int,                     // the first row that shows
-	look:           Look,                    // the look of the next character
+	width:  int,
+	height: int, // the rows that show; 0 for no limit
+	cells:  collections.Array(Cell), // the rows one after the other, width cells each
+	row:    int, // the row of the cursor, from the first row ever written
+	column: int, // the column of the cursor; width after the last column, so the next character wraps
+	top:    int, // the first row that shows
+	look:   Look, // the look of the next character
 	cursor_visible: bool,
-	synchronized:   bool,                    // inside a synchronized update (mode 2026)
+	synchronized:   bool, // inside a synchronized update (mode 2026)
 	pending:        [PENDING_BYTES]u8,
 	pending_length: int,
-	fault:          [FAULT_BYTES]u8,
-	fault_length:   int,
-	location:       Source_Place,
+	fault:        [FAULT_BYTES]u8,
+	fault_length: int,
+	location:     Source_Place,
 }
 
 // Returns an empty screen of width columns and height rows (0 for no limit), its rows in allocator.
 screen_make :: proc(width: int, height: int, allocator: Allocator, location := #caller_location) -> Screen {
-	return Screen{
-		width          = max(width, 1),
-		height         = max(height, 0),
-		cells          = collections.array_make(Cell, 0, allocator, location),
+	return Screen {
+		width  = max(width, 1),
+		height = max(height, 0),
+		cells  = collections.array_make(Cell, 0, allocator, location),
 		cursor_visible = true,
 		location       = location,
 	}
@@ -124,14 +124,14 @@ screen_destroy :: proc(screen: ^Screen, location := #caller_location) {
 // Empties screen and puts the cursor at the start of its first row; its rows keep their memory.
 screen_clear :: proc "contextless" (screen: ^Screen) {
 	collections.array_clear(&screen.cells)
-	screen.row = 0
+	screen.row    = 0
 	screen.column = 0
-	screen.top = 0
-	screen.look = {}
+	screen.top    = 0
+	screen.look   = {}
 	screen.cursor_visible = true
-	screen.synchronized = false
+	screen.synchronized   = false
 	screen.pending_length = 0
-	screen.fault_length = 0
+	screen.fault_length   = 0
 }
 
 // Returns the first sequence or byte that screen did not know, in a visible form ("unknown sequence \e[5n"), or "" when none.
@@ -167,9 +167,11 @@ screen_row_text :: proc(screen: ^Screen, row: int, allocator: Allocator, locatio
 row_text_add :: proc(screen: ^Screen, row: int, builder: ^strings.Builder, location: Source_Place) {
 	if row < 0 || row >= screen_row_count(screen) do return
 	cells := screen.cells.data[row * screen.width:(row + 1) * screen.width]
-	last := len(cells) - 1
+	last  := len(cells) - 1
+
 	for last >= 0 && !cells[last].right_half && cell_is_blank(&cells[last]) do last -= 1
-	for index in 0 ..= last {
+
+	for index in 0..=last {
 		if cells[index].right_half do continue
 		_, _ = strings.builder_write_string(builder, cell_text(&cells[index]), location)
 	}
@@ -180,46 +182,51 @@ row_text_add :: proc(screen: ^Screen, row: int, builder: ^strings.Builder, locat
 // joined by a newline. The empty rows at the end are dropped.
 screen_text :: proc(screen: ^Screen, allocator: Allocator, location := #caller_location) -> string {
 	builder := strings.builder_make(0, allocator, location)
-	count := screen_row_count(screen)
+	count   := screen_row_count(screen)
+
 	for count > 0 && row_is_empty(screen, count - 1) do count -= 1
-	for row in 0 ..< count {
+
+	for row in 0..<count {
 		if row > 0 do _ = strings.builder_write_byte(&builder, '\n', location)
 		row_text_add(screen, row, &builder, location)
 	}
+
 	return strings.to_string(&builder)
 }
 
 @(private = "file")
 row_is_empty :: proc "contextless" (screen: ^Screen, row: int) -> bool {
 	cells := screen.cells.data[row * screen.width:(row + 1) * screen.width]
+
 	for &cell in cells {
 		if !cell.right_half && !cell_is_blank(&cell) do return false
 	}
+
 	return true
 }
 
 // Returns a writer that applies its bytes to screen.
 screen_writer :: proc "contextless" (screen: ^Screen) -> io.Writer {
-	return io.Writer(io.Stream{procedure = screen_stream_procedure, data = rawptr(screen)})
+	return io.Writer(io.Stream {procedure = screen_stream_procedure, data = rawptr(screen)})
 }
 
 @(private = "file")
 screen_stream_procedure :: proc(stream_data: rawptr, mode: io.Stream_Mode, bytes: []u8, offset: i64, whence: io.Seek_From) -> (n: i64, err: io.Error) {
-	_ = offset
-	_ = whence
+	_       = offset
+	_       = whence
 	screen := (^Screen)(stream_data)
 	switch mode {
 	case .Write:
 		err = screen_write_bytes(screen, bytes, screen.location)
 		if err != .None do return 0, err
-		return i64(len(bytes)), .None
+		return i64(len(bytes))
 	case .Write_Byte:
 		if len(bytes) == 0 do return 0, .Invalid_Argument
 		err = screen_write_bytes(screen, bytes[:1], screen.location)
 		if err != .None do return 0, err
-		return 1, .None
+		return 1
 	case .Flush, .Close, .Destroy:
-		return 0, .None
+		return 0
 	case .Read, .Read_Byte, .Seek, .Size:
 		return 0, .Unsupported
 	}
@@ -228,7 +235,7 @@ screen_stream_procedure :: proc(stream_data: rawptr, mode: io.Stream_Mode, bytes
 
 // Applies text to screen; see `screen_write_bytes`.
 screen_write :: proc(screen: ^Screen, text: string, location := #caller_location) -> io.Error {
-	return screen_write_bytes(screen, transmute([]u8)text, location)
+	return screen_write_bytes(screen, transmute([]u8) text, location)
 }
 
 // Applies bytes to screen. A sequence or a character that the bytes cut
@@ -236,6 +243,7 @@ screen_write :: proc(screen: ^Screen, text: string, location := #caller_location
 screen_write_bytes :: proc(screen: ^Screen, bytes: []u8, location := #caller_location) -> io.Error {
 	if screen.fault_length > 0 do return .Invalid_Argument
 	index := 0
+
 	// End the unit that the last write cut, one byte at a time.
 	for screen.pending_length > 0 && index < len(bytes) {
 		if screen.pending_length == len(screen.pending) {
@@ -245,15 +253,17 @@ screen_write_bytes :: proc(screen: ^Screen, bytes: []u8, location := #caller_loc
 		screen.pending[screen.pending_length] = bytes[index]
 		screen.pending_length += 1
 		index += 1
-		unit := string(screen.pending[:screen.pending_length])
+		unit  := string(screen.pending[:screen.pending_length])
 		if _, complete := unit_length(unit, 0); complete {
 			screen.pending_length = 0
 			unit_apply(screen, unit, location)
 			if screen.fault_length > 0 do return .Invalid_Argument
 		}
 	}
-	text := string(bytes[index:])
+
+	text     := string(bytes[index:])
 	position := 0
+
 	for position < len(text) {
 		length := unit_length(text, position) or {
 			rest := text[position:]
@@ -261,7 +271,9 @@ screen_write_bytes :: proc(screen: ^Screen, bytes: []u8, location := #caller_loc
 				fault_set(screen, "a sequence longer than 64 bytes", "")
 				return .Invalid_Argument
 			}
-			for byte_index in 0 ..< len(rest) do screen.pending[byte_index] = rest[byte_index]
+
+			for byte_index in 0..<len(rest) do screen.pending[byte_index] = rest[byte_index]
+
 			screen.pending_length = len(rest)
 			break
 		}
@@ -269,6 +281,7 @@ screen_write_bytes :: proc(screen: ^Screen, bytes: []u8, location := #caller_loc
 		if screen.fault_length > 0 do return .Invalid_Argument
 		position += length
 	}
+
 	return .None
 }
 
@@ -280,9 +293,11 @@ unit_length :: proc "contextless" (text: string, start: int) -> (length: int, co
 	if value == 0x1B {
 		if start + 1 >= len(text) do return 0, false
 		if text[start + 1] != '[' do return 2, true
-		for index in start + 2 ..< len(text) {
+
+		for index in start + 2..<len(text) {
 			if text[index] >= 0x40 && text[index] <= 0x7E do return index + 1 - start, true
 		}
+
 		return 0, false
 	}
 	size := 1
@@ -300,16 +315,17 @@ unit_length :: proc "contextless" (text: string, start: int) -> (length: int, co
 @(private = "file")
 fault_add :: proc "contextless" (screen: ^Screen, text: string) {
 	hexadecimal := "0123456789abcdef"
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		value := text[index]
 		if value == 0x1B {
 			if screen.fault_length + 2 > len(screen.fault) do return
-			screen.fault[screen.fault_length] = '\\'
+			screen.fault[screen.fault_length]     = '\\'
 			screen.fault[screen.fault_length + 1] = 'e'
 			screen.fault_length += 2
 		} else if value < 0x20 || value == 0x7F {
 			if screen.fault_length + 4 > len(screen.fault) do return
-			screen.fault[screen.fault_length] = '\\'
+			screen.fault[screen.fault_length]     = '\\'
 			screen.fault[screen.fault_length + 1] = 'x'
 			screen.fault[screen.fault_length + 2] = hexadecimal[value >> 4]
 			screen.fault[screen.fault_length + 3] = hexadecimal[value & 0xF]
@@ -353,7 +369,7 @@ cell_at :: proc "contextless" (screen: ^Screen, row: int, column: int) -> ^Cell 
 @(private = "file")
 line_feed :: proc(screen: ^Screen, location: Source_Place) {
 	screen.column = 0
-	screen.row += 1
+	screen.row   += 1
 	if screen.height > 0 && screen.row >= screen.top + screen.height do screen.top = screen.row - screen.height + 1
 	_ = row_ensure(screen, screen.row, location)
 }
@@ -377,7 +393,9 @@ print :: proc(screen: ^Screen, text: string, width: int, location: Source_Place)
 		cell := cell_at(screen, screen.row, column)
 		if cell.right_half && column > 0 do cell = cell_at(screen, screen.row, column - 1)
 		if cell.length == 0 || int(cell.length) + len(text) > CELL_BYTES do return
-		for index in 0 ..< len(text) do cell.bytes[int(cell.length) + index] = text[index]
+
+		for index in 0..<len(text) do cell.bytes[int(cell.length) + index] = text[index]
+
 		cell.length += u8(len(text))
 		return
 	}
@@ -389,11 +407,13 @@ print :: proc(screen: ^Screen, text: string, width: int, location: Source_Place)
 	cell_erase(screen, screen.row, screen.column)
 	if width == 2 do cell_erase(screen, screen.row, screen.column + 1)
 	cell := cell_at(screen, screen.row, screen.column)
-	for index in 0 ..< len(text) do cell.bytes[index] = text[index]
+
+	for index in 0..<len(text) do cell.bytes[index] = text[index]
+
 	cell.length = u8(len(text))
-	cell.width = u8(width)
-	cell.look = screen.look
-	if width == 2 do cell_at(screen, screen.row, screen.column + 1)^ = Cell{right_half = true, look = screen.look}
+	cell.width  = u8(width)
+	cell.look   = screen.look
+	if width == 2 do cell_at(screen, screen.row, screen.column + 1)^ = Cell { right_half = true, look = screen.look }
 	screen.column += width
 }
 
@@ -442,16 +462,17 @@ Control :: struct {
 
 @(private = "file")
 control_parse :: proc "contextless" (unit: string) -> Control {
-	control := Control{final = unit[len(unit) - 1], valid = true}
-	body := unit[2:len(unit) - 1]
-	index := 0
+	control := Control {final = unit[len(unit) - 1], valid = true}
+	body    := unit[2:len(unit) - 1]
+	index   := 0
 	if len(body) > 0 && body[0] == '?' {
 		control.private = true
 		index = 1
 	}
 	if index == len(body) do return control
-	value := 0
+	value  := 0
 	digits := 0
+
 	for {
 		if index == len(body) || body[index] == ';' {
 			if control.count == MAXIMUM_PARAMETERS || digits > 6 {
@@ -460,7 +481,7 @@ control_parse :: proc "contextless" (unit: string) -> Control {
 			}
 			control.parameters[control.count] = value
 			control.count += 1
-			value = 0
+			value  = 0
 			digits = 0
 			if index == len(body) do break
 			index += 1
@@ -471,10 +492,11 @@ control_parse :: proc "contextless" (unit: string) -> Control {
 			control.valid = false
 			return control
 		}
-		value = value * 10 + int(character - '0')
+		value   = value * 10 + int(character - '0')
 		digits += 1
-		index += 1
+		index  += 1
 	}
+
 	return control
 }
 
@@ -498,28 +520,28 @@ control_apply :: proc(screen: ^Screen, unit: string, location: Source_Place) {
 		if !control.private do known = graphics_apply(screen, control)
 	case 'A':
 		if !control.private && control.count <= 1 {
-			screen.row = max(screen.row - control_count(control, 1), screen.top)
+			screen.row    = max(screen.row - control_count(control, 1), screen.top)
 			screen.column = min(screen.column, screen.width - 1)
-			known = true
+			known         = true
 		}
 	case 'B':
 		if !control.private && control.count <= 1 {
 			screen.row += control_count(control, 1)
 			if screen.height > 0 do screen.row = min(screen.row, screen.top + screen.height - 1)
 			screen.column = min(screen.column, screen.width - 1)
-			known = row_ensure(screen, screen.row, location)
+			known         = row_ensure(screen, screen.row, location)
 		}
 	case 'C':
 		// The cursor right, as a prompt puts it at the insertion point of its line.
 		if !control.private && control.count <= 1 {
 			screen.column = min(screen.column + control_count(control, 1), screen.width - 1)
-			known = true
+			known         = true
 		}
 	case 'K':
 		// Only the whole line: the region erases a line before it writes it again.
 		if !control.private && control.count == 1 && control.parameters[0] == 2 {
 			if row_ensure(screen, screen.row, location) {
-				for column in 0 ..< screen.width do cell_at(screen, screen.row, column)^ = {}
+				for column in 0..<screen.width do cell_at(screen, screen.row, column)^ = {}
 			}
 			known = true
 		}
@@ -527,7 +549,8 @@ control_apply :: proc(screen: ^Screen, unit: string, location: Source_Place) {
 		// Only from the cursor to the end of the screen.
 		if !control.private && (control.count == 0 || (control.count == 1 && control.parameters[0] == 0)) {
 			if row_ensure(screen, screen.row, location) {
-				for column in min(screen.column, screen.width) ..< screen.width do cell_erase(screen, screen.row, column)
+				for column in min(screen.column, screen.width)..<screen.width do cell_erase(screen, screen.row, column)
+
 				_ = collections.array_resize(&screen.cells, (screen.row + 1) * screen.width, location)
 			}
 			known = true
@@ -555,7 +578,7 @@ control_apply :: proc(screen: ^Screen, unit: string, location: Source_Place) {
 
 @(private = "file")
 palette_color :: proc "contextless" (index: int) -> Cell_Color {
-	return Cell_Color{kind = .Palette, value = u32(index)}
+	return Cell_Color {kind = .Palette, value = u32(index)}
 }
 
 // Reads the color after 38 or 48 (`5;n` or `2;r;g;b`) from index; next is the index after it, or -1 for another form.
@@ -567,11 +590,11 @@ extended_color :: proc "contextless" (control: Control, index: int) -> (color: C
 		return palette_color(palette), index + 2
 	}
 	if index + 3 < control.count && control.parameters[index] == 2 {
-		red := control.parameters[index + 1]
+		red   := control.parameters[index + 1]
 		green := control.parameters[index + 2]
-		blue := control.parameters[index + 3]
+		blue  := control.parameters[index + 3]
 		if red > 255 || green > 255 || blue > 255 do return {}, -1
-		return Cell_Color{kind = .Rgb, value = u32(red << 16 | green << 8 | blue)}, index + 4
+		return Cell_Color {kind = .Rgb, value = u32(red << 16 | green << 8 | blue)}, index + 4
 	}
 	return {}, -1
 }
@@ -582,11 +605,12 @@ graphics_apply :: proc "contextless" (screen: ^Screen, control: Control) -> bool
 		screen.look = {}
 		return true
 	}
-	look := screen.look
+	look  := screen.look
 	index := 0
+
 	for index < control.count {
 		parameter := control.parameters[index]
-		index += 1
+		index     += 1
 		if parameter == 0 {
 			look = {}
 		} else if parameter == 1 {
@@ -632,6 +656,7 @@ graphics_apply :: proc "contextless" (screen: ^Screen, control: Control) -> bool
 			return false
 		}
 	}
+
 	screen.look = look
 	return true
 }

@@ -1,0 +1,85 @@
+#module checker
+
+#import "std:lang/parser"
+#import "std:memory"
+
+// Parameters belong to the caller's frame. Only the consumer knows the actual arguments.
+Callback_Targets :: struct {
+	symbols:    [16]u32,
+	count:      int,
+	parameters: [16]u32,
+	parameter_count: int,
+	incomplete:      bool,
+}
+
+callback_bindings :: proc(p: ^Program, caller: u32, allocator: Allocator, remaining: ^int, strict := false) -> (Effect_Bindings, memory.Allocator_Error) {
+	return effect_bindings(p, caller, allocator, remaining, track_value_uses = true, include_parameters = true, track_forwarding = strict)
+}
+
+@(private = "file")
+callback_add :: proc(values: []u32, count: ^int, value: u32) -> bool {
+	for previous in values[:count^] do if previous == value do return true
+
+	if count^ == len(values) do return false
+	values[count^] = value
+	count^        += 1
+	return true
+}
+
+// Keep proven branches even when another branch needs runtime data.
+callback_targets :: proc(p: ^Program, place: Effect_Place, bindings: Effect_Bindings, remaining: ^int) -> Callback_Targets {
+	result: Callback_Targets
+	pending: [64]Effect_Place
+	pending[0] = place
+	count     := 1
+
+	for count != 0 {
+		count   -= 1
+		current := pending[count]
+
+		for depth in 0..<64 {
+			if depth == 63 || !effect_spend_work(remaining) || current.node == parser.NO_NODE {
+				result.incomplete = true
+				break
+			}
+			file := &p.files[current.file]
+			node := file.ast.nodes[current.node]
+			if node.kind == .Expr_Ternary {
+				if count == len(pending) {
+					result.incomplete = true
+					break
+				}
+				pending[count] = {current.file, node.c}
+				count         += 1
+				current.node   = node.b
+				continue
+			}
+			if node.kind == .Expr_Ident {
+				index, found := effect_local_index(bindings, file.node_symbols[current.node])
+				if found {
+					local    := &p.locals[bindings.first + u32(index)]
+					evidence := bindings.locals[index]
+					if evidence.unproven || local.is_ref || local.static_symbol != 0 {
+						result.incomplete = true
+						break
+					}
+					if local.is_param {
+						if !callback_add(result.parameters, &result.parameter_count, local.param_index) do result.incomplete = true
+						break
+					}
+					if evidence.initializer.node == parser.NO_NODE {
+						result.incomplete = true
+						break
+					}
+					current = evidence.initializer
+					continue
+				}
+			}
+			target := effect_value_target(p, current, bindings)
+			if target.symbol == 0 || !callback_add(result.symbols, &result.count, target.symbol) do result.incomplete = true
+			break
+		}
+	}
+
+	return result
+}

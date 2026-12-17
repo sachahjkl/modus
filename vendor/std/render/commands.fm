@@ -1,0 +1,185 @@
+#module render
+
+#import "std:collections"
+#import "std:memory"
+#import "std:render/device"
+
+@(private)
+Commands :: struct {
+	driver:         Driver,
+	handle:         rawptr,
+	words, payload: collections.Array(u32),
+	clear:  [4]f32,
+	failed: bool,
+}
+
+@(private)
+Kind :: device.Kind
+
+@(private)
+open_device :: proc(config: Config, allocator: Allocator) -> (Renderer, Error) {
+	driver := config.driver
+	if driver.open == nil || driver.close == nil || driver.submit == nil do return {}, .Unsupported_Backend
+	if config.width > 0xffffffff || config.height > 0xffffffff do return {}, .Invalid_Dimensions
+	list   := memory.new(Commands, allocator) or { return {}, .Out_Of_Memory }
+	handle := driver.open(config.width, config.height, driver.workers, allocator)
+	if handle == nil {
+		memory.free_ptr(list, allocator)
+		return {}, .Device_Unavailable
+	}
+	list^ = Commands {driver = driver, handle = handle}
+	list.words.allocator   = allocator
+	list.payload.allocator = allocator
+	return Renderer {width = config.width, height = config.height, commands = list}
+}
+
+// Release the device and command storage. Software pixels belong to the caller.
+destroy :: proc(renderer: ^Renderer) {
+	list := renderer.commands
+	if list != nil {
+		allocator := list.words.allocator
+		list.driver.close(list.handle)
+		collections.array_destroy(&list.words)
+		collections.array_destroy(&list.payload)
+		memory.free_ptr(list, allocator)
+	}
+	renderer^ = {}
+}
+
+// Bind a native window before the first call to present.
+attach :: proc(renderer: ^Renderer, surface: Surface) -> bool {
+	list := renderer.commands
+	return list != nil && list.driver.attach != nil && list.driver.attach(list.handle, surface)
+}
+
+// Submit the recorded frame to the attached window.
+present :: proc(renderer: ^Renderer) -> bool {
+	return renderer.commands != nil && submit(renderer, nil, 0)
+}
+
+@(private)
+reset_commands :: proc "contextless" (list: ^Commands, color: [4]f32) {
+	list.clear         = color
+	list.words.count   = 0
+	list.payload.count = 0
+	list.failed        = false
+}
+
+// The shader reads a four-word header, fixed records, then tightly packed bytes.
+@(private)
+record :: proc(list: ^Commands, kind: Kind, area, bounds: Rect, first: [4]f32, second: [4]f32 = {},
+	bytes: []u8 = nil, width: int = 0, height: int = 0, stride: int = 0, alpha: Alpha = .Premultiplied) -> bool {
+	if list.failed do return false
+	list.failed = true
+	start      := max(4, list.words.count)
+	offset     := list.payload.count
+	size       := width * height if kind == .Image else (len(bytes) + 3) / 4
+	// DXIL addresses the storage buffer in bytes.
+	if start + 24 + offset > 0x3fffffff - size do return false
+	if collections.array_resize(&list.words, start + 24) != .None do return false
+	if size > 0 {
+		if collections.array_resize(&list.payload, offset + size) != .None do return false
+		target := ([^]u8)(&list.payload.data[offset])[:size * 4]
+		if kind == .Image {
+			row := width * 4
+
+			for y in 0..<height do _ = copy(target[y * row:][:row], bytes[y * stride:][:row])
+		} else {
+			_ = copy(target[:len(bytes)], bytes)
+		}
+	}
+	item   := list.words.data[start:start + 24]
+	item[0] = u32(area.left)
+	item[1] = u32(area.top)
+	item[2] = u32(area.right)
+	item[3] = u32(area.bottom)
+	item[4] = transmute(u32) f32(bounds.left)
+	item[5] = transmute(u32) f32(bounds.top)
+	item[6] = transmute(u32) f32(bounds.right)
+	item[7] = transmute(u32) f32(bounds.bottom)
+
+	for index in 0..<4 {
+		item[8 + index]  = transmute(u32) first[index]
+		item[12 + index] = transmute(u32) second[index]
+	}
+
+	// Tile-local sampling needs exact coordinates even when the image starts far outside the frame.
+	if list.driver.backend == .Software && (kind == .Image || kind == .Mask) {
+		coordinates := [4]int {bounds.left, bounds.top, bounds.right, bounds.bottom}
+		base        := 8 if kind == .Image else 12
+
+		for index in 0..<(16 - base) / 2 {
+			value := transmute(u64) coordinates[index]
+			item[base + index * 2]     = u32(value)
+			item[base + index * 2 + 1] = u32(value >> 32)
+		}
+	}
+	item[16]    = u32(kind)
+	item[17]    = u32(offset)
+	item[18]    = u32(width)
+	item[19]    = u32(height)
+	item[20]    = u32(alpha)
+	list.failed = false
+	return true
+}
+
+@(private)
+submit :: proc(renderer: ^Renderer, output: []u8, stride: int) -> bool {
+	list := renderer.commands
+	if list.failed do return false
+	end   := max(4, list.words.count)
+	count := (end - 4) / 24
+	if collections.array_resize(&list.words, end + list.payload.count) != .None do return false
+	defer list.words.count = end
+	words   := list.words.data[:list.words.count]
+	words[0] = u32(renderer.width)
+	words[1] = u32(renderer.height)
+	words[2] = u32(count)
+	if list.payload.count > 0 do _ = copy(words[end:], list.payload.data[:list.payload.count])
+
+	for index in 0..<count do words[4 + index * 24 + 17] += u32(end)
+
+	frame := device.Frame {words, count, list.clear}
+	ok    := list.driver.submit(list.handle, frame, output, stride)
+
+	for index in 0..<count do words[4 + index * 24 + 17] -= u32(end)
+
+	return ok
+}
+
+// Interpolate premultiplied colors at pixel centers, from left to right or top to bottom.
+fill_gradient :: proc(renderer: ^Renderer, bounds: Rect, first, last: [4]f32, vertical: bool = false) {
+	fill_gradient_clipped(renderer, bounds, bounds, first, last, vertical)
+}
+
+// Keep the interpolation domain independent of the visible area.
+fill_gradient_clipped :: proc(renderer: ^Renderer, bounds, clip: Rect, first, last: [4]f32, vertical: bool = false) {
+	area := Rect {max(0, bounds.left, clip.left), max(0, bounds.top, clip.top),
+		min(renderer.width, bounds.right, clip.right), min(renderer.height, bounds.bottom, clip.bottom)}
+	if area.left >= area.right || area.top >= area.bottom do return
+	a := premultiply(first)
+	b := premultiply(last)
+	if renderer.commands != nil {
+		kind := Kind.Vertical if vertical else Kind.Horizontal
+		_     = record(renderer.commands, kind, area, bounds, a, b)
+		return
+	}
+	start  := f32(bounds.top if vertical else bounds.left)
+	extent := f32(bounds.bottom if vertical else bounds.right) - start
+	gradient_premultiplied(renderer, area, start, extent, a, b, vertical)
+}
+
+// Replay a gradient in a clipped software tile without changing the interpolation origin.
+gradient_premultiplied :: proc(renderer: ^Renderer, area: Rect, start, extent: f32, a, b: [4]f32, vertical: bool, origin: int = 0) {
+	for y in area.top..<area.bottom {
+		for x in area.left..<area.right {
+			fraction := (f32((y if vertical else x) + origin) + 0.5 - start) / extent
+			pixel    := &renderer.pixels[y * renderer.width + x]
+			alpha    := a[3] + (b[3] - a[3]) * fraction
+
+			for channel in 0..<4 {
+				pixel[channel] = a[channel] + (b[channel] - a[channel]) * fraction + pixel[channel] * (1 - alpha)
+			}
+		}
+	}
+}

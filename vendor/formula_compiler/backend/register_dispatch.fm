@@ -1,0 +1,266 @@
+#module backend
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:sort"
+#import "../ir"
+
+// Bound both the interference matrix and the work of coalescing it.
+RA_DISPATCH_INTERVAL_LIMIT :: 512
+RA_DISPATCH_BLOCK_LIMIT :: 512
+
+Dispatch_Home :: struct {
+	parent:   u32,
+	allowed:  u32,
+	weight:   u64,
+	register: u8,
+}
+
+Dispatch_Priority :: struct {
+	index:  u32,
+	weight: u64,
+}
+
+Dispatch_Allocation :: struct {
+	registers:      [RA_DISPATCH_INTERVAL_LIMIT]u8,
+	used_registers: u32,
+	spill_cost:     u64,
+}
+
+// Address folding can leave the old address in the table-index load. Keep the
+// increment after that last use so the incoming and outgoing homes can agree.
+ra_dispatch_schedule :: proc(function: ^ir.Ir_Function, order: []ir.Block_Id) -> bool #no_bounds_check {
+	has_dispatch := false
+
+	for block in order {
+		list := &function.block_instructions[block]
+		if list.count == 0 do continue
+		last       := list.count - 1
+		terminator := list.items[last]
+		// Several incoming paths exchange parallel values just as dispatch cases do.
+		if function.block_predecessors[block].count >= 3 && list.count > 3 &&
+		function.ops[list.items[0]] == .Phi && function.ops[list.items[1]] == .Phi &&
+		function.ops[list.items[2]] == .Phi do has_dispatch = true
+		if function.ops[terminator] != .Switch do continue
+		has_dispatch = true
+		if list.count < 4 do continue
+		positions: [3]u32 = ---
+		remaining        := u32(3)
+
+		for position := last; position > 0 && remaining != 0; {
+			position -= 1
+			op       := function.ops[list.items[position]]
+			if op == .Nop || op == .Constant do continue
+			remaining -= 1
+			positions[remaining] = position
+		}
+
+		if remaining != 0 do continue
+		extend    := list.items[positions[2]]
+		load      := list.items[positions[1]]
+		increment := list.items[positions[0]]
+		if function.ops[extend] != .Convert || function.ops[load] != .Load || function.ops[increment] != .Add do continue
+		if ir.ir_operand(function, ir.Value_Id(function.operand_a[terminator])) != extend ||
+		ir.ir_operand(function, ir.Value_Id(function.operand_a[extend])) != load do continue
+		base  := ir.ir_operand(function, ir.Value_Id(function.operand_a[load]))
+		index := ir.ir_operand(function, ir.Value_Id(function.operand_c[load]))
+		old   := ir.ir_operand(function, ir.Value_Id(function.operand_a[increment]))
+		step  := ir.ir_operand(function, ir.Value_Id(function.operand_b[increment]))
+		if base == increment || index == increment || (base != old && index != old) ||
+		u32(step) >= function.value_count || function.ops[step] != .Constant ||
+		function.types[increment] != .Integer_64 do continue
+		list.items[positions[0]] = load
+		list.items[positions[1]] = extend
+		list.items[positions[2]] = increment
+	}
+
+	return has_dispatch
+}
+
+dispatch_home_root :: proc(homes: []Dispatch_Home, start: u32) -> u32 #no_bounds_check {
+	root := start
+
+	for homes[root].parent != root do root = homes[root].parent
+
+	index := start
+
+	for homes[index].parent != index {
+		next := homes[index].parent
+		homes[index].parent = root
+		index = next
+	}
+
+	return root
+}
+
+dispatch_interfere :: proc(matrix: [^]u64, words, index: u32, live: []u64) #no_bounds_check {
+	for word in u32(0)..<words {
+		matrix[index * words + word] |= live[word]
+
+		for bits := live[word]; bits != 0; bits &= bits - 1 {
+			other := word * 64 + u32(intrinsics.count_trailing_zeros(bits))
+			matrix[other * words + index / 64] |= u64(1) << (index % 64)
+		}
+	}
+}
+
+dispatch_coalesce :: proc(matrix: [^]u64, words: u32, homes: []Dispatch_Home, left, right: u32) #no_bounds_check {
+	first  := dispatch_home_root(homes, left)
+	second := dispatch_home_root(homes, right)
+	if first == second || (matrix[first * words + second / 64] & (u64(1) << (second % 64))) != 0 do return
+	allowed := homes[first].allowed & homes[second].allowed
+	if allowed == 0 do return
+	dispatch_interfere(matrix, words, first, matrix[second * words:(second + 1) * words])
+	homes[second].parent = first
+	homes[first].allowed = allowed
+	homes[first].weight += homes[second].weight
+}
+
+ra_allocate_dispatch :: proc(
+	function: ^ir.Ir_Function, arena: ^memory.Arena, convention: ^Register_Convention, machine: ^Machine,
+	order: []ir.Block_Id, intervals: []Ra_Interval, value_to_interval: [^]u32,
+	global_intervals: []u32, exit_sets: [^]u64, operands: [^]ir.Value_Id,
+	pool: []u8, pool_mask: u32, allocation: ^Dispatch_Allocation,
+) -> bool #no_bounds_check {
+	if len(intervals) > RA_DISPATCH_INTERVAL_LIMIT do return false
+
+	count        := u32(len(intervals))
+	words        := (count + 63) / 64
+	global_words := u32(len(global_intervals) + 63) / 64
+	raw    := memory.arena_allocate_slice(arena, u64, int(count * words)) or_return
+	matrix := raw_data(raw)
+	homes: [RA_DISPATCH_INTERVAL_LIMIT]Dispatch_Home = ---
+
+	for index in u32(0)..<count {
+		homes[index] = {parent = index, allowed = pool_mask, weight = intervals[index].weight, register = SPILLED}
+	}
+
+	// A phi reads its incoming value on that edge. The exit sets already include those reads.
+	for block in order {
+		live: [RA_DISPATCH_INTERVAL_LIMIT / 64]u64
+
+		for word in u32(0)..<global_words {
+			for bits := exit_sets[u32(block) * global_words + word]; bits != 0; bits &= bits - 1 {
+				index := global_intervals[word * 64 + u32(intrinsics.count_trailing_zeros(bits))]
+				if intervals[index].is_float do continue
+				live[index / 64] |= u64(1) << (index % 64)
+			}
+		}
+
+		list := &function.block_instructions[block]
+
+		for position := int(list.count) - 1; position >= 0; position -= 1 {
+			value := list.items[position]
+			op    := function.ops[value]
+			if op == .Nop || op == .Phi || op == .Parameter do continue
+			index := value_to_interval[value]
+			if index != RA_NO_INTERVAL && !intervals[index].is_float {
+				live[index / 64] &= ~(u64(1) << (index % 64))
+				dispatch_interfere(matrix, words, index, live[:words])
+			}
+			destroys, _, _ := operation_destroys(function, value, convention, machine)
+			if destroys != 0 {
+				for word in u32(0)..<words {
+					for bits := live[word]; bits != 0; bits &= bits - 1 {
+						other := word * 64 + u32(intrinsics.count_trailing_zeros(bits))
+						homes[other].allowed &= ~destroys
+					}
+				}
+			}
+			uses := ir.ir_value_operands(function, value, operands)
+
+			for use in u32(0)..<uses {
+				argument := value_to_interval[operands[use]]
+				if argument != RA_NO_INTERVAL && !intervals[argument].is_float do live[argument / 64] |= u64(1) << (argument % 64)
+			}
+		}
+
+		// Phi destinations and parameter homes are written together at block entry, including unused homes.
+		for position in u32(0)..<list.count {
+			value := list.items[position]
+			if function.ops[value] != .Phi && function.ops[value] != .Parameter do continue
+			index := value_to_interval[value]
+			if index == RA_NO_INTERVAL || intervals[index].is_float do continue
+			live[index / 64] |= u64(1) << (index % 64)
+		}
+
+		for position in u32(0)..<list.count {
+			value := list.items[position]
+			if function.ops[value] != .Phi && function.ops[value] != .Parameter do continue
+			index := value_to_interval[value]
+			if index == RA_NO_INTERVAL || intervals[index].is_float do continue
+			live[index / 64] &= ~(u64(1) << (index % 64))
+			dispatch_interfere(matrix, words, index, live[:words])
+		}
+	}
+
+	for index in u32(0)..<count {
+		if intervals[index].is_float do continue
+		value := intervals[index].value
+		if function.ops[value] != .Phi do continue
+		list := function.operand_c[value]
+		if list == u32(ir.NO_VALUE) do continue
+
+		for edge in u32(0)..<function.extra.items[list] {
+			value_in := ir.ir_operand(function, ir.Value_Id(function.extra.items[list + 1 + edge]))
+			if u32(value_in) >= function.value_count do continue
+			incoming := value_to_interval[value_in]
+			if incoming != RA_NO_INTERVAL && !intervals[incoming].is_float do dispatch_coalesce(matrix, words, homes[:count], index, incoming)
+		}
+	}
+
+	priority: [RA_DISPATCH_INTERVAL_LIMIT]Dispatch_Priority = ---
+	roots := 0
+
+	for index in u32(0)..<count {
+		if homes[index].parent != index || intervals[index].is_float do continue
+		priority[roots] = {index, homes[index].weight}
+		roots += 1
+	}
+
+	sort.sort_slice(priority[:roots], proc(left, right: Dispatch_Priority) -> bool {
+			return left.weight > right.weight || (left.weight == right.weight && left.index < right.index)
+		})
+	mask := u32(0)
+
+	for entry in priority[:roots] {
+		index     := entry.index
+		available := homes[index].allowed
+
+		for word in u32(0)..<words {
+			for bits := matrix[index * words + word]; bits != 0; bits &= bits - 1 {
+				other    := word * 64 + u32(intrinsics.count_trailing_zeros(bits))
+				register := homes[dispatch_home_root(homes[:count], other)].register
+				if register != SPILLED do available &= ~(u32(1) << register)
+			}
+		}
+
+		if available == 0 do continue
+		hint := intervals[index].hint
+		if u32(hint) < function.value_count && value_to_interval[hint] != RA_NO_INTERVAL {
+			register := homes[dispatch_home_root(homes[:count], value_to_interval[hint])].register
+			if register != SPILLED && (available & (u32(1) << register)) != 0 do homes[index].register = register
+		}
+		if homes[index].register == SPILLED {
+			for register in pool {
+				if (available & (u32(1) << register)) == 0 do continue
+				homes[index].register = register
+				break
+			}
+		}
+		mask |= u32(1) << homes[index].register
+	}
+
+	spill_cost := u64(0)
+
+	for interval, index in intervals {
+		if interval.is_float do continue
+		register := homes[dispatch_home_root(homes[:count], u32(index))].register
+		allocation.registers[index] = register
+		if register == SPILLED do spill_cost += interval.weight
+	}
+
+	allocation.used_registers = mask
+	allocation.spill_cost     = spill_cost
+	return true
+}

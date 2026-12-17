@@ -31,11 +31,10 @@ KEY_SIZE :: 32
 Key :: [32]u8
 
 // Standard RFC 7748 X25519 basepoint (u = 9).
-BASEPOINT :: Key{9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+BASEPOINT :: Key {9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 
 @(private)
 Fe25519 :: crypto.Fe25519
-
 
 // Performs RFC 7748 X25519 Diffie-Hellman scalar multiplication using a
 // constant-time Montgomery ladder over GF(2^255 - 19). Returns `ok = false`
@@ -46,7 +45,7 @@ scalar_mult :: proc "contextless" (scalar: Key, peer_public: Key) -> (shared_sec
 	defer {
 		#secure clamped = {}
 	}
-	clamped[0] &= 248
+	clamped[0]  &= 248
 	clamped[31] &= 127
 	clamped[31] |= 64
 
@@ -64,20 +63,21 @@ scalar_mult :: proc "contextless" (scalar: Key, peer_public: Key) -> (shared_sec
 	}
 
 	swap: u64 = 0
+
 	for bit_index := 254; bit_index >= 0; bit_index -= 1 {
-		bit := u64((clamped[bit_index >> 3] >> u8(bit_index & 7)) & 1)
+		bit  := u64((clamped[bit_index >> 3] >> u8(bit_index & 7)) & 1)
 		swap ~= bit
 		crypto.fe25519_cswap(&x_2, &x_3, swap)
 		crypto.fe25519_cswap(&z_2, &z_3, swap)
 		swap = bit
 
-		a := crypto.fe25519_add(x_2, z_2)
+		a  := crypto.fe25519_add(x_2, z_2)
 		aa := crypto.fe25519_sq(a)
-		b := crypto.fe25519_sub(x_2, z_2)
+		b  := crypto.fe25519_sub(x_2, z_2)
 		bb := crypto.fe25519_sq(b)
-		e := crypto.fe25519_sub(aa, bb)
-		c := crypto.fe25519_add(x_3, z_3)
-		d := crypto.fe25519_sub(x_3, z_3)
+		e  := crypto.fe25519_sub(aa, bb)
+		c  := crypto.fe25519_add(x_3, z_3)
+		d  := crypto.fe25519_sub(x_3, z_3)
 		da := crypto.fe25519_mul(d, a)
 		cb := crypto.fe25519_mul(c, b)
 		x_3 = crypto.fe25519_sq(crypto.fe25519_add(da, cb))
@@ -89,11 +89,13 @@ scalar_mult :: proc "contextless" (scalar: Key, peer_public: Key) -> (shared_sec
 	crypto.fe25519_cswap(&x_2, &x_3, swap)
 	crypto.fe25519_cswap(&z_2, &z_3, swap)
 
-	result := crypto.fe25519_to_bytes(crypto.fe25519_mul(x_2, crypto.fe25519_invert(z_2)))
+	result      := crypto.fe25519_to_bytes(crypto.fe25519_mul(x_2, crypto.fe25519_invert(z_2)))
 	non_zero: u8 = 0
-	for index in 0 ..< 32 {
+
+	for index in 0..<32 {
 		non_zero |= result[index]
 	}
+
 	return result, non_zero != 0
 }
 

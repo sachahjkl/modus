@@ -1,0 +1,33 @@
+#module trace
+
+// The milestones of an upgrade and the work that is in progress.
+Upgrade_Step :: enum u8 {
+	Begin,
+	Discovering,
+	Release_Found,
+	Loading,
+	Loaded,
+	Downloading,
+	Download_Progress,
+	Downloaded,
+	Verifying,
+	Verified,
+	Staging,
+	Staged,
+	Installing,
+	Installed,
+	Update_Available,
+	Up_To_Date,
+	Aborted,
+}
+
+Upgrade :: struct {
+	step: Upgrade_Step,
+	current_version: string,
+	version:         string,
+	asset:       string,
+	changelog:   string,
+	bytes:       int,
+	total_bytes: int, // zero when the download size is unknown
+	nanoseconds: i64,
+}

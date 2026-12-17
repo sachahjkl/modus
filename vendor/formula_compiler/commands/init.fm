@@ -1,0 +1,164 @@
+#module commands
+
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "std:vendor"
+#import "std:vendor/fetch"
+
+@(private = "file")
+TRAME_REPOSITORY :: "sachahjkl/trame"
+@(private = "file")
+TRAME_TEMPLATE_VERSION :: "v0.412.0"
+@(private = "file")
+TRAME_ENTRY_POINT :: "vendor/trame/templates/formula/main.fm"
+
+@(private = "file")
+MINIMAL_ENTRY_POINT :: "#module main\n\n#import \"std:os\"\n\nmain :: proc() {\n\t_ = os.write_standard_output(\"Hello, world!\\n\")\n}\n"
+
+@(private = "file")
+UI_ENTRY_POINT :: `#module main
+
+#import "std:ui"
+#import "std:ui/window"
+
+name: ui.Text_Field
+show_preview: bool = true
+
+draw :: proc(state: ^ui.Context) -> bool {
+	column := ui.Column{bounds = {16, 16, 344, 194}, gap = 8}
+	ui.label(state, ui.row(&column, 20), "Name")
+	ui.text_field(state, 1, ui.row(&column), &name)
+	ui.checkbox(state, 2, ui.row(&column), "Show name tag", &show_preview)
+	preview := ui.row(&column, 24)
+	if show_preview {
+		text := ui.value(&name)
+		ui.label(state, preview, text if len(text) > 0 else "Your name appears here")
+	}
+	quit := ui.button(state, 3, ui.row(&column), "Quit")
+	return !quit && !ui.shortcut(state, .Escape)
+}
+
+main :: proc() -> int {
+	defer ui.text_field_destroy(&name)
+	return 0 if window.run("Name tag", 360, 210, draw) else 1
+}
+`
+
+// Creates a project with an entry point and the manifests that pin its inputs.
+init :: proc(options: Init_Options, streams: Streams) -> Init_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return { exit_code = arena_failed(streams) }
+	defer command_arena_release(&arena)
+	return {exit_code = command_init(&arena, options, streams)}
+}
+
+@(private = "file")
+init_error :: proc(streams: Streams, exit_code: int, detail: string, subject: string = "") -> int {
+	command_error(streams, {problem = .Operation, .detail, .subject})
+	return exit_code
+}
+
+@(private = "file")
+init_path_error :: proc(streams: Streams, action, subject: string, error: os.Error) -> int {
+	detail := strings.concatenate({action, " (", os.error_string(error), "): "}, context.temp_allocator) or_else action
+	return init_error(streams, 1, detail, subject)
+}
+
+@(private = "file")
+init_add_trame :: proc(stage, requested_source: string, allocator: Allocator) -> (message: string, ok: bool) {
+	source := requested_source
+	if len(source) == 0 {
+		source = strings.concatenate({"github:", TRAME_REPOSITORY, "@", TRAME_TEMPLATE_VERSION}, allocator) or_else ""
+		if len(source) == 0 do return "cannot allocate the default Trame source", false
+	}
+	if strings.has_prefix(source, "github:") || strings.has_prefix(source, "git:") || strings.has_prefix(source, "https://") {
+		_, message, ok = fetch.vendor_add(stage, "trame", source, allocator)
+		return message, ok
+	}
+
+	metadata := path.join(source, ".git", allocator = allocator)
+	if !os.exists(metadata) do return "expected a vendor add source or the root of a local Git checkout", false
+	result, error := os.process_run({
+			command = {"git", "--no-lazy-fetch", "--no-replace-objects", "-C", source, "rev-parse", "--verify", "HEAD^{commit}"},
+		}, allocator)
+	if error != .None do return "cannot run Git to resolve the checkout's HEAD", false
+	defer os.process_output_destroy(result, allocator)
+	if result.exit_code != 0 do return "cannot resolve the checkout's HEAD to a commit", false
+	commit        := strings.trim_space(string(result.stdout_bytes))
+	_, message, ok = vendor.vendor_add_local(stage, "trame", TRAME_REPOSITORY, source, commit, allocator)
+	return message, ok
+}
+
+@(private = "file")
+command_init :: proc(arena: ^memory.Arena, options: Init_Options, streams: Streams) -> int {
+	if len(options.directory) == 0 || strings.index_byte(options.directory, 0) >= 0 {
+		return init_error(streams, 2, "expected a project directory")
+	}
+	source := ""
+	if len(options.source) > 0 {
+		if options.template != .Trame do return init_error(streams, 2, "`--source` requires `--template trame`")
+		if len(options.source) != 1 || len(options.source[0]) == 0 do return init_error(streams, 2, "`--source` takes one nonempty value")
+		source = options.source[0]
+	}
+
+	allocator := memory.arena_allocator(arena)
+	destination, parent  := init_paths(options.directory)
+	_, destination_error := os.lstat(destination, allocator)
+	if destination_error == .None do destination_error = .Already_Exists
+	if destination_error != .Not_Found {
+		return init_path_error(streams, "cannot create project", destination, destination_error)
+	}
+
+	// A temporary name cannot also be the project name.
+	pattern := "_formula-init-*" if strings.has_prefix(path.base_name(destination), ".") else ".formula-init-*"
+	stage, stage_error := os.make_directory_temp(parent, pattern, allocator)
+	if stage_error != .None do return init_path_error(streams, "cannot stage project in", parent, stage_error)
+	published := false
+	defer {
+		if !published {
+			if cleanup_error := os.remove_all(stage); cleanup_error != .None {
+				_ = init_path_error(streams, "cannot remove staging directory", stage, cleanup_error)
+			}
+		}
+	}
+
+	source_directory := path.join(stage, "src", allocator = allocator)
+	if source_error := os.make_directory(source_directory); source_error != .None {
+		return init_path_error(streams, "cannot create directory", source_directory, source_error)
+	}
+	entry_point := transmute([]u8) MINIMAL_ENTRY_POINT
+	if options.template == .Trame {
+		message, added := init_add_trame(stage, source, allocator)
+		if !added {
+			detail := strings.concatenate({"cannot add Trame (", message, "): "}, allocator) or_else "cannot add Trame: "
+			return init_error(streams, 1, detail, source if len(source) > 0 else TRAME_TEMPLATE_VERSION)
+		}
+		template_path     := path.join(stage, TRAME_ENTRY_POINT, allocator = allocator)
+		bytes, read_error := os.read_entire_file(template_path, allocator)
+		if read_error != .None do return init_path_error(streams, "cannot read Trame template", TRAME_ENTRY_POINT, read_error)
+		entry_point = bytes
+	} else {
+		if options.template == .Ui do entry_point = transmute([]u8) UI_ENTRY_POINT
+		names    := ["lexicon.lex", "pins.lex"]
+		contents := ["lexicon {\n  inputs = {},\n}\n", "{}\n"]
+
+		for name, index in names {
+			file := path.join(stage, name, allocator = allocator)
+			if write_error := os.write_entire_file(file, transmute([]u8) contents[index]); write_error != .None {
+				return init_path_error(streams, "cannot write", file, write_error)
+			}
+		}
+	}
+	entry_path := path.join(source_directory, "main.fm", allocator = allocator)
+	if write_error := os.write_entire_file(entry_path, entry_point); write_error != .None {
+		return init_path_error(streams, "cannot write", entry_path, write_error)
+	}
+	if publish_error := init_publish(arena, stage, destination); publish_error != .None {
+		return init_path_error(streams, "cannot create project", destination, publish_error)
+	}
+	published = true
+	command_result(streams, "Created project `", destination, "`")
+	return 0
+}

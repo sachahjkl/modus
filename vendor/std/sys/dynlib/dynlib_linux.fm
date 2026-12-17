@@ -6,11 +6,13 @@
 @(private)
 cstring_length :: proc "contextless" (text: cstring) -> int {
 	if text == nil do return 0
-	raw := ([^]u8)(text)
+	raw    := ([^]u8)(text)
 	length := 0
+
 	for raw[length] != 0 {
 		length += 1
 	}
+
 	return length
 }
 
@@ -21,9 +23,11 @@ load_library :: proc(path: string, global_symbols: bool = false, allocator: Allo
 	flags := posix.RTLD_NOW | (posix.RTLD_GLOBAL if global_symbols else posix.RTLD_LOCAL)
 	if len(path) < 1024 {
 		stack_buffer: [1024]u8
-		for index in 0 ..< len(path) {
+
+		for index in 0..<len(path) {
 			stack_buffer[index] = path[index]
 		}
+
 		stack_buffer[len(path)] = 0
 		handle := posix.dlopen(cstring(&stack_buffer[0]), flags)
 		if handle == nil do return nil, false
@@ -33,9 +37,11 @@ load_library :: proc(path: string, global_symbols: bool = false, allocator: Allo
 	heap_buffer, alloc_err := memory.allocate_bytes(len(path) + 1, 1, allocator, location)
 	if alloc_err != .None || len(heap_buffer) < len(path) + 1 do return nil, false
 	defer memory.free(heap_buffer, allocator, location)
-	for index in 0 ..< len(path) {
+
+	for index in 0..<len(path) {
 		heap_buffer[index] = path[index]
 	}
+
 	heap_buffer[len(path)] = 0
 	handle := posix.dlopen(cstring(raw_data(heap_buffer)), flags)
 	if handle == nil do return nil, false
@@ -52,9 +58,11 @@ unload_library :: proc(library: Library) -> (did_unload: bool) {
 symbol_address :: proc(library: Library, symbol: string) -> (ptr: rawptr, found: bool) {
 	if library == nil || len(symbol) == 0 || len(symbol) >= 1024 do return nil, false
 	stack_buffer: [1024]u8
-	for index in 0 ..< len(symbol) {
+
+	for index in 0..<len(symbol) {
 		stack_buffer[index] = symbol[index]
 	}
+
 	stack_buffer[len(symbol)] = 0
 	resolved := posix.dlsym(posix.Symbol_Table(rawptr(library)), cstring(&stack_buffer[0]))
 	if resolved == nil do return nil, false

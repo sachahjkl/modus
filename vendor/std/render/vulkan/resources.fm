@@ -1,0 +1,117 @@
+#module vulkan
+
+vk :: #import "bindings"
+#import "base:intrinsics"
+
+@(private)
+Buffer :: struct {
+	handle:   vk.Buffer,
+	memory:   vk.DeviceMemory,
+	mapped:   [^]u8,
+	capacity: int,
+}
+
+@(private)
+Target :: struct {
+	image: vk.Image,
+	view:  vk.ImageView,
+}
+
+@(private)
+allocate :: proc(r: ^Renderer, needs: vk.MemoryRequirements, flags: vk.MemoryPropertyFlags, result: ^vk.DeviceMemory) -> bool {
+	for index in 0..<r.properties.memoryTypeCount {
+		if needs.memoryTypeBits & (1 << index) == 0 do continue
+		if r.properties.memoryTypes[index].propertyFlags & flags != flags do continue
+		info := vk.MemoryAllocateInfo {sType = .MEMORY_ALLOCATE_INFO, allocationSize = needs.size, memoryTypeIndex = index}
+		if r.api.AllocateMemory(r.logical, &info, nil, result) == .SUCCESS do return true
+	}
+
+	return false
+}
+
+@(private)
+destroy_buffer :: proc(r: ^Renderer, buffer: ^Buffer) {
+	if buffer.mapped != nil do r.api.UnmapMemory(r.logical, buffer.memory)
+	r.api.DestroyBuffer(r.logical, buffer.handle, nil)
+	r.api.FreeMemory(r.logical, buffer.memory, nil)
+	buffer^ = {}
+}
+
+@(private)
+create_buffer :: proc(r: ^Renderer, buffer: ^Buffer, size: int, usage: vk.BufferUsageFlags) -> bool {
+	info := vk.BufferCreateInfo {sType = .BUFFER_CREATE_INFO, size = vk.DeviceSize(size), usage = usage}
+	if r.api.CreateBuffer(r.logical, &info, nil, &buffer.handle) != .SUCCESS do return false
+	needs: vk.MemoryRequirements
+	r.api.GetBufferMemoryRequirements(r.logical, buffer.handle, &needs)
+	mapped: rawptr
+	// A write-combined upload heap can make CPU reads of the whole frame expensive.
+	cached := .TRANSFER_DST in usage && allocate(r, needs, {.HOST_VISIBLE, .HOST_COHERENT, .HOST_CACHED}, &buffer.memory)
+	if (!cached && !allocate(r, needs, { .HOST_VISIBLE, .HOST_COHERENT }, &buffer.memory)) ||
+	r.api.BindBufferMemory(r.logical, buffer.handle, buffer.memory, 0) != .SUCCESS ||
+	r.api.MapMemory(r.logical, buffer.memory, 0, info.size, {}, &mapped) != .SUCCESS {
+		destroy_buffer(r, buffer)
+		return false
+	}
+	buffer.mapped   = ([^]u8)(mapped)
+	buffer.capacity = size
+	return true
+}
+
+@(private)
+upload :: proc(r: ^Renderer, words: []u32) -> bool {
+	if len(words) == 0 || len(words) > r.max_storage / 4 do return false
+	size := len(words) * 4
+	if size > r.upload.capacity {
+		capacity := min(r.max_storage, max(size, 4096, 2 * r.upload.capacity))
+		destroy_buffer(r, &r.upload)
+		if !create_buffer(r, &r.upload, capacity, { .STORAGE_BUFFER }) do return false
+		buffer := vk.DescriptorBufferInfo {buffer = r.upload.handle, range = vk.DeviceSize(capacity)}
+		write := vk.WriteDescriptorSet {
+			sType = .WRITE_DESCRIPTOR_SET, dstSet = r.set, descriptorCount = 1,
+			descriptorType = .STORAGE_BUFFER, pBufferInfo = &buffer,
+		}
+		r.api.UpdateDescriptorSets(r.logical, 1, &write, 0, nil)
+	}
+	intrinsics.mem_copy(r.upload.mapped, raw_data(words), size)
+	return true
+}
+
+@(private)
+create_view :: proc(r: ^Renderer, target: ^Target) -> bool {
+	info := vk.ImageViewCreateInfo {
+		sType = .IMAGE_VIEW_CREATE_INFO, image = target.image, viewType = .D2, format = .B8G8R8A8_UNORM,
+		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+	}
+	return r.api.CreateImageView(r.logical, &info, nil, &target.view) == .SUCCESS
+}
+
+@(private)
+destroy_target :: proc(r: ^Renderer) {
+	destroy_buffer(r, &r.readback)
+	r.api.DestroyImageView(r.logical, r.target.view, nil)
+	r.api.DestroyImage(r.logical, r.target.image, nil)
+	r.api.FreeMemory(r.logical, r.image_memory, nil)
+	r.target       = {}
+	r.image_memory = 0
+}
+
+@(private)
+prepare_target :: proc(r: ^Renderer) -> bool {
+	if r.target.view != 0 do return true
+	info := vk.ImageCreateInfo {
+		sType = .IMAGE_CREATE_INFO, imageType = .D2, format = .B8G8R8A8_UNORM,
+		extent = {r.extent.width, r.extent.height, 1}, mipLevels = 1, arrayLayers = 1,
+		samples = {._1}, usage = {.COLOR_ATTACHMENT, .TRANSFER_SRC},
+	}
+	if r.api.CreateImage(r.logical, &info, nil, &r.target.image) != .SUCCESS do return false
+	needs: vk.MemoryRequirements
+	r.api.GetImageMemoryRequirements(r.logical, r.target.image, &needs)
+	size := int(r.extent.width) * int(r.extent.height) * 4
+	if !allocate(r, needs, { .DEVICE_LOCAL }, &r.image_memory) ||
+	r.api.BindImageMemory(r.logical, r.target.image, r.image_memory, 0) != .SUCCESS ||
+	!create_view(r, &r.target) || !create_buffer(r, &r.readback, size, {.TRANSFER_DST}) {
+		destroy_target(r)
+		return false
+	}
+	return true
+}

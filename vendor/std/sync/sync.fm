@@ -50,7 +50,7 @@
 // ============================================================================
 
 // Low-level 32-bit atomic wait/wake word backed by OS futex on Linux,
-// kernel-parked condition variable buckets on Windows, and atomic spin
+// native address waits on Windows, and atomic spin
 // fallbacks on freestanding and Modus targets.
 // Callers manipulate the word using Formula's native `Atomic(u32)` methods.
 // The zero value is ready for immediate use.
@@ -67,11 +67,14 @@ Spin_Lock :: struct {
 }
 
 // Acquires lock, spinning with `intrinsics.cpu_relax()` until available.
+@(contract = "blocking")
 spin_lock_acquire :: proc "contextless" (lock: ^Spin_Lock) {
 	if lock == nil do return
+
 	for {
 		_, acquired := lock.locked.compare_exchange(0, 1, .Acquire, .Relaxed)
 		if acquired do return
+
 		for lock.locked.load(.Relaxed) != 0 {
 			intrinsics.cpu_relax()
 		}
@@ -109,9 +112,11 @@ Ticket_Lock :: struct {
 }
 
 // Acquires lock in strict FIFO order, spinning until its ticket is served.
+@(contract = "blocking")
 ticket_lock_acquire :: proc "contextless" (lock: ^Ticket_Lock) {
 	if lock == nil do return
 	ticket := lock.next_ticket.add(1, .Relaxed)
+
 	for lock.now_serving.load(.Acquire) != ticket {
 		intrinsics.cpu_relax()
 	}
@@ -120,7 +125,7 @@ ticket_lock_acquire :: proc "contextless" (lock: ^Ticket_Lock) {
 // Attempts to acquire lock immediately without taking a queued ticket.
 ticket_lock_try_acquire :: proc "contextless" (lock: ^Ticket_Lock) -> bool {
 	if lock == nil do return false
-	serving := lock.now_serving.load(.Acquire)
+	serving     := lock.now_serving.load(.Acquire)
 	_, acquired := lock.next_ticket.compare_exchange(serving, serving + 1, .Acquire, .Relaxed)
 	return acquired
 }
@@ -140,8 +145,8 @@ ticket_lock_release :: proc "contextless" (lock: ^Ticket_Lock) {
 Once_State :: enum u32 {
 	Uninitialized = 0,
 	Running       = 1,
-	Done          = 2,
-	Contended     = 3,
+	Done      = 2,
+	Contended = 3,
 }
 
 // One-time initialization guard safe for concurrent callers.
@@ -163,6 +168,7 @@ once_begin :: proc "contextless" (once: ^Once) -> bool {
 		if claimed do return true
 		state = previous
 	}
+
 	for state != .Done {
 		if state == .Running {
 			previous, swapped := once.state.compare_exchange(.Running, .Contended, .Acquire, .Acquire)
@@ -174,6 +180,7 @@ once_begin :: proc "contextless" (once: ^Once) -> bool {
 		futex_wait((^Futex)(rawptr(&once.state)), u32(Once_State.Contended))
 		state = once.state.load(.Acquire)
 	}
+
 	return false
 }
 
@@ -182,7 +189,7 @@ once_complete :: proc "contextless" (once: ^Once) {
 	if once == nil do return
 	// Capture the wake address before storing `.Done` so we never dereference once after waking.
 	wake_pointer := (^Futex)(rawptr(&once.state))
-	previous := once.state.exchange(.Done, .Release)
+	previous     := once.state.exchange(.Done, .Release)
 	if previous == .Contended {
 		futex_broadcast(wake_pointer)
 	}
@@ -212,18 +219,18 @@ once_do :: proc(once: ^Once, initializer: proc()) {
 // The zero value has count 0 and is ready for immediate use.
 Wait_Group :: struct {
 	state: Atomic(u64), // high 32 bits: signed i32 counter; low 32 bits: u32 parked waiters
-	epoch: Futex,       // incremented when counter transitions to <= 0 while waiters > 0
+	epoch: Futex, // incremented when counter transitions to <= 0 while waiters > 0
 }
 
 // Adds delta to group's active task count and wakes parked waiters when count reaches zero or less.
 wait_group_add :: proc "contextless" (group: ^Wait_Group, delta: int) {
 	if group == nil || delta == 0 do return
-	delta_i32 := i32(delta)
+	delta_i32  := i32(delta)
 	delta_bits := u64(u32(delta_i32)) << 32
-	previous := group.state.add(delta_bits, .Acq_Rel)
-	old_count := i32(previous >> 32)
-	new_count := old_count + delta_i32
-	waiters := u32(previous)
+	previous   := group.state.add(delta_bits, .Acq_Rel)
+	old_count  := i32(previous >> 32)
+	new_count  := old_count + delta_i32
+	waiters    := u32(previous)
 	if old_count > 0 && new_count <= 0 && waiters > 0 {
 		// Capture the wake address before advancing epoch so we never dereference group after waking.
 		wake_pointer := &group.epoch
@@ -246,9 +253,10 @@ wait_group_count :: proc "contextless" (group: ^Wait_Group) -> int {
 // Blocks via `futex_wait` until group's active task count reaches zero or less.
 wait_group_wait :: proc "contextless" (group: ^Wait_Group) {
 	if group == nil do return
+
 	for {
 		observed_epoch := group.epoch.load(.Acquire)
-		current_state := group.state.load(.Acquire)
+		current_state  := group.state.load(.Acquire)
 		if i32(current_state >> 32) <= 0 do return
 		_, registered := group.state.compare_exchange(current_state, current_state + 1, .Acq_Rel, .Relaxed)
 		if !registered do continue
@@ -270,8 +278,10 @@ Seq_Lock :: struct {
 
 // Enters a write critical section, serializing concurrent writers and marking the
 // sequence odd before protected fields are modified.
+@(contract = "blocking")
 seq_lock_write_begin :: proc "contextless" (lock: ^Seq_Lock) {
 	if lock == nil do return
+
 	for {
 		current := lock.sequence.load(.Relaxed)
 		if (current & 1) != 0 {
@@ -297,8 +307,10 @@ seq_lock_write_end :: proc "contextless" (lock: ^Seq_Lock) {
 
 // Waits for a consistent (even) sequence number and returns it to begin an
 // optimistic read section.
+@(contract = "blocking")
 seq_lock_read_begin :: proc "contextless" (lock: ^Seq_Lock) -> u64 {
 	if lock == nil do return 0
+
 	for {
 		seq := lock.sequence.load(.Acquire)
 		if (seq & 1) == 0 do return seq
@@ -323,7 +335,7 @@ seq_lock_read_retry :: proc "contextless" (lock: ^Seq_Lock, start_sequence: u64)
 // caller-owned power-of-two slice. Uses acquire/release monotonic 64-bit indices
 // separated by cache-line padding to avoid false sharing.
 // The zero value has capacity 0, is empty and full, and rejects pushes/pops cleanly.
-Spsc_Ring :: struct($Element: typeid) {
+Spsc_Ring :: struct ($Element: typeid) {
 	buffer:    []Element,
 	mask:      u64,
 	head:      Atomic(u64),
@@ -333,12 +345,12 @@ Spsc_Ring :: struct($Element: typeid) {
 
 // Creates an empty `Spsc_Ring` over storage.
 // Returns false when len(storage) is zero or not a power of two.
-spsc_make :: proc "contextless" (storage: []$Element) -> (ring: Spsc_Ring(Element), ok: bool) {
+spsc_make :: proc "contextless" (storage: [] $Element) -> (ring: Spsc_Ring(Element), ok: bool) {
 	length := len(storage)
 	if length <= 0 || (length & (length - 1)) != 0 {
-		return Spsc_Ring(Element){}, false
+		return Spsc_Ring(Element) {}, false
 	}
-	return Spsc_Ring(Element){
+	return Spsc_Ring(Element) {
 		buffer = storage,
 		mask   = u64(length - 1),
 	}, true
@@ -349,8 +361,8 @@ spsc_make :: proc "contextless" (storage: []$Element) -> (ring: Spsc_Ring(Elemen
 spsc_try_push :: proc "contextless" (ring: ^Spsc_Ring($Element), value: Element) -> bool {
 	if ring == nil || len(ring.buffer) == 0 do return false
 	capacity := u64(len(ring.buffer))
-	tail := ring.tail.load(.Relaxed)
-	head := ring.head.load(.Acquire)
+	tail     := ring.tail.load(.Relaxed)
+	head     := ring.head.load(.Acquire)
 	if tail - head >= capacity do return false
 	ring.buffer[int(tail & ring.mask)] = value
 	ring.tail.store(tail + 1, .Release)
@@ -373,9 +385,9 @@ spsc_try_pop :: proc "contextless" (ring: ^Spsc_Ring($Element)) -> (value: Eleme
 // Returns the approximate number of elements currently buffered in ring.
 spsc_count :: proc "contextless" (ring: ^Spsc_Ring($Element)) -> int {
 	if ring == nil || len(ring.buffer) == 0 do return 0
-	head := ring.head.load(.Acquire)
-	tail := ring.tail.load(.Acquire)
-	diff := tail - head
+	head     := ring.head.load(.Acquire)
+	tail     := ring.tail.load(.Acquire)
+	diff     := tail - head
 	capacity := u64(len(ring.buffer))
 	if diff > capacity do return int(capacity)
 	return int(diff)
@@ -410,10 +422,10 @@ spsc_is_full :: proc "contextless" (ring: ^Spsc_Ring($Element)) -> bool {
 // writers priority over newly arriving readers to prevent writer starvation.
 // The zero value is unlocked and ready for immediate use on all targets.
 RW_Mutex :: struct {
-	mutex:           Mutex,
-	condition:       Cond,
-	readers:         int,
-	writer:          bool,
+	mutex:     Mutex,
+	condition: Cond,
+	readers:   int,
+	writer:    bool,
 	writers_waiting: int,
 	readers_waiting: int,
 }
@@ -423,9 +435,11 @@ rw_mutex_lock :: proc "contextless" (lock: ^RW_Mutex) {
 	if lock == nil do return
 	mutex_lock(&lock.mutex)
 	lock.writers_waiting += 1
+
 	for lock.writer || lock.readers > 0 {
 		cond_wait(&lock.condition, &lock.mutex)
 	}
+
 	lock.writers_waiting -= 1
 	lock.writer = true
 	mutex_unlock(&lock.mutex)
@@ -438,7 +452,7 @@ rw_mutex_try_lock :: proc "contextless" (lock: ^RW_Mutex) -> bool {
 	acquired := false
 	if !lock.writer && lock.readers == 0 {
 		lock.writer = true
-		acquired = true
+		acquired    = true
 	}
 	mutex_unlock(&lock.mutex)
 	return acquired
@@ -461,9 +475,11 @@ rw_mutex_shared_lock :: proc "contextless" (lock: ^RW_Mutex) {
 	mutex_lock(&lock.mutex)
 	if lock.writer || lock.writers_waiting > 0 {
 		lock.readers_waiting += 1
+
 		for lock.writer || lock.writers_waiting > 0 {
 			cond_wait(&lock.condition, &lock.mutex)
 		}
+
 		lock.readers_waiting -= 1
 	}
 	lock.readers += 1
@@ -477,7 +493,7 @@ rw_mutex_try_shared_lock :: proc "contextless" (lock: ^RW_Mutex) -> bool {
 	acquired := false
 	if !lock.writer && lock.writers_waiting == 0 {
 		lock.readers += 1
-		acquired = true
+		acquired      = true
 	}
 	mutex_unlock(&lock.mutex)
 	return acquired
@@ -502,7 +518,7 @@ rw_mutex_shared_unlock :: proc "contextless" (lock: ^RW_Mutex) {
 // ============================================================================
 
 // Acquires an exclusive lock on `^Mutex`, `^RW_Mutex`, `^Spin_Lock`, or `^Ticket_Lock`.
-lock :: proc{
+lock :: proc {
 	mutex_lock,
 	rw_mutex_lock,
 	spin_lock_acquire,
@@ -510,7 +526,7 @@ lock :: proc{
 }
 
 // Releases an exclusive lock on `^Mutex`, `^RW_Mutex`, `^Spin_Lock`, or `^Ticket_Lock`.
-unlock :: proc{
+unlock :: proc {
 	mutex_unlock,
 	rw_mutex_unlock,
 	spin_lock_release,
@@ -518,7 +534,7 @@ unlock :: proc{
 }
 
 // Attempts to acquire an exclusive lock without blocking on `^Mutex`, `^RW_Mutex`, `^Spin_Lock`, or `^Ticket_Lock`.
-try_lock :: proc{
+try_lock :: proc {
 	mutex_try_lock,
 	rw_mutex_try_lock,
 	spin_lock_try_acquire,
@@ -526,17 +542,17 @@ try_lock :: proc{
 }
 
 // Acquires a shared read lock on `^RW_Mutex`.
-read_lock :: proc{
+read_lock :: proc {
 	rw_mutex_shared_lock,
 }
 
 // Attempts to acquire a shared read lock on `^RW_Mutex` without blocking.
-try_read_lock :: proc{
+try_read_lock :: proc {
 	rw_mutex_try_shared_lock,
 }
 
 // Releases a shared read lock on `^RW_Mutex`.
-read_unlock :: proc{
+read_unlock :: proc {
 	rw_mutex_shared_unlock,
 }
 

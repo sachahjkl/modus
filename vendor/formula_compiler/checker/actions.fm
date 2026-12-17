@@ -1,0 +1,357 @@
+#module checker
+
+#import "std:collections"
+#import "std:devenv/actions"
+#import "std:devenv/edits"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:sort"
+
+Action_Kind :: enum u8 {
+	Quick_Fix = 1,
+	Refactor,
+}
+
+Action_Destination :: enum u8 {
+	Current,
+	Workspace,
+}
+
+Action :: struct {
+	id:     string,
+	title:  string,
+	kind:   Action_Kind,
+	scopes: actions.Action_Scopes,
+	destination: Action_Destination,
+	parameters:  []actions.Parameter,
+	available:   proc(request: ^Action_Context) -> bool,
+	resolve:     proc(request: ^Action_Context, arguments: []actions.Argument, allocator: Allocator) -> (Edit_Plan, bool),
+}
+
+// Both callbacks borrow the same checked match. Scratch belongs to the callback invocation.
+// The resolver uses its output allocator for data that the plan must retain.
+Action_Context :: struct {
+	view: Semantic_View,
+	node: u32,
+	offset, length: u32,
+	selection_start, selection_length: u32,
+	parameters: []actions.Parameter,
+	scratch:    Allocator,
+}
+
+Available_Action :: struct {
+	owner:  string,
+	action: Action,
+	offset, length: u32,
+	@(private = "file") selection: Action_Selection,
+	@(private = "file") key: Action_Key,
+}
+
+@(private = "file")
+Action_Selection :: struct {
+	program: ^Program,
+	file:    File_Id,
+	source:  string,
+	start, length: u32,
+	workspace:     bool,
+}
+
+// The host can keep this key after releasing the checked program.
+// Rebind it only after verifying the snapshot fingerprint.
+Action_Key :: struct {
+	file: File_Id,
+	owner_index, action_index: int,
+	finding: int,
+	node:    u32,
+	offset, length: u32,
+}
+
+INLINE_ACTION_ID :: "replace"
+INLINE_ACTION :: Action {id = INLINE_ACTION_ID, title = "Replace highlighted text", kind = .Quick_Fix, scopes = {.Occurrence, .Document}}
+
+valid_action_identifier :: proc(value: string) -> bool {
+	return lexer.valid_identifier(value)
+}
+
+valid_action :: proc(action: Action) -> bool {
+	if action.resolve == nil || action.kind != .Quick_Fix && action.kind != .Refactor do return false
+	if action.destination != .Current && action.destination != .Workspace do return false
+	if action.scopes == { .Occurrence } do return true
+	return action.scopes == {.Occurrence, .Document} && action.kind == .Quick_Fix &&
+	action.destination == .Current && len(action.parameters) == 0
+}
+
+@(private = "file")
+action_selection :: proc(program: ^Program, file: File_Id, start, length: u32, workspace: bool) -> (Action_Selection, bool) {
+	if program == nil || !program.action_ready || u32(file) >= program.file_count do return {}, false
+	source := &program.files[file]
+	if !file_gets_warnings(program, file) || source.analysis == nil || !edits.valid_range(source.ast.source, start, length) do return {}, false
+	return {.program, .file, source = source.ast.source, .start, .length, .workspace}, true
+}
+
+@(private = "file")
+action_intersects :: proc(selection: Action_Selection, offset, length: u32) -> bool {
+	selection_end := int(selection.start) + int(selection.length)
+	end := int(offset) + int(length)
+	if selection.length == 0 do return selection.start == offset || (offset < selection.start && int(selection.start) < end)
+	if length == 0 do return selection.start <= offset && int(offset) <= selection_end
+	return int(offset) < selection_end && int(selection.start) < end
+}
+
+@(private = "file")
+diagnostic_candidate :: proc(selection: Action_Selection, finding, action_index: int) -> (Available_Action, bool) {
+	program := selection.program
+	item    := &program.action_findings[finding]
+	policy  := program.files[selection.file].analysis
+	index   := item.rule_index
+	if item.file_index != selection.file || item.rule_id == "" || index < 0 || index >= len(policy.rules) do return {}, false
+	rule := &policy.rules[index]
+	if item.rule_id != rule.id || analysis_severity(policy, ANALYSIS_RULE_COUNT + index) == .None do return {}, false
+	action := INLINE_ACTION
+	if action_index == -1 {
+		if !item.has_replacement do return {}, false
+	} else {
+		if action_index < 0 || action_index >= len(rule.actions) do return {}, false
+		action = rule.actions[action_index]
+		if !slice.contains(item.action_indices, action_index) || !valid_action(action) ||
+		action.destination == .Workspace && !selection.workspace do return {}, false
+	}
+	if !edits.valid_range(selection.source, item.offset, item.length) ||
+	!action_intersects(selection, item.offset, item.length) do return {}, false
+	key := Action_Key {file = selection.file, owner_index = index, .action_index, .finding, node = item.node,
+		offset = item.offset, length = item.length}
+	return {owner = rule.id, .action, offset = item.offset, length = item.length, .selection, .key}, true
+}
+
+@(private = "file")
+refactor_span :: proc(selection: Action_Selection, node: u32) -> (offset, length: u32, matched: bool) {
+	start, end := node_span(selection.program, selection.file, node, first_line_only = false)
+	if start < 0 || end <= start || end > U32_MAX do return 0, 0, false
+	offset, length = u32(start), u32(end - start)
+	return offset, length, edits.valid_range(selection.source, offset, length) && action_intersects(selection, offset, length)
+}
+
+@(private = "file")
+refactor_candidate :: proc(selection: Action_Selection, owner_index: int, node, offset, length: u32) -> Available_Action {
+	refactor := &selection.program.files[selection.file].analysis.refactors[owner_index]
+	key      := Action_Key {file = selection.file, .owner_index, action_index = -1, finding = -1, .node, .offset, .length}
+	return {owner = refactor.id, action = refactor.action, .offset, .length, .selection, .key}
+}
+
+@(private = "file")
+action_context :: proc(candidate: ^Available_Action, scratch: Allocator) -> Action_Context {
+	selection := candidate.selection
+	return {
+		view = semantic_view(selection.program, selection.file), node = candidate.key.node,
+		offset = candidate.offset, length = candidate.length,
+		selection_start = selection.start, selection_length = selection.length,
+		parameters = candidate.action.parameters, .scratch,
+	}
+}
+
+@(private = "file")
+action_is_available :: proc(candidate: ^Available_Action, scratch: ^memory.Growing_Arena) -> bool {
+	if candidate.action.available == nil do return true
+	mark := memory.growing_arena_mark(scratch)
+	defer memory.growing_arena_reset(scratch, mark)
+	request := action_context(candidate, memory.growing_arena_allocator(scratch))
+	return candidate.action.available(&request)
+}
+
+@(private = "file")
+first_action_finding :: proc(program: ^Program, file: File_Id) -> int {
+	return sort.lower_bound(program.action_findings, Found_Diagnostic {file_index = file},
+		proc(left, right: Found_Diagnostic) -> bool { return left.file_index < right.file_index })
+}
+
+@(private = "file")
+append_diagnostic_actions :: proc(list: ^collections.Array(Available_Action), selection: Action_Selection, scratch: ^memory.Growing_Arena) -> bool {
+	program := selection.program
+
+	for finding in first_action_finding(program, selection.file)..<len(program.action_findings) {
+		item := &program.action_findings[finding]
+		if item.file_index != selection.file || int(item.offset) > int(selection.start) + int(selection.length) do break
+		if item.rule_id == "" || !action_intersects(selection, item.offset, item.length) do continue
+
+		if item.has_replacement {
+			candidate, matched := diagnostic_candidate(selection, finding, -1)
+			if matched && collections.array_append(list, candidate) != .None do return false
+		}
+
+		for action_index in item.action_indices {
+			candidate, matched := diagnostic_candidate(selection, finding, action_index)
+			if matched && action_is_available(&candidate, scratch) && collections.array_append(list, candidate) != .None do return false
+		}
+	}
+
+	return true
+}
+
+@(private = "file")
+append_refactor_actions :: proc(list: ^collections.Array(Available_Action), selection: Action_Selection, scratch: ^memory.Growing_Arena) -> bool {
+	file      := &selection.program.files[selection.file]
+	refactors := file.analysis.refactors
+	if len(refactors) == 0 do return true
+	index := Trigger_Index {subscriptions = {allocator = memory.growing_arena_allocator(scratch)}}
+
+	// Each subscription goes at the head. Register in reverse to preserve owner order for each node.
+	for owner_index := len(refactors) - 1; owner_index >= 0; owner_index -= 1 {
+		refactor := &refactors[owner_index]
+		if !valid_action(refactor.action) || refactor.action.kind != .Refactor ||
+		refactor.action.destination == .Workspace && !selection.workspace do continue
+		if !trigger_subscribe(&index, refactor.trigger, owner_index) do return false
+	}
+
+	if index.subscriptions.count == 0 do return true
+
+	for node in u32(1)..<file.ast.node_count {
+		head := index.heads[int(file.ast.nodes[node].kind)]
+		if head == 0 do continue
+		offset, length := refactor_span(selection, node) or_continue
+
+		for current := head; current != 0; current = index.subscriptions.data[current - 1].next {
+			owner_index := index.subscriptions.data[current - 1].owner
+			candidate   := refactor_candidate(selection, owner_index, node, offset, length)
+			if action_is_available(&candidate, scratch) && collections.array_append(list, candidate) != .None do return false
+		}
+	}
+
+	return true
+}
+
+// Lists actions for a byte selection. A selection of length zero is a caret.
+// Pass workspace only when the caller can apply all target edits together.
+list_actions :: proc(program: ^Program, file: File_Id, start, length: u32, allocator: Allocator, workspace: bool = false) -> ([]Available_Action, bool) {
+	selection, ok := action_selection(program, file, start, length, workspace)
+	if !ok do return nil, false
+	if analysis_generated(selection.source, program.files[file].ast.tokens) do return nil, true
+	list    := collections.Array(Available_Action) {.allocator}
+	scratch := memory.growing_arena_make(os.page_allocator())
+	defer memory.growing_arena_destroy(&scratch)
+
+	if !append_diagnostic_actions(&list, selection, &scratch) || !append_refactor_actions(&list, selection, &scratch) {
+		collections.array_destroy(&list)
+		return nil, false
+	}
+	return list.data[:list.count], true
+}
+
+action_key :: proc(selected: Available_Action) -> Action_Key {
+	return selected.key
+}
+
+// Rebinds one match. A surviving match with the same owner and action does not replace it.
+rebind_action :: proc(program: ^Program, file: File_Id, start, length: u32, workspace: bool, key: Action_Key) -> (Available_Action, bool) {
+	if key.file != file do return {}, false
+	selection, valid := action_selection(program, file, start, length, workspace)
+	if !valid || analysis_generated(selection.source, program.files[file].ast.tokens) do return {}, false
+	candidate: Available_Action
+
+	if key.finding >= 0 {
+		if key.finding >= len(program.action_findings) do return {}, false
+		matched: bool
+		candidate, matched = diagnostic_candidate(selection, key.finding, key.action_index)
+		if !matched do return {}, false
+	} else {
+		source    := &program.files[file]
+		refactors := source.analysis.refactors
+		if key.owner_index < 0 || key.owner_index >= len(refactors) || key.node == parser.NO_NODE ||
+		key.node >= source.ast.node_count do return {}, false
+		refactor := &refactors[key.owner_index]
+		if !valid_action(refactor.action) || refactor.action.kind != .Refactor ||
+		refactor.action.destination == .Workspace && !workspace ||
+		!slice.contains(refactor.trigger.kinds, source.ast.nodes[key.node].kind) do return {}, false
+		offset, span_length, matched := refactor_span(selection, key.node)
+		if !matched do return {}, false
+		candidate = refactor_candidate(selection, key.owner_index, key.node, offset, span_length)
+	}
+
+	if candidate.key != key do return {}, false
+	return candidate, true
+}
+
+@(private = "file")
+validate_action_arguments :: proc(parameters: []actions.Parameter, arguments: []actions.Argument) -> actions.Problem {
+	problem := actions.validate_arguments(parameters, arguments)
+	if problem.code != .None do return problem
+
+	for parameter in parameters {
+		if parameter.kind != .Identifier do continue
+		value, supplied := actions.value(parameters, arguments, parameter.id)
+		if supplied && !valid_action_identifier(value) do return { id = parameter.id, code = .Invalid_Value }
+	}
+
+	return {}
+}
+
+@(private = "file")
+collect_action_edits :: proc(edits: ^collections.Array(Targeted_Edit), candidate: ^Available_Action, arguments: []actions.Argument,
+	scratch: ^memory.Growing_Arena, temporary: Allocator) -> bool {
+	selection := candidate.selection
+	if candidate.key.finding >= 0 && candidate.key.action_index == -1 {
+		item := &selection.program.action_findings[candidate.key.finding]
+		return collections.array_append(edits, Targeted_Edit {file = selection.file,
+				edit = {offset = item.offset, length = item.length, replacement = item.replacement}}) == .None
+	}
+
+	mark := memory.growing_arena_mark(scratch)
+	defer memory.growing_arena_reset(scratch, mark)
+	request        := action_context(candidate, memory.growing_arena_allocator(scratch))
+	plan, resolved := candidate.action.resolve(&request, arguments, temporary)
+	if !resolved || len(plan.documents) == 0 do return false
+
+	for document in plan.documents {
+		file := selection.file
+		if target, explicit := document.target.(File_Id); explicit do file = target
+		if file != selection.file && (candidate.action.destination != .Workspace || !selection.workspace) do return false
+		if len(document.edits) == 0 do return false
+
+		for edit in document.edits {
+			if collections.array_append(edits, Targeted_Edit { .file, .edit }) != .None do return false
+		}
+	}
+
+	return true
+}
+
+// Resolves an occurrence or repeats a diagnostic quick fix in the current document.
+// The caller must recheck the proposed sources together before applying them.
+resolve_action :: proc(program: ^Program, file: File_Id, selected: Available_Action, arguments: []actions.Argument,
+	scope: actions.Action_Scope, allocator: Allocator) -> ([]Document_Plan, actions.Problem, bool) {
+	selection := selected.selection
+	if selection.program != program || selection.file != file do return nil, {}, false
+	candidate, found := rebind_action(program, file, selection.start, selection.length, selection.workspace, selected.key)
+	if !found || raw_data(candidate.selection.source) != raw_data(selection.source) || len(candidate.selection.source) != len(selection.source) ||
+	candidate.owner != selected.owner || candidate.action.id != selected.action.id do return nil, {}, false
+	if scope != .Occurrence && (scope != .Document || !(.Document in candidate.action.scopes) || candidate.key.finding < 0) do return nil, {}, false
+	problem := validate_action_arguments(candidate.action.parameters, arguments)
+	if problem.code != .None do return nil, problem, false
+
+	scratch := memory.growing_arena_make(os.page_allocator())
+	defer memory.growing_arena_destroy(&scratch)
+	if !action_is_available(&candidate, &scratch) do return nil, {}, false
+	storage := memory.growing_arena_make(os.page_allocator())
+	defer memory.growing_arena_destroy(&storage)
+	temporary := memory.growing_arena_allocator(&storage)
+	proposed  := collections.Array(Targeted_Edit) {allocator = temporary}
+	if !collect_action_edits(&proposed, &candidate, arguments, &scratch, temporary) do return nil, {}, false
+
+	if scope == .Document {
+		for finding in first_action_finding(program, file)..<len(program.action_findings) {
+			item := &program.action_findings[finding]
+			if item.file_index != file do break
+			if finding == candidate.key.finding || item.rule_index != candidate.key.owner_index || item.rule_id != candidate.owner do continue
+			selection.start, selection.length = item.offset, item.length
+			occurrence, matched := diagnostic_candidate(selection, finding, candidate.key.action_index)
+			if !matched || !action_is_available(&occurrence, &scratch) do continue
+			if !collect_action_edits(&proposed, &occurrence, nil, &scratch, temporary) do return nil, {}, false
+		}
+	}
+
+	outer_first := scope == .Document && candidate.key.action_index == -1
+	plans, ok   := plan_action_documents(program, proposed.data[:proposed.count], temporary, allocator, outer_first)
+	return plans, {}, ok
+}

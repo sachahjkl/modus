@@ -1,0 +1,31 @@
+#module device
+
+// A renderer selects one driver before it starts a frame.
+Backend :: enum u8 { Software, Vulkan, D3D12 }
+
+// The numeric values are also part of the shader input format.
+Kind :: enum { Solid, Mask, Image, Horizontal, Vertical }
+
+// A frame borrows packed data for the duration of submit. The driver owns any in-flight copy.
+Frame :: struct {
+	words: []u32,
+	count: int,
+	clear: [4]f32,
+}
+
+// An empty output requests native presentation instead of BGRA8 readback.
+Driver :: struct {
+	backend: Backend,
+	workers: int,
+	open:    proc(width, height, workers: int, allocator: Allocator) -> rawptr,
+	close:   proc(handle: rawptr),
+	submit:  proc(handle: rawptr, frame: Frame, output: []u8, stride: int) -> bool,
+	attach:  proc(handle: rawptr, surface: Surface) -> bool,
+}
+
+Surface_Kind :: enum { Win32, X11, Wayland }
+
+Surface :: struct {
+	kind: Surface_Kind,
+	display, window: rawptr,
+}

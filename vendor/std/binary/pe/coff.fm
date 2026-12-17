@@ -7,35 +7,35 @@
 IMAGE_FILE_MACHINE_AMD64 :: 0x8664
 
 // Byte size of a COFF file header.
-COFF_HEADER_SIZE         :: 20
+COFF_HEADER_SIZE :: 20
 // Byte size of a COFF section header.
 COFF_SECTION_HEADER_SIZE :: 40
 // Byte size of a COFF relocation record.
-COFF_RELOCATION_SIZE     :: 10
+COFF_RELOCATION_SIZE :: 10
 // Byte size of a COFF symbol table entry.
-COFF_SYMBOL_SIZE         :: 18
+COFF_SYMBOL_SIZE :: 18
 
 // COFF section flag indicating executable code.
-IMAGE_SCN_CNT_CODE             :: 0x00000020
+IMAGE_SCN_CNT_CODE :: 0x00000020
 // COFF section flag indicating initialized data.
 IMAGE_SCN_CNT_INITIALIZED_DATA :: 0x00000040
 // COFF section flag indicating extended relocation count overflow.
-IMAGE_SCN_LNK_NRELOC_OVFL      :: 0x01000000
+IMAGE_SCN_LNK_NRELOC_OVFL :: 0x01000000
 // COFF section flag specifying 16-byte alignment.
-IMAGE_SCN_ALIGN_16BYTES        :: 0x00500000
+IMAGE_SCN_ALIGN_16BYTES :: 0x00500000
 // COFF section flag marking memory as executable.
-IMAGE_SCN_MEM_EXECUTE          :: 0x20000000
+IMAGE_SCN_MEM_EXECUTE :: 0x20000000
 // COFF section flag marking memory as readable.
-IMAGE_SCN_MEM_READ             :: 0x40000000
+IMAGE_SCN_MEM_READ :: 0x40000000
 // COFF section flag marking memory as writable.
-IMAGE_SCN_MEM_WRITE            :: 0x80000000
+IMAGE_SCN_MEM_WRITE :: 0x80000000
 
 // Combined COFF characteristic flags for executable text sections.
-COFF_TEXT_FLAGS  :: IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ | IMAGE_SCN_ALIGN_16BYTES
+COFF_TEXT_FLAGS :: IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ | IMAGE_SCN_ALIGN_16BYTES
 // Combined COFF characteristic flags for read-only data sections.
 COFF_RDATA_FLAGS :: IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_ALIGN_16BYTES
 // Combined COFF characteristic flags for writable data sections.
-COFF_DATA_FLAGS  :: IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE | IMAGE_SCN_ALIGN_16BYTES
+COFF_DATA_FLAGS :: IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE | IMAGE_SCN_ALIGN_16BYTES
 // COFF characteristic flags of `.rsrc$01` and `.rsrc$02`: the flags that `cvtres` writes.
 COFF_RESOURCE_FLAGS :: IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ
 
@@ -45,18 +45,18 @@ IMAGE_REL_AMD64_ADDR64 :: 0x0001
 // the address of the data of a resource.
 IMAGE_REL_AMD64_ADDR32NB :: 0x0003
 // x86-64 COFF relocation type for a 32-bit RIP-relative displacement.
-IMAGE_REL_AMD64_REL32  :: 0x0004
+IMAGE_REL_AMD64_REL32 :: 0x0004
 
 // COFF symbol section number for an external undefined symbol.
-IMAGE_SYM_UNDEFINED      :: 0
+IMAGE_SYM_UNDEFINED :: 0
 // COFF symbol base type indicating no type information.
-IMAGE_SYM_TYPE_NULL      :: 0x0000
+IMAGE_SYM_TYPE_NULL :: 0x0000
 // COFF symbol derived type marking a function symbol.
 IMAGE_SYM_DTYPE_FUNCTION :: 0x0020
 // COFF symbol storage class for externally visible symbols.
 IMAGE_SYM_CLASS_EXTERNAL :: 2
 // COFF symbol storage class for section-local static symbols.
-IMAGE_SYM_CLASS_STATIC   :: 3
+IMAGE_SYM_CLASS_STATIC :: 3
 
 // One COFF section header record built during `file_object`.
 Coff_Section :: struct {
@@ -70,10 +70,10 @@ Coff_Section :: struct {
 
 // One COFF symbol table entry collected during `file_object`.
 Coff_Symbol :: struct {
-	name:          string,
-	value:         int,
-	section:       int,
-	type_field:    int,
+	name:       string,
+	value:      int,
+	section:    int,
+	type_field: int,
 	storage_class: u8,
 }
 
@@ -93,7 +93,8 @@ put_coff_reloc :: proc "contextless" (bytes: []u8, at: int, virtual_address: int
 
 // Copies NUL-terminated ASCII `text` into `bytes` at `at` and returns the next offset.
 put_coff_string :: proc "contextless" (bytes: []u8, at: int, text: string) -> int {
-	for index in 0 ..< len(text) do bytes[at + index] = text[index]
+	for index in 0..<len(text) do bytes[at + index] = text[index]
+
 	bytes[at + len(text)] = 0
 	return at + len(text) + 1
 }
@@ -102,7 +103,9 @@ put_coff_string :: proc "contextless" (bytes: []u8, at: int, text: string) -> in
 put_coff_section_header :: proc "contextless" (bytes: []u8, at: int, section: Coff_Section) {
 	name_len := len(section.name)
 	if name_len > 8 do name_len = 8
-	for char_index in 0 ..< name_len do bytes[at + char_index] = section.name[char_index]
+
+	for char_index in 0..<name_len do bytes[at + char_index] = section.name[char_index]
+
 	put_u32(bytes, at + 8, 0) // VirtualSize is 0 in COFF object files
 	put_u32(bytes, at + 12, 0) // VirtualAddress is 0 in COFF object files
 	put_u32(bytes, at + 16, section.raw_size)

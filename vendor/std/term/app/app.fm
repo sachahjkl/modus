@@ -63,9 +63,9 @@ Message_Kind :: enum u8 {
 // What happened: a key, a tick of the clock, or a new width of the terminal.
 Message :: struct {
 	kind:    Message_Kind,
-	key:     widgets.Key,       // a `.Key`
+	key:     widgets.Key, // a `.Key`
 	elapsed: temporal.Duration, // the time since the start of the run, for each message
-	width:   int,               // a `.Resize`: the new count of columns
+	width:   int, // a `.Resize`: the new count of columns
 }
 
 // What the loop does after an update.
@@ -75,6 +75,7 @@ Command :: enum u8 {
 }
 
 // Why a run ended with no `.Quit`.
+@(error)
 Error :: enum u8 {
 	None         = 0,
 	No_Terminal  = 1, // the standard input or the standard error is no terminal: nothing ran
@@ -101,7 +102,7 @@ run :: proc(model: ^$Model, update: proc(model: ^Model, message: Message) -> Com
 	defer term.raw_end()
 	term.cursor_hide(.Error)
 	defer term.cursor_show(.Error)
-	input := os.stdin
+	input  := os.stdin
 	output := os.stderr
 	return loop(model, update, view, os.file_to_reader(&input), os.file_to_writer(&output), capabilities, options.tick_period, true, location)
 }
@@ -127,20 +128,21 @@ loop :: proc(model: ^$Model, update: proc(model: ^Model, message: Message) -> Co
 	inline := term.inline_view_make(context.allocator, location)
 	defer term.inline_view_destroy(&inline, location)
 	capabilities := capabilities
-	started := temporal.monotonic_now()
+	started      := temporal.monotonic_now()
 	draw(model, view, &text, &inline, capabilities, writer, location)
 	result := Error.Input_Failed
 	keys: [KEY_BYTES]u8
-	read_end := 0
-	offset := 0
+	read_end  := 0
+	offset    := 0
 	next_tick := tick_period
+
 	for {
-		message := Message{}
+		message := Message {}
 		if offset >= read_end {
 			if tick_period > 0 {
 				elapsed := temporal.monotonic_since(started)
 				if !term.raw_wait(next_tick - elapsed) {
-					message = Message{kind = .Tick}
+					message    = Message {kind = .Tick}
 					next_tick += tick_period
 					// A run that fell behind takes one tick, not each one it missed.
 					now := temporal.monotonic_since(started)
@@ -151,20 +153,20 @@ loop :: proc(model: ^$Model, update: proc(model: ^Model, message: Message) -> Co
 				count, read_error := io.read(reader, keys[:])
 				if read_error != .None || count <= 0 do break
 				read_end = count
-				offset = 0
+				offset   = 0
 			}
 		}
 		if message.kind != .Tick {
 			key, used := widgets.key_decode(keys[offset:read_end])
-			offset += max(used, 1)
-			message = Message{kind = .Key, key = key}
+			offset    += max(used, 1)
+			message    = Message {kind = .Key, key = key}
 		}
 		message.elapsed = temporal.monotonic_since(started)
 		if on_terminal {
 			width := term.terminal_width(.Error)
 			if width > 0 && width != capabilities.width {
 				capabilities.width = width
-				if update(model, Message{kind = .Resize, width = width, elapsed = message.elapsed}) == .Quit {
+				if update(model, Message { kind = .Resize, width = width, elapsed = message.elapsed }) == .Quit {
 					result = .None
 					break
 				}
@@ -177,6 +179,7 @@ loop :: proc(model: ^$Model, update: proc(model: ^Model, message: Message) -> Co
 			break
 		}
 	}
+
 	_, _ = io.write_string(writer, "\n")
 	return result
 }

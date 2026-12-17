@@ -1,0 +1,267 @@
+#module vendor
+
+#import "base:target"
+#import "std:collections"
+#import "std:encoding/lex"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+
+@(private)
+lexicon_analyzers :: proc(document: ^lex.Document, identifier: lex.Value_Id, allocator: Allocator) -> (paths: []string, message: string, ok: bool) {
+	value := document.values[identifier]
+	if value.kind != .List {
+		return nil, lex.format_error(lex.Error {path = document.source_path, line = value.place.line, column = value.place.column, message = "`analyzers` must be a list of paths"}, allocator), false
+	}
+	items := lex.list_items(document, identifier)
+	paths, allocation_error := memory.make_slice_non_zeroed(string, len(items), allocator)
+	if allocation_error != .None do return nil, "out of memory while reading analyzer paths", false
+
+	for item, index in items {
+		entry := document.values[item]
+		if entry.kind != .String || !dependency_collection_path_valid(entry.text) {
+			return nil, lex.format_error(lex.Error {path = document.source_path, line = entry.place.line, column = entry.place.column, message = "expected a clean relative analyzer path"}, allocator), false
+		}
+		paths[index] = entry.text
+	}
+
+	return paths, "", true
+}
+
+@(private)
+write_lexicon_analyzers :: proc(builder: ^strings.Builder, paths: []string) -> bool {
+	if len(paths) == 0 do return write_builder_string(builder, "  analyzers = [],\n")
+	if !write_builder_string(builder, "  analyzers = [\n") do return false
+
+	for analyzer in paths {
+		if !write_builder_string(builder, "    ") ||
+		!write_escaped_lex_string(builder, analyzer) ||
+		!write_builder_string(builder, ",\n") do return false
+	}
+
+	return write_builder_string(builder, "  ],\n")
+}
+
+@(private = "file")
+Analyzer_Vendor_Copy :: struct {
+	project: string,
+	folder:  string,
+}
+
+// An outer pinned tree covers any nested copy.
+@(private = "file")
+analyzer_vendor_copy :: proc(candidate: string, allocator: Allocator) -> (result: Analyzer_Vendor_Copy, ok: bool) {
+	child := ""
+
+	for folder := candidate; len(folder) > 0; folder = path.parent(folder) {
+		parent := path.parent(folder)
+		if parent == folder || parent == "." do break
+		name      := path.base_name(folder)
+		is_vendor := strings.ascii_equal_fold(name, "vendor") if target.OS == .Windows else name == "vendor"
+		if is_vendor {
+			manifest, joined := join_path(parent, "lexicon.lex", allocator)
+			if !joined do return {}, false
+			if os.is_file(manifest) do result = Analyzer_Vendor_Copy { project = parent, folder = child }
+		}
+		child = folder
+	}
+
+	return result, true
+}
+
+// Tests containment for canonical, slash-separated paths at a directory boundary.
+analyzer_inside :: proc "contextless" (candidate: string, folder: string) -> bool {
+	if len(folder) == 0 do return false
+	if candidate == folder do return true
+	if !strings.has_prefix(candidate, folder) do return false
+	return folder[len(folder) - 1] == '/' || candidate[len(folder)] == '/'
+}
+
+@(private = "file")
+analyzer_path_error :: proc(source: string, analyzer: string, detail: string, allocator: Allocator) -> string {
+	return strings.concatenate({source, ": analyzer path `", analyzer, "`: ", detail}, allocator) or_else "cannot resolve analyzer path"
+}
+
+// Lists the nearest project's analyzers followed by explicit paths. Only selected vendor copies need a hash check.
+analyzer_paths :: proc(root: string, explicit: []string, allocator: Allocator = context.allocator) -> (paths: []string, message: string, ok: bool) {
+	project, _ := project_find_root(root, allocator)
+	verification: Analyzer_Verification
+	return analyzer_project_paths(project, explicit, &verification, allocator)
+}
+
+Analyzer_Lock :: struct {
+	path:     string,
+	resolved: string,
+	bytes:    []u8,
+}
+
+// Resolves an already captured project manifest and records the locks used to verify vendor packs.
+analyzer_manifest_paths :: proc(project: string, manifest: ^Lexicon_File, locks: ^collections.Array(Analyzer_Lock), allocator: Allocator = context.allocator) -> (paths: []string, message: string, ok: bool) {
+	verification := Analyzer_Verification {locks = locks}
+	return analyzer_project_paths(project, nil, &verification, allocator, manifest)
+}
+
+// Requires the same ordered analyzer packs for every explicit root in the command.
+analyzer_paths_for_roots :: proc(root: string, remaining: []string, explicit: []string, allocator: Allocator = context.allocator) -> (paths: []string, message: string, ok: bool) {
+	if len(remaining) == 0 do return analyzer_paths(root, explicit, allocator)
+	checked, allocation_error := memory.make_slice_non_zeroed(string, (len(remaining) + 1) * 2, allocator)
+	if allocation_error != .None do return nil, "out of memory while checking analyzer projects", false
+	checked_count := 0
+	verification: Analyzer_Verification
+
+	for index in 0..=len(remaining) {
+		start      := root if index == 0 else remaining[index - 1]
+		project, _ := project_find_root(start, allocator)
+		if string_list_contains(checked[:checked_count], project) do continue
+		checked[checked_count] = project
+		checked_count         += 1
+		if len(project) > 0 {
+			canonical, problem := os.canonical_path(project, allocator)
+			if problem != .None do return nil, analyzer_path_error(start, project, "cannot resolve project folder", allocator), false
+			if canonical != project {
+				if string_list_contains(checked[:checked_count], canonical) do continue
+				checked[checked_count] = canonical
+				checked_count         += 1
+			}
+			project = canonical
+		}
+
+		next, detail, resolved := analyzer_project_paths(project, explicit, &verification, allocator)
+		if !resolved do return nil, detail, false
+		if index == 0 {
+			paths = next
+		} else if !analyzer_paths_equal(paths, next) {
+			message = strings.concatenate({"different analyzer packs for `", root, "` and `", start, "`: run the command separately for these roots"}, allocator) or_else "different analyzer packs for the command roots"
+			return nil, message, false
+		}
+	}
+
+	return paths, "", true
+}
+
+@(private = "file")
+analyzer_paths_equal :: proc "contextless" (left, right: []string) -> bool {
+	if len(left) != len(right) do return false
+
+	for item, index in left {
+		if item != right[index] do return false
+	}
+
+	return true
+}
+
+@(private = "file")
+Analyzer_Verification :: struct {
+	verified:       []string,
+	verified_count: int,
+	pinned_project: string,
+	pins:  Pin_Table,
+	locks: ^collections.Array(Analyzer_Lock),
+}
+
+@(private = "file")
+analyzer_project_paths :: proc(project_path: string, explicit: []string, verification: ^Analyzer_Verification, allocator: Allocator, captured: ^Lexicon_File = nil) -> (paths: []string, message: string, ok: bool) {
+	project := project_path
+	manifest: Lexicon_File
+	if captured != nil {
+		manifest = captured^
+	} else if len(project) > 0 {
+		manifest_path, joined := join_path(project, "lexicon.lex", allocator)
+		if !joined do return nil, "out of memory while locating lexicon.lex", false
+		manifest, message, ok = lexicon_load_file(manifest_path, allocator, skip_without_analyzers = true)
+		if !ok do return nil, message, false
+	}
+	total := len(manifest.analyzers) + len(explicit)
+	if total == 0 do return nil, "", true
+
+	if len(manifest.analyzers) > 0 {
+		canonical, problem := os.canonical_path(project, allocator)
+		if problem != .None do return nil, analyzer_path_error(manifest.source_path, project, "cannot resolve project folder", allocator), false
+		project = canonical
+	}
+	paths, allocation_error := memory.make_slice_non_zeroed(string, total, allocator)
+	if allocation_error != .None do return nil, "out of memory while listing analyzer paths", false
+	count := 0
+
+	for index in 0..<total {
+		requested     := ""
+		source        := "--analyzer"
+		candidate     := ""
+		from_manifest := index < len(manifest.analyzers)
+		if from_manifest {
+			requested     = manifest.analyzers[index]
+			source        = manifest.source_path
+			candidate, ok = join_path(project, requested, allocator)
+			if !ok do return nil, "out of memory while resolving analyzer path", false
+		} else {
+			requested = explicit[index - len(manifest.analyzers)]
+			candidate = requested
+		}
+
+		canonical, problem := os.canonical_path(candidate, allocator)
+		if problem != .None do return nil, analyzer_path_error(source, requested, "missing or cannot resolve path", allocator), false
+		if strings.index_byte(canonical, '\\') >= 0 {
+			return nil, analyzer_path_error(source, requested, "canonical path contains a backslash", allocator), false
+		}
+		if from_manifest && !analyzer_inside(canonical, project) {
+			return nil, analyzer_path_error(source, requested, "resolves outside the project folder", allocator), false
+		}
+		info, info_error := os.lstat(canonical, Allocator {})
+		if info_error != .None || (info.type != .Directory && (info.type != .Regular || path.extension(canonical) != ".fm")) {
+			return nil, analyzer_path_error(source, requested, "expected a source folder or a .fm file", allocator), false
+		}
+
+		// Check the spelled path as well, so a symlink cannot turn a vendor path into an unpinned pack.
+		spelled, absolute_error := os.absolute_path(candidate, allocator)
+		if absolute_error != .None do return nil, analyzer_path_error(source, requested, "cannot make path absolute", allocator), false
+		copy, located := analyzer_vendor_copy(spelled, allocator)
+		if !located do return nil, "out of memory while locating vendor analyzer paths", false
+		if len(copy.project) > 0 {
+			if len(copy.folder) == 0 do return nil, analyzer_path_error(source, requested, "expected a pack inside a named vendor copy", allocator), false
+			vendor_info, vendor_error := os.lstat(path.parent(copy.folder), Allocator {})
+			copy_info, copy_error     := os.lstat(copy.folder, Allocator {})
+			expected, resolve_error   := os.canonical_path(copy.folder, allocator)
+			if vendor_error != .None || vendor_info.type != .Directory ||
+			copy_error != .None || copy_info.type != .Directory ||
+			resolve_error != .None || !analyzer_inside(canonical, expected) {
+				return nil, analyzer_path_error(source, requested, "resolves outside the named vendor copy", allocator), false
+			}
+		}
+		copy, located = analyzer_vendor_copy(canonical, allocator)
+		if !located do return nil, "out of memory while locating vendor analyzer paths", false
+		if len(copy.project) > 0 {
+			name := path.base_name(copy.folder)
+			if !pin_name_valid(name) do return nil, analyzer_path_error(source, requested, "expected a pack inside a named vendor copy", allocator), false
+			if !string_list_contains(verification.verified[:verification.verified_count], copy.folder) {
+				if verification.pinned_project != copy.project {
+					pins_path, joined := join_path(copy.project, "pins.lex", allocator)
+					if !joined do return nil, "out of memory while locating analyzer pins", false
+					if verification.locks != nil {
+						record := Analyzer_Lock {path = pins_path}
+						verification.pins, record.bytes, message, ok = pins_load_file(pins_path, allocator, &record.resolved)
+						if ok && collections.array_append(verification.locks, record) != .None {
+							return nil, "out of memory while recording analyzer pins", false
+						}
+					} else {
+						verification.pins, _, message, ok = pins_load_file(pins_path, allocator)
+					}
+					if !ok do return nil, analyzer_path_error(source, requested, message, allocator), false
+					verification.pinned_project = copy.project
+				}
+				if _, detail, matches := pins_verify_collection(&verification.pins, name, copy.folder, allocator); !matches {
+					return nil, analyzer_path_error(source, requested, detail, allocator), false
+				}
+				if !string_list_push(&verification.verified, &verification.verified_count, copy.folder, allocator) {
+					return nil, "out of memory while recording a verified vendor copy", false
+				}
+			}
+		}
+		if !string_list_contains(paths[:count], canonical) {
+			paths[count] = canonical
+			count       += 1
+		}
+	}
+
+	return paths[:count], "", true
+}

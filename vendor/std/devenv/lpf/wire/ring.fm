@@ -5,11 +5,12 @@
 // capacity is a power of two >= 4096, any trailing gap at the end of the ring is
 // always >= 32 bytes and holds a Pad sentinel so real frames never split across wrap.
 
+@(error)
 Ring_Error :: enum u8 {
-	None             = 0,
-	Full             = 1,
-	Too_Large        = 2,
-	Empty            = 3,
+	None      = 0,
+	Full      = 1,
+	Too_Large = 2,
+	Empty     = 3,
 	Corrupt_Cursor   = 4,
 	Corrupt_Frame    = 5,
 	Buffer_Too_Small = 6,
@@ -24,10 +25,10 @@ Ring_View :: struct {
 }
 
 ring_ed_to_prov :: proc "contextless" (buf: []u8, geom: Control_Geometry) -> Ring_View {
-	ctrl := control_ptr(buf)
+	ctrl  := control_ptr(buf)
 	start := int(geom.ed_off)
-	end := start + int(geom.ed_cap)
-	return Ring_View{
+	end   := start + int(geom.ed_cap)
+	return Ring_View {
 		data     = buf[start:end],
 		capacity = geom.ed_cap,
 		mask     = geom.ed_cap - 1,
@@ -37,10 +38,10 @@ ring_ed_to_prov :: proc "contextless" (buf: []u8, geom: Control_Geometry) -> Rin
 }
 
 ring_prov_to_ed :: proc "contextless" (buf: []u8, geom: Control_Geometry) -> Ring_View {
-	ctrl := control_ptr(buf)
+	ctrl  := control_ptr(buf)
 	start := int(geom.prov_off)
-	end := start + int(geom.prov_cap)
-	return Ring_View{
+	end   := start + int(geom.prov_cap)
+	return Ring_View {
 		data     = buf[start:end],
 		capacity = geom.prov_cap,
 		mask     = geom.prov_cap - 1,
@@ -55,6 +56,18 @@ ring_max_payload :: proc "contextless" (r: Ring_View) -> u32 {
 	return (r.capacity / 2) - u32(size_of(Msg_Header))
 }
 
+@(private = "file")
+ring_message_limit :: proc "contextless" (ring: Ring_View, kind: Msg_Kind) -> u32 {
+	limit := ring_max_payload(ring)
+	switch kind {
+	case .Query_Actions, .Resolve_Action, .Discover_Action_Targets, .Resolve_Targeted_Action,
+		.Actions_Result, .Action_Result, .Action_Targets_Result:
+		return min(limit, u32(MAX_ACTION_PAYLOAD))
+	case:
+	}
+	return limit
+}
+
 ring_has_data :: proc "contextless" (r: Ring_View) -> bool {
 	head := r.head.load(.Relaxed)
 	tail := r.tail.load(.Acquire)
@@ -64,24 +77,24 @@ ring_has_data :: proc "contextless" (r: Ring_View) -> bool {
 // Pushes one complete frame into the SPSC ring.
 // Caller is the sole producer for this ring.
 ring_try_push :: proc "contextless" (r: Ring_View, header: Msg_Header, payload: []u8) -> Ring_Error {
+	if u64(len(payload)) > u64(ring_message_limit(r, header.kind)) do return .Too_Large
 	payload_len := u32(len(payload))
-	if payload_len > ring_max_payload(r) do return .Too_Large
 
 	stride := align32(u32(size_of(Msg_Header)) + payload_len)
-	tail := r.tail.load(.Relaxed)
-	head := r.head.load(.Acquire)
+	tail   := r.tail.load(.Relaxed)
+	head   := r.head.load(.Acquire)
 
 	// Validate cursors in case an untrusted peer corrupted its head counter.
 	if tail < head || (tail - head) > u64(r.capacity) || (head & 31) != 0 || (tail & 31) != 0 {
 		return .Corrupt_Cursor
 	}
 
-	used := u32(tail - head)
-	free := r.capacity - used
+	used      := u32(tail - head)
+	free      := r.capacity - used
 	write_off := u32(tail) & r.mask
 	remaining := r.capacity - write_off
 
-	need_pad := remaining < stride
+	need_pad      := remaining < stride
 	total_advance := stride
 	if need_pad {
 		total_advance = remaining + stride
@@ -90,7 +103,7 @@ ring_try_push :: proc "contextless" (r: Ring_View, header: Msg_Header, payload: 
 
 	// Insert a Pad frame covering [write_off, capacity) so the real frame begins contiguously at 0.
 	if need_pad {
-		pad_hdr := Msg_Header{
+		pad_hdr := Msg_Header {
 			magic       = MSG_MAGIC,
 			kind        = .Pad,
 			flags       = 0,
@@ -99,12 +112,12 @@ ring_try_push :: proc "contextless" (r: Ring_View, header: Msg_Header, payload: 
 			req_id      = 0,
 			rev         = 0,
 		}
-		pad_dst := (^Msg_Header)(&r.data[write_off])
-		pad_dst^ = pad_hdr
+		pad_dst  := (^Msg_Header)(&r.data[write_off])
+		pad_dst^  = pad_hdr
 		write_off = 0
 	}
 
-	hdr := header
+	hdr      := header
 	hdr.magic = MSG_MAGIC
 	hdr.payload_len = payload_len
 
@@ -112,14 +125,16 @@ ring_try_push :: proc "contextless" (r: Ring_View, header: Msg_Header, payload: 
 	hdr_dst^ = hdr
 
 	payload_off := write_off + u32(size_of(Msg_Header))
-	for i in 0 ..< int(payload_len) {
+
+	for i in 0..<int(payload_len) {
 		r.data[int(payload_off) + i] = payload[i]
 	}
 
 	// Zero trailing alignment bytes so no stale data leaks across frames.
 	end_payload := payload_off + payload_len
-	end_stride := write_off + stride
-	for i in int(end_payload) ..< int(end_stride) {
+	end_stride  := write_off + stride
+
+	for i in int(end_payload)..<int(end_stride) {
 		r.data[i] = 0
 	}
 
@@ -141,11 +156,11 @@ ring_try_pop_copy :: proc "contextless" (r: Ring_View, scratch: []u8) -> (hdr: M
 	if tail == head do return {}, nil, .Empty
 
 	// At most two iterations: optional Pad sentinel, then the real frame.
-	for _ in 0 ..< 2 {
+	for _ in 0..<2 {
 		avail := u32(tail - head)
 		if avail < u32(size_of(Msg_Header)) do return {}, nil, .Corrupt_Frame
 
-		read_off := u32(head) & r.mask
+		read_off  := u32(head) & r.mask
 		remaining := r.capacity - read_off
 		if remaining < u32(size_of(Msg_Header)) do return {}, nil, .Corrupt_Frame
 
@@ -166,7 +181,7 @@ ring_try_pop_copy :: proc "contextless" (r: Ring_View, scratch: []u8) -> (hdr: M
 			continue
 		}
 
-		if local_hdr.payload_len > ring_max_payload(r) do return {}, nil, .Corrupt_Frame
+		if local_hdr.payload_len > ring_message_limit(r, local_hdr.kind) do return {}, nil, .Corrupt_Frame
 		stride := align32(u32(size_of(Msg_Header)) + local_hdr.payload_len)
 		if stride > avail || stride > remaining do return {}, nil, .Corrupt_Frame
 
@@ -175,12 +190,13 @@ ring_try_pop_copy :: proc "contextless" (r: Ring_View, scratch: []u8) -> (hdr: M
 		}
 
 		payload_off := read_off + u32(size_of(Msg_Header))
-		for i in 0 ..< int(local_hdr.payload_len) {
+
+		for i in 0..<int(local_hdr.payload_len) {
 			scratch[i] = r.data[int(payload_off) + i]
 		}
 
 		r.head.store(head + u64(stride), .Release)
-		return local_hdr, scratch[:local_hdr.payload_len], .None
+		return local_hdr, scratch[:local_hdr.payload_len]
 	}
 
 	return {}, nil, .Corrupt_Frame

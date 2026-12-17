@@ -1,0 +1,25 @@
+#module commands
+
+#import "std:strings"
+#import "std:sys/linux"
+
+@(private)
+@(contract = "blocking")
+lpf_root_identity :: proc(path: string, allocator: Allocator) -> (Lpf_Workspace_Identity, bool) {
+	name, fault := strings.clone_to_cstring(path, allocator)
+	if fault != .None do return {}, false
+	status: linux.File_Status
+	if linux.file_status(([^]u8)(name), &status) != 0 || status.mode & linux.S_IFMT != linux.S_IFDIR do return {}, false
+	return {device = status.device, file = status.inode}, true
+}
+
+@(private)
+@(contract = "blocking")
+lpf_workspace_file_identity :: proc(path: string, allocator: Allocator) -> (Lpf_Workspace_Identity, bool) {
+	name, fault := strings.clone_to_cstring(path, allocator)
+	if fault != .None do return {}, false
+	status: linux.File_Status
+	if linux.file_status(([^]u8)(name), &status) != 0 || status.mode & linux.S_IFMT != linux.S_IFREG do return {}, false
+	writable := status.mode & 0o222 != 0 && linux.access(name, linux.W_OK) == .NONE
+	return {device = status.device, file = status.inode}, status.link_count == 1 && writable
+}

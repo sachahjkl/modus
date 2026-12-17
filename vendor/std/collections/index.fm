@@ -1,0 +1,105 @@
+#module collections
+
+#import "base:intrinsics"
+#import "std:sort"
+
+// One caller-owned slot for an inverse index. String keys borrow their bytes.
+Index_Entry :: struct ($Key: typeid) {
+	key:      Key,
+	position: int,
+}
+
+// A successful index borrows its slots. A duplicate leaves slots empty and
+// records the first two positions of the earliest repeated key.
+Row_Index :: struct ($Key: typeid) {
+	slots:     []Index_Entry(Key),
+	direct:    bool,
+	minimum:   Key,
+	first:     int,
+	duplicate: int,
+}
+
+// Builds an index from integer or string keys without changing rows.
+// Supply at least one slot per row. Keep storage separate from rows.
+// The selector must be pure. On success, first and duplicate are -1.
+// Integer ranges that fit in storage use direct slots. Other keys use sorted slots.
+index_by :: proc(rows: [] $Row, key_of: proc(row: Row) -> Key, storage: []Index_Entry($Key)) -> Row_Index(Key) {
+	#assert(intrinsics.type_is_integer(Key) || intrinsics.type_is_string(Key))
+	assert(len(storage) >= len(rows))
+	result := Row_Index(Key) {first = -1, duplicate = -1}
+	if len(rows) == 0 do return result
+	#if !intrinsics.type_is_string(Key) {
+		minimum := key_of(rows[0])
+		maximum := minimum
+
+		for position in 1..<len(rows) {
+			key := key_of(rows[position])
+			if key < minimum do minimum = key
+			if key > maximum do maximum = key
+		}
+
+		span := u128(maximum) - u128(minimum)
+		if span < u128(len(storage)) {
+			slots := storage[:int(span) + 1]
+
+			for position in 0..<len(slots) do slots[position].position = -1
+
+			for position in 0..<len(rows) {
+				key    := key_of(rows[position])
+				offset := int(u128(key) - u128(minimum))
+				if slots[offset].position >= 0 {
+					result.first     = slots[offset].position
+					result.duplicate = position
+					return result
+				}
+				slots[offset] = Index_Entry(Key) {key, position}
+			}
+
+			result.direct  = true
+			result.minimum = minimum
+			result.slots   = slots
+			return result
+		}
+	}
+	slots := storage[:len(rows)]
+
+	for position in 0..<len(rows) {
+		slots[position] = Index_Entry(Key) {key_of(rows[position]), position}
+	}
+
+	less: proc(left, right: Index_Entry(Key)) -> bool = index_key_less
+	// Stability keeps equal keys in source order. The smallest second position wins.
+	sort.in_place_merge_sort(slots, less)
+
+	for position in 1..<len(slots) {
+		if slots[position - 1].key == slots[position].key {
+			if result.duplicate < 0 || slots[position].position < result.duplicate {
+				result.first     = slots[position - 1].position
+				result.duplicate = slots[position].position
+			}
+		}
+	}
+
+	if result.duplicate < 0 do result.slots = slots
+	return result
+}
+
+@(private)
+index_key_less :: proc(left, right: Index_Entry($Key)) -> bool {
+	return left.key < right.key
+}
+
+// Returns the zero-based source position, or -1 for a missing key or failed index.
+index_lookup :: proc(index: Row_Index($Key), key: Key) -> int {
+	#if !intrinsics.type_is_string(Key) {
+		if index.direct {
+			offset := u128(key) - u128(index.minimum)
+			if offset >= u128(len(index.slots)) do return -1
+			return index.slots[int(offset)].position
+		}
+	}
+	less: proc(left, right: Index_Entry(Key)) -> bool = index_key_less
+	position := sort.lower_bound(index.slots, Index_Entry(Key) {key = key}, less)
+	if position == len(index.slots) || index.slots[position].key != key do return -1
+	return index.slots[position].position
+}

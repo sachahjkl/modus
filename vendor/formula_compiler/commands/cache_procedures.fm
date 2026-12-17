@@ -1,0 +1,27 @@
+#module commands
+
+#import "std:memory"
+#import "std:strings"
+#import "../buildcache"
+#import "../checker"
+
+// Use the manifest's invocation and the output cache's compiler and options key.
+cache_prepare_procedures :: proc(arena: ^memory.Arena, cache: ^Build_Cache, procedures: ^buildcache.Procedure_Cache) -> string {
+	if len(cache.invocation) != buildcache.CACHE_HEX_LEN do return ""
+	key, keyed := build_cache_key(arena, cache)
+	if !keyed do return ""
+	buildcache.cache_hash_string(&key, "procedure code v3")
+	path, path_error := strings.concatenate({cache.folder, "/procs_", cache.invocation, ".bin"}, memory.arena_allocator(arena))
+	if path_error != .None do return ""
+	procedures.key = key
+
+	mark := memory.arena_mark(arena)
+	if data, read := checker.sys_read_file(arena, path, buildcache.PROCEDURE_FILE_LIMIT); read {
+		if table, valid := buildcache.procedure_cache_read(key, data); valid {
+			procedures.table = table
+			return path
+		}
+	}
+	memory.arena_reset(arena, mark)
+	return path
+}

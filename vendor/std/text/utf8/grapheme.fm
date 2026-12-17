@@ -61,11 +61,11 @@ is_extended_pictographic :: proc "contextless" (code_point: u32) -> bool {
 is_indic_linker :: proc "contextless" (code_point: u32) -> bool {
 	// Common Indic virama / halant conjunct linkers (UAX #29 InCB=Linker).
 	return code_point == 0x094D || // Devanagari
-		code_point == 0x09CD ||    // Bengali
-		code_point == 0x0ACD ||    // Gujarati
-		code_point == 0x0B4D ||    // Oriya
-		code_point == 0x0C4D ||    // Telugu
-		code_point == 0x0D4D       // Malayalam
+	code_point == 0x09CD || // Bengali
+	code_point == 0x0ACD || // Gujarati
+	code_point == 0x0B4D || // Oriya
+	code_point == 0x0C4D || // Telugu
+	code_point == 0x0D4D // Malayalam
 }
 
 @(private = "file")
@@ -166,7 +166,7 @@ grapheme_rune_display_width :: proc "contextless" (code_point: u32, class: Graph
 
 // Creates a `Grapheme_Iterator` positioned at the start of text.
 decode_grapheme_iterator_make :: proc "contextless" (text: string) -> Grapheme_Iterator {
-	return Grapheme_Iterator{
+	return Grapheme_Iterator {
 		source     = text,
 		byte_pos   = 0,
 		rune_index = 0,
@@ -176,28 +176,34 @@ decode_grapheme_iterator_make :: proc "contextless" (text: string) -> Grapheme_I
 // Decodes and advances past the next UAX #29 extended grapheme cluster in iterator.
 decode_grapheme_iterate :: proc "contextless" (iterator: ^Grapheme_Iterator) -> (cluster: string, grapheme: Grapheme, ok: bool) {
 	if iterator == nil || iterator.byte_pos < 0 || iterator.byte_pos >= len(iterator.source) {
-		return "", Grapheme{}, false
+		return "", Grapheme {}, false
 	}
 
-	raw := transmute([]u8)iterator.source
+	raw        := transmute([]u8) iterator.source
 	start_byte := iterator.byte_pos
 	start_rune := iterator.rune_index
+	// A non-ASCII successor can extend an ASCII base with a combining mark.
+	if raw[start_byte] >= 32 && raw[start_byte] < 127 && (start_byte + 1 == len(raw) || raw[start_byte + 1] < 128) {
+		iterator.byte_pos   += 1
+		iterator.rune_index += 1
+		return iterator.source[start_byte:start_byte + 1], Grapheme {byte_index = start_byte, rune_index = start_rune, width = 1}, true
+	}
 
 	first_cp, first_bytes := decode_rune_bytes(raw[start_byte:])
-	if first_bytes <= 0 do return "", Grapheme{}, false
+	if first_bytes <= 0 do return "", Grapheme {}, false
 
 	pos := start_byte + first_bytes
 	runes_in_cluster := 1
-	prev_class := grapheme_break_class(first_cp)
-	cluster_width := grapheme_rune_display_width(first_cp, prev_class)
+	prev_class       := grapheme_break_class(first_cp)
+	cluster_width    := grapheme_rune_display_width(first_cp, prev_class)
 
 	// Track stateful UAX #29 rules across the cluster:
 	// - GB11: Extended_Pictographic Extend* ZWJ x Extended_Pictographic
 	// - GB12/13: odd count of Regional_Indicator x Regional_Indicator
 	// - GB9c: InCB=Consonant (Extend|Linker)* Linker (Extend|Linker)* x InCB=Consonant
-	ri_count := 1 if prev_class == .Regional_Indicator else 0
+	ri_count       := 1 if prev_class == .Regional_Indicator else 0
 	ext_pict_state := 1 if is_extended_pictographic(first_cp) else 0 // 0=none, 1=seen ExtPict(+Extend*), 2=seen ZWJ after ExtPict
-	incb_state := 1 if is_indic_consonant(first_cp) else 0           // 0=none, 1=seen Consonant, 2=seen Linker after Consonant
+	incb_state     := 1 if is_indic_consonant(first_cp) else 0 // 0=none, 1=seen Consonant, 2=seen Linker after Consonant
 
 	for pos < len(raw) {
 		next_cp, next_bytes := decode_rune_bytes(raw[pos:])
@@ -288,9 +294,9 @@ decode_grapheme_iterate :: proc "contextless" (iterator: ^Grapheme_Iterator) -> 
 		prev_class = next_class
 	}
 
-	iterator.byte_pos = pos
+	iterator.byte_pos   = pos
 	iterator.rune_index = start_rune + runes_in_cluster
-	return iterator.source[start_byte:pos], Grapheme{
+	return iterator.source[start_byte:pos], Grapheme {
 		byte_index = start_byte,
 		rune_index = start_rune,
 		width      = cluster_width,
@@ -300,11 +306,13 @@ decode_grapheme_iterate :: proc "contextless" (iterator: ^Grapheme_Iterator) -> 
 // Counts extended grapheme clusters, runes, and estimated display width in text.
 grapheme_count :: proc "contextless" (text: string) -> (graphemes: int, runes: int, width: int) {
 	iterator := decode_grapheme_iterator_make(text)
+
 	for {
 		_, g, ok := decode_grapheme_iterate(&iterator)
 		if !ok do break
 		graphemes += 1
-		width += g.width
+		width     += g.width
 	}
+
 	return graphemes, iterator.rune_index, width
 }

@@ -1,0 +1,203 @@
+#module migration
+
+#import "../checker"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+
+@(private = "file")
+style_initializer_catalog := [2]checker.Rule {
+	{id = "A3013", name = "prefer-conditional-initializer", trigger = {kinds = {.Stmt_Var_Decl}}, check = check_conditional_initializer},
+	{id = "A3014", name = "prefer-block-initializer", trigger = {kinds = {.Stmt_Var_Decl}}, check = check_block_initializer},
+}
+
+style_initializer_rules :: proc() -> []checker.Rule {
+	return style_initializer_catalog[:]
+}
+
+@(private = "file")
+Initializer_Tail :: struct {
+	target:      u32,
+	first_value: u32,
+	last_value:  u32,
+	last_token:  u32,
+	close:       u32,
+}
+
+@(private)
+check_conditional_initializer :: proc(batch: ^checker.Batch) {
+	check_value_initializer(batch, .Stmt_If)
+}
+
+@(private)
+check_block_initializer :: proc(batch: ^checker.Batch) {
+	check_value_initializer(batch, .Stmt_Block)
+}
+
+@(private = "file")
+initializer_may_continue_expression :: proc(view: checker.Semantic_View, token: u32) -> bool {
+	#partial switch checker.semantic_token_kind(view, token) {
+	case .Identifier:
+		name := checker.semantic_token_text(view, token)
+		return name == "is" || name == "or"
+	case .Dot, .Plus, .Minus, .Star, .Ampersand, .Tilde, .Caret, .Question, .Left_Paren, .Left_Bracket:
+		return true
+	}
+	return false
+}
+
+// Keep the block and its statement prefix. Remove only the final assignment and its separator.
+@(private = "file")
+initializer_tail :: proc(view: checker.Semantic_View, block: parser.Ast_Node, binding: u32, type: checker.Type_Id,
+	underlying: checker.Type_Kind, prefix: bool) -> Initializer_Tail {
+	if block.kind != .Stmt_Block || block.flags != 0 || block.a == parser.NO_NODE ||
+	checker.semantic_token_kind(view, block.token) != .Left_Brace do return {}
+	close := checker.semantic_group_close(view, block.token)
+	if close <= block.token + 1 || close - block.token > 128 do return {}
+	entry := checker.semantic_node(view, block.a)
+	if prefix && entry.next == parser.NO_NODE do return {}
+
+	for prefix && entry.next != parser.NO_NODE {
+		// An initialized local keeps its scope. A defer, an exit or another
+		// assignment needs a separate proof that the order of effects is unchanged.
+		if entry.kind != .Stmt_Var_Decl || entry.flags != 0 || entry.c == parser.NO_NODE ||
+		checker.semantic_node_next(view, entry.a) != parser.NO_NODE ||
+		checker.semantic_node_next(view, entry.c) != parser.NO_NODE do return {}
+		entry = checker.semantic_node(view, entry.next)
+	}
+
+	if entry.kind != .Stmt_Assign || entry.flags != 0 || entry.next != parser.NO_NODE ||
+	checker.semantic_token_kind(view, entry.token) != .Assign ||
+	entry.a == parser.NO_NODE || entry.b == parser.NO_NODE do return {}
+	target := checker.semantic_node(view, entry.a)
+	if target.kind != .Expr_Ident || target.b != 0 || target.next != parser.NO_NODE ||
+	target.token + 1 != entry.token || target.token <= block.token ||
+	(!prefix && target.token != block.token + 1) ||
+	checker.semantic_symbol(view, entry.a) != binding || checker.semantic_type(view, entry.a) != type do return {}
+	actual := checker.semantic_type(view, entry.b)
+	if actual == checker.TYPE_INVALID || checker.semantic_node_next(view, entry.b) != parser.NO_NODE do return {}
+	if actual != type {
+		// The same scalar type supplies context to the final expression.
+		// Boxing and union injection can depend on the expression's lifetime.
+		if !(actual == checker.TYPE_UNTYPED_INT && (underlying == .Int || underlying == .Float) ||
+			actual == checker.TYPE_UNTYPED_FLOAT && underlying == .Float ||
+			actual == checker.TYPE_UNTYPED_BOOL && underlying == .Bool ||
+			actual == checker.TYPE_UNTYPED_STRING && underlying == .String) do return {}
+	}
+	first := entry.token + 1
+	if first >= close || !expression_clear_gaps(view, target.token, first, horizontal = true) do return {}
+	// A value tail starts in statement position. Some expressions parse as
+	// statements there, or consume modifiers that are part of the assigned value.
+	#partial switch checker.semantic_token_kind(view, first) {
+	case .Left_Brace, .Keyword_If, .Keyword_Switch, .Triple_Dash:
+		return {}
+	}
+	// Without a semicolon, a final expression can extend the last initializer.
+	if prefix && checker.semantic_token_kind(view, target.token - 1) != .Semicolon &&
+	initializer_may_continue_expression(view, first) do return {}
+	last := close - 1
+
+	for last > first && checker.semantic_token_kind(view, last) == .Semicolon do last -= 1
+
+	if !expression_clear_gaps(view, last, close - 1) do return {}
+	return {target.token, first, last, close - 1, close}
+}
+
+@(private = "file")
+check_value_initializer :: proc(batch: ^checker.Batch, kind: parser.Node_Kind) {
+	view   := batch.view
+	source := checker.semantic_source(view)
+	expansions: []u32
+
+	for index in batch.nodes {
+		decl := checker.semantic_node(view, index)
+		if decl.flags != 0 || decl.a == parser.NO_NODE || decl.b == parser.NO_NODE ||
+		decl.c != parser.NO_NODE || decl.next == parser.NO_NODE do continue
+		following := checker.semantic_node(view, decl.next)
+		if following.kind != kind || following.flags != 0 do continue
+		name := checker.semantic_node(view, decl.a)
+		if name.kind != .Field || name.next != parser.NO_NODE || name.token != decl.token ||
+		checker.semantic_token_kind(view, name.token + 1) != .Colon || following.token <= name.token + 2 do continue
+		binding      := checker.semantic_symbol(view, decl.a)
+		local, found := checker.semantic_local(view, binding)
+		type         := checker.semantic_type(view, index)
+		if !found || local.is_ref || local.is_soa_ref || local.is_readonly || local.static_symbol != 0 ||
+		type != local.type_id || type == checker.TYPE_INVALID || checker.semantic_is_untyped(view, type) do continue
+		underlying := checker.semantic_type_info(view, checker.semantic_underlying_type(view, type)).kind
+		if underlying == .Rel_Pointer || underlying == .Rel_Slice || underlying == .Tuple do continue
+
+		first      := following.token
+		type_token := first - 1
+
+		for type_token > name.token + 2 && checker.semantic_token_kind(view, type_token) == .Semicolon do type_token -= 1
+
+		if !expression_clear_gaps(view, type_token, first) do continue
+		left: Initializer_Tail
+		right: Initializer_Tail
+		if kind == .Stmt_If {
+			if following.d != parser.NO_NODE || checker.semantic_type(view, following.a) != checker.TYPE_BOOL do continue
+			then_block := checker.semantic_node(view, following.b)
+			else_block := checker.semantic_node(view, following.c)
+			if then_block.token <= first + 1 || else_block.token <= then_block.token ||
+			checker.semantic_token_kind(view, then_block.token - 1) == .Keyword_Do ||
+			checker.semantic_token_kind(view, else_block.token - 1) != .Keyword_Else do continue
+			left  = initializer_tail(view, then_block, binding, type, underlying, false)
+			right = initializer_tail(view, else_block, binding, type, underlying, false)
+			if left.close == 0 || right.close == 0 || left.close + 2 != else_block.token do continue
+		} else {
+			left = initializer_tail(view, following, binding, type, underlying, true)
+			if left.close == 0 do continue
+		}
+		end := right.close if right.close != 0 else left.close
+		if end <= first || end - first > 128 ||
+		initializer_may_continue_expression(view, end + 1) do continue
+
+		if len(expansions) == 0 {
+			marks, failure := memory.make_slice(u32, int(checker.semantic_token_count(view)), batch.scratch)
+			if failure != .None do return
+			style_mark_expansions(view, marks)
+			expansions = marks
+		}
+		// The initializer cannot use the old zero value or make its address
+		// escape. Skip shadowing and generated uses even when they are uncertain.
+		safe := true
+
+		for token in first..<end {
+			if token == left.target || token == right.target do continue
+			token_kind := checker.semantic_token_kind(view, token)
+			if expansions[token] != 0 || token_kind == .Directive || token_kind == .Keyword_Defer ||
+			token_kind == .Keyword_Or_Return || token_kind == .Keyword_Or_Break || token_kind == .Keyword_Or_Continue ||
+			(token_kind == .Identifier && checker.semantic_token_text(view, token) == local.name) {
+				safe = false
+				break
+			}
+		}
+
+		if !safe do continue
+		before      := checker.semantic_token(view, type_token)
+		start       := checker.semantic_token(view, first)
+		last        := checker.semantic_token(view, end)
+		left_name   := checker.semantic_token(view, left.target)
+		left_end    := checker.semantic_token(view, left.last_token)
+		replacement := ""
+		failure: memory.Allocator_Error
+		if right.close != 0 {
+			right_name := checker.semantic_token(view, right.target)
+			right_end  := checker.semantic_token(view, right.last_token)
+			replacement, failure = strings.concatenate({
+					" = ", source[start.start:left_name.start], expression_text(view, left.first_value, left.last_value),
+					source[left_end.start + left_end.length:right_name.start], expression_text(view, right.first_value, right.last_value),
+					source[right_end.start + right_end.length:last.start + last.length],
+				}, batch.scratch)
+		} else {
+			replacement, failure = strings.concatenate({
+					" = ", source[start.start:left_name.start], expression_text(view, left.first_value, left.last_value),
+					source[left_end.start + left_end.length:last.start + last.length],
+				}, batch.scratch)
+		}
+		if failure == .None {
+			expression_report(batch, before.start + before.length, last.start + last.length,
+				"use a conditional initializer" if kind == .Stmt_If else "use a block initializer", replacement)
+		}
+	}
+}

@@ -1,0 +1,183 @@
+#module commands
+
+#import "std:devenv/editorconfig"
+#import "std:devenv/lpf/transport"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
+#import "../checker"
+
+@(private)
+Lpf_Document_Check :: struct {
+	thread:  threads.Thread,
+	running: bool,
+	done, cancelled: Atomic(bool),
+	ready:        bool,
+	arena:        ^memory.Arena,
+	mark:         memory.Arena_Mark,
+	settings:     Compile_Settings,
+	ast_cache:    ^checker.File_Ast_Cache,
+	program:      checker.Program,
+	file:         checker.File_Id,
+	path, source: string,
+	doc_id:       u32,
+	revision, generation: u64,
+	overlays:       []checker.Source_Override,
+	overlays_valid: bool,
+	overlay_documents: [LPF_OVERLAY_LIMIT]u32,
+}
+
+@(private)
+Lpf_Check_Status :: enum { Ready, Pending, Unavailable }
+
+@(private)
+lpf_document_source_changed :: proc "contextless" (server: ^Lpf_Server) {
+	server.source_generation += 1
+	if server.document_check.running do server.document_check.cancelled.store(true, .Release)
+}
+
+@(private)
+lpf_document_check :: proc(server: ^Lpf_Server, document: ^transport.Document) -> Lpf_Check_Status {
+	if server.checked_doc_id == document.doc_id && server.checked_rev == document.rev && lpf_snapshot_current(server) do return .Ready
+	if !lpf_document_revisions_current(server) do return .Pending
+	job := &server.document_check
+	if job.running do return .Pending
+	if job.doc_id == document.doc_id && job.revision == document.rev && job.generation == server.source_generation &&
+	job.done.load(.Relaxed) && !job.ready do return .Unavailable
+	if !provider_document_allowed(server, document.path) do return .Unavailable
+	if server.ast_cache_invalid {
+		// Both checked programs can borrow source and tokens from the cache.
+		checker.program_destroy(&server.checked_program)
+		server.checked_program = {}
+		memory.arena_reset(&server.ast_cache_arena, server.ast_cache_mark)
+		cache, initialized := checker.file_ast_cache_init(&server.ast_cache_arena)
+		server.ast_cache    = cache
+		job.ast_cache       = &server.ast_cache if initialized else nil
+		server.ast_cache_invalid = false
+	}
+
+	path   := document.path if document.path != "" else "buffer.fm"
+	source := string(transport.store_text(document))
+	memory.arena_reset(job.arena, job.mark)
+	job.path   = lpf_copy_string(job.arena, path)
+	job.source = lpf_copy_string(job.arena, source)
+	if len(job.path) != len(path) || len(job.source) != len(source) do return .Unavailable
+	job.settings = server.settings
+	job.settings.collections = lpf_resolve_collections(server, document.path)
+	job.doc_id     = document.doc_id
+	job.revision   = document.rev
+	job.generation = server.source_generation
+	job.overlays, job.overlays_valid = lpf_document_overlays(server, document, job)
+	job.ready = false
+	job.cancelled.store(false, .Relaxed)
+	job.done.store(false, .Relaxed)
+	if server.approved_root != "" {
+		// Native pack callbacks and action callbacks can share process state.
+		lpf_document_check_run(job)
+		if lpf_adopt_document_check(server) do return .Ready
+		return .Pending if !lpf_document_revisions_current(server) else .Unavailable
+	}
+	job.thread, job.running = threads.thread_spawn(lpf_document_check_entry, rawptr(job))
+	return .Pending if job.running else .Unavailable
+}
+
+@(private = "file")
+lpf_document_check_entry :: proc "contextless" (data: rawptr) {
+	job := (^Lpf_Document_Check)(data)
+	push_context () {
+		scratch := memory.growing_arena_make(os.page_allocator())
+		push_context (allocator = os.heap_allocator(), temp_allocator = memory.growing_arena_allocator(&scratch)) {
+			lpf_document_check_run(job)
+		}
+		memory.growing_arena_destroy(&scratch)
+	}
+	job.done.store(true, .Release)
+}
+
+@(private = "file")
+lpf_identify_overlays :: proc(job: ^Lpf_Document_Check, canonical_path: string) -> bool {
+	if !job.overlays_valid do return false
+
+	for &source, index in job.overlays {
+		source.canonical_path, _ = os.canonical_path(source.path, memory.arena_allocator(job.arena))
+		source.path = checker.path_normalize(job.arena, source.path)
+		if source.path == "" || source.path == job.path ||
+		(canonical_path != "" && source.canonical_path == canonical_path) do return false
+
+		for previous in job.overlays[:index] {
+			if previous.path == source.path ||
+			(source.canonical_path != "" && previous.canonical_path == source.canonical_path) do return false
+		}
+	}
+
+	return true
+}
+
+@(private = "file")
+lpf_document_check_run :: proc(job: ^Lpf_Document_Check) {
+	if job.cancelled.load(.Acquire) do return
+	canonical, _ := os.canonical_path(job.path, memory.arena_allocator(job.arena))
+	job.path      = checker.path_normalize(job.arena, job.path)
+	job.overlays_valid = lpf_identify_overlays(job, canonical)
+	if !job.overlays_valid do job.overlays = nil
+	program, created := checker.program_create(job.arena)
+	if !created do return
+	job.program = program
+	configuration: editorconfig.Cache
+	defer editorconfig.destroy(&configuration)
+	job.program.analysis_configuration = &configuration
+	job.program.ast_cache = job.ast_cache
+	job.program.check_cancellation = &job.cancelled
+	job.file = lpf_check_sources(&job.program, &job.settings, job.path, job.source, .Document, job.overlays, canonical)
+	job.program.analysis_configuration = nil
+	job.program.check_cancellation     = nil
+	job.ready = true
+}
+
+@(private)
+lpf_finish_document_check :: proc(server: ^Lpf_Server) {
+	job := &server.document_check
+	if !job.running do return
+	current := job.generation == server.source_generation && lpf_document_revisions_current(server)
+	if !current do job.cancelled.store(true, .Release)
+	if !job.done.load(.Acquire) do return
+	_ = threads.thread_join(&job.thread)
+	job.running = false
+	_ = lpf_adopt_document_check(server)
+}
+
+@(private = "file")
+lpf_adopt_document_check :: proc(server: ^Lpf_Server) -> bool {
+	job := &server.document_check
+	if !job.ready || job.generation != server.source_generation ||
+	job.cancelled.load(.Relaxed) || !lpf_document_revisions_current(server) {
+		checker.program_destroy(&job.program)
+		job.program = {}
+		return false
+	}
+
+	checker.program_destroy(&server.checked_program)
+	server.check_arena, job.arena = job.arena, server.check_arena
+	server.check_mark, job.mark   = job.mark, server.check_mark
+	server.checked_program        = job.program
+	job.program = {}
+	server.checked_program.machine = settings_machine(&server.settings)
+	server.checked_doc_id     = job.doc_id
+	server.checked_rev        = job.revision
+	server.checked_generation = job.generation
+	server.checked_target     = job.file
+	server.document_path      = job.path
+	server.overlays_valid     = job.overlays_valid
+	server.overlay_documents  = job.overlay_documents
+	server.action_workspace   = nil
+	server.checked_valid      = true
+	return true
+}
+
+@(private)
+lpf_stop_document_check :: proc(job: ^Lpf_Document_Check) {
+	if !job.running do return
+	job.cancelled.store(true, .Release)
+	_ = threads.thread_join(&job.thread)
+	checker.program_destroy(&job.program)
+}

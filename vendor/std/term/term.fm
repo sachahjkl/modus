@@ -28,12 +28,12 @@ Capabilities :: style.Capabilities
 
 // The variables of the environment that decide the colors, as text.
 Environment :: struct {
-	no_color:       string,            // NO_COLOR: any text turns colors off
-	color_force:    string,            // CLICOLOR_FORCE: any text but 0 turns colors on in a pipe
-	color_term:     string,            // COLORTERM: truecolor or 24bit for 24 bits
-	term:           string,            // TERM: *-256color for 256 colors, *-direct for 24 bits, dumb for none
-	color_fg_bg:    string,            // COLORFGBG: "foreground;background" in palette indices
-	columns:        string,            // COLUMNS: the width when the system gives none
+	no_color:    string, // NO_COLOR: any text turns colors off
+	color_force: string, // CLICOLOR_FORCE: any text but 0 turns colors on in a pipe
+	color_term:  string, // COLORTERM: truecolor or 24bit for 24 bits
+	term:        string, // TERM: *-256color for 256 colors, *-direct for 24 bits, dumb for none
+	color_fg_bg: string, // COLORFGBG: "foreground;background" in palette indices
+	columns:     string, // COLUMNS: the width when the system gives none
 	console_colors: style.Color_Level, // the colors of a terminal with no TERM: the console of Windows shows 24 bits
 }
 
@@ -45,9 +45,11 @@ has_suffix :: proc "contextless" (text: string, suffix: string) -> bool {
 @(private = "file")
 contains :: proc "contextless" (text: string, part: string) -> bool {
 	if len(part) > len(text) do return false
-	for start in 0 ..= len(text) - len(part) {
+
+	for start in 0..=len(text) - len(part) {
 		if text[start:start + len(part)] == part do return true
 	}
+
 	return false
 }
 
@@ -55,11 +57,13 @@ contains :: proc "contextless" (text: string, part: string) -> bool {
 parse_count :: proc "contextless" (text: string) -> int {
 	value := 0
 	if len(text) == 0 do return 0
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		digit := text[index]
 		if digit < '0' || digit > '9' || value > 100_000 do return 0
 		value = value * 10 + int(digit - '0')
 	}
+
 	return value
 }
 
@@ -80,7 +84,9 @@ color_level :: proc "contextless" (terminal: bool, environment: Environment) -> 
 // index of the background, light for 7 and 9 to 15. Dark when it names none.
 background_of :: proc "contextless" (color_fg_bg: string) -> style.Background {
 	start := len(color_fg_bg)
+
 	for start > 0 && color_fg_bg[start - 1] != ';' do start -= 1
+
 	if start == 0 do return .Dark
 	index := parse_count(color_fg_bg[start:])
 	if index == 7 || (index >= 9 && index <= 15) do return .Light
@@ -91,7 +97,7 @@ background_of :: proc "contextless" (color_fg_bg: string) -> style.Background {
 // that reads VT sequences, its width from the system (0 when unknown), and
 // the environment. A dumb terminal moves no cursor, so it counts as no terminal.
 capabilities_from :: proc "contextless" (terminal: bool, width: int, environment: Environment) -> Capabilities {
-	capabilities := Capabilities{
+	capabilities := Capabilities {
 		terminal   = terminal && environment.term != "dumb",
 		colors     = color_level(terminal, environment),
 		background = background_of(environment.color_fg_bg),
@@ -106,26 +112,41 @@ capabilities_from :: proc "contextless" (terminal: bool, width: int, environment
 // Reads the variables of the environment that decide the colors into
 // environment; the texts live in storage.
 environment_read :: proc(storage: []u8) -> Environment {
-	arena := memory.arena_make(storage)
+	arena     := memory.arena_make(storage)
 	allocator := memory.arena_allocator(&arena)
 	environment: Environment
-	environment.no_color, _ = os.lookup_env("NO_COLOR", allocator)
+	environment.no_color, _    = os.lookup_env("NO_COLOR", allocator)
 	environment.color_force, _ = os.lookup_env("CLICOLOR_FORCE", allocator)
-	environment.color_term, _ = os.lookup_env("COLORTERM", allocator)
-	environment.term, _ = os.lookup_env("TERM", allocator)
+	environment.color_term, _  = os.lookup_env("COLORTERM", allocator)
+	environment.term, _        = os.lookup_env("TERM", allocator)
 	environment.color_fg_bg, _ = os.lookup_env("COLORFGBG", allocator)
-	environment.columns, _ = os.lookup_env("COLUMNS", allocator)
+	environment.columns, _     = os.lookup_env("COLUMNS", allocator)
 	environment.console_colors = platform_console_colors()
 	return environment
 }
 
+// The color policy of a command-line program. Auto uses the terminal environment.
+Color_Mode :: enum u8 {
+	Auto,
+	Always,
+	Never,
+}
+
 // Returns the capabilities of a standard stream (`.Output` or `.Error`). On
 // the console of Windows, it turns on the VT sequences first.
-detect :: proc(stream: os.Standard_Stream) -> Capabilities {
+detect :: proc(stream: os.Standard_Stream, mode: Color_Mode = .Auto) -> Capabilities {
 	storage: [1024]u8
 	environment := environment_read(storage[:])
+	switch mode {
+	case .Auto:
+	case .Always:
+		environment.no_color    = ""
+		environment.color_force = "1"
+	case .Never:
+		environment.no_color = "1"
+	}
 	terminal := platform_terminal_enable(stream)
-	width := 0
+	width    := 0
 	if terminal do width = platform_terminal_width(stream)
 	return capabilities_from(terminal, width, environment)
 }

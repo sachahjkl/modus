@@ -1,0 +1,97 @@
+#module checker
+
+#import "../trace"
+#import "std:os"
+#import "std:threads"
+
+// Page preparation overlaps registration, even when it uses every numbered slot.
+PAGE_WORKER_SLOT :: int(MAX_COMPILER_THREADS)
+PROFILE_SLOT_COUNT :: MAX_COMPILER_THREADS + 1
+
+Profile_Job :: struct {
+	entry: threads.Thread_Entry,
+	data:  rawptr,
+	log:   ^trace.Trace,
+	slot:  u32,
+	requested, joined: i64,
+	start, end:        i64,
+	cpu_nanoseconds:   i64,
+}
+
+Profile_Worker :: struct {
+	used:   bool,
+	joined: i64,
+	cpu_nanoseconds: i64,
+}
+
+@(private = "file")
+profile_entry :: proc "contextless" (data: rawptr) {
+	job := (^Profile_Job)(data)
+	push_context () {
+		cpu_start := os.thread_cpu_nanoseconds()
+		job.start  = i64(trace.now(job.log))
+		job.entry(job.data)
+		job.end = i64(trace.now(job.log))
+		if cpu_start >= 0 do job.cpu_nanoseconds = max(-1, os.thread_cpu_nanoseconds() - cpu_start)
+	}
+}
+
+// Keep the handle index separate from the slot. A failed spawn leaves a hole.
+profile_spawn :: proc(profile: ^Native_Profile, index, slot: int, entry: threads.Thread_Entry, data: rawptr) -> (threads.Thread, bool) {
+	if profile == nil do return threads.thread_spawn(entry, data)
+	job := &profile.jobs[index]
+	job^ = {.entry, .data, log = profile.log, slot = u32(slot), cpu_nanoseconds = -1}
+	job.requested = profile_time(profile)
+	return threads.thread_spawn(profile_entry, rawptr(job))
+}
+
+profile_time :: proc(profile: ^Native_Profile) -> i64 {
+	return i64(trace.now(profile.log)) if profile != nil else 0
+}
+
+profile_join :: proc(profile: ^Native_Profile, phase: trace.Phase, handles: []threads.Thread, main_start: i64 = 0, first_job: int = 0) {
+	if profile == nil {
+		for &handle in handles do _ = threads.thread_join(&handle)
+
+		return
+	}
+
+	start := profile_time(profile)
+
+	for &handle, index in handles {
+		if threads.thread_join(&handle) {
+			profile.jobs[first_job + index].joined = profile_time(profile)
+		}
+	}
+
+	end := profile_time(profile)
+	if main_start > 0 do profile_worker_span(profile, phase, main_start, start, 0)
+	if len(handles) == 0 do return
+	profile_worker_span(profile, phase, start, end, 0, .Join)
+
+	for &job in profile.jobs[first_job:first_job + len(handles)] {
+		worker        := &profile.workers[job.slot]
+		absence_start := worker.joined if worker.used else profile.origin
+		profile_worker_span(profile, phase, absence_start, job.requested, job.slot, .No_Worker)
+		worker.used   = true
+		worker.joined = job.joined
+		if job.joined == 0 || job.cpu_nanoseconds < 0 {
+			worker.cpu_nanoseconds = -1
+		} else if worker.cpu_nanoseconds >= 0 {
+			worker.cpu_nanoseconds += job.cpu_nanoseconds
+		}
+		// A failed join does not establish that the worker has stopped writing.
+		if job.joined == 0 do continue
+		// Generation already records individual attempts, including retries.
+		if phase != .Generate do profile_worker_span(profile, phase, job.start, job.end, job.slot)
+		profile_worker_span(profile, phase, job.end, job.joined, job.slot, .No_Task)
+	}
+}
+
+profile_finish_workers :: proc(profile: ^Native_Profile, end: i64) {
+	if profile == nil do return
+
+	for worker, slot in profile.workers {
+		if worker.used do profile_worker_span(profile, .Generate, worker.joined, end, u32(slot), .No_Worker)
+	}
+}

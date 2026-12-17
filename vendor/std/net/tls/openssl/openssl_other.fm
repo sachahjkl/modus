@@ -18,7 +18,7 @@ openssl_available :: proc() -> bool {
 openssl_context_init :: proc(
 	verify_peer: bool,
 	trust_store: ^tls.Trust_Store,
-	alpn:        string,
+	alpn: string,
 ) -> (ctx: Context, err: tls.Tls_Error) {
 	_ = verify_peer; _ = trust_store; _ = alpn
 	return {}, .Unsupported_Platform
@@ -31,10 +31,10 @@ openssl_context_destroy :: proc(ctx: ^Context) {
 
 @(private)
 openssl_connect_with_context :: proc(
-	ctx:             ^Context,
-	stream:          ^tls.Tls_Stream,
-	tcp:             socket.Tcp_Stream,
-	server_name:     string,
+	ctx: ^Context,
+	stream: ^tls.Tls_Stream,
+	tcp: socket.Tcp_Stream,
+	server_name: string,
 	verify_hostname: bool,
 ) -> tls.Tls_Error {
 	_ = ctx; _ = stream; _ = tcp; _ = server_name; _ = verify_hostname
@@ -43,14 +43,14 @@ openssl_connect_with_context :: proc(
 
 @(private)
 openssl_connect_dispatch :: proc(
-	user_data:       rawptr,
-	stream:          ^tls.Tls_Stream,
-	tcp:             socket.Tcp_Stream,
-	server_name:     string,
-	alpn:            string,
-	verify_peer:     bool,
+	user_data: rawptr,
+	stream: ^tls.Tls_Stream,
+	tcp: socket.Tcp_Stream,
+	server_name: string,
+	alpn: string,
+	verify_peer: bool,
 	verify_hostname: bool,
-	trust_store:     ^tls.Trust_Store,
+	trust_store: ^tls.Trust_Store,
 ) -> tls.Tls_Error {
 	_ = user_data; _ = stream; _ = tcp; _ = server_name; _ = alpn; _ = verify_peer; _ = verify_hostname; _ = trust_store
 	return .Unsupported_Platform

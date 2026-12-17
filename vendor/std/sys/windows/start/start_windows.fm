@@ -25,7 +25,7 @@ Exit_Process :: #type proc "win64" (exit_code: u32)
 // RTL_OSVERSIONINFOW, which RtlGetVersion fills.
 @(private = "file")
 Os_Version_Information :: struct {
-	size:          u32,
+	size: u32,
 	major_version: u32,
 	minor_version: u32,
 	build_number:  u32,
@@ -65,24 +65,25 @@ procedure_address :: proc "contextless" (table: ^Table, procedure: Procedure) ->
 // does not replace one of the system.
 @(private)
 startup :: proc "win64" (table: ^Table) #no_bounds_check {
-	program_table = table
-	rtl_get_version := transmute(Rtl_Get_Version)procedure_address(table, .RtlGetVersion)
-	information := Os_Version_Information{size = size_of(Os_Version_Information)}
+	program_table    = table
+	rtl_get_version := transmute(Rtl_Get_Version) procedure_address(table, .RtlGetVersion)
+	information     := Os_Version_Information {size = size_of(Os_Version_Information)}
 	if rtl_get_version(&information) == 0 {
 		running := u64(information.major_version) << 48 | u64(information.minor_version) << 32 | u64(information.build_number)
 		if running < table.minimum do refuse(table, running)
 	}
-	load_library := transmute(Load_Library_Ex)procedure_address(table, .LoadLibraryExW)
-	get_proc_address := transmute(Get_Proc_Address)procedure_address(table, .GetProcAddress)
-	start := uintptr(table)
+	load_library     := transmute(Load_Library_Ex) procedure_address(table, .LoadLibraryExW)
+	get_proc_address := transmute(Get_Proc_Address) procedure_address(table, .GetProcAddress)
+	start   := uintptr(table)
 	entries := ([^]Import)(rawptr(start + size_of(Table)))
 	module: rawptr
 	library := i32(-1)
-	for index in 0 ..< int(table.import_count) {
+
+	for index in 0..<int(table.import_count) {
 		entry := entries[index]
 		if entry.library != library {
 			library = entry.library
-			module = load_library(([^]u16)(rawptr(start + uintptr(entry.library))), nil, LOAD_LIBRARY_SEARCH_SYSTEM32)
+			module  = load_library(([^]u16)(rawptr(start + uintptr(entry.library))), nil, LOAD_LIBRARY_SEARCH_SYSTEM32)
 		}
 		if module == nil do continue
 		slot := (^rawptr)(rawptr(uintptr(int(start) + int(entry.slot))))
@@ -99,10 +100,11 @@ write_standard_error :: proc "contextless" (text: []u8) {
 // Writes `text` to the standard error with `GetStdHandle` and `WriteFile` of `table`, again after a partial write.
 @(private = "file")
 table_write_standard_error :: proc "contextless" (table: ^Table, text: []u8) #no_bounds_check {
-	get_std_handle := transmute(Get_Std_Handle)procedure_address(table, .GetStdHandle)
-	write_file := transmute(Write_File)procedure_address(table, .WriteFile)
-	handle := get_std_handle(STD_ERROR_HANDLE)
+	get_std_handle := transmute(Get_Std_Handle) procedure_address(table, .GetStdHandle)
+	write_file     := transmute(Write_File) procedure_address(table, .WriteFile)
+	handle         := get_std_handle(STD_ERROR_HANDLE)
 	at := 0
+
 	for at < len(text) {
 		written: u32
 		if write_file(handle, rawptr(uintptr(raw_data(text)) + uintptr(at)), u32(len(text) - at), &written, nil) == 0 || written == 0 do return
@@ -118,48 +120,52 @@ Message_Box :: #type proc "win64" (window: rawptr, text: [^]u16, caption: [^]u16
 // it in a message box, then ends the process with `REFUSED_EXIT_CODE`.
 @(private = "file")
 refuse :: proc "contextless" (table: ^Table, running: u64) #no_bounds_check {
-	load_library := transmute(Load_Library_Ex)procedure_address(table, .LoadLibraryExW)
-	get_proc_address := transmute(Get_Proc_Address)procedure_address(table, .GetProcAddress)
-	get_module_file_name := transmute(Get_Module_File_Name)procedure_address(table, .GetModuleFileNameW)
-	exit_process := transmute(Exit_Process)procedure_address(table, .ExitProcess)
+	load_library         := transmute(Load_Library_Ex) procedure_address(table, .LoadLibraryExW)
+	get_proc_address     := transmute(Get_Proc_Address) procedure_address(table, .GetProcAddress)
+	get_module_file_name := transmute(Get_Module_File_Name) procedure_address(table, .GetModuleFileNameW)
+	exit_process         := transmute(Exit_Process) procedure_address(table, .ExitProcess)
 	// The buffers need no zeros: each reads only what it was given.
 	path: [1024]u16 = ---
-	path_length := int(get_module_file_name(nil, &path[0], u32(len(path))))
+	path_length    := int(get_module_file_name(nil, &path[0], u32(len(path))))
 	// A path that the buffer cuts ends with its zero; a failure gives 0. The name of the program, which ends with this
 	// zero, is the caption of the message box.
 	if path_length >= len(path) do path_length = len(path) - 1
 	path[path_length] = 0
-	name_start := 0
-	for index in 0 ..< path_length {
+	name_start       := 0
+
+	for index in 0..<path_length {
 		if path[index] == '\\' || path[index] == '/' do name_start = index + 1
 	}
+
 	message: [1200]u16 = ---
 	used := 0
-	for index in name_start ..< path_length {
+
+	for index in name_start..<path_length {
 		message[used] = path[index]
-		used += 1
+		used         += 1
 	}
+
 	used = append_text(message[:], used, " needs Windows ")
 	used = append_version(message[:], used, table.minimum)
 	used = append_text(message[:], used, " or later, and this Windows is ")
 	used = append_version(message[:], used, running)
 	if (table.flags & MESSAGE_BOX) != 0 {
 		message[used] = 0
-		user32_name := [?]u16{'u', 's', 'e', 'r', '3', '2', '.', 'd', 'l', 'l', 0}
-		user32 := load_library(&user32_name[0], nil, LOAD_LIBRARY_SEARCH_SYSTEM32)
+		user32_name  := u16.['u', 's', 'e', 'r', '3', '2', '.', 'd', 'l', 'l', 0]
+		user32       := load_library(&user32_name[0], nil, LOAD_LIBRARY_SEARCH_SYSTEM32)
 		if user32 != nil {
 			message_box := get_proc_address(user32, "MessageBoxW")
 			if message_box != nil {
-				show := transmute(Message_Box)message_box
-				_ = show(nil, &message[0], &path[name_start], MESSAGE_BOX_ERROR)
+				show := transmute(Message_Box) message_box
+				_     = show(nil, &message[0], &path[name_start], MESSAGE_BOX_ERROR)
 			}
 		}
 	} else {
-		wide_char_to_multi_byte := transmute(Wide_Char_To_Multi_Byte)procedure_address(table, .WideCharToMultiByte)
+		wide_char_to_multi_byte := transmute(Wide_Char_To_Multi_Byte) procedure_address(table, .WideCharToMultiByte)
 		message[used] = '\n'
-		used += 1
+		used         += 1
 		text: [3600]u8 = ---
-		length := wide_char_to_multi_byte(CP_UTF8, 0, &message[0], i32(used), &text[0], i32(len(text)), nil, nil)
+		length        := wide_char_to_multi_byte(CP_UTF8, 0, &message[0], i32(used), &text[0], i32(len(text)), nil, nil)
 		if length > 0 do table_write_standard_error(table, text[:length])
 	}
 	exit_process(REFUSED_EXIT_CODE)
@@ -169,37 +175,43 @@ refuse :: proc "contextless" (table: ^Table, running: u64) #no_bounds_check {
 @(private = "file")
 append_text :: #force_no_inline proc "contextless" (message: []u16, used: int, text: string) -> int #no_bounds_check {
 	at := used
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		message[at] = u16(text[index])
-		at += 1
+		at         += 1
 	}
+
 	return at
 }
 
 // Writes `version` as `10.0.17763`: the major, the minor and the build.
 @(private = "file")
 append_version :: #force_no_inline proc "contextless" (message: []u16, used: int, version: u64) -> int #no_bounds_check {
-	parts := [3]u64{version >> 48, (version >> 32) & 0xFFFF, version & 0xFFFF_FFFF}
-	at := used
+	parts := [3]u64 {version >> 48, (version >> 32) & 0xFFFF, version & 0xFFFF_FFFF}
+	at    := used
+
 	for part, index in parts {
 		if index > 0 {
 			message[at] = '.'
-			at += 1
+			at         += 1
 		}
 		digits: [10]u16 = ---
 		count := 0
 		value := part
+
 		for {
 			digits[count] = u16('0' + value % 10)
-			count += 1
-			value /= 10
+			count        += 1
+			value        /= 10
 			if value == 0 do break
 		}
+
 		for count > 0 {
-			count -= 1
+			count      -= 1
 			message[at] = digits[count]
-			at += 1
+			at         += 1
 		}
 	}
+
 	return at
 }

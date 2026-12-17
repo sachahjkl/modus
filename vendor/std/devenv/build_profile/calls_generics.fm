@@ -1,0 +1,55 @@
+#module build_profile
+
+#import "std:slice"
+
+Generic_Instance :: struct {
+	template:  int,
+	procedure: int, // Negative when the instance has no report procedure.
+	code_bytes, generation_nanoseconds: i64,
+}
+
+Generic_Group :: struct {
+	template:  int,
+	instances: []Generic_Instance,
+	emitted:   int,
+	code_bytes, generation_nanoseconds: i64,
+}
+
+// Supply one storage entry per instance. Groups borrow the sorted instance slice.
+generic_groups :: proc(instances: []Generic_Instance, storage: []Generic_Group) -> []Generic_Group {
+	if len(instances) == 0 || len(storage) < len(instances) do return nil
+	slice.sort_by(instances, proc(left, right: Generic_Instance) -> bool {
+			if left.template != right.template do return left.template < right.template
+			if (left.procedure >= 0) != (right.procedure >= 0) do return left.procedure >= 0
+			if left.code_bytes != right.code_bytes do return left.code_bytes > right.code_bytes
+			return left.procedure < right.procedure
+		})
+	used := 0
+
+	for first := 0; first < len(instances); {
+		template := instances[first].template
+		group    := Generic_Group {.template}
+		end      := first
+
+		for end < len(instances) && instances[end].template == template {
+			instance := instances[end]
+			if instance.procedure >= 0 do group.emitted += 1
+			group.code_bytes += instance.code_bytes
+			group.generation_nanoseconds += instance.generation_nanoseconds
+			end += 1
+		}
+
+		group.instances = instances[first:end]
+		storage[used]   = group
+		used += 1
+		first = end
+	}
+
+	groups := storage[:used]
+	slice.sort_by(groups, proc(left, right: Generic_Group) -> bool {
+			if left.code_bytes != right.code_bytes do return left.code_bytes > right.code_bytes
+			if len(left.instances) != len(right.instances) do return len(left.instances) > len(right.instances)
+			return left.template < right.template
+		})
+	return groups
+}

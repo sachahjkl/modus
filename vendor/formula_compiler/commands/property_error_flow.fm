@@ -1,0 +1,147 @@
+#module commands
+
+#import "std:lang/parser"
+#import "../checker"
+
+@(private)
+Error_Flow :: struct {
+	next, breaks, continues, unknown: bool,
+}
+
+@(private = "file")
+error_flow_join :: proc(left, right: Error_Flow) -> Error_Flow {
+	return {
+		left.next || right.next,
+		left.breaks || right.breaks,
+		left.continues || right.continues,
+		left.unknown || right.unknown,
+	}
+}
+
+@(private = "file")
+error_flow_list :: proc(body: ^Error_Body, view: checker.Semantic_View, start: u32, depth: int, work: ^int) -> Error_Flow {
+	flow := Error_Flow {next = true}
+
+	for index := start; index != parser.NO_NODE && flow.next; index = checker.semantic_node(view, index).next {
+		flow.next = false
+		flow      = error_flow_join(flow, error_flow(body, view, index, depth, work))
+		if work != nil && work^ < 0 do break
+	}
+
+	return flow
+}
+
+@(private)
+error_flow :: proc(body: ^Error_Body, view: checker.Semantic_View, index: u32, depth: int, work: ^int = nil) -> Error_Flow {
+	if index == parser.NO_NODE do return { next = true }
+	if depth == 0 || !checker.effect_spend_work(work) do return { next = true, unknown = true }
+	node := checker.semantic_node(view, index)
+	#partial switch node.kind {
+	case .Decl_Proc, .Type_Proc, .Expr_Proc_Lit, .Expr_Run, .Expr_Code, .Stmt_Defer:
+		return {next = true}
+	case .Stmt_Insert, .Expr_Insert, .Stmt_Comptime_For:
+		return {next = true, unknown = true}
+	case .Stmt_Block:
+		return error_flow_list(body, view, node.a, depth - 1, work)
+	case .Stmt_Labeled:
+		return error_flow(body, view, node.a, depth - 1, work)
+	case .Stmt_Push_Context:
+		header := error_flow_list(body, view, node.a, depth - 1, work)
+		if !header.next do return header
+		header.next = false
+		return error_flow_join(header, error_flow(body, view, node.b, depth - 1, work))
+	case .Stmt_Break:
+		return {breaks = node.a == 0, unknown = node.a != 0}
+	case .Stmt_Continue:
+		return {continues = node.a == 0, unknown = node.a != 0}
+	case .Stmt_Fallthrough, .Stmt_Continue_Switch:
+		return {unknown = true}
+	case .Stmt_When:
+		taken := checker.semantic_symbol(view, index)
+		if taken == 0 do return { next = true, unknown = true }
+		return error_flow(body, view, node.b if taken == 1 else node.c, depth - 1, work)
+	case .Stmt_If:
+		flow: Error_Flow
+
+		for node.kind == .Stmt_If || node.kind == .If_Clause {
+			if !checker.effect_spend_work(work) do return { next = true, unknown = true }
+			header     := error_flow_join(error_flow(body, view, node.d, depth - 1, work), error_flow(body, view, node.a, depth - 1, work))
+			header.next = false
+			flow        = error_flow_join(flow, error_flow_join(header, error_flow(body, view, node.b, depth - 1, work)))
+			next       := node.c if node.kind == .Stmt_If else node.next
+			node        = checker.semantic_node(view, next)
+			if node.kind != .If_Clause do return error_flow_join(flow, error_flow(body, view, next, depth - 1, work))
+		}
+
+		return flow
+	case .Stmt_For:
+		flow      := error_flow(body, view, node.d, depth - 1, work)
+		post      := error_flow(body, view, node.c, depth - 1, work) if flow.next || flow.continues else Error_Flow {}
+		init      := error_flow(body, view, node.a, depth - 1, work)
+		condition := error_flow(body, view, node.b, depth - 1, work)
+		return {
+			next      = init.next && (node.b != parser.NO_NODE || flow.breaks),
+			breaks    = init.breaks || condition.breaks || post.breaks,
+			continues = init.continues || condition.continues || post.continues,
+			unknown   = flow.unknown || post.unknown || init.unknown || condition.unknown,
+		}
+	case .Stmt_For_Range, .Stmt_For_In, .Stmt_For_Zip:
+		flow   := error_flow(body, view, node.c, depth - 1, work)
+		header := error_flow_list(body, view, node.b, depth - 1, work)
+		if node.kind == .Stmt_For_Range do header = error_flow_join(header, error_flow(body, view, node.a, depth - 1, work))
+		header.unknown |= flow.unknown
+		return header
+	case .Stmt_Switch:
+		flow        := error_flow_join(error_flow(body, view, node.c, depth - 1, work), error_flow(body, view, node.a, depth - 1, work))
+		flow.next    = false
+		has_default := false
+
+		for case_index := node.b; case_index != parser.NO_NODE; case_index = checker.semantic_node(view, case_index).next {
+			if !checker.effect_spend_work(work) do return { next = true, unknown = true }
+			branch         := checker.semantic_node(view, case_index)
+			matches        := error_flow_list(body, view, branch.a, depth - 1, work)
+			has_default    |= branch.a == parser.NO_NODE
+			case_flow      := error_flow_list(body, view, branch.b, depth - 1, work)
+			flow.next      |= case_flow.next || case_flow.breaks
+			flow.continues |= case_flow.continues
+			flow.unknown   |= case_flow.unknown || matches.breaks || matches.continues || matches.unknown
+		}
+
+		flow.next |= !has_default
+		return flow
+	}
+
+	evaluated := parser.NO_NODE
+	#partial switch node.kind {
+	case .Stmt_Expr:
+		evaluated = node.a
+	case .Stmt_Var_Decl:
+		if node.flags == 0 do evaluated = node.c
+	case .Stmt_Assign:
+		left := checker.semantic_node(view, node.a)
+		if node.flags == 0 && left.kind == .Expr_Ident && left.next == parser.NO_NODE &&
+		checker.semantic_token_text(view, left.token) == "_" do evaluated = node.b
+	}
+	flow := Error_Flow {
+		next      = node.kind != .Stmt_Return && (node.kind != .Stmt_Expr || !checker.semantic_call_is_noreturn(view, node.a)),
+		breaks    = node.kind == .Expr_Or_Break,
+		continues = node.kind == .Expr_Or_Continue,
+	}
+	if node.kind == .Expr_Call {
+		binding     := checker.semantic_symbol(view, index)
+		flow.unknown = binding >= checker.EXPAND_SYMBOL_BASE && binding - checker.EXPAND_SYMBOL_BASE < body.query.program.expand_instance_count
+	}
+	mask := parser.node_child_mask(node.kind)
+
+	for child, slot in ([4]u32 { node.a, node.b, node.c, node.d }) {
+		if mask & (parser.AST_CHILD_A << u32(slot)) == 0 do continue
+		branch         := error_flow_list(body, view, child, depth - 1, work)
+		flow.breaks    |= branch.breaks
+		flow.continues |= branch.continues
+		flow.unknown   |= branch.unknown
+	}
+
+	// Even when the call cannot return zero, an argument can leave the enclosing loop.
+	if flow.next && !flow.unknown && evaluated != parser.NO_NODE && error_or_return_stops(body, view, evaluated, work) do flow.next = false
+	return flow
+}

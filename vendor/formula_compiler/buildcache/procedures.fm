@@ -1,0 +1,187 @@
+#module buildcache
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:sort"
+
+PROCEDURE_FILE_LIMIT :: 4 * 1024 * 1024
+PROCEDURE_COUNT_LIMIT :: 16 * 1024
+PROCEDURE_CODE_LIMIT :: 512
+PROCEDURE_PATCH_LIMIT :: 64
+
+@(private = "file")
+PROCEDURE_MAGIC :: u64(0x003353434F525046) // FPROCS3
+@(private = "file")
+PROCEDURE_FILE_HEADER :: 32
+@(private = "file")
+PROCEDURE_MISS_DIVISOR :: 16
+@(private = "file")
+PROCEDURE_MINIMUM_HITS :: 16
+
+// A file read only guarantees byte alignment. The index is a view of those bytes.
+Procedure_Record :: struct #packed {
+	key_low:     u64le,
+	key_high:    u64le,
+	offset:      u32le,
+	length:      u16le,
+	patch_count: u16le,
+}
+
+Procedure_Patch :: struct #packed {
+	offset: u16le,
+}
+
+@(private = "file")
+procedure_record_less :: proc(left, right: Procedure_Record) -> bool {
+	if left.key_low != right.key_low do return u64(left.key_low) < u64(right.key_low)
+	return u64(left.key_high) < u64(right.key_high)
+}
+
+@(private = "file")
+procedure_record_equal :: proc(left, right: Procedure_Record) -> bool {
+	return left.key_low == right.key_low && left.key_high == right.key_high
+}
+
+@(private = "file")
+procedure_records :: proc(data: []u8, count: int) -> []Procedure_Record {
+	return ([^]Procedure_Record)(&data[PROCEDURE_FILE_HEADER])[:count]
+}
+
+Procedure_Table :: struct {
+	records: []Procedure_Record,
+	data:    []u8,
+}
+
+// Workers read the key and table. The main thread records reuse and writes the output.
+Procedure_Cache :: struct {
+	key:    Cache_Hash,
+	table:  Procedure_Table,
+	output: []u8,
+	reused: int,
+}
+
+Procedure_Result :: struct {
+	key:         Cache_Hash,
+	valid:       bool,
+	reused:      bool,
+	patch_count: u16,
+}
+
+Procedure_Write_Plan :: struct {
+	payload_length: int,
+	count: int,
+	eligible_bytes: int,
+	miss_bytes:     int,
+}
+
+Procedure_Write_Buffer :: struct {
+	data:     []u8,
+	records:  []Procedure_Record,
+	count:    int,
+	position: int,
+}
+
+procedure_cache_read :: proc(key: Cache_Hash, data: []u8) -> (table: Procedure_Table, ok: bool) {
+	if len(data) < PROCEDURE_FILE_HEADER || len(data) > PROCEDURE_FILE_LIMIT do return {}, false
+	if u64(intrinsics.unaligned_load((^u64le)(&data[0]))) != PROCEDURE_MAGIC do return {}, false
+	count := u64(intrinsics.unaligned_load((^u64le)(&data[8])))
+	if count == 0 || count > PROCEDURE_COUNT_LIMIT do return {}, false
+	if count > u64((len(data) - PROCEDURE_FILE_HEADER) / (size_of(Procedure_Record) + 1)) do return {}, false
+
+	checksum := key
+	cache_hash_u64(&checksum, count)
+	cache_hash_bytes(&checksum, data[PROCEDURE_FILE_HEADER:])
+	if checksum.lo != u64(intrinsics.unaligned_load((^u64le)(&data[16]))) ||
+	checksum.hi != u64(intrinsics.unaligned_load((^u64le)(&data[24]))) do return {}, false
+
+	records  := procedure_records(data, int(count))
+	position := PROCEDURE_FILE_HEADER + len(records) * size_of(Procedure_Record)
+
+	for record, index in records {
+		if index > 0 && !procedure_record_less(records[index - 1], record) do return {}, false
+		size        := int(record.length)
+		patch_count := int(record.patch_count)
+		payload     := size + patch_count * size_of(Procedure_Patch)
+		if int(record.offset) != position || size == 0 || size > PROCEDURE_CODE_LIMIT ||
+		patch_count > PROCEDURE_PATCH_LIMIT || payload > len(data) - position do return {}, false
+		position += payload
+	}
+
+	if position != len(data) do return {}, false
+	return Procedure_Table {.records, .data}, true
+}
+
+procedure_cache_lookup :: proc(table: Procedure_Table, key: Cache_Hash) -> (code: []u8, patches: []Procedure_Patch) {
+	target := Procedure_Record {key_low = u64le(key.lo), key_high = u64le(key.hi)}
+	index  := sort.lower_bound(table.records, target, procedure_record_less)
+	if index == len(table.records) do return nil, nil
+	record := table.records[index]
+	if !procedure_record_equal(record, target) do return nil, nil
+	offset := int(record.offset)
+	end    := offset + int(record.length)
+	code    = table.data[offset:end]
+	if record.patch_count != 0 do patches = ([^]Procedure_Patch)(&table.data[end])[:int(record.patch_count)]
+	return code, patches
+}
+
+procedure_cache_plan_entry :: proc(plan: ^Procedure_Write_Plan, code_length, patch_count: u32, reused: bool) -> bool {
+	if code_length == 0 || code_length > PROCEDURE_CODE_LIMIT || patch_count > PROCEDURE_PATCH_LIMIT do return false
+	record_bytes        := size_of(Procedure_Record) + int(code_length) + int(patch_count) * size_of(Procedure_Patch)
+	plan.eligible_bytes += record_bytes
+	if !reused do plan.miss_bytes += record_bytes
+	if plan.count == PROCEDURE_COUNT_LIMIT || PROCEDURE_FILE_HEADER + plan.payload_length + record_bytes > PROCEDURE_FILE_LIMIT do return false
+	plan.payload_length += record_bytes
+	plan.count += 1
+	return true
+}
+
+procedure_cache_begin :: proc(cache: ^Procedure_Cache, arena: ^memory.Arena, plan: Procedure_Write_Plan) -> Procedure_Write_Buffer {
+	if plan.count == 0 || plan.miss_bytes == 0 do return {}
+	if len(cache.table.records) != 0 && cache.reused >= PROCEDURE_MINIMUM_HITS &&
+	plan.miss_bytes <= plan.eligible_bytes / PROCEDURE_MISS_DIVISOR do return {}
+	data, allocated := memory.arena_allocate_bytes_uninitialized(arena, PROCEDURE_FILE_HEADER + plan.payload_length, 8)
+	if !allocated do return {}
+	return Procedure_Write_Buffer {.data, records = procedure_records(data, plan.count)}
+}
+
+procedure_cache_collect :: proc(buffer: ^Procedure_Write_Buffer, key: Cache_Hash, task, length, patch_count: u32) {
+	buffer.records[buffer.count] = Procedure_Record {
+		key_low     = u64le(key.lo),
+		key_high    = u64le(key.hi),
+		offset      = u32le(task),
+		length      = u16le(length),
+		patch_count = u16le(patch_count),
+	}
+	buffer.count += 1
+}
+
+procedure_cache_order :: proc(buffer: ^Procedure_Write_Buffer) {
+	sort.sort_slice(buffer.records, procedure_record_less)
+	buffer.records  = sort.dedup_sorted(buffer.records, procedure_record_equal)
+	buffer.position = PROCEDURE_FILE_HEADER + len(buffer.records) * size_of(Procedure_Record)
+}
+
+// Replace the temporary task index with the payload offset once the record is in its final position.
+procedure_cache_write_code :: proc(buffer: ^Procedure_Write_Buffer, index: int, code: []u8) -> []Procedure_Patch {
+	record := &buffer.records[index]
+	start  := buffer.position
+	end    := start + len(code)
+	_       = memory.bytes_copy(buffer.data[start:end], code)
+	record.offset   = u32le(start)
+	buffer.position = end + int(record.patch_count) * size_of(Procedure_Patch)
+	if record.patch_count == 0 do return nil
+	return ([^]Procedure_Patch)(&buffer.data[end])[:int(record.patch_count)]
+}
+
+procedure_cache_finish :: proc(cache: ^Procedure_Cache, buffer: Procedure_Write_Buffer) {
+	data     := buffer.data[:buffer.position]
+	checksum := cache.key
+	count    := u64(len(buffer.records))
+	cache_hash_u64(&checksum, count)
+	cache_hash_bytes(&checksum, data[PROCEDURE_FILE_HEADER:])
+	intrinsics.unaligned_store((^u64le)(&data[0]), u64le(PROCEDURE_MAGIC))
+	intrinsics.unaligned_store((^u64le)(&data[8]), u64le(count))
+	intrinsics.unaligned_store((^u64le)(&data[16]), u64le(checksum.lo))
+	intrinsics.unaligned_store((^u64le)(&data[24]), u64le(checksum.hi))
+	cache.output = data
+}

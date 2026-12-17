@@ -11,20 +11,20 @@
 
 // What a key does.
 Key_Kind :: enum u8 {
-	Other        = 0, // a byte or a sequence that no prompt reads, read whole
-	Character    = 1, // a code point to type: `character`
-	Enter        = 2,
-	Tab          = 3,
-	Backspace    = 4,
-	Delete       = 5,
-	Escape       = 6,
-	Up           = 7,
-	Down         = 8,
-	Left         = 9,
-	Right        = 10,
-	Home         = 11,
-	End          = 12,
-	Interrupt    = 13, // Ctrl-C, which raw input reads as a key
+	Other     = 0, // a byte or a sequence that no prompt reads, read whole
+	Character = 1, // a code point to type: `character`
+	Enter     = 2,
+	Tab       = 3,
+	Backspace = 4,
+	Delete    = 5,
+	Escape    = 6,
+	Up        = 7,
+	Down      = 8,
+	Left      = 9,
+	Right     = 10,
+	Home      = 11,
+	End       = 12,
+	Interrupt = 13, // Ctrl-C, which raw input reads as a key
 	End_Of_Input = 14, // Ctrl-D
 }
 
@@ -57,7 +57,7 @@ sequence_key :: proc "contextless" (final: u8, parameter: int) -> Key_Kind {
 	case '~':
 		switch parameter {
 		case 1, 7: return .Home
-		case 3:    return .Delete
+		case 3: return .Delete
 		case 4, 8: return .End
 		}
 	}
@@ -67,38 +67,40 @@ sequence_key :: proc "contextless" (final: u8, parameter: int) -> Key_Kind {
 // Reads one key from the start of bytes, as a terminal in raw mode sends it, and returns it with the count of its
 // bytes; 0 bytes give a key `.Other` of 0 bytes. An incomplete sequence at the end of bytes is one key `.Other`.
 key_decode :: proc "contextless" (bytes: []u8) -> (key: Key, used: int) {
-	if len(bytes) == 0 do return Key{}, 0
+	if len(bytes) == 0 do return Key {}, 0
 	first := bytes[0]
 	if first == ESCAPE {
-		if len(bytes) == 1 do return Key{kind = .Escape}, 1
+		if len(bytes) == 1 do return Key { kind = .Escape }, 1
 		if bytes[1] == 'O' {
-			if len(bytes) < 3 do return Key{}, len(bytes)
-			return Key{kind = sequence_key(bytes[2], 0)}, 3
+			if len(bytes) < 3 do return Key {}, len(bytes)
+			return Key {kind = sequence_key(bytes[2], 0)}, 3
 		}
-		if bytes[1] != '[' do return Key{kind = .Escape}, 1
+		if bytes[1] != '[' do return Key { kind = .Escape }, 1
 		// CSI: parameters, then a final byte from 0x40 to 0x7E.
 		parameter := 0
-		index := 2
+		index     := 2
+
 		for index < len(bytes) {
 			value := bytes[index]
-			if value >= 0x40 && value <= 0x7E do return Key{kind = sequence_key(value, parameter)}, index + 1
+			if value >= 0x40 && value <= 0x7E do return Key { kind = sequence_key(value, parameter) }, index + 1
 			if value >= '0' && value <= '9' && parameter < 1000 do parameter = parameter * 10 + int(value - '0')
 			index += 1
 		}
-		return Key{}, len(bytes)
+
+		return Key {}, len(bytes)
 	}
 	switch first {
-	case '\r', '\n': return Key{kind = .Enter}, 1
-	case '\t':       return Key{kind = .Tab}, 1
-	case 0x7F, 0x08: return Key{kind = .Backspace}, 1
-	case 0x03:       return Key{kind = .Interrupt}, 1
-	case 0x04:       return Key{kind = .End_Of_Input}, 1
+	case '\r', '\n': return Key {kind = .Enter}, 1
+	case '\t': return Key {kind = .Tab}, 1
+	case 0x7F, 0x08: return Key {kind = .Backspace}, 1
+	case 0x03: return Key {kind = .Interrupt}, 1
+	case 0x04: return Key {kind = .End_Of_Input}, 1
 	}
-	if first < 0x20 do return Key{}, 1
-	if !utf8.full_rune(bytes) do return Key{}, len(bytes)
+	if first < 0x20 do return Key {}, 1
+	if !utf8.full_rune(bytes) do return Key {}, len(bytes)
 	code_point, width := utf8.decode_rune(bytes)
-	if width <= 0 || !utf8.is_valid_rune(code_point) || (code_point == 0xFFFD && width == 1) do return Key{}, 1
-	return Key{kind = .Character, character = rune(code_point)}, width
+	if width <= 0 || !utf8.is_valid_rune(code_point) || (code_point == 0xFFFD && width == 1) do return Key {}, 1
+	return Key {kind = .Character, character = rune(code_point)}, width
 }
 
 // Writes the head of a prompt: `?` in the accent, a space and the question, strong.
@@ -156,7 +158,7 @@ confirm_update :: proc "contextless" (state: ^Confirm, key: Key) -> Prompt_Statu
 
 // Writes the prompt: `? question (y/N)` while it waits, `? question yes` once it ended.
 confirm_view :: proc(state: Confirm, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
-	output := style.Output{writer = writer}
+	output := style.Output {writer = writer}
 	output_question(&output, state.question, theme, capabilities)
 	if state.status == .Pending {
 		style.output_write(&output, " ")
@@ -206,7 +208,7 @@ choice_update :: proc "contextless" (state: ^Choice, key: Key) -> Prompt_Status 
 // Writes the prompt: the question, then each option on its line, the selected one after the marker in the accent;
 // once it ended, one line with the option taken.
 choice_view :: proc(state: Choice, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
-	output := style.Output{writer = writer}
+	output := style.Output {writer = writer}
 	output_question(&output, state.question, theme, capabilities)
 	if state.status != .Pending {
 		answer := ""
@@ -214,6 +216,7 @@ choice_view :: proc(state: Choice, theme: Theme, capabilities: style.Capabilitie
 		output_answer(&output, state.status, answer, theme, capabilities)
 		return output.error
 	}
+
 	for option, index in state.options {
 		style.output_write(&output, "\n")
 		if index == state.selected {
@@ -225,6 +228,7 @@ choice_view :: proc(state: Choice, theme: Theme, capabilities: style.Capabilitie
 			style.output_write(&output, option)
 		}
 	}
+
 	return output.error
 }
 
@@ -250,7 +254,9 @@ line_input_text :: proc "contextless" (state: Line_Input) -> string {
 @(private = "file")
 previous_start :: proc "contextless" (text: []u8, offset: int) -> int {
 	index := offset - 1
+
 	for index > 0 && !utf8.rune_start(text[index]) do index -= 1
+
 	return max(index, 0)
 }
 
@@ -258,7 +264,9 @@ previous_start :: proc "contextless" (text: []u8, offset: int) -> int {
 @(private = "file")
 next_end :: proc "contextless" (text: []u8, offset: int) -> int {
 	index := offset + 1
+
 	for index < len(text) && !utf8.rune_start(text[index]) do index += 1
+
 	return min(index, len(text))
 }
 
@@ -271,22 +279,29 @@ line_input_update :: proc "contextless" (state: ^Line_Input, key: Key) -> Prompt
 	case .Character:
 		encoded, width := utf8.encode_rune(key.character)
 		if width <= 0 || state.length + width > len(state.buffer) do return state.status
+
 		for index := state.length - 1; index >= state.cursor; index -= 1 do state.buffer[index + width] = state.buffer[index]
-		for index in 0 ..< width do state.buffer[state.cursor + index] = encoded[index]
+
+		for index in 0..<width do state.buffer[state.cursor + index] = encoded[index]
+
 		state.length += width
 		state.cursor += width
 	case .Backspace:
 		if state.cursor == 0 do return state.status
-		start := previous_start(text, state.cursor)
+		start   := previous_start(text, state.cursor)
 		removed := state.cursor - start
-		for index in state.cursor ..< state.length do state.buffer[index - removed] = state.buffer[index]
+
+		for index in state.cursor..<state.length do state.buffer[index - removed] = state.buffer[index]
+
 		state.length -= removed
-		state.cursor = start
+		state.cursor  = start
 	case .Delete:
 		if state.cursor >= state.length do return state.status
-		end := next_end(text, state.cursor)
+		end     := next_end(text, state.cursor)
 		removed := end - state.cursor
-		for index in end ..< state.length do state.buffer[index - removed] = state.buffer[index]
+
+		for index in end..<state.length do state.buffer[index - removed] = state.buffer[index]
+
 		state.length -= removed
 	case .Left:
 		if state.cursor > 0 do state.cursor = previous_start(text, state.cursor)
@@ -308,7 +323,7 @@ line_input_update :: proc "contextless" (state: ^Line_Input, key: Key) -> Prompt
 
 // Writes the prompt: `? question text` while it waits, the text in the accent once it ended.
 line_input_view :: proc(state: Line_Input, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
-	output := style.Output{writer = writer}
+	output := style.Output {writer = writer}
 	output_question(&output, state.question, theme, capabilities)
 	if state.status == .Pending {
 		style.output_write(&output, " ")

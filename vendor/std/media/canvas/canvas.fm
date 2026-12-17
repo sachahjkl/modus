@@ -36,9 +36,9 @@ color_rgb :: proc "contextless" (red: u8, green: u8, blue: u8) -> u32 {
 // Blends `foreground` over `background` using `alpha` in 0..255.
 color_blend :: proc "contextless" (background: u32, foreground: u32, alpha: u32) -> u32 {
 	inverse := 255 - alpha
-	red := (((foreground >> 16) & 0xFF) * alpha + ((background >> 16) & 0xFF) * inverse) / 255
-	green := (((foreground >> 8) & 0xFF) * alpha + ((background >> 8) & 0xFF) * inverse) / 255
-	blue := ((foreground & 0xFF) * alpha + (background & 0xFF) * inverse) / 255
+	red     := (((foreground >> 16) & 0xFF) * alpha + ((background >> 16) & 0xFF) * inverse) / 255
+	green   := (((foreground >> 8) & 0xFF) * alpha + ((background >> 8) & 0xFF) * inverse) / 255
+	blue    := ((foreground & 0xFF) * alpha + (background & 0xFF) * inverse) / 255
 	return (red << 16) | (green << 8) | blue
 }
 
@@ -46,7 +46,8 @@ color_blend :: proc "contextless" (background: u32, foreground: u32, alpha: u32)
 surface_clear :: proc(surface: ^Surface, color: u32) {
 	total := surface.width * surface.height
 	if total > len(surface.pixels) do total = len(surface.pixels)
-	for index in 0 ..< total {
+
+	for index in 0..<total {
 		surface.pixels[index] = color
 	}
 }
@@ -74,16 +75,18 @@ rectangle_fill :: proc(surface: ^Surface, x: int, y: int, width: int, height: in
 	if width <= 0 || height <= 0 do return
 	start_x := x
 	start_y := y
-	end_x := x + width
-	end_y := y + height
+	end_x   := x + width
+	end_y   := y + height
 	if start_x < 0 do start_x = 0
 	if start_y < 0 do start_y = 0
 	if end_x > surface.width do end_x = surface.width
 	if end_y > surface.height do end_y = surface.height
 	if start_x >= end_x || start_y >= end_y do return
-	for row in start_y ..< end_y {
+
+	for row in start_y..<end_y {
 		row_offset := row * surface.width
-		for column in start_x ..< end_x {
+
+		for column in start_x..<end_x {
 			surface.pixels[row_offset + column] = color
 		}
 	}
@@ -100,8 +103,8 @@ rectangle_outline :: proc(surface: ^Surface, x: int, y: int, width: int, height:
 
 // Draws a 1-pixel line segment using Bresenham's integer algorithm.
 line_draw :: proc(surface: ^Surface, start_x: int, start_y: int, end_x: int, end_y: int, color: u32) {
-	x := start_x
-	y := start_y
+	x       := start_x
+	y       := start_y
 	delta_x := end_x - start_x
 	if delta_x < 0 do delta_x = -delta_x
 	delta_y := end_y - start_y
@@ -111,17 +114,18 @@ line_draw :: proc(surface: ^Surface, start_x: int, start_y: int, end_x: int, end
 	step_y := 1
 	if start_y > end_y do step_y = -1
 	balance := delta_x - delta_y
+
 	for {
 		pixel_set(surface, x, y, color)
 		if x == end_x && y == end_y do break
 		doubled := balance * 2
 		if doubled > -delta_y {
 			balance -= delta_y
-			x += step_x
+			x       += step_x
 		}
 		if doubled < delta_x {
 			balance += delta_x
-			y += step_y
+			y       += step_y
 		}
 	}
 }
@@ -130,12 +134,14 @@ line_draw :: proc(surface: ^Surface, start_x: int, start_y: int, end_x: int, end
 circle_fill :: proc(surface: ^Surface, center_x: int, center_y: int, radius: int, color: u32) {
 	if radius <= 0 do return
 	radius_squared := radius * radius
-	for offset_y in -radius ..= radius {
+
+	for offset_y in -radius..=radius {
 		y := center_y + offset_y
 		if y < 0 || y >= surface.height do continue
 		row_offset := y * surface.width
-		y_squared := offset_y * offset_y
-		for offset_x in -radius ..= radius {
+		y_squared  := offset_y * offset_y
+
+		for offset_x in -radius..=radius {
 			x := center_x + offset_x
 			if x < 0 || x >= surface.width do continue
 			if offset_x * offset_x + y_squared <= radius_squared {
@@ -150,11 +156,13 @@ circle_ring :: proc(surface: ^Surface, center_x: int, center_y: int, radius: int
 	if radius <= 0 do return
 	outer_limit := radius * radius + radius
 	inner_limit := radius * radius - radius
-	for offset_y in -radius ..= radius {
+
+	for offset_y in -radius..=radius {
 		y := center_y + offset_y
 		if y < 0 || y >= surface.height do continue
 		y_squared := offset_y * offset_y
-		for offset_x in -radius ..= radius {
+
+		for offset_x in -radius..=radius {
 			x := center_x + offset_x
 			if x < 0 || x >= surface.width do continue
 			distance_squared := offset_x * offset_x + y_squared
@@ -167,7 +175,7 @@ circle_ring :: proc(surface: ^Surface, center_x: int, center_y: int, radius: int
 
 // 5x7 column-major bitmap font for ASCII 32..95 (lowercase folds to uppercase).
 // Each glyph occupies 5 bytes; bits 0..6 hold rows 0..6 from top to bottom.
-FONT_5X7 :: [64 * 5]u8{
+FONT_5X7 :: [64 * 5]u8 {
 	// 32 ' ' .. 39 '\''
 	0x00, 0x00, 0x00, 0x00, 0x00,
 	0x00, 0x00, 0x5F, 0x00, 0x00,
@@ -249,9 +257,11 @@ glyph_draw :: proc(surface: ^Surface, x: int, y: int, character: u8, scale: int,
 	if code >= 'a' && code <= 'z' do code = code - 32
 	if code < 32 || code > 95 do code = '?'
 	glyph_base := int(code - 32) * 5
-	for column in 0 ..< 5 {
+
+	for column in 0..<5 {
 		bits := FONT_5X7[glyph_base + column]
-		for row in 0 ..< 7 {
+
+		for row in 0..<7 {
 			if ((bits >> u32(row)) & 1) != 0 {
 				if scale == 1 {
 					pixel_set(surface, x + column, y + row, color)
@@ -267,11 +277,13 @@ glyph_draw :: proc(surface: ^Surface, x: int, y: int, character: u8, scale: int,
 text_draw :: proc(surface: ^Surface, x: int, y: int, text: string, scale: int, color: u32) -> int {
 	if scale <= 0 do return x
 	cursor_x := x
-	advance := 6 * scale
-	for index in 0 ..< len(text) {
+	advance  := 6 * scale
+
+	for index in 0..<len(text) {
 		glyph_draw(surface, cursor_x, y, text[index], scale, color)
 		cursor_x += advance
 	}
+
 	return cursor_x
 }
 
@@ -281,37 +293,41 @@ text_draw_clipped :: proc(surface: ^Surface, x: int, y: int, text: string, maxim
 	limit := len(text)
 	if limit > maximum_characters do limit = maximum_characters
 	cursor_x := x
-	advance := 6 * scale
-	for index in 0 ..< limit {
+	advance  := 6 * scale
+
+	for index in 0..<limit {
 		glyph_draw(surface, cursor_x, y, text[index], scale, color)
 		cursor_x += advance
 	}
+
 	return cursor_x
 }
 
 // Draws a decimal integer at `(x, y)` and returns the ending x coordinate.
 integer_draw :: proc(surface: ^Surface, x: int, y: int, value: int, scale: int, color: u32) -> int {
 	buffer: [24]u8
-	length := 0
-	negative := value < 0
+	length    := 0
+	negative  := value < 0
 	remaining := value
 	if negative do remaining = -remaining
 	if remaining == 0 {
 		buffer[0] = '0'
-		length = 1
+		length    = 1
 	} else {
 		for remaining > 0 {
 			buffer[length] = u8('0' + (remaining % 10))
-			remaining /= 10
-			length += 1
+			remaining     /= 10
+			length        += 1
 		}
+
 		if negative {
 			buffer[length] = '-'
-			length += 1
+			length        += 1
 		}
-		for index in 0 ..< length / 2 {
-			other := length - 1 - index
-			held := buffer[index]
+
+		for index in 0..<length / 2 {
+			other        := length - 1 - index
+			held         := buffer[index]
 			buffer[index] = buffer[other]
 			buffer[other] = held
 		}
@@ -321,14 +337,16 @@ integer_draw :: proc(surface: ^Surface, x: int, y: int, value: int, scale: int, 
 
 // Returns a deterministic 64-bit FNV-1a checksum of every pixel in `surface`.
 surface_checksum :: proc(surface: ^Surface) -> u64 {
-	hash := u64(14695981039346656037)
+	hash  := u64(14695981039346656037)
 	total := surface.width * surface.height
 	if total > len(surface.pixels) do total = len(surface.pixels)
-	for index in 0 ..< total {
+
+	for index in 0..<total {
 		pixel := surface.pixels[index]
-		hash = (hash ~ u64(pixel & 0xFF)) * 1099511628211
-		hash = (hash ~ u64((pixel >> 8) & 0xFF)) * 1099511628211
-		hash = (hash ~ u64((pixel >> 16) & 0xFF)) * 1099511628211
+		hash   = (hash ~ u64(pixel & 0xFF)) * 1099511628211
+		hash   = (hash ~ u64((pixel >> 8) & 0xFF)) * 1099511628211
+		hash   = (hash ~ u64((pixel >> 16) & 0xFF)) * 1099511628211
 	}
+
 	return hash
 }

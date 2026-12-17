@@ -8,6 +8,40 @@ Status: **Decided on 2026-12-10 (the owner: what the command line shows is a tra
 - **Each of these facts serves several readers.** A person at a terminal, a pipe, a tool that reads JSON lines, a Perfetto timeline, the language provider, the tests of the compiler and `formula measure` read the same facts.
 - **One trace, many sinks.** Each reader is a sink of the trace. No reader decides what the compiler records, and no reader holds its own copy of the facts.
 
+## Command errors and catalogs
+
+Validation returns the failing option or owner to the command. It never writes a stream.
+The command records a command error, a rule or an error catalog entry. These events can precede
+the build span. A caller without a sink gets the exit status without process output.
+The display uses the command-line message roles and the terminal theme. Catalog rows belong
+to standard output even on a terminal. Their capabilities come from that stream, not from the
+live progress region on standard error. JSON uses one object per event.
+The generated analyzer driver only supplies packs. Combine them after the driver installs
+the display so registry failures follow the same route as validation failures.
+Capture the child compiler's diagnostics when it builds the driver. Attach them to the
+failure so a JSON client never receives a second, unstructured error stream.
+
+An artifact is the requested data: a completion script, a source preview, an IR dump or a
+protocol document. Send its bytes to the artifact reader without annotations or escape codes.
+An embedded caller can subscribe to artifacts independently of diagnostics. The CLI must not
+interleave progress with these bytes. A failure before an artifact exists still needs a diagnostic.
+The bootstrap installs a small text sink because the seed cannot compile the terminal widgets.
+Missing subscriptions never give permission to write to the process streams.
+
+Artifacts, catalogs and JSON share the display's standard output writer.
+Use the system write operation directly on Windows. The general file writer also
+links operations for reading, seeking and flushing files into output-only programs.
+The writer retries a partial write while it makes progress. After a write failure, the display stops writing to this writer.
+If the command returns zero and the display could not write its output, the driver returns 1.
+The driver preserves a nonzero command status. Commands and other trace sinks keep their own status.
+
+The backend records optimization explanations where it merges worker results. Preserve this
+order across worker counts. Cache eligibility depends on the request, not the presence of a sink.
+The upgrade command publishes progress and results. The display owns the region and its cursor.
+When a progress bar shows one unit for two byte counts, the total selects the unit for both.
+Use the driver's color policy for every frame. A JSON pipe always contains undecorated records.
+The project check guards this boundary at the call sites, including the legacy wrappers.
+
 ## Before steps 1 and 2
 
 - **Two systems record the same facts.**
@@ -40,8 +74,8 @@ Status: **Decided on 2026-12-10 (the owner: what the command line shows is a tra
 Decided on 2026-12-10 while building steps 1 and 2.
 
 - **`std:trace` is small and freestanding.** A `Record` is a phase (`Begin`, `End`, `Complete`, `Instant`), a kind (a `u8` that the program defines), a thread, a start, a duration and a pointer to the fields of its kind, valid while a sink reads it. An `End` carries the whole span, its start and its duration, so a sink that reads only ends needs no state. A `Sink` names its kinds in one `u64`; `Trace` holds up to 8 sinks, the union of their kinds and the clock that the program gives (`cycle_clock` needs no system). `trace_reads` is the one test that a kind which no sink reads costs. `std:trace/chrome` is a sink: an end or a complete span becomes `"ph":"X"`, an event `"ph":"i"`, with the bytes of the writer of `std:devenv/trace` (the timestamps from an origin, in microseconds, the duration of a span below 0 written as 0); the program names its kinds with a procedure.
-- **`src/trace` is the trace of the compiler** (module `trace`, the future `formula:trace`): the kinds (`Build`, `Phase`, `Counter`, `Lines`, `Check_Pass`, `Procedure`, `Procedure_Part`, `Diagnostic`, `Internal_Error`, `Test_Run`, `Test_File`, `Reduction`, `Reduction_Try`), the fields of each, and the names of the records of `std:trace` under the same names, so a command imports one module of trace. The bootstrap seed compiles it.
-- **A record is a fact.** A diagnostic holds its severity, its file, its line and its column, the offset and the length of its span, its message and the text of its file; an internal error holds the procedure, the construct, its place and its line of source, the line of the compiler that refused it, the local whose type has no form, and the command that reduces it. `src/trace/text.fm` writes their text from these facts, byte for byte the text of before; the plain sink, the bootstrap seed (which has no sink), `formula code`, the build programs of `#run` and the annotations of the tests read it (`checker.program_error_text`). The checker writes no text any more: `Program.error_output` is gone.
+- **The compiler trace** lives in `src/trace`. The module defines the event fields and exports the operations of `std:trace`. The bootstrap seed compiles it.
+- **A record is a fact.** Diagnostics keep source locations and notes. Internal errors identify the procedure, the refused construct and the command that reduces the case. Each sink reads the same facts. The bootstrap and the tests share the plain renderer in `src/trace/text.fm`.
 - **A kind that costs work is gathered only when a sink reads it.** `Counter` (the atomics of a phase) and `Lines` (the lines of the program) only the terminal form reads, so a build in a pipe raises no counter and counts no line. `Check_Pass`, `Procedure` and `Procedure_Part` only the measure sink and the Chrome sink read, so a build allocates no slot for the span of a procedure.
 - **The workers never wait.** The code generator writes the span of each procedure into the slot of that procedure, which has one writer; after the generation, the main thread records them in the order of the symbols, so the timeline is the same for any count of threads. A counter is an atomic that the terminal reads when it draws. The diagnostics come in the order of the check, which the checker keeps the same for any count of threads; sorting them by place would change the text of today.
 - **The sinks are `src/sinks`**: the display (the terminal form, the plain lines and the JSON lines; with a writer, the recorder of the tests), the measure sink (it sums the phases and the parts of the procedures into the table of scene 7 and has the display draw it) and the Chrome sink of `--trace` (its timeline starts where the span of the measure starts). The driver composes them: the display for each command, the measure sink and the Chrome sink for `formula measure` only.
@@ -55,7 +89,7 @@ Decided on 2026-12-10, in night mode (the owner asked for no question until morn
 - **The language provider is a sink of the `Diagnostic` kind** (`lpf_diagnostic_receive` in `src/commands/lpf.fm`). After each check, `report_errors` records the diagnostics of the program into a trace of the provider, as each command records them into its own; the sink turns each into an input of the wire. The hook of the checker (`Program.diag_hook`) is gone: the checker records each diagnostic once, in `Program.diagnostics`, for every reader.
 - **The provider gets the notes**, which the hook lost: with the hook, the checker recorded no diagnostic, so it computed no note (`program_notes_wanted`). Each note is a line of the detail of the diagnostic, ``help: did you mean `total_count`?  (declared at line 5)``, as the command line writes it with no indent. An editor shows the detail under the message.
 - **The places are those of the hook.** A diagnostic of the document stands at its span (a span of 0 bytes gets 1); a diagnostic of another file goes to the document of that file, so the sink drops it; a fault of a whole file that the loader does not read (`line` 0) and an error with no file stand at the start of the document, the path before the message. The order is the order of the check, as before.
-- **The sink is in `src/commands`, not in `src/sinks`.** `stage1` compiles `formula:commands` with `fm2` (bootstrap_seed.md), and `src/sinks` draws with `std:term`, which `fm2` does not compile; `formula:commands` imports no sink.
+- **The sink is in `src/commands`, not in `src/sinks`.** `seed` compiles `src/bootstrap`, which links `formula:commands` ([bootstrap_seed.md](bootstrap_seed.md)), and `src/sinks` draws with `std:term`, which `seed` does not compile; `formula:commands` imports no sink.
 - Refused: **the hook kept beside the trace** for the provider alone. It was a second path for the same facts, which lost the notes.
 
 ## Steps

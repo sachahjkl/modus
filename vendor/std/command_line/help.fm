@@ -53,7 +53,7 @@ put_spaces :: proc(page: ^Page, count: int) {
 placeholder :: proc(option: Option, allocator: Allocator, location: Source_Place) -> string {
 	if option.kind == .Switch do return ""
 	builder := strings.builder_make(0, allocator, location)
-	_ = strings.builder_write_byte(&builder, '<', location)
+	_        = strings.builder_write_byte(&builder, '<', location)
 	if option.positional {
 		_, _ = strings.builder_write_string(&builder, option.argument.value_name, location)
 	} else if len(option.flag.value_name) > 0 {
@@ -86,7 +86,7 @@ lists_values :: proc "contextless" (option: Option) -> bool {
 short_text :: proc(short: u8, storage: ^[2]u8) -> string {
 	storage[0] = '-'
 	storage[1] = short
-	return transmute(string)storage[:]
+	return transmute(string) storage[:]
 }
 
 // Returns the width of the flag of an option in the help: `-o, --out <path>`, or `    --emit <kind>` when the page
@@ -121,17 +121,19 @@ put_signature :: proc(page: ^Page, option: Option, indent: bool) {
 // Splits the values of a choice into lines of at most width columns, at the separators.
 @(private)
 value_lines :: proc(values: []string, width: int, allocator: Allocator, location: Source_Place) -> []string {
-	lines := collections.array_make(string, 2, allocator, location)
+	lines   := collections.array_make(string, 2, allocator, location)
 	builder := strings.builder_make(0, allocator, location)
+
 	for value in values {
 		current := strings.to_string(&builder)
 		if len(current) > 0 && style.display_width(current) + style.display_width(VALUE_SEPARATOR) + style.display_width(value) > width {
-			_ = collections.append(&lines, current, location)
+			_       = collections.append(&lines, current, location)
 			builder = strings.builder_make(0, allocator, location)
 		}
 		if strings.builder_len(&builder) > 0 do _, _ = strings.builder_write_string(&builder, VALUE_SEPARATOR, location)
 		_, _ = strings.builder_write_string(&builder, value, location)
 	}
+
 	if strings.builder_len(&builder) > 0 do _ = collections.append(&lines, strings.to_string(&builder), location)
 	return collections.to_slice(&lines)
 }
@@ -153,24 +155,30 @@ listed :: proc "contextless" (option: Option) -> bool {
 @(private)
 columns_of :: proc(options: []Option, allocator: Allocator, location: Source_Place) -> Columns {
 	columns: Columns
+
 	for option in options {
 		if listed(option) && !joins_switches(option) && option.flag.short != 0 do columns.indent = true
 	}
+
 	values_width := 0
+
 	for option in options {
 		if !listed(option) || joins_switches(option) do continue
 		columns.flag_width = max(columns.flag_width, signature_width(option, columns.indent, allocator, location))
 		if lists_values(option) {
 			list_width := 0
+
 			for value, index in option.values {
 				list_width += style.display_width(value) + (0 if index == 0 else style.display_width(VALUE_SEPARATOR))
 			}
+
 			values_width = max(values_width, min(list_width, HELP_VALUES_WIDTH))
 		} else {
 			columns.help_width = max(columns.help_width, style.display_width(option.flag.help))
 		}
 		if len(option.default_text) > 0 do columns.defaults = true
 	}
+
 	columns.help_width = max(columns.help_width, values_width)
 	return columns
 }
@@ -179,6 +187,7 @@ columns_of :: proc(options: []Option, allocator: Allocator, location: Source_Pla
 @(private)
 put_rows :: proc(page: ^Page, options: []Option, group: string, all_groups: bool, columns: Columns) {
 	help_column := 2 + columns.flag_width + HELP_FLAG_GAP
+
 	for option in options {
 		if !listed(option) || joins_switches(option) do continue
 		if !all_groups && option.flag.group != group do continue
@@ -193,8 +202,9 @@ put_rows :: proc(page: ^Page, options: []Option, group: string, all_groups: bool
 			lines = value_lines(option.values, columns.help_width, page.allocator, page.location)
 		} else {
 			single[0] = option.flag.help
-			lines = single[:]
+			lines     = single[:]
 		}
+
 		for line, line_index in lines {
 			if line_index > 0 {
 				put(page, "\n")
@@ -206,10 +216,13 @@ put_rows :: proc(page: ^Page, options: []Option, group: string, all_groups: bool
 				put_styled(page, page.theme.muted, option.default_text)
 			}
 		}
+
 		put(page, "\n")
 	}
+
 	// The switches with no help text share one line.
 	first := true
+
 	for option in options {
 		if !listed(option) || !joins_switches(option) do continue
 		if !all_groups && option.flag.group != group do continue
@@ -217,6 +230,7 @@ put_rows :: proc(page: ^Page, options: []Option, group: string, all_groups: bool
 		put_signature(page, option, false)
 		first = false
 	}
+
 	if !first do put(page, "\n")
 }
 
@@ -224,15 +238,19 @@ put_rows :: proc(page: ^Page, options: []Option, group: string, all_groups: bool
 @(private)
 groups_of :: proc(options: []Option, allocator: Allocator, location: Source_Place) -> []string {
 	groups := collections.array_make(string, 4, allocator, location)
+
 	for option in options {
 		if !listed(option) do continue
 		group := option.flag.group if len(option.flag.group) > 0 else "Flags"
 		known := false
+
 		for existing in collections.to_slice(&groups) {
 			if existing == group do known = true
 		}
+
 		if !known do _ = collections.append(&groups, group, location)
 	}
+
 	return collections.to_slice(&groups)
 }
 
@@ -248,8 +266,8 @@ put_title :: proc(page: ^Page, name: string, name_style: style.Style, version: s
 	put_styled(page, page.theme.muted, "·")
 	put(page, "  ")
 	if len(summary) > 0 && summary[0] >= 'A' && summary[0] <= 'Z' {
-		storage := [1]u8{summary[0] - 'A' + 'a'}
-		put(page, transmute(string)storage[:])
+		storage := [1]u8 {summary[0] - 'A' + 'a'}
+		put(page, transmute(string) storage[:])
 		put(page, summary[1:])
 	} else {
 		put(page, summary)
@@ -260,12 +278,12 @@ put_title :: proc(page: ^Page, name: string, name_style: style.Style, version: s
 // Writes the help of the program: its title, its commands in their groups, its global flags with their defaults,
 // and the line that sends to the help of a command. The values of globals are the defaults.
 write_program_help :: proc(globals: ^$Globals, $Commands: typeid, program: Program, capabilities: style.Capabilities, theme: widgets.Theme, writer: io.Writer, allocator: Allocator, location := #caller_location) -> io.Error {
-	page := Page{output = style.Output{writer = writer}, capabilities = capabilities, theme = theme, allocator = allocator, location = location}
-	table := collections.array_make(Option, 8, allocator, location)
+	page    := Page {output = style.Output {writer = writer}, capabilities = capabilities, theme = theme, allocator = allocator, location = location}
+	table   := collections.array_make(Option, 8, allocator, location)
 	counter := 0
 	entries := collections.array_make(Command_Entry, 16, allocator, location)
 	if !describe(globals, &table, &counter, allocator, location) || !command_entries(Commands, &entries, allocator, location) do return .Out_Of_Memory
-	options := collections.to_slice(&table)
+	options  := collections.to_slice(&table)
 	commands := collections.to_slice(&entries)
 
 	put_title(&page, program.name, theme.strong, program.version, program.summary)
@@ -281,23 +299,30 @@ write_program_help :: proc(globals: ^$Globals, $Commands: typeid, program: Progr
 	put(&page, "\n\n")
 
 	name_width := 0
+
 	for entry in commands {
 		if !entry.note.hidden do name_width = max(name_width, style.display_width(entry.name))
 	}
+
 	groups := collections.array_make(string, 4, allocator, location)
+
 	for entry in commands {
 		if entry.note.hidden do continue
 		known := false
+
 		for existing in collections.to_slice(&groups) {
 			if existing == entry.note.group do known = true
 		}
+
 		if !known do _ = collections.append(&groups, entry.note.group, location)
 	}
+
 	for group in collections.to_slice(&groups) {
 		if len(group) > 0 {
 			put_styled(&page, theme.strong, group)
 			put(&page, "\n")
 		}
+
 		for entry in commands {
 			if entry.note.hidden || entry.note.group != group do continue
 			put(&page, "  ")
@@ -307,6 +332,7 @@ write_program_help :: proc(globals: ^$Globals, $Commands: typeid, program: Progr
 			put(&page, "\n")
 		}
 	}
+
 	if len(options) > 0 {
 		put(&page, "\n")
 		put_styled(&page, theme.strong, "Global flags")
@@ -330,13 +356,13 @@ write_program_help :: proc(globals: ^$Globals, $Commands: typeid, program: Progr
 // Writes the help of the command number `index` of commands: its title, its usage, its arguments, its flags in their
 // groups with their defaults, and its examples. The values of commands are the defaults.
 write_command_help :: proc(commands: ^$Commands, index: int, program: Program, capabilities: style.Capabilities, theme: widgets.Theme, writer: io.Writer, allocator: Allocator, location := #caller_location) -> io.Error {
-	page := Page{output = style.Output{writer = writer}, capabilities = capabilities, theme = theme, allocator = allocator, location = location}
-	table := collections.array_make(Option, 16, allocator, location)
+	page    := Page {output = style.Output {writer = writer}, capabilities = capabilities, theme = theme, allocator = allocator, location = location}
+	table   := collections.array_make(Option, 16, allocator, location)
 	entries := collections.array_make(Command_Entry, 16, allocator, location)
 	if !describe_command(commands, index, &table, allocator, location) || !command_entries(Commands, &entries, allocator, location) do return .Out_Of_Memory
-	options := collections.to_slice(&table)
-	entry := collections.to_slice(&entries)[index]
-	name_parts := [2]string{program.name, entry.name}
+	options      := collections.to_slice(&table)
+	entry        := collections.to_slice(&entries)[index]
+	name_parts   := [2]string {program.name, entry.name}
 	command_line := joined(name_parts[:], " ", allocator, location)
 
 	put_title(&page, command_line, role_style(.Command, theme), "", entry.note.summary)
@@ -344,25 +370,29 @@ write_command_help :: proc(commands: ^$Commands, index: int, program: Program, c
 	put(&page, "   ")
 	put(&page, command_line)
 	argument_width := 0
+
 	for option in options {
 		if !option.positional do continue
-		value := placeholder(option, allocator, location)
+		value         := placeholder(option, allocator, location)
 		argument_width = max(argument_width, style.display_width(value))
 		put(&page, " ")
 		if option.kind == .Text_List {
-			parts := [3]string{"[", value, "...]"}
+			parts := [3]string {"[", value, "...]"}
 			put_role(&page, .Value, joined(parts[:], "", allocator, location))
 		} else if option.argument.optional {
-			parts := [3]string{"[", value, "]"}
+			parts := [3]string {"[", value, "]"}
 			put_role(&page, .Value, joined(parts[:], "", allocator, location))
 		} else {
 			put_role(&page, .Value, value)
 		}
 	}
+
 	has_flags := false
+
 	for option in options {
 		if listed(option) do has_flags = true
 	}
+
 	if has_flags {
 		put(&page, " ")
 		put_role(&page, .Flag, "[flags]")
@@ -373,6 +403,7 @@ write_command_help :: proc(commands: ^$Commands, index: int, program: Program, c
 		put(&page, "\n")
 		put_styled(&page, theme.strong, "Arguments")
 		put(&page, "\n")
+
 		for option in options {
 			if !option.positional do continue
 			value := placeholder(option, allocator, location)
@@ -386,6 +417,7 @@ write_command_help :: proc(commands: ^$Commands, index: int, program: Program, c
 	if has_flags {
 		put(&page, "\n")
 		columns := columns_of(options, allocator, location)
+
 		for group in groups_of(options, allocator, location) {
 			put_styled(&page, theme.strong, group)
 			put(&page, "\n")
@@ -397,10 +429,12 @@ write_command_help :: proc(commands: ^$Commands, index: int, program: Program, c
 		put_styled(&page, theme.strong, "Examples")
 		put(&page, "\n")
 		examples := entry.note.examples
+
 		for line in strings.lines_iterator(&examples) {
 			put(&page, "  ")
 			put_styled(&page, theme.muted, "$")
 			words := line
+
 			for word in strings.split_by_byte_iterator(&words, ' ') {
 				put(&page, " ")
 				if len(word) > 1 && word[0] == '-' {
@@ -409,6 +443,7 @@ write_command_help :: proc(commands: ^$Commands, index: int, program: Program, c
 					put(&page, word)
 				}
 			}
+
 			put(&page, "\n")
 		}
 	}

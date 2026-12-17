@@ -4,32 +4,38 @@
 #import "std:memory"
 #import "std:strings"
 #import "std:sys/windows"
+#import "std:temporal"
 
 @(private)
 parse_windows_command_line :: proc(command_line: string, allocator: Allocator, location: Source_Place) -> (arguments: []string, err: Error) {
-	bytes := transmute([]u8)command_line
+	bytes  := transmute([]u8) command_line
 	result := collections.array_make(string, 8, allocator, location)
 	defer collections.destroy(&result, location)
 
 	cursor := 0
+
 	for {
 		for cursor < len(bytes) && (bytes[cursor] == ' ' || bytes[cursor] == '\t') {
 			cursor += 1
 		}
+
 		if cursor >= len(bytes) do break
 
-		builder := strings.builder_make(32, allocator, location)
-		in_quotes := false
+		builder      := strings.builder_make(32, allocator, location)
+		in_quotes    := false
 		parse_failed := false
+
 		for cursor < len(bytes) {
 			ch := bytes[cursor]
 			if !in_quotes && (ch == ' ' || ch == '\t') do break
 			if ch == '\\' {
 				slashes := 0
+
 				for cursor < len(bytes) && bytes[cursor] == '\\' {
 					slashes += 1
-					cursor += 1
+					cursor  += 1
 				}
+
 				if cursor < len(bytes) && bytes[cursor] == '"' {
 					if _, werr := strings.builder_write_repeated(&builder, '\\', slashes / 2, location); werr != .None {
 						parse_failed = true
@@ -59,7 +65,7 @@ parse_windows_command_line :: proc(command_line: string, allocator: Allocator, l
 					cursor += 2
 				} else {
 					in_quotes = !in_quotes
-					cursor += 1
+					cursor   += 1
 				}
 			} else {
 				if werr := strings.builder_write_byte(&builder, ch, location); werr != .None {
@@ -69,35 +75,44 @@ parse_windows_command_line :: proc(command_line: string, allocator: Allocator, l
 				cursor += 1
 			}
 		}
+
 		if parse_failed {
 			strings.destroy(&builder, location)
+
 			for item in collections.to_slice(&result) do memory.free(item, allocator, location)
+
 			return nil, .Out_Of_Memory
 		}
 		cloned, clone_err := strings.clone(strings.to_string(&builder), allocator, location)
 		strings.destroy(&builder, location)
 		if clone_err != .None {
 			for item in collections.to_slice(&result) do memory.free(item, allocator, location)
+
 			return nil, allocator_error_to_os_error(clone_err)
 		}
 		if app_err := collections.append(&result, cloned, location); app_err != .None {
 			memory.free(cloned, allocator, location)
+
 			for item in collections.to_slice(&result) do memory.free(item, allocator, location)
+
 			return nil, allocator_error_to_os_error(app_err)
 		}
 	}
 
 	items := collections.to_slice(&result)
-	if len(items) == 0 do return nil, .None
+	if len(items) == 0 do return nil
 	out, slice_err := memory.make_slice_non_zeroed(string, len(items), allocator, location)
 	if slice_err != .None {
 		for item in items do memory.free(item, allocator, location)
+
 		return nil, allocator_error_to_os_error(slice_err)
 	}
-	for index in 0 ..< len(items) {
+
+	for index in 0..<len(items) {
 		out[index] = items[index]
 	}
-	return out, .None
+
+	return out
 }
 
 @(private)
@@ -160,18 +175,27 @@ ensure_console_utf8 :: proc() {
 }
 
 @(private)
+@(contract = "blocking")
 platform_write_standard_output :: proc(text: string) -> bool {
 	ensure_console_utf8()
-	_, ok := windows.write_standard_output(text)
-	return ok
+	remaining := text
+
+	for len(remaining) != 0 {
+		count, ok := windows.write_standard_output(remaining[:min(len(remaining), 0x7fff_ffff)])
+		if !ok || count == 0 do return false
+		remaining = remaining[int(count):]
+	}
+
+	return true
 }
 
 @(private)
+@(contract = "blocking")
 platform_write_standard_error :: proc(text: string) -> bool {
 	ensure_console_utf8()
 	handle := windows.standard_handle(windows.STD_ERROR_HANDLE)
 	if !windows.handle_valid(handle) do return false
-	_, ok := windows.write_bytes(handle, transmute([]u8)text)
+	_, ok := windows.write_bytes(handle, transmute([]u8) text)
 	return ok
 }
 
@@ -197,8 +221,22 @@ platform_monotonic_nanoseconds :: proc "contextless" () -> i64 {
 }
 
 @(private)
+platform_thread_cpu_nanoseconds :: proc "contextless" () -> i64 {
+	creation_time, exit_time, kernel_time, user_time: windows.FILETIME
+	thread := windows.GetCurrentThread()
+	if !bool(windows.GetThreadTimes(thread, &creation_time, &exit_time, &kernel_time, &user_time)) do return -1
+
+	kernel_ticks := (u64(kernel_time.dwHighDateTime) << 32) | u64(kernel_time.dwLowDateTime)
+	user_ticks   := (u64(user_time.dwHighDateTime) << 32) | u64(user_time.dwLowDateTime)
+	nanoseconds  := (i128(kernel_ticks) + i128(user_ticks)) * 100
+	if nanoseconds > i128(temporal.MAX_DURATION) do return -1
+	return i64(nanoseconds)
+}
+
+@(private)
 platform_executable_path :: proc(allocator: Allocator, location: Source_Place) -> (result: string, err: Error) {
 	capacity := 1024
+
 	for capacity <= 65536 {
 		units, alloc_err := memory.make_slice_non_zeroed(u16, capacity, heap_allocator(), location)
 		if alloc_err != .None do return "", .Out_Of_Memory
@@ -215,5 +253,6 @@ platform_executable_path :: proc(allocator: Allocator, location: Source_Place) -
 		memory.free(units, heap_allocator(), location)
 		capacity *= 2
 	}
+
 	return "", .IO_Error
 }

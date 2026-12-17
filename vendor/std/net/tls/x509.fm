@@ -8,10 +8,6 @@
 #import "std:crypto/ed25519"
 #import "std:crypto/p256"
 #import "std:crypto/p384"
-#import "std:crypto/p521"
-#import "std:crypto/ecdsa"
-#import "std:crypto/sha256"
-#import "std:crypto/sha512"
 #import "std:crypto/rsa"
 #import "std:memory"
 #import "std:net/address"
@@ -24,66 +20,58 @@ X509_Public_Key_Kind :: enum u8 {
 	Ecdsa_P256 = 2,
 	Ecdsa_P384 = 3,
 	Rsa        = 4,
-	Ecdsa_P521 = 5,
 }
 
 // Certificate signature algorithms recognized inside X.509 Certificate.signatureAlgorithm.
 X509_Signature_Algorithm :: enum u8 {
-	Unknown          = 0,
-	Ed25519          = 1,
-	Ecdsa_Sha256     = 2,
-	Ecdsa_Sha384     = 3,
+	Unknown      = 0,
+	Ed25519      = 1,
+	Ecdsa_Sha256 = 2,
+	Ecdsa_Sha384 = 3,
 	Rsa_Pkcs1_Sha256 = 4,
 	Rsa_Pkcs1_Sha384 = 5,
 	Rsa_Pkcs1_Sha512 = 6,
 	Rsa_Pss_Sha256   = 7,
 	Rsa_Pss_Sha384   = 8,
 	Rsa_Pss_Sha512   = 9,
-	Ecdsa_Sha512     = 10,
 }
 
 // KeyUsage bit flags from RFC 5280 Section 4.2.1.3.
 X509_KEY_USAGE_DIGITAL_SIGNATURE :: u16(0x8000)
-X509_KEY_USAGE_KEY_CERT_SIGN     :: u16(0x0400)
+X509_KEY_USAGE_KEY_CERT_SIGN :: u16(0x0400)
 
 // Parsed fields from a DER-encoded X.509 certificate.
 // All slices and strings borrow directly from the caller's DER buffer.
 X509_Certificate :: struct {
-	version:               u8,
-	serial_number:         []u8,
-	issuer_raw:            []u8,
-	subject_raw:           []u8,
-	subject_common_name:   string,
-	san_dns_names:         [8]string,
-	san_dns_count:         int,
-	san_extension_der:     []u8,
-	permitted_subtrees:    []u8,
-	excluded_subtrees:     []u8,
-	not_before:            string,
-	not_after:             string,
-	not_before_unix:       i64,
-	not_after_unix:        i64,
-	has_validity_unix:     bool,
-	signature_algorithm:   X509_Signature_Algorithm,
-	pss_salt_length:       int,
-	public_key_kind:       X509_Public_Key_Kind,
-	public_key_algorithm:  Signature_Scheme,
-	public_key_bytes:      []u8,
-	ed25519_public_key:    ed25519.Public_Key,
-	has_ed25519_key:       bool,
-	rsa_public_key:        rsa.Public_Key,
-	is_ca:                 bool,
+	version:       u8,
+	serial_number: []u8,
+	issuer_raw:    []u8,
+	subject_raw:   []u8,
+	subject_common_name: string,
+	san_dns_names:       [8]string,
+	san_dns_count:       int,
+	san_extension_der:   []u8,
+	not_before:        string,
+	not_after:         string,
+	not_before_unix:   i64,
+	not_after_unix:    i64,
+	has_validity_unix: bool,
+	server_distrust_after_unix: i64,
+	signature_algorithm:        X509_Signature_Algorithm,
+	pss_salt_length:      int,
+	public_key_kind:      X509_Public_Key_Kind,
+	public_key_algorithm: Signature_Scheme,
+	public_key_bytes:     []u8,
+	ed25519_public_key:   ed25519.Public_Key,
+	has_ed25519_key:      bool,
+	rsa_public_key:       rsa.Public_Key,
+	is_ca: bool,
 	has_basic_constraints: bool,
 	path_len_constraint:   int,
-	key_usage:             u16,
-	has_key_usage:         bool,
-	has_extended_key_usage: bool,
-	has_unknown_critical_extension: bool,
-	server_auth:            bool,
-	// Local trust policy. Zero means no cutoff. DER never supplies it.
-	server_distrust_after_unix: i64,
-	tbs_certificate:       []u8,
-	signature_value:       []u8,
+	key_usage:       u16,
+	has_key_usage:   bool,
+	tbs_certificate: []u8,
+	signature_value: []u8,
 }
 
 @(private)
@@ -96,23 +84,25 @@ Der_Element :: struct {
 @(private)
 der_read_tlv :: proc "contextless" (input: []u8) -> (element: Der_Element, rest: []u8, ok: bool) {
 	if len(input) < 2 do return {}, nil, false
-	tag := input[0]
-	first_len := input[1]
+	tag        := input[0]
+	first_len  := input[1]
 	header_len := 2
-	value_len := 0
+	value_len  := 0
 	if (first_len & 0x80) == 0 {
 		value_len = int(first_len)
 	} else {
 		octets := int(first_len & 0x7F)
 		if octets == 0 || octets > 3 || 2 + octets > len(input) do return {}, nil, false
-		for index in 0 ..< octets {
+
+		for index in 0..<octets {
 			value_len = (value_len << 8) | int(input[2 + index])
 		}
+
 		header_len = 2 + octets
 	}
 	total := header_len + value_len
 	if total > len(input) do return {}, nil, false
-	return Der_Element{
+	return Der_Element {
 		tag   = tag,
 		value = input[header_len:total],
 		raw   = input[:total],
@@ -126,66 +116,58 @@ oid_equal :: proc "contextless" (actual: []u8, expected: []u8) -> bool {
 }
 
 @(private)
-OID_COMMON_NAME :: [3]u8{0x55, 0x04, 0x03}       // 2.5.4.3
+OID_COMMON_NAME :: [3]u8 {0x55, 0x04, 0x03} // 2.5.4.3
 @(private)
-OID_ED25519 :: [3]u8{0x2B, 0x65, 0x70}           // 1.3.101.112
+OID_ED25519 :: [3]u8 {0x2B, 0x65, 0x70} // 1.3.101.112
 @(private)
-OID_SUBJECT_ALT_NAME :: [3]u8{0x55, 0x1D, 0x11}  // 2.5.29.17
+OID_SUBJECT_ALT_NAME :: [3]u8 {0x55, 0x1D, 0x11} // 2.5.29.17
 @(private = "file")
-OID_BASIC_CONSTRAINTS :: [3]u8{0x55, 0x1D, 0x13} // 2.5.29.19
+OID_BASIC_CONSTRAINTS :: [3]u8 {0x55, 0x1D, 0x13} // 2.5.29.19
 @(private = "file")
-OID_KEY_USAGE :: [3]u8{0x55, 0x1D, 0x0F}         // 2.5.29.15
-@(private = "file")
-OID_EXTENDED_KEY_USAGE :: [3]u8{0x55, 0x1D, 0x25} // 2.5.29.37
-@(private = "file")
-OID_SERVER_AUTH :: [8]u8{0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01} // 1.3.6.1.5.5.7.3.1
-@(private = "file")
-OID_NAME_CONSTRAINTS :: [3]u8{0x55, 0x1D, 0x1E} // 2.5.29.30
+OID_KEY_USAGE :: [3]u8 {0x55, 0x1D, 0x0F} // 2.5.29.15
 
 // Public key algorithm OIDs.
 @(private = "file")
-OID_EC_PUBLIC_KEY :: [7]u8{0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01}           // 1.2.840.10045.2.1
+OID_EC_PUBLIC_KEY :: [7]u8 {0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01} // 1.2.840.10045.2.1
 @(private = "file")
-OID_CURVE_P256 :: [8]u8{0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07}        // 1.2.840.10045.3.1.7
+OID_CURVE_P256 :: [8]u8 {0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07} // 1.2.840.10045.3.1.7
 @(private = "file")
-OID_CURVE_P384 :: [5]u8{0x2B, 0x81, 0x04, 0x00, 0x22}                          // 1.3.132.0.34
+OID_CURVE_P384 :: [5]u8 {0x2B, 0x81, 0x04, 0x00, 0x22} // 1.3.132.0.34
 @(private = "file")
-OID_CURVE_P521 :: [5]u8{0x2B, 0x81, 0x04, 0x00, 0x23} // 1.3.132.0.35
-@(private = "file")
-OID_RSA_ENCRYPTION :: [9]u8{0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01} // 1.2.840.113549.1.1.1
+OID_RSA_ENCRYPTION :: [9]u8 {0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01} // 1.2.840.113549.1.1.1
 
 // Signature algorithm OIDs.
 @(private = "file")
-OID_ECDSA_SHA256 :: [8]u8{0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02}      // 1.2.840.10045.4.3.2
+OID_ECDSA_SHA256 :: [8]u8 {0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02} // 1.2.840.10045.4.3.2
 @(private = "file")
-OID_ECDSA_SHA384 :: [8]u8{0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x03}      // 1.2.840.10045.4.3.3
+OID_ECDSA_SHA384 :: [8]u8 {0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x03} // 1.2.840.10045.4.3.3
 @(private = "file")
-OID_ECDSA_SHA512 :: [8]u8{0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x04} // 1.2.840.10045.4.3.4
+OID_RSA_PKCS1_SHA256 :: [9]u8 {0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0B} // 1.2.840.113549.1.1.11
 @(private = "file")
-OID_RSA_PKCS1_SHA256 :: [9]u8{0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0B} // 1.2.840.113549.1.1.11
+OID_RSA_PKCS1_SHA384 :: [9]u8 {0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0C} // 1.2.840.113549.1.1.12
 @(private = "file")
-OID_RSA_PKCS1_SHA384 :: [9]u8{0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0C} // 1.2.840.113549.1.1.12
+OID_RSA_PKCS1_SHA512 :: [9]u8 {0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0D} // 1.2.840.113549.1.1.13
 @(private = "file")
-OID_RSA_PKCS1_SHA512 :: [9]u8{0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0D} // 1.2.840.113549.1.1.13
-@(private = "file")
-OID_RSA_PSS :: [9]u8{0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0A}     // 1.2.840.113549.1.1.10
+OID_RSA_PSS :: [9]u8 {0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0A} // 1.2.840.113549.1.1.10
 
 // Hash OIDs for RSASSA-PSS-params.
 @(private = "file")
-OID_SHA256 :: [9]u8{0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01}      // 2.16.840.1.101.3.4.2.1
+OID_SHA256 :: [9]u8 {0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01} // 2.16.840.1.101.3.4.2.1
 @(private = "file")
-OID_SHA384 :: [9]u8{0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02}      // 2.16.840.1.101.3.4.2.2
+OID_SHA384 :: [9]u8 {0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02} // 2.16.840.1.101.3.4.2.2
 @(private = "file")
-OID_SHA512 :: [9]u8{0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03}      // 2.16.840.1.101.3.4.2.3
+OID_SHA512 :: [9]u8 {0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03} // 2.16.840.1.101.3.4.2.3
 
 @(private = "file")
 parse_ascii_digits :: proc "contextless" (bytes: []u8) -> (value: i64, ok: bool) {
 	if len(bytes) == 0 do return 0, false
 	acc: i64 = 0
+
 	for b in bytes {
 		if b < '0' || b > '9' do return 0, false
 		acc = acc * 10 + i64(b - '0')
 	}
+
 	return acc, true
 }
 
@@ -194,17 +176,17 @@ parse_ascii_digits :: proc "contextless" (bytes: []u8) -> (value: i64, ok: bool)
 utc_to_unix_seconds :: proc "contextless" (year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> (unix: i64, ok: bool) {
 	if month < 1 || month > 12 || day < 1 do return 0, false
 	// Calendar validation stays independent of the platform clock.
-	days_per_month := [12]i64{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+	days_per_month := [12]i64 {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
 	if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) do days_per_month[1] = 29
-	if day > days_per_month[month-1] do return 0, false
+	if day > days_per_month[month - 1] do return 0, false
 	if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 60 do return 0, false
 	// Howard Hinnant civil-to-days algorithm.
-	y := year - (1 if month <= 2 else 0)
-	era := (y if y >= 0 else y - 399) / 400
-	yoe := y - era * 400
-	mp := month + (9 if month <= 2 else -3)
-	doy := (153 * mp + 2) / 5 + day - 1
-	doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+	y    := year - (1 if month <= 2 else 0)
+	era  := (y if y >= 0 else y - 399) / 400
+	yoe  := y - era * 400
+	mp   := month + (9 if month <= 2 else -3)
+	doy  := (153 * mp + 2) / 5 + day - 1
+	doe  := yoe * 365 + yoe / 4 - yoe / 100 + doy
 	days := era * 146097 + doe - 719468
 	return days * 86400 + hour * 3600 + minute * 60 + second, true
 }
@@ -215,12 +197,12 @@ x509_parse_time :: proc "contextless" (elem: Der_Element) -> (unix: i64, ok: boo
 	v := elem.value
 	if elem.tag == 0x17 {
 		if len(v) != 13 || v[12] != 'Z' do return 0, false
-		yy, y_ok := parse_ascii_digits(v[0:2])
-		mm, m_ok := parse_ascii_digits(v[2:4])
-		dd, d_ok := parse_ascii_digits(v[4:6])
-		hh, h_ok := parse_ascii_digits(v[6:8])
+		yy, y_ok  := parse_ascii_digits(v[0:2])
+		mm, m_ok  := parse_ascii_digits(v[2:4])
+		dd, d_ok  := parse_ascii_digits(v[4:6])
+		hh, h_ok  := parse_ascii_digits(v[6:8])
 		mi, mi_ok := parse_ascii_digits(v[8:10])
-		ss, s_ok := parse_ascii_digits(v[10:12])
+		ss, s_ok  := parse_ascii_digits(v[10:12])
 		if !y_ok || !m_ok || !d_ok || !h_ok || !mi_ok || !s_ok do return 0, false
 		year := (1900 + yy) if yy >= 50 else (2000 + yy)
 		return utc_to_unix_seconds(year, mm, dd, hh, mi, ss)
@@ -228,11 +210,11 @@ x509_parse_time :: proc "contextless" (elem: Der_Element) -> (unix: i64, ok: boo
 	if elem.tag == 0x18 {
 		if len(v) != 15 || v[14] != 'Z' do return 0, false
 		year, y_ok := parse_ascii_digits(v[0:4])
-		mm, m_ok := parse_ascii_digits(v[4:6])
-		dd, d_ok := parse_ascii_digits(v[6:8])
-		hh, h_ok := parse_ascii_digits(v[8:10])
-		mi, mi_ok := parse_ascii_digits(v[10:12])
-		ss, s_ok := parse_ascii_digits(v[12:14])
+		mm, m_ok   := parse_ascii_digits(v[4:6])
+		dd, d_ok   := parse_ascii_digits(v[6:8])
+		hh, h_ok   := parse_ascii_digits(v[8:10])
+		mi, mi_ok  := parse_ascii_digits(v[10:12])
+		ss, s_ok   := parse_ascii_digits(v[12:14])
 		if !y_ok || !m_ok || !d_ok || !h_ok || !mi_ok || !s_ok do return 0, false
 		return utc_to_unix_seconds(year, mm, dd, hh, mi, ss)
 	}
@@ -246,19 +228,17 @@ x509_parse_sig_algorithm :: proc "contextless" (alg_seq_value: []u8) -> (alg: X5
 	if !oid_ok || oid_elem.tag != 0x06 do return .Unknown, -1
 	oid := oid_elem.value
 
-	oid_ed := OID_ED25519
+	oid_ed   := OID_ED25519
 	oid_e256 := OID_ECDSA_SHA256
 	oid_e384 := OID_ECDSA_SHA384
-	oid_e512 := OID_ECDSA_SHA512
 	oid_r256 := OID_RSA_PKCS1_SHA256
 	oid_r384 := OID_RSA_PKCS1_SHA384
 	oid_r512 := OID_RSA_PKCS1_SHA512
-	oid_pss := OID_RSA_PSS
+	oid_pss  := OID_RSA_PSS
 
 	if oid_equal(oid, oid_ed[:]) do return .Ed25519, -1
 	if oid_equal(oid, oid_e256[:]) do return .Ecdsa_Sha256, -1
 	if oid_equal(oid, oid_e384[:]) do return .Ecdsa_Sha384, -1
-	if oid_equal(oid, oid_e512[:]) do return .Ecdsa_Sha512, -1
 	if oid_equal(oid, oid_r256[:]) do return .Rsa_Pkcs1_Sha256, -1
 	if oid_equal(oid, oid_r384[:]) do return .Rsa_Pkcs1_Sha384, -1
 	if oid_equal(oid, oid_r512[:]) do return .Rsa_Pkcs1_Sha512, -1
@@ -268,7 +248,8 @@ x509_parse_sig_algorithm :: proc "contextless" (alg_seq_value: []u8) -> (alg: X5
 		params_seq, _, p_ok := der_read_tlv(params_rest)
 		if !p_ok || params_seq.tag != 0x30 do return .Unknown, -1
 		hash_alg := X509_Signature_Algorithm.Unknown
-		cursor := params_seq.value
+		cursor   := params_seq.value
+
 		for len(cursor) > 0 {
 			field, next_field, f_ok := der_read_tlv(cursor)
 			if !f_ok do break
@@ -290,11 +271,14 @@ x509_parse_sig_algorithm :: proc "contextless" (alg_seq_value: []u8) -> (alg: X5
 				sl_int, _, sl_ok := der_read_tlv(field.value)
 				if sl_ok && sl_int.tag == 0x02 && len(sl_int.value) > 0 && len(sl_int.value) <= 4 && (sl_int.value[0] & 0x80) == 0 {
 					v := 0
+
 					for b in sl_int.value do v = (v << 8) | int(b)
+
 					salt_len = v
 				}
 			}
 		}
+
 		return hash_alg, salt_len
 	}
 	return .Unknown, -1
@@ -304,12 +288,14 @@ x509_parse_sig_algorithm :: proc "contextless" (alg_seq_value: []u8) -> (alg: X5
 x509_parse_subject_cn :: proc "contextless" (name_body: []u8) -> string {
 	oid_cn := OID_COMMON_NAME
 	cursor := name_body
+
 	for len(cursor) > 0 {
 		rdn_set, next_rdn, ok := der_read_tlv(cursor)
 		if !ok do break
 		cursor = next_rdn
 		if rdn_set.tag != 0x31 do continue
 		set_cursor := rdn_set.value
+
 		for len(set_cursor) > 0 {
 			atv, next_atv, atv_ok := der_read_tlv(set_cursor)
 			if !atv_ok do break
@@ -320,180 +306,61 @@ x509_parse_subject_cn :: proc "contextless" (name_body: []u8) -> string {
 			val_elem, _, val_ok := der_read_tlv(after_oid)
 			if !val_ok do continue
 			if oid_equal(oid_elem.value, oid_cn[:]) {
-				return transmute(string)val_elem.value
+				return transmute(string) val_elem.value
 			}
 		}
 	}
+
 	return ""
 }
 
 @(private)
-x509_subtree :: proc "contextless" (input: []u8) -> (base: Der_Element, rest: []u8, ok: bool) {
-	tree, tail, found := der_read_tlv(input)
-	if !found || tree.tag != 0x30 do return {}, nil, false
-	name, distance, parsed := der_read_tlv(tree.value)
-	// RFC 5280 omits the default minimum and requires an absent maximum.
-	if !parsed || len(distance) != 0 do return {}, nil, false
-	switch name.tag {
-	case 0x82:
-		dns := transmute(string)name.value
-		if strings.has_prefix(dns, ".") do dns = dns[1:]
-		if len(dns) == 0 || dns[0] == '.' || dns[len(dns)-1] == '.' || strings.contains(dns, "..") do return {}, nil, false
-		for byte in transmute([]u8)dns {
-			if !(byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte >= '0' && byte <= '9' || byte == '-' || byte == '.') do return {}, nil, false
-		}
-	case 0x87:
-		if len(name.value) != 8 && len(name.value) != 32 do return {}, nil, false
-	case:
-		return {}, nil, false
-	}
-	return name, tail, true
-}
-
-@(private)
-x509_parse_constraints :: proc "contextless" (cert: ^X509_Certificate, der: []u8) -> bool {
-	if len(cert.permitted_subtrees) != 0 || len(cert.excluded_subtrees) != 0 do return false
-	sequence, tail, ok := der_read_tlv(der)
-	if !ok || sequence.tag != 0x30 || len(tail) != 0 || len(sequence.value) == 0 do return false
-	groups := sequence.value
-	for len(groups) > 0 {
-		group, next, parsed := der_read_tlv(groups)
-		if !parsed || len(group.value) == 0 do return false
-		if group.tag == 0xa0 && len(cert.permitted_subtrees) == 0 && len(cert.excluded_subtrees) == 0 {
-			cert.permitted_subtrees = group.value
-		} else if group.tag == 0xa1 && len(cert.excluded_subtrees) == 0 {
-			cert.excluded_subtrees = group.value
-		} else {
-			return false
-		}
-		trees := group.value
-		for len(trees) > 0 {
-			_, rest := x509_subtree(trees) or { return false }
-			trees = rest
-		}
-		groups = next
-	}
-	return true
-}
-
-@(private)
-x509_dns_subtree_matches :: proc "contextless" (pattern, constraint: string, excluded: bool) -> bool {
-	only_children := strings.has_prefix(constraint, ".")
-	base := constraint[1:] if only_children else constraint
-	if !only_children && strings.ascii_equal_fold(pattern, base) do return true
-	boundary := len(pattern) - len(base) - 1
-	if boundary > 0 && pattern[boundary] == '.' && strings.ascii_equal_fold(pattern[boundary+1:], base) do return true
-	// A single excluded host can lie inside the wildcard's expansion.
-	return excluded && !only_children && strings.has_prefix(pattern, "*.") && x509_dns_name_matches(pattern, base)
-}
-
-@(private)
-x509_group_allows :: proc "contextless" (group: []u8, name: Der_Element, excluded: bool) -> bool {
-	restricted := false
-	trees := group
-	for len(trees) > 0 {
-		base, rest := x509_subtree(trees) or { return false }
-		trees = rest
-		if base.tag != name.tag do continue
-		restricted = true
-		if name.tag == 0x82 {
-			if x509_dns_subtree_matches(transmute(string)name.value, transmute(string)base.value, excluded) do return !excluded
-		} else if len(base.value) == 2 * len(name.value) {
-			matches := true
-			for byte, i in name.value {
-				if (byte ~ base.value[i]) & base.value[len(name.value)+i] != 0 do matches = false
-			}
-			if matches do return !excluded
-		}
-	}
-	return excluded || !restricted
-}
-
-@(private)
-x509_path_names_allowed :: proc "contextless" (issuer, leaf: ^X509_Certificate, intermediates: []X509_Certificate, used: []bool) -> bool {
-	if len(issuer.permitted_subtrees) == 0 && len(issuer.excluded_subtrees) == 0 do return true
-	for i in 0 ..= len(intermediates) {
-		subject := leaf
-		if i > 0 {
-			if !used[i-1] do continue
-			subject = &intermediates[i-1]
-			if memory.bytes_equal(subject.issuer_raw, subject.subject_raw) do continue
-		}
-		names := subject.san_extension_der
-		for len(names) > 0 {
-			name, tail := der_read_tlv(names) or { return false }
-			if !x509_group_allows(issuer.excluded_subtrees, name, true) ||
-			   !x509_group_allows(issuer.permitted_subtrees, name, false) do return false
-			names = tail
-		}
-	}
-	return true
-}
-
-@(private)
-x509_parse_extensions :: proc "contextless" (cert: ^X509_Certificate, ext_wrapper: []u8) -> bool {
-	ext_seq, tail, seq_ok := der_read_tlv(ext_wrapper)
-	if !seq_ok || ext_seq.tag != 0x30 || len(tail) != 0 do return false
+x509_parse_extensions :: proc "contextless" (cert: ^X509_Certificate, ext_wrapper: []u8) {
+	ext_seq, _, seq_ok := der_read_tlv(ext_wrapper)
+	if !seq_ok || ext_seq.tag != 0x30 do return
 	oid_san := OID_SUBJECT_ALT_NAME
-	oid_bc := OID_BASIC_CONSTRAINTS
-	oid_ku := OID_KEY_USAGE
-	oid_eku := OID_EXTENDED_KEY_USAGE
-	oid_server := OID_SERVER_AUTH
-	oid_constraints := OID_NAME_CONSTRAINTS
+	oid_bc  := OID_BASIC_CONSTRAINTS
+	oid_ku  := OID_KEY_USAGE
 
 	cursor := ext_seq.value
+
 	for len(cursor) > 0 {
 		ext, next_ext, ok := der_read_tlv(cursor)
-		if !ok || ext.tag != 0x30 do return false
+		if !ok do break
 		cursor = next_ext
+		if ext.tag != 0x30 do continue
 		oid_elem, rest, oid_ok := der_read_tlv(ext.value)
-		if !oid_ok || oid_elem.tag != 0x06 do return false
-		octets_elem, rest2, next_ok := der_read_tlv(rest)
-		if !next_ok do return false
-		critical := false
-		if octets_elem.tag == 0x01 {
-			if len(octets_elem.value) != 1 do return false
-			critical = octets_elem.value[0] != 0
-			octets_elem, rest2, next_ok = der_read_tlv(rest2)
+		if !oid_ok || oid_elem.tag != 0x06 do continue
+
+		// Optional BOOLEAN critical flag before OCTET STRING extnValue.
+		next_elem, rest2, next_ok := der_read_tlv(rest)
+		if !next_ok do continue
+		octets_elem := next_elem
+		if next_elem.tag == 0x01 {
+			octets_elem, _, next_ok = der_read_tlv(rest2)
+			if !next_ok do continue
 		}
-		if !next_ok || octets_elem.tag != 0x04 || len(rest2) != 0 do return false
-		if oid_equal(oid_elem.value, oid_constraints[:]) {
-			if !x509_parse_constraints(cert, octets_elem.value) do return false
-			continue
-		}
-		if oid_equal(oid_elem.value, oid_eku[:]) {
-			if cert.has_extended_key_usage do return false
-			cert.has_extended_key_usage = true
-			uses, extra, valid := der_read_tlv(octets_elem.value)
-			if !valid || uses.tag != 0x30 || len(extra) != 0 || len(uses.value) == 0 do return false
-			remaining := uses.value
-			for len(remaining) > 0 {
-				use, next, parsed := der_read_tlv(remaining)
-				if !parsed || use.tag != 0x06 || len(use.value) == 0 do return false
-				if oid_equal(use.value, oid_server[:]) do cert.server_auth = true
-				remaining = next
-			}
-			continue
-		}
+		if octets_elem.tag != 0x04 do continue
 
 		if oid_equal(oid_elem.value, oid_san[:]) {
-			san_seq, extra, san_ok := der_read_tlv(octets_elem.value)
-			if !san_ok || san_seq.tag != 0x30 || len(extra) != 0 || len(san_seq.value) == 0 || len(cert.san_extension_der) != 0 do return false
+			san_seq, _, san_ok := der_read_tlv(octets_elem.value)
+			if !san_ok || san_seq.tag != 0x30 do continue
 			cert.san_extension_der = san_seq.value
 			san_cursor := san_seq.value
+
 			for len(san_cursor) > 0 {
 				gn, next_gn, gn_ok := der_read_tlv(san_cursor)
-				if !gn_ok do return false
+				if !gn_ok do break
 				san_cursor = next_gn
 				// dNSName is context-specific primitive [2] = 0x82.
 				if gn.tag == 0x82 && cert.san_dns_count < len(cert.san_dns_names) {
-					cert.san_dns_names[cert.san_dns_count] = transmute(string)gn.value
+					cert.san_dns_names[cert.san_dns_count] = transmute(string) gn.value
 					cert.san_dns_count += 1
 				}
 			}
 		} else if oid_equal(oid_elem.value, oid_bc[:]) {
-			bc_seq, extra, bc_ok := der_read_tlv(octets_elem.value)
-			if !bc_ok || bc_seq.tag != 0x30 || len(extra) != 0 || cert.has_basic_constraints do return false
+			bc_seq, _, bc_ok := der_read_tlv(octets_elem.value)
+			if !bc_ok || bc_seq.tag != 0x30 do continue
 			cert.has_basic_constraints = true
 			cert.is_ca = false
 			cert.path_len_constraint = -1
@@ -502,34 +369,28 @@ x509_parse_extensions :: proc "contextless" (cert: ^X509_Certificate, ext_wrappe
 				e1, r1, e1_ok := der_read_tlv(bc_cur)
 				if e1_ok && e1.tag == 0x01 && len(e1.value) == 1 {
 					cert.is_ca = e1.value[0] != 0
-					bc_cur = r1
+					bc_cur     = r1
 				}
 			}
 			if len(bc_cur) > 0 {
-				e2, trailing, e2_ok := der_read_tlv(bc_cur)
-				if !e2_ok || e2.tag != 0x02 || len(trailing) != 0 || len(e2.value) == 0 || (e2.value[0] & 0x80) != 0 do return false
-				if !cert.is_ca || (len(e2.value) > 1 && e2.value[0] == 0 && e2.value[1] < 128) do return false
-				cert.path_len_constraint = 0
-				for octet in e2.value {
-					if cert.path_len_constraint > max(int) >> 8 {
-						cert.path_len_constraint = max(int)
-						break
-					}
-					cert.path_len_constraint = (cert.path_len_constraint << 8) | int(octet)
+				e2, _, e2_ok := der_read_tlv(bc_cur)
+				if e2_ok && e2.tag == 0x02 && len(e2.value) > 0 && len(e2.value) <= 4 && (e2.value[0] & 0x80) == 0 {
+					v := 0
+
+					for b in e2.value do v = (v << 8) | int(b)
+
+					cert.path_len_constraint = v
 				}
 			}
 		} else if oid_equal(oid_elem.value, oid_ku[:]) {
-			ku_bits, extra, ku_ok := der_read_tlv(octets_elem.value)
-			if !ku_ok || ku_bits.tag != 0x03 || len(ku_bits.value) < 2 || len(extra) != 0 || cert.has_key_usage do return false
+			ku_bits, _, ku_ok := der_read_tlv(octets_elem.value)
+			if !ku_ok || ku_bits.tag != 0x03 || len(ku_bits.value) < 2 do continue
 			cert.has_key_usage = true
 			bits := u16(ku_bits.value[1]) << 8
 			if len(ku_bits.value) >= 3 do bits |= u16(ku_bits.value[2])
 			cert.key_usage = bits
-		} else if critical {
-			cert.has_unknown_critical_extension = true
 		}
 	}
-	return true
 }
 
 // Parses a DER-encoded X.509 certificate into `X509_Certificate` with zero heap allocation.
@@ -537,7 +398,7 @@ x509_parse_extensions :: proc "contextless" (cert: ^X509_Certificate, ext_wrappe
 @(require_results)
 x509_parse :: proc "contextless" (der: []u8) -> (cert: X509_Certificate, err: Tls_Error) {
 	cert.path_len_constraint = -1
-	cert.pss_salt_length = -1
+	cert.pss_salt_length     = -1
 
 	outer, trailing, ok := der_read_tlv(der)
 	if !ok || outer.tag != 0x30 || len(trailing) != 0 do return {}, .Bad_Certificate
@@ -557,7 +418,7 @@ x509_parse :: proc "contextless" (der: []u8) -> (cert: X509_Certificate, err: Tl
 	cert.signature_value = sig_bits.value[1:]
 
 	// Parse TBSCertificate fields.
-	cursor := tbs.value
+	cursor      := tbs.value
 	cert.version = 1
 
 	first, rest, f_ok := der_read_tlv(cursor)
@@ -566,7 +427,7 @@ x509_parse :: proc "contextless" (der: []u8) -> (cert: X509_Certificate, err: Tl
 		ver_int, _, v_ok := der_read_tlv(first.value)
 		if !v_ok || ver_int.tag != 0x02 || len(ver_int.value) != 1 do return {}, .Bad_Certificate
 		cert.version = ver_int.value[0] + 1
-		cursor = rest
+		cursor       = rest
 		first, rest, f_ok = der_read_tlv(cursor)
 		if !f_ok do return {}, .Bad_Certificate
 	}
@@ -593,13 +454,13 @@ x509_parse :: proc "contextless" (der: []u8) -> (cert: X509_Certificate, err: Tl
 	if !nb_ok do return {}, .Bad_Certificate
 	na, _, na_ok := der_read_tlv(after_nb)
 	if !na_ok do return {}, .Bad_Certificate
-	cert.not_before = transmute(string)nb.value
-	cert.not_after = transmute(string)na.value
+	cert.not_before  = transmute(string) nb.value
+	cert.not_after   = transmute(string) na.value
 	nb_unix, nbu_ok := x509_parse_time(nb)
 	na_unix, nau_ok := x509_parse_time(na)
 	if nbu_ok && nau_ok {
-		cert.not_before_unix = nb_unix
-		cert.not_after_unix = na_unix
+		cert.not_before_unix   = nb_unix
+		cert.not_after_unix    = na_unix
 		cert.has_validity_unix = true
 	}
 	cursor = after_validity
@@ -607,7 +468,7 @@ x509_parse :: proc "contextless" (der: []u8) -> (cert: X509_Certificate, err: Tl
 	// subject Name (SEQUENCE)
 	subject, after_subject, sub_ok := der_read_tlv(cursor)
 	if !sub_ok || subject.tag != 0x30 do return {}, .Bad_Certificate
-	cert.subject_raw = subject.raw
+	cert.subject_raw         = subject.raw
 	cert.subject_common_name = x509_parse_subject_cn(subject.value)
 	cursor = after_subject
 
@@ -625,89 +486,55 @@ x509_parse :: proc "contextless" (der: []u8) -> (cert: X509_Certificate, err: Tl
 	pk_raw := pk_bits.value[1:]
 	cert.public_key_bytes = pk_raw
 
-	oid_ed := OID_ED25519
-	oid_ec := OID_EC_PUBLIC_KEY
+	oid_ed   := OID_ED25519
+	oid_ec   := OID_EC_PUBLIC_KEY
 	oid_p256 := OID_CURVE_P256
 	oid_p384 := OID_CURVE_P384
-	oid_p521 := OID_CURVE_P521
-	oid_rsa := OID_RSA_ENCRYPTION
-	oid_pss := OID_RSA_PSS
+	oid_rsa  := OID_RSA_ENCRYPTION
+	oid_pss  := OID_RSA_PSS
 
 	if oid_equal(alg_oid.value, oid_ed[:]) && len(pk_raw) == 32 {
-		cert.public_key_kind = .Ed25519
+		cert.public_key_kind      = .Ed25519
 		cert.public_key_algorithm = .Ed25519
-		for index in 0 ..< 32 {
+
+		for index in 0..<32 {
 			cert.ed25519_public_key[index] = pk_raw[index]
 		}
+
 		cert.has_ed25519_key = true
 	} else if oid_equal(alg_oid.value, oid_ec[:]) {
 		curve_oid, _, curve_ok := der_read_tlv(alg_params)
 		if curve_ok && curve_oid.tag == 0x06 {
 			if oid_equal(curve_oid.value, oid_p256[:]) && len(pk_raw) == p256.PUBLIC_KEY_SIZE && pk_raw[0] == 0x04 {
-				cert.public_key_kind = .Ecdsa_P256
+				cert.public_key_kind      = .Ecdsa_P256
 				cert.public_key_algorithm = .Ecdsa_Secp256r1_Sha256
 			} else if oid_equal(curve_oid.value, oid_p384[:]) && len(pk_raw) == p384.PUBLIC_KEY_SIZE && pk_raw[0] == 0x04 {
-				cert.public_key_kind = .Ecdsa_P384
+				cert.public_key_kind      = .Ecdsa_P384
 				cert.public_key_algorithm = .Ecdsa_Secp384r1_Sha384
-			} else if oid_equal(curve_oid.value, oid_p521[:]) && len(pk_raw) == p521.PUBLIC_KEY_SIZE && pk_raw[0] == 0x04 {
-				cert.public_key_kind = .Ecdsa_P521
-				cert.public_key_algorithm = .Ecdsa_Secp521r1_Sha512
 			}
 		}
 	} else if oid_equal(alg_oid.value, oid_rsa[:]) || oid_equal(alg_oid.value, oid_pss[:]) {
 		rsa_key, rsa_ok := rsa.parse_public_key_der(pk_raw)
 		if rsa_ok {
-			cert.public_key_kind = .Rsa
+			cert.public_key_kind      = .Rsa
 			cert.public_key_algorithm = .Rsa_Pss_Rsae_Sha256
-			cert.rsa_public_key = rsa_key
+			cert.rsa_public_key       = rsa_key
 		}
 	}
 
 	// Optional v3 extensions [3] (0xA3).
 	cursor = after_spki
+
 	for len(cursor) > 0 {
 		opt, next_opt, opt_ok := der_read_tlv(cursor)
-		if !opt_ok do return {}, .Bad_Certificate
+		if !opt_ok do break
 		cursor = next_opt
 		if opt.tag == 0xA3 {
-			if !x509_parse_extensions(&cert, opt.value) do return {}, .Bad_Certificate
+			x509_parse_extensions(&cert, opt.value)
 		}
 	}
-	return cert, .None
-}
 
-// X.509 and TLS 1.2 select the hash independently of the issuer curve.
-// FIPS 186-5 uses the leftmost bits when the digest exceeds the order.
-@(private)
-ecdsa_verify_message :: proc "contextless" (kind: X509_Public_Key_Kind, key, message, signature: []u8, algorithm: X509_Signature_Algorithm) -> bool {
-	storage: sha512.Digest
-	digest := storage[:]
-	#partial switch algorithm {
-	case .Ecdsa_Sha256:
-		value := sha256.hash_bytes(message)
-		digest = storage[:len(value)]
-		for octet, index in value do digest[index] = octet
-	case .Ecdsa_Sha384:
-		value := sha512.hash_384_bytes(message)
-		digest = storage[:len(value)]
-		for octet, index in value do digest[index] = octet
-	case .Ecdsa_Sha512:
-		storage = sha512.hash_bytes(message)
-	case:
-		return false
-	}
-	#partial switch kind {
-	case .Ecdsa_P256:
-		short: sha256.Digest
-		for index in 0 ..< len(short) do short[index] = digest[index]
-		return p256.verify_der_digest(key, short, signature)
-	case .Ecdsa_P384:
-		return ecdsa.verify_der_digest(.P384, key, digest[:min(len(digest), p384.COORDINATE_SIZE)], signature)
-	case .Ecdsa_P521:
-		return ecdsa.verify_der_digest(.P521, key, digest, signature)
-	case:
-		return false
-	}
+	return cert
 }
 
 // Verifies the cryptographic signature of `subject` using `issuer`'s public key.
@@ -718,10 +545,16 @@ x509_verify_signature_by :: proc "contextless" (subject: ^X509_Certificate, issu
 	case .Ed25519:
 		if issuer.public_key_kind != .Ed25519 || len(subject.signature_value) != ed25519.SIGNATURE_SIZE do return false
 		sig: ed25519.Signature
-		for i in 0 ..< 64 do sig[i] = subject.signature_value[i]
+
+		for i in 0..<64 do sig[i] = subject.signature_value[i]
+
 		return ed25519.verify(issuer.ed25519_public_key, subject.tbs_certificate, sig)
-	case .Ecdsa_Sha256, .Ecdsa_Sha384, .Ecdsa_Sha512:
-		return ecdsa_verify_message(issuer.public_key_kind, issuer.public_key_bytes, subject.tbs_certificate, subject.signature_value, subject.signature_algorithm)
+	case .Ecdsa_Sha256:
+		if issuer.public_key_kind != .Ecdsa_P256 do return false
+		return p256.verify_der(issuer.public_key_bytes, subject.tbs_certificate, subject.signature_value)
+	case .Ecdsa_Sha384:
+		if issuer.public_key_kind != .Ecdsa_P384 do return false
+		return p384.verify_der(issuer.public_key_bytes, subject.tbs_certificate, subject.signature_value)
 	case .Rsa_Pkcs1_Sha256:
 		if issuer.public_key_kind != .Rsa do return false
 		return rsa.verify_pkcs1_v15(issuer.rsa_public_key, .Sha256, subject.tbs_certificate, subject.signature_value)
@@ -764,23 +597,27 @@ x509_dns_name_matches :: proc "contextless" (pattern: string, hostname: string) 
 
 	// Single-label left-most wildcard: `*.suffix` (at least one dot in suffix, i.e. 2+ labels).
 	if len(pattern) > 2 && pattern[0] == '*' && pattern[1] == '.' {
-		suffix := pattern[2:]
+		suffix  := pattern[2:]
 		has_dot := false
-		for i in 0 ..< len(suffix) {
+
+		for i in 0..<len(suffix) {
 			if suffix[i] == '.' {
 				has_dot = true
 				break
 			}
 		}
+
 		if !has_dot do return false
 		// Find first dot in host; everything before it is a single non-empty label.
 		first_dot := -1
-		for i in 0 ..< len(host) {
+
+		for i in 0..<len(host) {
 			if host[i] == '.' {
 				first_dot = i
 				break
 			}
 		}
+
 		if first_dot <= 0 do return false
 		return strings.ascii_equal_fold(suffix, host[first_dot + 1:])
 	}
@@ -788,19 +625,21 @@ x509_dns_name_matches :: proc "contextless" (pattern: string, hostname: string) 
 }
 
 // Checks whether a parsed `X509_Certificate` matches `hostname` (DNS name, wildcard DNS,
-// or IPv4/IPv6 literal) using only subject alternative names (RFC 9525).
+// or IPv4/IPv6 literal) via all SAN entries in `san_extension_der`, falling back to CN
+// only when no SAN extension is present (RFC 6125).
 @(require_results)
 x509_matches_hostname :: proc "contextless" (cert: ^X509_Certificate, hostname: string) -> bool {
 	if cert == nil || len(hostname) == 0 do return false
 
 	ip4, ip4_err := address.parse_ip4(hostname)
 	ip6, ip6_err := address.parse_ip6(hostname)
-	is_ip4 := ip4_err == .None
-	is_ip6 := !is_ip4 && ip6_err == .None
-	is_ip := is_ip4 || is_ip6
+	is_ip4       := ip4_err == .None
+	is_ip6       := !is_ip4 && ip6_err == .None
+	is_ip        := is_ip4 || is_ip6
 
 	if len(cert.san_extension_der) > 0 {
 		cursor := cert.san_extension_der
+
 		for len(cursor) > 0 {
 			gn, next_gn, ok := der_read_tlv(cursor)
 			if !ok do break
@@ -815,13 +654,15 @@ x509_matches_hostname :: proc "contextless" (cert: ^X509_Certificate, hostname: 
 					}
 				}
 			} else if gn.tag == 0x82 {
-				if x509_dns_name_matches(transmute(string)gn.value, hostname) do return true
+				if x509_dns_name_matches(transmute(string) gn.value, hostname) do return true
 			}
 		}
+
 		return false
 	}
 
-	return false
+	if is_ip do return false
+	return x509_dns_name_matches(cert.subject_common_name, hostname)
 }
 
 @(private = "file")
@@ -832,20 +673,8 @@ x509_is_valid_at :: proc "contextless" (cert: ^X509_Certificate, now_unix: i64) 
 }
 
 @(private)
-x509_server_allowed :: proc "contextless" (cert: ^X509_Certificate) -> bool {
-	return !cert.has_unknown_critical_extension && (!cert.has_extended_key_usage || cert.server_auth)
-}
-
-@(private)
-x509_can_issue :: proc "contextless" (issuer: ^X509_Certificate, subordinate_count: int) -> bool {
-	if !issuer.is_ca do return false
-	if issuer.has_key_usage && (issuer.key_usage & X509_KEY_USAGE_KEY_CERT_SIGN) == 0 do return false
-	return issuer.path_len_constraint < 0 || subordinate_count <= issuer.path_len_constraint
-}
-
-@(private)
 x509_root_allows_leaf :: proc "contextless" (root, leaf: ^X509_Certificate) -> bool {
-	if root.public_key_kind == .Unknown || !x509_server_allowed(root) do return false
+	if root.public_key_kind == .Unknown do return false
 	cutoff := root.server_distrust_after_unix
 	return cutoff == 0 || (leaf.has_validity_unix && leaf.not_before_unix <= cutoff)
 }
@@ -858,14 +687,13 @@ MAX_CHAIN_CERTIFICATES :: 16
 @(require_results)
 x509_verify_chain :: proc "contextless" (
 	chain_der: [][]u8,
-	roots:     []X509_Certificate,
-	hostname:  string,
-	now_unix:  i64,
+	roots: []X509_Certificate,
+	hostname: string,
+	now_unix: i64,
 ) -> Tls_Error {
-	if len(chain_der) == 0 || len(chain_der) > MAX_CHAIN_CERTIFICATES do return .Bad_Certificate
+	if len(chain_der) == 0 do return .Bad_Certificate
 	leaf, leaf_err := x509_parse(chain_der[0])
 	if leaf_err != .None || leaf.public_key_kind == .Unknown do return .Bad_Certificate
-	if !x509_server_allowed(&leaf) do return .Bad_Certificate
 
 	if len(hostname) > 0 && !x509_matches_hostname(&leaf, hostname) do return .Bad_Certificate
 	if !x509_is_valid_at(&leaf, now_unix) do return .Certificate_Expired
@@ -873,7 +701,9 @@ x509_verify_chain :: proc "contextless" (
 	// Parse intermediates (ignoring unparseable extra entries beyond leaf).
 	intermediates: [MAX_CHAIN_CERTIFICATES]X509_Certificate
 	inter_count := 0
-	for i in 1 ..< len(chain_der) {
+
+	for i in 1..<len(chain_der) {
+		if inter_count >= MAX_CHAIN_CERTIFICATES do break
 		parsed, p_err := x509_parse(chain_der[i])
 		if p_err == .None && parsed.public_key_kind != .Unknown {
 			intermediates[inter_count] = parsed
@@ -882,11 +712,11 @@ x509_verify_chain :: proc "contextless" (
 	}
 
 	// Direct leaf match against a pinned/self-signed trusted root.
-	for r_idx in 0 ..< len(roots) {
+	for r_idx in 0..<len(roots) {
 		root := roots[r_idx]
 		if !x509_root_allows_leaf(&root, &leaf) do continue
 		if memory.bytes_equal(leaf.tbs_certificate, root.tbs_certificate) &&
-		   memory.bytes_equal(leaf.signature_value, root.signature_value) {
+		memory.bytes_equal(leaf.signature_value, root.signature_value) {
 			if !x509_is_valid_at(&root, now_unix) do return .Certificate_Expired
 			return .None
 		}
@@ -896,15 +726,12 @@ x509_verify_chain :: proc "contextless" (
 	current := leaf
 	saw_expired_issuer := false
 
-	subordinate_count := 0
-	for depth in 0 ..= inter_count {
+	for depth in 0..<10 {
 		// 1. Check whether any trusted root issued `current`.
-		for r_idx in 0 ..< len(roots) {
+		for r_idx in 0..<len(roots) {
 			root := roots[r_idx]
-			if !memory.bytes_equal(current.issuer_raw, root.subject_raw) do continue
-			if !x509_can_issue(&root, subordinate_count) do continue
 			if !x509_root_allows_leaf(&root, &leaf) do continue
-			if !x509_path_names_allowed(&root, &leaf, intermediates[:inter_count], used[:]) do continue
+			if !memory.bytes_equal(current.issuer_raw, root.subject_raw) do continue
 			if !x509_verify_signature_by(&current, &root) do continue
 			if !x509_is_valid_at(&root, now_unix) {
 				saw_expired_issuer = true
@@ -914,25 +741,26 @@ x509_verify_chain :: proc "contextless" (
 		}
 
 		// 2. Otherwise step to a valid CA intermediate that issued `current`.
-		if depth == inter_count do break
 		advanced := false
-		for i_idx in 0 ..< inter_count {
+
+		for i_idx in 0..<inter_count {
 			if used[i_idx] do continue
 			inter := &intermediates[i_idx]
 			if !memory.bytes_equal(current.issuer_raw, inter.subject_raw) do continue
-			if !x509_server_allowed(inter) || !x509_can_issue(inter, subordinate_count) do continue
-			if !x509_path_names_allowed(inter, &leaf, intermediates[:inter_count], used[:]) do continue
+			if !inter.is_ca do continue
+			if inter.has_key_usage && (inter.key_usage & X509_KEY_USAGE_KEY_CERT_SIGN) == 0 do continue
+			if inter.path_len_constraint >= 0 && depth > inter.path_len_constraint do continue
 			if !x509_verify_signature_by(&current, inter) do continue
 			if !x509_is_valid_at(inter, now_unix) {
 				saw_expired_issuer = true
 				continue
 			}
 			used[i_idx] = true
-			if !memory.bytes_equal(inter.issuer_raw, inter.subject_raw) do subordinate_count += 1
-			current = inter^
-			advanced = true
+			current     = inter^
+			advanced    = true
 			break
 		}
+
 		if !advanced do break
 	}
 
@@ -950,23 +778,25 @@ der_write_tlv :: proc "contextless" (output: []u8, cursor: ^int, tag: u8, payloa
 	}
 	if cursor^ + header_len + len(payload) > len(output) do return false
 	output[cursor^] = tag
-	cursor^ += 1
+	cursor^        += 1
 	if len(payload) < 128 {
 		output[cursor^] = u8(len(payload))
-		cursor^ += 1
+		cursor^        += 1
 	} else if len(payload) < 256 {
-		output[cursor^] = 0x81
+		output[cursor^]     = 0x81
 		output[cursor^ + 1] = u8(len(payload))
 		cursor^ += 2
 	} else {
-		output[cursor^] = 0x82
+		output[cursor^]     = 0x82
 		output[cursor^ + 1] = u8((len(payload) >> 8) & 0xFF)
 		output[cursor^ + 2] = u8(len(payload) & 0xFF)
 		cursor^ += 3
 	}
-	for index in 0 ..< len(payload) {
+
+	for index in 0..<len(payload) {
 		output[cursor^ + index] = payload[index]
 	}
+
 	cursor^ += len(payload)
 	return true
 }
@@ -975,9 +805,9 @@ der_write_tlv :: proc "contextless" (output: []u8, cursor: ^int, tag: u8, payloa
 x509_build_name_der :: proc "contextless" (output: []u8, common_name: string) -> (der: []u8, ok: bool) {
 	atv_inner: [160]u8
 	atv_inner_len := 0
-	oid_cn := OID_COMMON_NAME
+	oid_cn        := OID_COMMON_NAME
 	if !der_write_tlv(atv_inner[:], &atv_inner_len, 0x06, oid_cn[:]) do return nil, false
-	if !der_write_tlv(atv_inner[:], &atv_inner_len, 0x0C, transmute([]u8)common_name) do return nil, false
+	if !der_write_tlv(atv_inner[:], &atv_inner_len, 0x0C, transmute([]u8) common_name) do return nil, false
 
 	atv_seq: [176]u8
 	atv_seq_len := 0
@@ -996,7 +826,7 @@ x509_build_name_der :: proc "contextless" (output: []u8, common_name: string) ->
 x509_build_san_ext_der :: proc "contextless" (output: []u8, san_dns_name: string) -> (der: []u8, ok: bool) {
 	gn_buf: [140]u8
 	gn_len := 0
-	if !der_write_tlv(gn_buf[:], &gn_len, 0x82, transmute([]u8)san_dns_name) do return nil, false
+	if !der_write_tlv(gn_buf[:], &gn_len, 0x82, transmute([]u8) san_dns_name) do return nil, false
 
 	gn_seq: [152]u8
 	gn_seq_len := 0
@@ -1004,7 +834,7 @@ x509_build_san_ext_der :: proc "contextless" (output: []u8, san_dns_name: string
 
 	ext_inner: [180]u8
 	ext_inner_len := 0
-	oid_san := OID_SUBJECT_ALT_NAME
+	oid_san       := OID_SUBJECT_ALT_NAME
 	if !der_write_tlv(ext_inner[:], &ext_inner_len, 0x06, oid_san[:]) do return nil, false
 	if !der_write_tlv(ext_inner[:], &ext_inner_len, 0x04, gn_seq[:gn_seq_len]) do return nil, false
 
@@ -1025,12 +855,12 @@ x509_build_san_ext_der :: proc "contextless" (output: []u8, san_dns_name: string
 // with an Ed25519 `seed`. Suitable for self-contained TLS 1.3 servers and tests.
 @(require_results)
 x509_make_self_signed_ed25519 :: proc "contextless" (
-	output:         []u8,
-	seed:           ed25519.Seed,
-	common_name:    string,
-	san_dns_name:   string = "",
+	output: []u8,
+	seed: ed25519.Seed,
+	common_name: string,
+	san_dns_name: string = "",
 	not_before_utc: string = "260101000000Z",
-	not_after_utc:  string = "360101000000Z",
+	not_after_utc: string = "360101000000Z",
 ) -> (der: []u8, err: Tls_Error) {
 	if len(common_name) == 0 || len(common_name) > 120 || len(san_dns_name) > 120 {
 		return nil, .Invalid_Argument
@@ -1041,7 +871,7 @@ x509_make_self_signed_ed25519 :: proc "contextless" (
 	// Ed25519 AlgorithmIdentifier SEQUENCE { OID 1.3.101.112 }
 	alg_inner: [12]u8
 	alg_inner_len := 0
-	oid_ed := OID_ED25519
+	oid_ed        := OID_ED25519
 	if !der_write_tlv(alg_inner[:], &alg_inner_len, 0x06, oid_ed[:]) do return nil, .Buffer_Too_Small
 	alg_seq_buf: [16]u8
 	alg_seq_len := 0
@@ -1055,8 +885,8 @@ x509_make_self_signed_ed25519 :: proc "contextless" (
 	// Validity SEQUENCE { UTCTime notBefore, UTCTime notAfter }
 	val_inner: [64]u8
 	val_inner_len := 0
-	if !der_write_tlv(val_inner[:], &val_inner_len, 0x17, transmute([]u8)not_before_utc) do return nil, .Buffer_Too_Small
-	if !der_write_tlv(val_inner[:], &val_inner_len, 0x17, transmute([]u8)not_after_utc) do return nil, .Buffer_Too_Small
+	if !der_write_tlv(val_inner[:], &val_inner_len, 0x17, transmute([]u8) not_before_utc) do return nil, .Buffer_Too_Small
+	if !der_write_tlv(val_inner[:], &val_inner_len, 0x17, transmute([]u8) not_after_utc) do return nil, .Buffer_Too_Small
 	val_seq: [72]u8
 	val_seq_len := 0
 	if !der_write_tlv(val_seq[:], &val_seq_len, 0x30, val_inner[:val_inner_len]) do return nil, .Buffer_Too_Small
@@ -1064,10 +894,14 @@ x509_make_self_signed_ed25519 :: proc "contextless" (
 	// SubjectPublicKeyInfo SEQUENCE { alg_seq, BIT STRING (0x00 || pubkey) }
 	pk_payload: [33]u8
 	pk_payload[0] = 0
-	for index in 0 ..< 32 do pk_payload[1 + index] = public_key[index]
+
+	for index in 0..<32 do pk_payload[1 + index] = public_key[index]
+
 	spki_inner: [64]u8
 	spki_inner_len := len(alg_seq)
-	for index in 0 ..< len(alg_seq) do spki_inner[index] = alg_seq[index]
+
+	for index in 0..<len(alg_seq) do spki_inner[index] = alg_seq[index]
+
 	if !der_write_tlv(spki_inner[:], &spki_inner_len, 0x03, pk_payload[:]) do return nil, .Buffer_Too_Small
 	spki_seq: [72]u8
 	spki_seq_len := 0
@@ -1076,36 +910,48 @@ x509_make_self_signed_ed25519 :: proc "contextless" (
 	// Assemble TBSCertificate inner body.
 	tbs_inner: [768]u8
 	tbs_inner_len := 0
-	ver_int := [3]u8{0x02, 0x01, 0x02}
+	ver_int       := [3]u8 {0x02, 0x01, 0x02}
 	if !der_write_tlv(tbs_inner[:], &tbs_inner_len, 0xA0, ver_int[:]) do return nil, .Buffer_Too_Small
-	serial := [1]u8{0x01}
+	serial := [1]u8 {0x01}
 	if !der_write_tlv(tbs_inner[:], &tbs_inner_len, 0x02, serial[:]) do return nil, .Buffer_Too_Small
 	if tbs_inner_len + len(alg_seq) > len(tbs_inner) do return nil, .Buffer_Too_Small
-	for index in 0 ..< len(alg_seq) do tbs_inner[tbs_inner_len + index] = alg_seq[index]
+
+	for index in 0..<len(alg_seq) do tbs_inner[tbs_inner_len + index] = alg_seq[index]
+
 	tbs_inner_len += len(alg_seq)
 	if tbs_inner_len + len(name_der) > len(tbs_inner) do return nil, .Buffer_Too_Small
-	for index in 0 ..< len(name_der) do tbs_inner[tbs_inner_len + index] = name_der[index]
+
+	for index in 0..<len(name_der) do tbs_inner[tbs_inner_len + index] = name_der[index]
+
 	tbs_inner_len += len(name_der)
 	if tbs_inner_len + val_seq_len > len(tbs_inner) do return nil, .Buffer_Too_Small
-	for index in 0 ..< val_seq_len do tbs_inner[tbs_inner_len + index] = val_seq[index]
+
+	for index in 0..<val_seq_len do tbs_inner[tbs_inner_len + index] = val_seq[index]
+
 	tbs_inner_len += val_seq_len
 	if tbs_inner_len + len(name_der) > len(tbs_inner) do return nil, .Buffer_Too_Small
-	for index in 0 ..< len(name_der) do tbs_inner[tbs_inner_len + index] = name_der[index]
+
+	for index in 0..<len(name_der) do tbs_inner[tbs_inner_len + index] = name_der[index]
+
 	tbs_inner_len += len(name_der)
 	if tbs_inner_len + spki_seq_len > len(tbs_inner) do return nil, .Buffer_Too_Small
-	for index in 0 ..< spki_seq_len do tbs_inner[tbs_inner_len + index] = spki_seq[index]
+
+	for index in 0..<spki_seq_len do tbs_inner[tbs_inner_len + index] = spki_seq[index]
+
 	tbs_inner_len += spki_seq_len
 
 	if len(san_dns_name) > 0 {
 		san_buf: [224]u8
 		san_der, san_ok := x509_build_san_ext_der(san_buf[:], san_dns_name)
 		if !san_ok || tbs_inner_len + len(san_der) > len(tbs_inner) do return nil, .Buffer_Too_Small
-		for index in 0 ..< len(san_der) do tbs_inner[tbs_inner_len + index] = san_der[index]
+
+		for index in 0..<len(san_der) do tbs_inner[tbs_inner_len + index] = san_der[index]
+
 		tbs_inner_len += len(san_der)
 	}
 
 	// Stage Certificate SEQUENCE body inside output[4:] so we need zero extra large stack buffers.
-	body_start := 4
+	body_start  := 4
 	body_cursor := body_start
 	if !der_write_tlv(output, &body_cursor, 0x30, tbs_inner[:tbs_inner_len]) do return nil, .Buffer_Too_Small
 	tbs_end := body_cursor
@@ -1113,14 +959,17 @@ x509_make_self_signed_ed25519 :: proc "contextless" (
 	signature := ed25519.sign(seed, output[body_start:tbs_end])
 	sig_payload: [65]u8
 	sig_payload[0] = 0
-	for index in 0 ..< 64 do sig_payload[1 + index] = signature[index]
+
+	for index in 0..<64 do sig_payload[1 + index] = signature[index]
 
 	if body_cursor + len(alg_seq) > len(output) do return nil, .Buffer_Too_Small
-	for index in 0 ..< len(alg_seq) do output[body_cursor + index] = alg_seq[index]
+
+	for index in 0..<len(alg_seq) do output[body_cursor + index] = alg_seq[index]
+
 	body_cursor += len(alg_seq)
 	if !der_write_tlv(output, &body_cursor, 0x03, sig_payload[:]) do return nil, .Buffer_Too_Small
 
-	body_len := body_cursor - body_start
+	body_len   := body_cursor - body_start
 	header_len := 2
 	if body_len >= 128 && body_len < 256 {
 		header_len = 3
@@ -1128,7 +977,7 @@ x509_make_self_signed_ed25519 :: proc "contextless" (
 		header_len = 4
 	}
 	if header_len < body_start {
-		for index in 0 ..< body_len {
+		for index in 0..<body_len {
 			output[header_len + index] = output[body_start + index]
 		}
 	}
@@ -1143,5 +992,5 @@ x509_make_self_signed_ed25519 :: proc "contextless" (
 		output[2] = u8((body_len >> 8) & 0xFF)
 		output[3] = u8(body_len & 0xFF)
 	}
-	return output[:header_len + body_len], .None
+	return output[:header_len + body_len]
 }

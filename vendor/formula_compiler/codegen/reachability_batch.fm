@@ -1,0 +1,151 @@
+#module codegen
+
+#import "std:threads"
+#import "std:sync"
+#import "std:lang/parser"
+#import "../backend"
+#import "../checker"
+
+DCE_BATCH_MIN :: 128
+DCE_BATCH_MAX :: 512
+DCE_BATCH_MIN_WORK :: 8_192
+DCE_MARK_LIMIT :: 128
+DCE_PENDING_LIMIT :: 512
+
+dce_batch_has_work :: proc(program: ^checker.Program, symbols: []u32) -> bool {
+	work := u32(0)
+
+	for id in symbols {
+		symbol := &program.symbols[id]
+		if symbol.kind != .Proc || !symbol.checked do continue
+		work += backend.estimate_proc_work(program, id)
+		if work >= DCE_BATCH_MIN_WORK do return true
+	}
+
+	return false
+}
+
+// A symbol to enqueue, or a selector that marks its import on the main thread.
+Dce_Mark :: struct {
+	symbol: u32,
+	file:   checker.File_Id,
+	node:   u32,
+}
+
+Dce_Result :: struct {
+	marks:        [DCE_MARK_LIMIT]Dce_Mark,
+	count:        int,
+	retry_serial: bool,
+}
+
+dce_record :: proc(result: ^Dce_Result, mark: Dce_Mark) {
+	if result.count == len(result.marks) {
+		result.retry_serial = true
+		return
+	}
+	result.marks[result.count] = mark
+	result.count += 1
+}
+
+Dce_Batch :: struct {
+	// Each claimed result belongs to one worker until the batch barrier.
+	program:   ^checker.Program,
+	reachable: []bool,
+	symbols:   []u32,
+	results:   []Dce_Result,
+	next:      Atomic(u32),
+	epoch:     sync.Futex,
+	done:      sync.Wait_Group,
+	workers:   [DCE_BATCH_MAX / 64 - 1]threads.Thread,
+	count:     int,
+}
+
+dce_batch_body :: proc(batch: ^Dce_Batch, index: u32) {
+	program     := batch.program
+	result      := &batch.results[index]
+	result.count = 0
+	result.retry_serial = false
+	symbol := &program.symbols[batch.symbols[index]]
+	if symbol.kind != .Proc {
+		result.retry_serial = true
+		return
+	}
+	if !symbol.checked do return
+	dce_walk_body(program, batch.reachable, nil, nil, symbol, result)
+}
+
+dce_batch_claim :: proc(batch: ^Dce_Batch) {
+	for {
+		start := batch.next.add(4, .Relaxed)
+		if start >= u32(len(batch.symbols)) do return
+
+		for index in start..<min(start + 4, u32(len(batch.symbols))) do dce_batch_body(batch, index)
+	}
+}
+
+dce_batch_worker :: proc "contextless" (data: rawptr) {
+	push_context () {
+		batch    := (^Dce_Batch)(data)
+		previous := u32(0)
+
+		for {
+			epoch := batch.epoch.load(.Acquire)
+			if epoch == previous {
+				sync.futex_wait(&batch.epoch, previous)
+				continue
+			}
+			// Only shutdown publishes zero after the first batch.
+			if epoch == 0 do break
+			previous = epoch
+			dce_batch_claim(batch)
+			sync.wait_group_done(&batch.done)
+		}
+
+		sync.wait_group_done(&batch.done)
+	}
+}
+
+dce_batch_close :: proc(batch: ^Dce_Batch) {
+	if batch.count == 0 do return
+	sync.wait_group_add(&batch.done, batch.count)
+	batch.epoch.store(0, .Release)
+	sync.futex_broadcast(&batch.epoch)
+	sync.wait_group_wait(&batch.done)
+
+	for &worker in batch.workers[:batch.count] do _ = threads.thread_join(&worker)
+}
+
+dce_batch_run :: proc(batch: ^Dce_Batch, program: ^checker.Program, reachable: []bool, symbols: []u32, results: []Dce_Result) -> bool {
+	if batch.count == 0 {
+		batch.program   = program
+		batch.reachable = reachable
+		batch.results   = results
+
+		for index in 0..<min(len(batch.workers), int(program.thread_count) - 1) {
+			worker := threads.thread_spawn(dce_batch_worker, rawptr(batch)) or_break
+			batch.workers[index] = worker
+			batch.count         += 1
+		}
+
+		if batch.count == 0 do return false
+	}
+	batch.symbols = symbols
+	batch.next.store(0, .Relaxed)
+	sync.wait_group_add(&batch.done, batch.count)
+	_ = batch.epoch.add(1, .Release)
+	sync.futex_broadcast(&batch.epoch)
+	dce_batch_claim(batch)
+	sync.wait_group_wait(&batch.done)
+	return true
+}
+
+dce_batch_commit :: proc(program: ^checker.Program, reachable: []bool, queue: []u32, tail: ^u32, result: ^Dce_Result) {
+	for mark in result.marks[:result.count] {
+		if mark.node == parser.NO_NODE {
+			if !reachable[mark.symbol] do dce_enqueue(reachable, queue, tail, mark.symbol)
+		} else {
+			symbol := dce_selector_symbol(program, mark.file, mark.node)
+			if symbol < checker.COMPTIME_SYMBOL_BASE do dce_mark_sym(program, reachable, queue, tail, symbol)
+		}
+	}
+}

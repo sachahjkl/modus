@@ -2,10 +2,28 @@
 
 A diagnostic helps the author fix the program: it says where, what, and when it can, what was meant.
 
+## Stable error IDs
+
+A mandatory diagnostic identifies a failed language constraint, independent of its text,
+the offending name and its location. Assign the ID at the reporting site. Related forms
+of one error share an ID. Never derive it from a message, line number or table index.
+Keep IDs after a wording change. Never reuse a retired ID.
+
+Use an ASCII letter prefix and at least four decimal digits. The suffix is text,
+not an integer. It can grow past 9999. Only the exact prefixes E (mandatory errors)
+and A (built-in analysis) belong to Formula. A project picks its own prefix.
+Reject duplicate IDs in the active registry without regard to ASCII case.
+Severity changes the label before the brackets, never the ID inside them.
+
+Use the existing diagnostic code field throughout the compiler, including workspace
+forwarding, JSON and LPF. Only analyzer rules enter severity selection. An error ID
+does not make a help note an edit. The CLI and site read the same catalogue.
+Each entry names the constraint and gives a corrective action.
+
 ## The form
 
 ```
-src/net/resolve.fm:42:17: error: adresses is not declared
+src/net/resolve.fm:42:17: error[E6008]: adresses is not declared
    │
 40 │ resolve :: proc(host: string) -> (Address, Error) {
 41 │     addresses := lookup_hosts(host)
@@ -17,7 +35,7 @@ src/net/resolve.fm:42:17: error: adresses is not declared
 
 This is the form of scene 5 of [recordings.md](recordings.md), which is its acceptance spec. The frame and its colors are the widget of [terminal.md](terminal.md). Today the compiler writes the head, the line of the place with `|` as its gutter, and the notes; the rest comes with the terminal reporter ([command_line.md](command_line.md), step 4).
 
-- **The head** is `path:line:column: error: message` (or `warning:`), on one line, so editors and `grep` read it. A test names each head and each note that it expects in annotations on the line of the error (`// expected-error:`, `// expected-note:`, [../infrastructure/tests_as_code.md](../infrastructure/tests_as_code.md)).
+- **The head** is `path:line:column: error[E6008]: message` (or `warning[A0001]:`), on one line, so editors and `grep` read it. A test names each head and each note that it expects in annotations on the line of the error (`// expected-error:`, `// expected-note:`, [../infrastructure/tests_as_code.md](../infrastructure/tests_as_code.md)).
 - **The head names its subject**: its name, its value or its type, between backticks: `` `total_cont` is not declared ``, `` `300` does not fit in `u8` ``, ``the switch on `Color` does not handle each value``. A token is a subject too, between backticks and not apostrophes: ``expected `)` after arguments``. The head then reads alone, in JSON, in the list of problems of an editor, in a log of one line and in the language provider, which shows the head only. The caret and the line of code add the place; they never replace the subject. Decided on 2026-12-10 by the owner, who read `this name is not declared` and asked which name. A message builds its text only when a reader sees the error (`program_error_shown`, `src/checker/error_subjects.fm`), so a check that fails in an attempt costs no text. A fault of `#run` keeps the parts of its message instead (`Ct_Eval.error_parts`, `ct_fail_message`): a name as a slice of the source, a type, a value, or the kind of a node, which costs a copy and no text when an attempt clears the fault; `ct_error_report` writes it with the same words as the checker: ``the index `5` is outside a length of `3` ``, ``a pointer of the type `^Node` is nil``, `` `#run` does not evaluate a type assertion``. `formulatool check` refuses a message of `src/` and `library/lang/` that starts with `this ` and holds no backtick (`message_subject_check`). A construct with no name keeps `this` only next to its line of code, as the report of an internal error does for `this literal`.
 - **The lines of the source** follow, with their numbers and a gutter `│`: the line of the place and the lines around it that the span and the labels need, with a caret under the first byte and `~` under the rest of the token, and the label of the span after it. A tab of the source stays a tab under it, and the bytes that continue a UTF-8 character take no column, so the caret stands under its byte in any editor width of a tab.
 - **Notes** come after, indented by four spaces: `help:` proposes a change, `note:` gives a fact (the fields of a record, the range of a type), `expected:` the type that the place wants. A proposed name says where it is declared: `(declared at line 41)`, or `(declared at src/net/address.fm:12)` in another file.
@@ -90,9 +108,20 @@ failures.fm:34:16: error: index 5 is out of the bounds 0..<1
 - **No line of the source and no caret.** The handler reads no file: the program can run far from its sources, and a failed check is no time to open one.
 - **No `help:`.** The reader is often a user of the program, who cannot change it; the author of the program needs the place and the message.
 - **Plain text, with the backticks of plain text and no color.** The handler does not know whether the standard error is a terminal.
+
+## Assigning a procedure value
+
+An assignment can change a variable that holds a procedure. A procedure declaration has no writable storage.
+Reject that target during checking, including in a list of targets. Use the resolved symbol, not the procedure type.
+Fuzz seed 128876 removed `replace` and exposed a write that previously reached address lowering.
+
 ## Warnings
 
-Status: **planned on 2026-12-09 (the owner asked for warnings); steps 1 to 4 built on 2026-12-10.** Scene 5 of [recordings.md](recordings.md) shows the warning of step 4. The steps are at the end of this section.
+Each analysis rule has a stable ID independent of its text and source location.
+The checker owns the rule catalog and the ordered diagnostic stream.
+`formula check --list-rules` reads this catalog. Text shows the ID after the severity.
+JSON and LPF carry the ID separately so tools never need to parse the message.
+Syntax, type and safety errors are mandatory. `formula check --list-errors` lists them separately.
 
 ### Purpose
 
@@ -101,9 +130,13 @@ Status: **planned on 2026-12-09 (the owner asked for warnings); steps 1 to 4 bui
 
 ### Decisions
 
-- **A warning has the form of an error** with `warning:` in its head, its frame and its notes. It does not stop the build, and the line that ends the command counts both: `✗ 1 error, 1 warning in src/net  ·  check stopped after 63 ms`.
+- **A warning has the form of an error** with `warning[A0001]:` in its head, its frame and its notes. It does not stop the build, and the line that ends the command counts both: `✗ 1 error, 1 warning in src/net  ·  check stopped after 63 ms`.
 - **The checker gives them**, after it checks a body, so `formula check`, each build and the language provider show the same warnings. They come in the order of the source, for any count of threads, as the errors do.
-- **Each warning has a local fix that states the intent.** Remove the write, remove the variable, name it `_`, remove the import, remove the code. There is no switch that hides one kind of warning in a build: a switch hides the next true fault too.
+- **Each warning has a local fix that states the intent.** Remove the write, remove the variable, name it `_`, remove the import, remove the code.
+- **Resolve policy at the source file.** The same EditorConfig reader serves the formatter and checker. `formula_diagnostic.A0001.severity` accepts `none`, `silent`, `suggestion`, `warning` and `error`. `unset` restores the rule default. The four correctness warnings default to warning. Syntax suggestions are opt-in. The policy cannot suppress compiler errors.
+- **Match once.** The commands layer registers typed AST analysis from the migration module. The checker supplies the checked file and enabled rules. Reuse migration decisions for field shorthand, value type IDs and inferred arrays. A suggestion carries the source span and replacement. Checking never edits files. Explicit migration must still work when a suggestion has error severity.
+- **Preserve a discarded result only on request.** For a checked call statement in project source, E5087 can offer one blank target per result. Prefix the call without moving any source text. The CLI and language provider consume the same exact diagnostic edit. The CLI checks the edited program before it writes any files.
+- **Do not derive an E5087 edit from a polymorphic instance.** Its call target and result count are facts about that instance. Agreement among checked instances gives no proof about other arguments. Keep the error and omit the edit.
 - **`--warnings error` makes each warning fail the command.** It is for CI. It changes the exit code only, never the code that the compiler writes.
 - **Code that the project owns gets warnings; code that it does not own gets none**, as Cargo caps the lints of a crate of a registry. The project owns the root and each collection that `--collection` or `#collection` names. It does not own `base:`, `std:` and `formula:`, nor a collection that a pin of `--pins` verifies ([modules.md](modules.md), `pins.lex`): the hash of the pin fixes that source, and its user does not change it. Checking the folder of such a collection as the root shows its warnings, as any root does. Decided on 2026-12-10 by the owner; modus builds each of its modules as a root with its collections and no pin, so it sees the warnings of its library. The code of `base:`, `std:` and `formula:` holds no warning: the step `warnings` of `formulatool test` fails on one (decided on 2026-12-10: `formulatool check` runs no compiler, and the landing runs it before the compiler is built). It checks each folder of `library/` as a root, which gets warnings as any root does, with `src/driver`, `tools/formulatool`, the examples and the benchmarks, in 27 s. So a user never sees a warning that they cannot fix.
 - **Code that `#insert` writes, and each instance of a polymorphic procedure, get no warning in the first steps.** An `#if` on a type parameter can make a write dead in one instance and live in another, and the author of a generator cannot fix the code that it writes. A later step can report a warning that each instance has.
@@ -115,8 +148,8 @@ Status: **planned on 2026-12-09 (the owner asked for warnings); steps 1 to 4 bui
 Decided on 2026-12-10, when steps 1 and 2 were built.
 
 - **One pass after the check of the bodies** (`check_warnings`, `src/checker/warnings.fm`), at the end of `check_program`. It runs on one thread, over the bodies of the procedures in the order of their symbols, and reads the AST that the check annotated. So the order of the warnings is the same for any count of threads, and a body that a worker checked and the main thread checked again gives one warning. Refused: a warning from the check of a body. A worker checks a copy of the program, and a body that leaves its wave is checked again on the main thread. So each warning would need a list of each worker, which the join keeps or drops.
-- **The check marks the bodies that a rule can warn about; the pass reads those only.** A rule whose fault the check meets marks the symbol of the body that it checks: `SYMBOL_MARK_STATEMENT_AFTER_END`, set by `body_mark_statement_after_end` at a `return`, `break`, `continue` or a call of `trap` or `panic` that a statement follows. The marks are bits of `Symbol_Info.marks`, one byte with `SYMBOL_MARK_WEAK_IMPORT`, so the record keeps its 216 bytes; three fields of their own made it 224 bytes, which each copy of a symbol moved (0.19 M instructions). A worker marks the symbol that it checks, which no other worker checks; a body that leaves its wave and keeps a mark only makes the pass read it. A mark also sets `Source_File.marked_bodies`, so with no mark in any file the pass reads no symbol. Refused: a walk of every statement of every body, the first form, which cost 6.9 M instructions on `check src/driver` (+0.40 %).
-- **A variable that nothing reads: its binding carries the mark.** `body_add_variable` binds a variable with `Scope_Binding.unread`; a parameter, a binding of a pattern and a local of the compiler come from `body_add_local`, with none. The lookup of a name has the binding in hand, so a read costs a test of one byte (`body_lookup_local`, and the check of a name in an expression). The first read clears it, but not the lookup of the target of an assignment (`Body_Checker.assignment_target`, for a name on the left of `=` or `+=`); a write through a reference (`for &v in values { v = 0 }`) reads the reference. The pop of a scope records each variable that kept the mark (`Local_Info.unread`, `Body_Checker.unread_variables`). At the end of a body that the check found with no error, `SYMBOL_MARK_UNREAD_VARIABLE` makes the pass read its locals. A lookup that only asks whether a name is a local counts as a read: it can hide a warning and never gives a wrong one. Refused: a mark in `Local_Info` at each lookup, which loaded the local each time (2.6 M instructions on `check src/driver`, where the byte of the binding costs 1.1 M); a walk of each body after the check, which reads each name again; and a mark only in the check of a name in an expression, which misses a name in a type, a capture or a constant.
+- **The check marks the bodies that a rule can warn about; the pass reads those only.** A rule whose fault the check meets marks the symbol of the body that it checks: `SYMBOL_MARK_STATEMENT_AFTER_END`, set by `body_mark_statement_after_end` at a `return`, `break`, `continue` or a call of `trap` or `panic` that a statement follows. The marks are bits of `Symbol_Info.marks`, one byte with `SYMBOL_MARK_WEAK_IMPORT`, so they add no space to the record. Separate fields once added eight bytes to each copy of a symbol (0.19 M instructions). A worker marks the symbol that it checks, which no other worker checks; a body that leaves its wave and keeps a mark only makes the pass read it. A mark also sets `Source_File.marked_bodies`, so with no mark in any file the pass reads no symbol. Refused: a walk of every statement of every body, the first form, which cost 6.9 M instructions on `check src/driver` (+0.40 %).
+- **A variable that nothing reads: its binding carries the mark.** `body_add_variable` binds a variable with `Scope_Binding.unread`; a parameter, a binding of a pattern and a local of the compiler come from `body_add_local`, with none. The lookup of a name has the binding in hand, so a read costs a test of one byte (`body_lookup_local`, and the check of a name in an expression). The first read clears it, but not the lookup of the target of an assignment (`Body_Checker.assignment_target`, for a name on the left of `=` or `+=`); a write through a reference (`for &v in values { v = 0 }`) reads the reference. The pop of a scope records each variable that kept the mark (`.Unread` in `Local_Info.flags`, `Body_Checker.unread_variables`). At the end of a body that the check found with no error, `SYMBOL_MARK_UNREAD_VARIABLE` makes the pass read its locals. A lookup that only asks whether a name is a local counts as a read: it can hide a warning and never gives a wrong one. Refused: a mark in `Local_Info` at each lookup, which loaded the local each time (2.6 M instructions on `check src/driver`, where the byte of the binding costs 1.1 M); a walk of each body after the check, which reads each name again; and a mark only in the check of a name in an expression, which misses a name in a type, a capture or a constant.
 - **An unused import: `lookup_import` marks each import that it resolves** (`Import_Binding.used`, an atomic store: workers resolve names at the same time). The pass reads the imports of the files of the user. For an import with no mark, it reads the tokens of the file, then the symbols of the imported module for an `@(init)` procedure.
 - **The check does not read a branch that an `#if` skips**, so that branch reads no variable and no import. The check marks a body with such a branch (`SYMBOL_MARK_SKIPPED_BRANCH`), and the warning of a variable there needs a body whose tokens hold its name once. An import with no mark is used when a token of its file names it before a `.`. These rules read the text, not the names: a token that names another thing with the same name hides the warning.
 - **The cost of the three rules**, measured on 2026-12-10 on `check src/driver` with `--threads 1`, against the same compiler with no rule and with the rules one at a time removed: +2.72 M instructions (+0.16 %). The code after `return` takes 0.21 M (the tests at each `return`, `break`, `continue` and call of `trap` or `panic`), an unused import 0.27 M (0.08 M in `lookup_import`, and the tokens of the four files whose import only a skipped `#if` reads), a variable that nothing reads 1.99 M (1.1 M in the 412,840 lookups of a local, about 3 instructions each, the rest at the push and the pop of each binding and at the target of each assignment); 0.25 M is shared. That is less than half of one walk of the statement lists, the first form of the code after `return` (6.9 M). Before this measure the rules cost 4.67 M: a mark in each local, three fields that grew the record of a symbol, and a pass that read every symbol.
@@ -124,7 +157,7 @@ Decided on 2026-12-10, when steps 1 and 2 were built.
 - **The code that gets no warning**: a module of the collections `base`, `std` and `formula`, a module of a collection that a pin verified (`Collection_Entry.pin_verified`), a file that `#insert` or `#for` wrote, and an instance of a polymorphic procedure. A program that checks a folder of `library/` or of a pinned collection as its root gets the warnings of that folder, as any root does.
 - **A command that succeeds names its warnings** on its last line: `✓ Built build/net  5.7 MiB  in 0.32 s  ·  1 warning`, or in plain text `Built build/net (5.7 MiB) in 0.32 s, 1 warning`. JSON counts them in its result, as it counts the errors.
 - **With `--warnings error`, a warning fails `build` and `check`.** The build writes its output as before. The command ends with `✗ 1 warning in src/net  ·  failed by --warnings error`, or `1 warning in src/net: failed by --warnings error` in plain text, and its exit code is 1. Other commands take no such flag: `run` shows the warnings and runs the program, and a test names each warning that it expects.
-- **A build with a warning writes no entry in the cache of outputs**, so each build of it shows its warnings again. Refused: the warnings kept in the cache next to the output, a second record of the diagnostics to keep true.
+- **A build with diagnostics writes no entry in the cache of outputs**, so each build of it shows its diagnostics again. Refused: the warnings kept in the cache next to the output, a second record of the diagnostics to keep true.
 - **A test file with warnings and no error** compares its warnings with its `expected-warning` annotations, then runs its patterns and its tests: a program with a warning builds and runs. A file whose check fails compares its errors and its warnings with all its annotations and runs no test, as before.
 
 ### The warnings

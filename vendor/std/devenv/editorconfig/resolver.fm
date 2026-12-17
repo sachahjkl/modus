@@ -1,0 +1,117 @@
+#module editorconfig
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:sort"
+#import "std:strings"
+
+@(private = "file")
+Directory_Configuration :: struct {
+	directory:     string,
+	configuration: Configuration,
+}
+
+// Start with a zero value. Use one cache on the calling thread for the whole run.
+// Keep the cache at the same address until destroy.
+Cache :: struct {
+	arena:       memory.Growing_Arena,
+	scratch:     memory.Growing_Arena,
+	directories: collections.Array(Directory_Configuration),
+	working_directory: string,
+	initialized:       bool,
+}
+
+// Releases the cache and invalidates strings returned by resolve.
+destroy :: proc(cache: ^Cache) {
+	if !cache.initialized do return
+	collections.destroy(&cache.directories)
+	memory.growing_arena_destroy(&cache.scratch)
+	memory.growing_arena_destroy(&cache.arena)
+	cache^ = {}
+}
+
+@(private = "file")
+compare_directories :: proc "contextless" (left, right: Directory_Configuration) -> int {
+	return strings.compare(left.directory, right.directory)
+}
+
+@(private = "file")
+configuration_at :: proc(cache: ^Cache, directory: string, scratch: Allocator) -> Configuration {
+	entries      := collections.to_slice(&cache.directories)
+	index, found := sort.binary_search(entries, Directory_Configuration {directory = directory}, compare_directories)
+	if found do return entries[index].configuration
+	allocator := memory.growing_arena_allocator(&cache.arena)
+	// Pass an explicit slice because the seed does not pack variadic arguments.
+	filename, join_error := strings.join({strings.trim_suffix(directory, "/"), ".editorconfig"}, "/", scratch)
+	if join_error != .None do return {}
+
+	configuration: Configuration
+	if data, read_error := os.read_entire_file(filename, allocator); read_error == .None {
+		configuration = parse(transmute(string) data, allocator)
+	}
+	saved, clone_error := strings.clone(directory, allocator)
+	if clone_error != .None do return configuration
+	entry := Directory_Configuration {directory = saved, configuration = configuration}
+	_      = collections.insert(&cache.directories, index, entry)
+	return configuration
+}
+
+// Returns the effective properties for file_path. The last matching value wins.
+// The result contains each key once and omits keys whose last value is unset.
+// The slice uses allocator. Its strings belong to cache and remain valid until destroy.
+resolve :: proc(cache: ^Cache, file_path: string, allocator: Allocator = context.allocator) -> []Property {
+	if file_path == "" do return nil
+	if !cache.initialized {
+		cache.arena       = memory.growing_arena_make(os.page_allocator())
+		cache.scratch     = memory.growing_arena_make(os.page_allocator())
+		cache_allocator  := memory.growing_arena_allocator(&cache.arena)
+		cache.directories = collections.array_make(Directory_Configuration, 0, cache_allocator)
+		cache.working_directory, _ = os.working_directory(cache_allocator)
+		cache.initialized = true
+	}
+
+	scratch := memory.growing_arena_allocator(&cache.scratch)
+	defer memory.growing_arena_clear(&cache.scratch)
+	input := file_path
+	if !path.is_absolute(input) {
+		if cache.working_directory == "" do return nil
+		input = strings.join({cache.working_directory, input}, "/", scratch) or_else ""
+		if input == "" do return nil
+	}
+	absolute, absolute_error := os.absolute_path(input, scratch)
+	if absolute_error != .None do return nil
+	directory  := path.parent(absolute)
+	seen       := collections.array_make(string, 0, scratch)
+	properties := collections.array_make(Property, 0, allocator)
+
+	// Walk toward the root so a nested root declaration can stop discovery immediately.
+	for len(directory) < len(absolute) {
+		configuration := configuration_at(cache, directory, scratch)
+		relative_path := strings.trim_prefix(absolute[len(directory):], "/")
+		matching      := matching_properties(configuration, relative_path, scratch)
+
+		for index := len(matching) - 1; index >= 0; index -= 1 {
+			property := matching[index]
+			keys     := collections.to_slice(&seen)
+			position, found := sort.binary_search(keys, property.key, strings.compare)
+			if found do continue
+			if collections.insert(&seen, position, property.key) != .None {
+				collections.destroy(&properties)
+				return nil
+			}
+			if strings.ascii_equal_fold(property.value, "unset") do continue
+			if collections.append(&properties, property) != .None {
+				collections.destroy(&properties)
+				return nil
+			}
+		}
+
+		parent := path.parent(directory)
+		if configuration.root || parent == directory do break
+		directory = parent
+	}
+
+	return collections.to_slice(&properties)
+}

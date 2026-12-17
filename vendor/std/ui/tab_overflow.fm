@@ -1,0 +1,152 @@
+#module ui
+
+#import "std:media/icons"
+#import "std:memory"
+
+Tab_Option :: struct {
+	label: string,
+	icon:  icons.Mask,
+}
+
+TAB_OVERFLOW_WIDTH :: 28
+
+@(private)
+TAB_PADDING :: 4
+
+@(private)
+tab_label_width :: proc(state: ^Context, item: Tab_Option) -> int {
+	return text_width(item.label, state.face, state.glyph_cache) + 2 * TAB_PADDING
+}
+
+@(private)
+paint_overflow_tab :: proc(state: ^Context, id: int, bounds: Rect, item: Tab_Option, selected: bool) {
+	if state.renderer == nil do return
+	ink := state.theme.modal_border if selected else state.theme.muted
+	if selected && state.focus == id do fill(state, bounds, state.theme.selection)
+	width := tab_label_width(state, item)
+	side  := mask_width(state, item.icon)
+	mark  := side + 5 if side > 0 else 0
+	if width + mark > bounds.right - bounds.left do mark = 0
+	left := bounds.left + max(TAB_PADDING, (bounds.right - bounds.left - width + 2 * TAB_PADDING - mark) / 2)
+	top  := bounds.top + 6
+	line := top + line_height(state.face)
+	if mark > 0 {
+		paint_icon(state, {left, bounds.top, left + side, bounds.bottom}, item.icon, ink)
+		left += mark
+	}
+	paint_text(state, {left, top, bounds.right - TAB_PADDING, min(line, bounds.bottom)}, left, top, item.label, ink)
+	if selected do fill(state, { bounds.left, bounds.bottom - 2, bounds.right, bounds.bottom }, state.theme.accent)
+}
+
+// Keep the selected tab visible when its label fits beside the overflow button.
+// Arrows, Home and End on the strip address the full list, including hidden tabs.
+// Use a separate focus ID for the overflow button. Down, Enter or Space opens it.
+tabs_overflow :: proc(state: ^Context, id, overflow_id: int, bounds: Rect, items: []Tab_Option, selected: ^int) -> bool {
+	width := bounds.right - bounds.left
+	if len(items) == 0 || width <= 0 || bounds.bottom <= bounds.top do return false
+	previous      := selected^
+	current       := min(max(previous, 0), len(items) - 1)
+	widest, total := 0, 0
+
+	for item in items {
+		label_width := tab_label_width(state, item)
+		widest       = max(widest, label_width)
+		total       += label_width
+	}
+
+	equal    := widest <= width / len(items)
+	overflow := total > width
+	tab_end  := bounds.right - min(width, TAB_OVERFLOW_WIDTH) if overflow else bounds.right
+	used_end := bounds.right if equal else bounds.left + total
+	pinned   := current
+	prefix   := len(items)
+	if overflow {
+		used_end = bounds.left + tab_label_width(state, items[current])
+		if used_end > tab_end {
+			used_end = bounds.left
+			pinned   = -1
+		}
+		prefix = 0
+
+		for item, index in items {
+			if pinned < 0 do break
+			next_end := used_end + (0 if index == pinned else tab_label_width(state, item))
+			if next_end > tab_end do break
+			used_end = next_end
+			prefix  += 1
+		}
+	}
+
+	over     := register_control(state, id, {bounds.left, bounds.top, used_end, bounds.bottom}, false)
+	released := over && state.active == id && available(state) && state.event.kind == .Release
+	if released {
+		state.consumed = true
+	} else if state.focus == id && available(state) && state.event.kind == .Key_Down && state.event.modifiers == {} {
+		switch state.event.key {
+		case .Left: selected^ = (current + len(items) - 1) % len(items)
+		case .Right: selected^ = (current + 1) % len(items)
+		case .Home: selected^ = 0
+		case .End: selected^ = len(items) - 1
+		case:
+		}
+		if selected^ != previous do state.consumed = true
+	}
+
+	left := bounds.left
+
+	for item, index in items {
+		if index >= prefix && index != pinned do continue
+		right := bounds.left + (index + 1) * width / len(items) if equal else left + tab_label_width(state, item)
+		area  := Rect {left, bounds.top, right, bounds.bottom}
+		if released && contains(area, state.x, state.y) do selected^ = index
+		paint_overflow_tab(state, id, area, item, selected^ == index)
+		left = right
+	}
+
+	if overflow {
+		button      := Rect {tab_end, bounds.top, bounds.right, bounds.bottom}
+		over_button := register_control(state, overflow_id, button, false)
+		opened      := state.popup == overflow_id
+		frame_control(state, overflow_id, button, over_button || opened, false)
+		icon(state, button, .More)
+		if overflow_id > 0 && !opened && (activate(state, overflow_id, over_button) || (state.focus == overflow_id && shortcut(state, .Down))) {
+			state.popup       = overflow_id
+			state.popup_index = 0
+		}
+		if overflow_id > 0 && state.popup == overflow_id {
+			choice := overflow_tab_choice(state, button, items, prefix, pinned, widest + 16)
+			if choice >= 0 do selected^ = choice
+		}
+	}
+
+	return selected^ != previous
+}
+
+@(private)
+overflow_tab_choice :: proc(state: ^Context, button: Rect, items: []Tab_Option, prefix, pinned, width: int) -> int {
+	count := len(items) - prefix - (1 if pinned >= prefix else 0)
+	local: [16]string
+	labels := local[:min(count, len(local))]
+	if count > len(local) {
+		labels = memory.make_slice(string, count, state.allocator) or {
+			state.error = .Out_Of_Memory
+			return -1
+		}
+	}
+	defer if count > len(local) do memory.free_slice(labels, state.allocator)
+	slot := 0
+
+	for index in prefix..<len(items) {
+		if index == pinned do continue
+		labels[slot] = items[index].label
+		slot        += 1
+	}
+
+	panel_width := min(width, state.viewport_width) if state.viewport_width > 0 else width
+	view_right  := min(button.right, state.viewport_width) if state.viewport_width > 0 else button.right
+	left        := max(0, view_right - panel_width)
+	choice      := popup_items(state, {left, button.top, left + panel_width, button.bottom}, labels)
+	if choice < 0 do return -1
+	index := prefix + choice
+	return index + (1 if pinned >= prefix && index >= pinned else 0)
+}

@@ -1,0 +1,23 @@
+#+build !linux !windows
+#module allocators
+
+#import "base:target"
+#import "std:sys/modus"
+
+@(private)
+platform_memory_allocate :: proc(size: int) -> (bytes: []u8, ok: bool) {
+	#if target.OS == .Modus {
+		return modus.memory_allocate(size)
+	}
+	_ = size
+	return nil, false
+}
+
+@(private)
+platform_memory_free :: proc(bytes: []u8) -> bool {
+	#if target.OS == .Modus {
+		return modus.memory_free(bytes)
+	}
+	_ = bytes
+	return false
+}

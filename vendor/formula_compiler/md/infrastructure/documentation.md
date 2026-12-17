@@ -2,6 +2,12 @@
 
 ## Purpose
 
+The root README keeps the introduction and instructions in plain Markdown.
+Only the facts between the two markers come from the tool. They come from the same
+module discovery and published measurements as the reference and the site.
+The check compares bytes without running a benchmark or reading the host clock.
+This keeps a release snapshot reproducible even when the checkout has moved on.
+
 The documentation system turns compiler facts and plain `//` comments into a static HTML reference site and verifies that every documented example and symbol link stays true. The compiler is the single source of truth: no second parser reads `.fm` files.
 
 ## Doc comments
@@ -28,7 +34,7 @@ The documentation system turns compiler facts and plain `//` comments into a sta
   - `union` declarations add `size`, `align`, and `variants` (`type`, `doc`).
   - `proc` declarations add `call_form`, `params` (`name`, `type`, `default`), and `results` (`name`, `type`).
 - **`formula tokens <file>`** runs the real lexer (`lex`) plus exact comment scanning over the gaps between tokens, and writes deterministic JSON spans (`{"tokens":[{"k":"kw","s":0,"e":6},...]}`) with classes `kw`, `dir`, `ty`, `fn`, `lit`, `op`, `cm`, `ident`, `punct`.
-- **Determinism.** Both `clang` and `chibicc` builds produce identical bytes for `formula docs` and `formula tokens`.
+- **Determinism.** A build gives the same bytes for the same inputs: `formula docs` and `formula tokens` do not depend on the schedule or the thread count.
 
 ## Static site and reference generator (`tools/formulatool/src/commands/site_cmd.fm`, `tools/formulatool/src/commands/docs_cmd.fm`)
 
@@ -36,7 +42,7 @@ The documentation system turns compiler facts and plain `//` comments into a sta
 - **Two layouts, one archival paper identity (`site/style.css`):**
   - **Presentation layout (`.layout-presentation`):** single-column `.page` for the home page (`index.html`), with the sticky top bar (`.bar`), site-wide search, and consistent footer (`.foot`). Its download section also shows what the newest version changed ("The changelog page"), and its player plays `site/demo.cast`, a recording of the real compiler ("The recording of the home page").
   - **Three-column documentation layout (`.layout-documentation`):** shared by Guide, Reference (`/ref/`), and Notes (`/notes/`):
-    - **Top bar (`.bar`):** sticky header with logo, `Formula`, primary links (`Guide`, `Reference`, `Benchmarks`, `Notes`, `Changelog`, `Sources`, `SKILL.md`), site-wide `/` search input, and a native `<details class="bar-menu">` mobile drawer under `720px`. The bar keeps one row: when its links do not fit on one row, whatever the width, `site/nav.js` sets `.bar-compact` and the bar shows the drawer menu of narrow screens. The test reads the bar itself (an item of the row whose middle is off the middle of the first item), at load, when the fonts are ready, and at each change of the width of the bar (a `ResizeObserver`), so a new link needs no new breakpoint. The class needs `::details-content`, which keeps the left tree visible while the menu is closed; with no script, or without that selector, the bar wraps. `--bar-offset` is the real height of the bar, which `nav.js` sets (`--bar-height`, `45px`, with no script); every anchor target has `scroll-margin-top: calc(var(--bar-offset) + 16px)`, the sticky outline sits under the bar, and the scroll-spy reads that margin.
+    - **Top bar (`.bar`):** sticky header with logo, `Formula`, direct links to Overview and Benchmarks, native Documentation and Project disclosures, site-wide `/` search input, and a native `<details class="bar-menu">` mobile drawer under `720px`. The bar keeps one row: when its links do not fit on one row, whatever the width, `site/nav.js` sets `.bar-compact` and the bar shows the drawer menu of narrow screens. The test reads the bar itself (an item of the row whose middle is off the middle of the first item), at load, when the fonts are ready, and at each change of the width of the bar (a `ResizeObserver`), so a new link needs no new breakpoint. The class needs `::details-content`, which keeps the left tree visible while the menu is closed; with no script, or without that selector, the bar wraps. `--bar-offset` is the real height of the bar, which `nav.js` sets (`--bar-height`, `45px`, with no script); every anchor target has `scroll-margin-top: calc(var(--bar-offset) + 16px)`, the sticky outline sits under the bar, and the scroll-spy reads that margin.
     - **Left sidebar (`.tree`, `256px` fixed at `>= 720px`):** hierarchical navigation tree with CSS tree lines (`ul.tree-lines`) highlighting the active branch via `:has([aria-current])`, listing Guide sections, Reference modules grouped under `base:` and `library/` with symbol counts and clickable parent-module group roots (`is_group_root` linking `std:crypto`, `std:compress`, `std:media/image` directly with their submodules), and Notes articles.
     - **Center column (`.text`):** `80ch` prose measure with full-width tables, code blocks, and SVG figures, breadcrumbs (`.crumbs`), and previous/next footer links (`.neighbours`).
     - **Right sidebar (`.outline`, `240px` sticky at `>= 1100px`):** native `<details class="outline">` ("On this page") showing grouped monospace symbols on Reference pages and the versions on the changelog page, with scroll-spy (`aria-current="location"`) in `site/nav.js`. Guide and Notes pages have no outline.
@@ -45,6 +51,34 @@ The documentation system turns compiler facts and plain `//` comments into a sta
   - `ref/<module>.html`: module overview, highlighted declarations with clickable cross-references and hover tooltips, struct field layout tables (name, type, offset, size, doc), reverse references ("Taken by", "Returned by", "Used in"), GitHub source links (`file#Lline`), and rendered examples.
 - **Unified search (`build/site/search-index.json` + `site/nav.js`):** indexes Guide sections, Notes pages, every Reference module and symbol, and each version of the changelog, so `/` search works from every page on the site.
 - **Addresses for search engines:** each page names one canonical address under `SITE_ADDRESS`, the form that the links of the site use (`guide/`, `ref/std/strings/`, `changelog`). GitHub Pages answers for the same page at `x.html`, `x` and `x/index.html`; without a canonical link, a search engine splits one page into several. `sitemap.xml` lists the same addresses, from the list that writes the pages, so a page cannot be written and left out of it. `robots.txt` names the sitemap. The home page carries `WebSite` structured data, which gives the name that a search engine shows for the site.
+
+## Home page examples
+
+Put a short introduction beside a set of runnable language examples. Use the
+paper layout around a dark code panel. Keep compiler facts below the examples.
+Use geometry once, as the example of typed reflection and compile-time execution.
+
+Keep complete programs in `site/examples/`. The home template marks their
+positions. The site generator renders the files with compiler tokens and
+publishes the original files for download. The docs check runs those same files
+and checks their exit status, including 21 for geometry. Keep code out of the
+home template so the published code cannot drift from the runnable examples.
+
+Without JavaScript, the example links jump to the full examples. With JavaScript,
+the links become tabs with arrow, Home and End navigation. Copy reads the rendered
+code, and the download link stays available if the clipboard is unavailable.
+
+## Diagnostic reference
+
+Keep Guide, Reference, Compiler Errors and Analyzers together under Documentation.
+Put Notes, Changelog, Sources and SKILL.md under Project. Use the same links in the
+mobile drawer. Opening a group must not change the measured width of the header.
+Keep keyboard access, current-page state and links that work without JavaScript.
+
+Use stable links at `analyzers/<ID>/`. The catalog and search must agree with
+`formula check --list-rules`. Reject missing or stale examples during generation.
+Each entry shows the tradeoff, before and after code, severity, configuration and
+whether a typed fix exists. Do not present a manual rewrite as an automatic fix.
 
 ## The changelog page
 

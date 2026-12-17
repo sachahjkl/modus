@@ -7,26 +7,30 @@
 
 opt_rotations_fold :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 	has_shift := false
-	for v in u32(0) ..< function.value_count {
+
+	for v in u32(0)..<function.value_count {
 		op := function.ops[v]
 		if op == .Shift_Left || op == .Shift_Right {
 			has_shift = true
 			break
 		}
 	}
+
 	if !has_shift do return false
 	changed := false
-	for blk in u32(0) ..< function.block_count {
+
+	for blk in u32(0)..<function.block_count {
 		list := &function.block_instructions[blk]
-		for k in u32(0) ..< list.count {
-			v := list.items[k]
+
+		for k in u32(0)..<list.count {
+			v  := list.items[k]
 			op := function.ops[v]
 			if op != .Bit_Or && op != .Bit_Xor do continue
 			kind := function.types[v]
 			if kind != .Unsigned_32 && kind != .Integer_64 do continue
 			width := ir_type_bits(kind)
-			a := ir_operand(function, Value_Id(function.operand_a[v]))
-			b := ir_operand(function, Value_Id(function.operand_b[v]))
+			a     := ir_operand(function, Value_Id(function.operand_a[v]))
+			b     := ir_operand(function, Value_Id(function.operand_b[v]))
 			if u32(a) >= function.value_count || u32(b) >= function.value_count do continue
 			aop := function.ops[a]
 			bop := function.ops[b]
@@ -54,14 +58,15 @@ opt_rotations_fold :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 			l_amt := function.constants[c_l]
 			if r_amt <= 0 || r_amt >= i64(width) || r_amt + l_amt != i64(width) do continue
 
-			function.ops[v] = .Rotate
+			function.ops[v]       = .Rotate
 			function.operand_a[v] = u32(x_r)
 			function.operand_b[v] = u32(c_r)
 			function.operand_c[v] = width
-			function.flags[v] = 0
+			function.flags[v]     = 0
 			changed = true
 		}
 	}
+
 	return changed
 }
 
@@ -69,16 +74,16 @@ opt_rotations_fold :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 // 5. Dominator Global Value Numbering (GVN)
 // ============================================================================
 
-GVN_BUCKETS          :: 2048
-GVN_INIT_BUCKETS     :: u32(64)
-GVN_MIN_VALUES       :: u32(4)
+GVN_BUCKETS :: 2048
+GVN_INIT_BUCKETS :: u32(64)
+GVN_MIN_VALUES :: u32(4)
 GVN_LOAD_FACTOR_MULT :: u32(4)
-GVN_MAX_PROBES       :: u32(16)
-FNV1A_PRIME_64       :: u64(1099511628211)
-FNV1A_PRIME_32       :: u64(16777619)
-GVN_FLAGS_MIX        :: u64(31)
-ADDR_FOLD_MAX_STEPS  :: 4
-SIB_MAX_SHIFT        :: i64(3)
+GVN_MAX_PROBES :: u32(16)
+FNV1A_PRIME_64 :: u64(1099511628211)
+FNV1A_PRIME_32 :: u64(16777619)
+GVN_FLAGS_MIX :: u64(31)
+ADDR_FOLD_MAX_STEPS :: 4
+SIB_MAX_SHIFT :: i64(3)
 
 Gvn_Entry :: struct {
 	hash:  u64,
@@ -92,10 +97,10 @@ gvn_hash_inst :: proc(function: ^Ir_Function, v: Value_Id) -> (hash: u64, ok: bo
 	if op == .Nop || op == .Phi || op == .Constant || op == .Slot || op == .Load || op == .Vector_Load || ir_has_effect(function, v) {
 		return 0, false
 	}
-	h := u64(op) * FNV1A_PRIME_64 + u64(function.types[v]) * FNV1A_PRIME_32 + u64(function.flags[v]) * GVN_FLAGS_MIX
-	a := function.operand_a[v]
-	b := function.operand_b[v]
-	c := function.operand_c[v]
+	h    := u64(op) * FNV1A_PRIME_64 + u64(function.types[v]) * FNV1A_PRIME_32 + u64(function.flags[v]) * GVN_FLAGS_MIX
+	a    := function.operand_a[v]
+	b    := function.operand_b[v]
+	c    := function.operand_c[v]
 	info := ir_op_info(op)
 	if info.field_a == .Value && Value_Id(a) != NO_VALUE do a = u32(ir_operand(function, Value_Id(a)))
 	if info.field_b == .Value && Value_Id(b) != NO_VALUE do b = u32(ir_operand(function, Value_Id(b)))
@@ -114,12 +119,12 @@ gvn_inst_equal :: proc(function: ^Ir_Function, x: Value_Id, y: Value_Id) -> bool
 		return false
 	}
 	info := ir_op_info(function.ops[x])
-	xa := u32(ir_operand(function, Value_Id(function.operand_a[x]))) if info.field_a == .Value else function.operand_a[x]
-	xb := u32(ir_operand(function, Value_Id(function.operand_b[x]))) if info.field_b == .Value else function.operand_b[x]
-	xc := u32(ir_operand(function, Value_Id(function.operand_c[x]))) if info.field_c == .Value else function.operand_c[x]
-	ya := u32(ir_operand(function, Value_Id(function.operand_a[y]))) if info.field_a == .Value else function.operand_a[y]
-	yb := u32(ir_operand(function, Value_Id(function.operand_b[y]))) if info.field_b == .Value else function.operand_b[y]
-	yc := u32(ir_operand(function, Value_Id(function.operand_c[y]))) if info.field_c == .Value else function.operand_c[y]
+	xa   := u32(ir_operand(function, Value_Id(function.operand_a[x]))) if info.field_a == .Value else function.operand_a[x]
+	xb   := u32(ir_operand(function, Value_Id(function.operand_b[x]))) if info.field_b == .Value else function.operand_b[x]
+	xc   := u32(ir_operand(function, Value_Id(function.operand_c[x]))) if info.field_c == .Value else function.operand_c[x]
+	ya   := u32(ir_operand(function, Value_Id(function.operand_a[y]))) if info.field_a == .Value else function.operand_a[y]
+	yb   := u32(ir_operand(function, Value_Id(function.operand_b[y]))) if info.field_b == .Value else function.operand_b[y]
+	yc   := u32(ir_operand(function, Value_Id(function.operand_c[y]))) if info.field_c == .Value else function.operand_c[y]
 	if (info.flags & IR_OP_COMMUTATIVE) != 0 {
 		if xa > xb { t := xa; xa = xb; xb = t }
 		if ya > yb { t := ya; ya = yb; yb = t }
@@ -130,10 +135,12 @@ gvn_inst_equal :: proc(function: ^Ir_Function, x: Value_Id, y: Value_Id) -> bool
 opt_values_number :: proc(function: #no_alias ^Ir_Function, cfg: #no_alias ^Ir_Cfg) -> bool #no_bounds_check {
 	if function.value_count < GVN_MIN_VALUES do return false
 	buckets := GVN_INIT_BUCKETS
+
 	for buckets < GVN_BUCKETS && buckets < function.value_count * GVN_LOAD_FACTOR_MULT {
 		buckets *= 2
 	}
-	mask := u64(buckets - 1)
+
+	mask     := u64(buckets - 1)
 	gvn_mark := memory.arena_mark(function.arena)
 	defer memory.arena_reset(function.arena, gvn_mark)
 	raw_tbl, ok := memory.arena_allocate_bytes(function.arena, int(buckets) * size_of(Gvn_Entry), align_of(Gvn_Entry))
@@ -145,19 +152,20 @@ opt_values_number :: proc(function: #no_alias ^Ir_Function, cfg: #no_alias ^Ir_C
 	if #unlikely(!numbered) do return false
 	changed := false
 
-	for r in u32(0) ..< cfg.reachable_count {
-		blk := cfg.order[r]
+	for r in u32(0)..<cfg.reachable_count {
+		blk  := cfg.order[r]
 		list := &function.block_instructions[blk]
-		for k in u32(0) ..< list.count {
-			v := list.items[k]
-			h, hok := gvn_hash_inst(function, v)
-			if !hok do continue
-			slot := u32(h & mask)
-			found := NO_VALUE
+
+		for k in u32(0)..<list.count {
+			v         := list.items[k]
+			h         := gvn_hash_inst(function, v) or_continue
+			slot      := u32(h & mask)
+			found     := NO_VALUE
 			insert_at := IR_NO_INDEX
-			for probe in u32(0) ..< GVN_MAX_PROBES {
+
+			for probe in u32(0)..<GVN_MAX_PROBES {
 				idx := (slot + probe) & u32(mask)
-				e := &table[idx]
+				e   := &table[idx]
 				if !e.used {
 					if insert_at == IR_NO_INDEX do insert_at = idx
 					break
@@ -170,14 +178,16 @@ opt_values_number :: proc(function: #no_alias ^Ir_Function, cfg: #no_alias ^Ir_C
 					insert_at = idx
 				}
 			}
+
 			if found != NO_VALUE {
 				ir_replace_with(function, v, found)
 				changed = true
 			} else if insert_at != IR_NO_INDEX {
-				table[insert_at] = Gvn_Entry{hash = h, value = v, block = blk, used = true}
+				table[insert_at] = Gvn_Entry {hash = h, value = v, block = blk, used = true}
 			}
 		}
 	}
+
 	if changed do ir_resolve_operands(function)
 	return changed
 }
@@ -186,17 +196,91 @@ opt_values_number :: proc(function: #no_alias ^Ir_Function, cfg: #no_alias ^Ir_C
 // 6. Address & SIB Folding (`[base + index * scale + disp]`)
 // ============================================================================
 
+@(private = "file")
+fold_big_endian_load :: proc(function: ^Ir_Function, block: Block_Id, position: u32) -> bool #no_bounds_check {
+	list := &function.block_instructions[block]
+	root := list.items[position]
+	if function.types[root] != .Unsigned_32 || list.count > 256 do return false
+	current := root
+	last    := NO_VALUE
+	first   := NO_VALUE
+	loads: [4]Value_Id
+
+	for lane in u32(0)..<4 {
+		part := current
+		if lane != 3 {
+			if function.ops[current] != .Bit_Or || function.types[current] != .Unsigned_32 do return false
+			part    = ir_operand(function, Value_Id(function.operand_b[current]))
+			current = ir_operand(function, Value_Id(function.operand_a[current]))
+		}
+		if lane != 0 {
+			if function.ops[part] != .Shift_Left || function.types[part] != .Unsigned_32 || function.operand_c[part] != 32 do return false
+			amount := ir_operand(function, Value_Id(function.operand_b[part]))
+			if !ir_is_constant(function, amount) || function.constants[amount] != i64(lane * 8) do return false
+			part = ir_operand(function, Value_Id(function.operand_a[part]))
+		}
+		if function.ops[part] != .Convert || function.types[part] != .Unsigned_32 || function.flags[part] != 0 do return false
+		load := ir_operand(function, Value_Id(function.operand_a[part]))
+		if function.ops[load] != .Load || function.types[load] != .Unsigned_8 || function.blocks[load] != block do return false
+		if (function.flags[load] & ~(ADDRESS_SCALE_MASK << ADDRESS_SCALE_SHIFT)) != 0 do return false
+		if lane == 0 do last = load
+		if function.operand_a[load] != function.operand_a[last] || function.operand_c[load] != function.operand_c[last] ||
+		function.flags[load] != function.flags[last] || function.constants[load] != function.constants[last] - i64(lane) do return false
+		loads[lane] = load
+		first       = load
+	}
+
+	// All four reads must lie in the same interval without observable work.
+	found := u32(0)
+
+	for index := position; index > 0; {
+		index -= 1
+		value := list.items[index]
+		#partial switch function.ops[value] {
+		case .Load:
+			if (function.flags[value] & FLAG_VOLATILE) != 0 do return false
+			if value != loads[found] do return false
+			found += 1
+		case .Nop, .Add, .Convert, .Shift_Left, .Bit_Or:
+		case: return false
+		}
+		if found == 4 do break
+	}
+
+	if found != 4 do return false
+
+	word := ir_value_new(function, .Load, .Unsigned_32, block)
+	function.operand_a[word] = function.operand_a[first]
+	function.operand_c[word] = function.operand_c[first]
+	function.flags[word]     = function.flags[first]
+	function.constants[word] = function.constants[first]
+	ir_insert_before(function, block, position, word)
+	function.ops[root]       = .Byte_Swap
+	function.operand_a[root] = u32(word)
+	function.operand_b[root] = u32(NO_VALUE)
+	function.operand_c[root] = 32
+	function.flags[root]     = 0
+	return true
+}
+
 opt_addresses_fold :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 	changed := false
-	for blk in u32(0) ..< function.block_count {
+
+	for blk in u32(0)..<function.block_count {
 		list := &function.block_instructions[blk]
-		for k in u32(0) ..< list.count {
-			v := list.items[k]
+
+		for k := u32(0); k < list.count; k += 1 {
+			v  := list.items[k]
 			op := function.ops[v]
+			if op == .Bit_Or && k >= 13 && fold_big_endian_load(function, Block_Id(blk), k) {
+				changed = true
+				k      += 1
+				continue
+			}
 			if op != .Load && op != .Store && op != .Vector_Load && op != .Vector_Store do continue
 
 			// Fold constant additions into displacement and scaled indices into SIB `(c, scale)`.
-			for _ in 0 ..< ADDR_FOLD_MAX_STEPS {
+			for _ in 0..<ADDR_FOLD_MAX_STEPS {
 				base := ir_operand(function, Value_Id(function.operand_a[v]))
 				if u32(base) >= function.value_count || function.ops[base] != .Add do break
 				a := ir_operand(function, Value_Id(function.operand_a[base]))
@@ -212,22 +296,22 @@ opt_addresses_fold :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 				}
 				// Fold `[base + index * scale]` when no index is folded yet.
 				if Value_Id(function.operand_c[v]) == NO_VALUE {
-					idx := NO_VALUE
-					scale := u8(0)
+					idx      := NO_VALUE
+					scale    := u8(0)
 					new_base := NO_VALUE
 					// Check `b` as `idx << shift` (shift 1..3) or `a` as `idx << shift`.
 					if u32(b) < function.value_count && function.ops[b] == .Shift_Left && ir_is_constant(function, ir_operand(function, Value_Id(function.operand_b[b]))) {
 						sh := function.constants[ir_operand(function, Value_Id(function.operand_b[b]))]
 						if sh >= 1 && sh <= SIB_MAX_SHIFT {
-							idx = ir_operand(function, Value_Id(function.operand_a[b]))
-							scale = u8(sh)
+							idx      = ir_operand(function, Value_Id(function.operand_a[b]))
+							scale    = u8(sh)
 							new_base = a
 						}
 					} else if u32(a) < function.value_count && function.ops[a] == .Shift_Left && ir_is_constant(function, ir_operand(function, Value_Id(function.operand_b[a]))) {
 						sh := function.constants[ir_operand(function, Value_Id(function.operand_b[a]))]
 						if sh >= 1 && sh <= SIB_MAX_SHIFT {
-							idx = ir_operand(function, Value_Id(function.operand_a[a]))
-							scale = u8(sh)
+							idx      = ir_operand(function, Value_Id(function.operand_a[a]))
+							scale    = u8(sh)
 							new_base = b
 						}
 					}
@@ -237,12 +321,12 @@ opt_addresses_fold :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 						is_byte_op := ir_type_size(function.types[v]) == 1 || (op == .Store && ir_type_size(function.types[ir_operand(function, Value_Id(function.operand_b[v]))]) == 1)
 						// A `Phi` base is a pointer that a merge of paths gives, such as an inlined allocation that is nil on failure.
 						if u32(a) < function.value_count && !ir_is_constant(function, b) && (function.ops[a] == .Slot || (is_byte_op && (function.ops[a] == .Global_Address || function.ops[a] == .Load || function.ops[a] == .Parameter || function.ops[a] == .Phi))) {
-							idx = b
-							scale = 0
+							idx      = b
+							scale    = 0
 							new_base = a
 						} else if u32(b) < function.value_count && !ir_is_constant(function, a) && (function.ops[b] == .Slot || (is_byte_op && (function.ops[b] == .Global_Address || function.ops[b] == .Load || function.ops[b] == .Parameter || function.ops[b] == .Phi))) {
-							idx = a
-							scale = 0
+							idx      = a
+							scale    = 0
 							new_base = b
 						}
 					}
@@ -253,7 +337,7 @@ opt_addresses_fold :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 							ib := ir_operand(function, Value_Id(function.operand_b[idx]))
 							if ir_is_constant(function, ib) {
 								extra_disp := function.constants[ib] << scale
-								sum_disp := function.constants[v] + extra_disp
+								sum_disp   := function.constants[v] + extra_disp
 								if sum_disp >= -IR_MAX_DISP && sum_disp <= IR_MAX_DISP {
 									idx = ia
 									function.constants[v] = sum_disp
@@ -262,7 +346,7 @@ opt_addresses_fold :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 						}
 						function.operand_a[v] = u32(new_base)
 						function.operand_c[v] = u32(idx)
-						function.flags[v] = (function.flags[v] & ~(ADDRESS_SCALE_MASK << ADDRESS_SCALE_SHIFT)) | (scale << ADDRESS_SCALE_SHIFT)
+						function.flags[v]     = (function.flags[v] & ~(ADDRESS_SCALE_MASK << ADDRESS_SCALE_SHIFT)) | (scale << ADDRESS_SCALE_SHIFT)
 						changed = true
 						continue
 					}
@@ -272,14 +356,14 @@ opt_addresses_fold :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 
 			// Also fold `index = x + const` when index is already folded!
 			if Value_Id(function.operand_c[v]) != NO_VALUE {
-				idx := ir_operand(function, Value_Id(function.operand_c[v]))
+				idx   := ir_operand(function, Value_Id(function.operand_c[v]))
 				scale := (function.flags[v] >> ADDRESS_SCALE_SHIFT) & ADDRESS_SCALE_MASK
 				if u32(idx) < function.value_count && function.ops[idx] == .Add {
 					ia := ir_operand(function, Value_Id(function.operand_a[idx]))
 					ib := ir_operand(function, Value_Id(function.operand_b[idx]))
 					if ir_is_constant(function, ib) {
 						extra_disp := function.constants[ib] << scale
-						sum_disp := function.constants[v] + extra_disp
+						sum_disp   := function.constants[v] + extra_disp
 						if sum_disp >= -IR_MAX_DISP && sum_disp <= IR_MAX_DISP {
 							function.operand_c[v] = u32(ia)
 							function.constants[v] = sum_disp
@@ -290,5 +374,6 @@ opt_addresses_fold :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
 			}
 		}
 	}
+
 	return changed
 }

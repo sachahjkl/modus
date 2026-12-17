@@ -6,12 +6,12 @@
 #import "std:memory"
 
 SSH_AGENTC_REQUEST_IDENTITIES :: u8(11)
-SSH_AGENT_IDENTITIES_ANSWER     :: u8(12)
-SSH_AGENTC_SIGN_REQUEST         :: u8(13)
-SSH_AGENT_SIGN_RESPONSE         :: u8(14)
+SSH_AGENT_IDENTITIES_ANSWER :: u8(12)
+SSH_AGENTC_SIGN_REQUEST :: u8(13)
+SSH_AGENT_SIGN_RESPONSE :: u8(14)
 
-SSH_AGENT_RSA_SHA2_256          :: u32(0x02)
-SSH_AGENT_RSA_SHA2_512          :: u32(0x04)
+SSH_AGENT_RSA_SHA2_256 :: u32(0x02)
+SSH_AGENT_RSA_SHA2_512 :: u32(0x04)
 
 // Supported identity advertised by the local SSH agent (`ssh-ed25519` or `ssh-rsa`).
 Agent_Identity :: struct {
@@ -23,17 +23,17 @@ Agent_Identity :: struct {
 // Queries the SSH agent at `agent_path` (empty: the environment variable SSH_AUTH_SOCK, or the Windows named pipe)
 // and writes up to `len(out)` `ssh-ed25519` and `ssh-rsa` identities into `out`.
 agent_list_identities :: proc(out: []Agent_Identity, agent_path: string = "") -> (count: int, err: Error) {
-	req := [1]u8{SSH_AGENTC_REQUEST_IDENTITIES}
+	req := [1]u8 {SSH_AGENTC_REQUEST_IDENTITIES}
 	resp_buf: [16384]u8
 	resp := platform_agent_exchange(agent_path, req[:], resp_buf[:]) or aerr { return 0, aerr }
 	if len(resp) < 5 || resp[0] != SSH_AGENT_IDENTITIES_ANSWER do return 0, .Protocol_Error
 
-	r := wire_reader_make(resp[1:])
+	r     := wire_reader_make(resp[1:])
 	nkeys := wire_read_u32(&r) or { return 0, .Protocol_Error }
 
-	for _ in 0 ..< int(nkeys) {
+	for _ in 0..<int(nkeys) {
 		blob, bok := wire_read_bytes(&r)
-		_, cok := wire_read_bytes(&r) // comment
+		_, cok    := wire_read_bytes(&r) // comment
 		if !bok || !cok do break
 		if len(blob) == 0 || len(blob) > 1024 do continue
 		kr := wire_reader_make(blob)
@@ -47,7 +47,8 @@ agent_list_identities :: proc(out: []Agent_Identity, agent_path: string = "") ->
 			}
 		}
 	}
-	return count, .None
+
+	return count
 }
 
 // Backwards-compatible alias for listing agent identities.
@@ -58,19 +59,19 @@ agent_list_ed25519 :: agent_list_identities
 agent_sign :: proc(key_blob: []u8, data: []u8, sig_out: []u8, agent_path: string = "", flags: u32 = 0) -> (sig_blob: []u8, err: Error) {
 	req_buf: [4096]u8
 	w := wire_writer_make(req_buf[:])
-	_ = wire_write_u8(&w, SSH_AGENTC_SIGN_REQUEST)
-	_ = wire_write_bytes(&w, key_blob)
-	_ = wire_write_bytes(&w, data)
-	_ = wire_write_u32(&w, flags)
+	_  = wire_write_u8(&w, SSH_AGENTC_SIGN_REQUEST)
+	_  = wire_write_bytes(&w, key_blob)
+	_  = wire_write_bytes(&w, data)
+	_  = wire_write_u32(&w, flags)
 	if w.failed do return nil, .Buffer_Too_Small
 
 	resp_buf: [1024]u8
 	resp := platform_agent_exchange(agent_path, wire_written(&w), resp_buf[:]) or aerr { return nil, aerr }
 	if len(resp) < 5 || resp[0] != SSH_AGENT_SIGN_RESPONSE do return nil, .Auth_Denied
 
-	r := wire_reader_make(resp[1:])
+	r       := wire_reader_make(resp[1:])
 	sb, sok := wire_read_bytes(&r)
 	if !sok || len(sb) > len(sig_out) do return nil, .Buffer_Too_Small
 	_ = memory.bytes_copy(sig_out[:len(sb)], sb)
-	return sig_out[:len(sb)], .None
+	return sig_out[:len(sb)]
 }

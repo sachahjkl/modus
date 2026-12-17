@@ -1,0 +1,108 @@
+#module commands
+
+#import "base:target"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:text/strconv"
+#import "../checker"
+
+// The caller has verified the grant. Consume the program and release the work arena before waiting.
+analyzer_launch :: proc(arena: ^memory.Arena, snapshot: ^Analyzer_Snapshot, options: Lpf_Options, streams: Streams) -> int {
+	program         := snapshot.program
+	snapshot.program = nil
+	defer if program != nil do checker.program_destroy(program)
+	if program == nil || !program.sealed_inputs || snapshot.root == "" || snapshot.fingerprint == "" || snapshot.compiler_path == "" ||
+	options.project_root != snapshot.root || options.approval != snapshot.fingerprint {
+		report_message(streams, "the LPF launch does not match the approved snapshot")
+		return 2
+	}
+	if options.descriptor <= 0 || i64(options.descriptor) > 0x7FFF_FFFF || options.size == 0 {
+		report_message(streams, "the approved LPF launch requires a shared memory descriptor and size")
+		return 2
+	}
+	allocator := memory.arena_allocator(arena)
+	installation, environment_error := strings.concatenate({"FORMULA_ROOT=", checker.path_folder(snapshot.settings.library)}, allocator)
+	if environment_error != .None {
+		report_message(streams, "cannot allocate the LPF driver environment")
+		return 1
+	}
+
+	checker.program_add_define(program, "FORMULA_LPF_APPROVED_ROOT", snapshot.root)
+	checker.program_add_define(program, "FORMULA_LPF_APPROVED_FINGERPRINT", snapshot.fingerprint)
+	// The driver supplies its own rule registry after the embedded grant check.
+	program.analysis_disabled = true
+	program.demand_driven     = true
+	if !checker.check_program(program) {
+		_, _, _ = report_errors(streams, program, "")
+		return 1
+	}
+
+	heap := os.heap_allocator()
+	staging, staging_error := analyzer_launch_directory(heap)
+	if staging_error != .None {
+		report_message(streams, "cannot create the private LPF driver folder")
+		return 1
+	}
+	defer memory.free(staging, heap)
+	staging_live := true
+	defer if staging_live do _ = os.remove_all(staging)
+	path     := checker.path_join(arena, staging, "formula-lpf.exe" if target.OS == .Windows else "formula-lpf")
+	settings := &snapshot.settings
+	emitted  := false
+	#if target.OS == .Linux {
+		emitted = emit_linux_executable(arena, program, path, settings.release, settings.no_simd, false, allow_system_link = false)
+	} else {
+		emitted = emit_host_executable(arena, program, path, settings.release, settings.no_simd)
+	}
+	if !emitted {
+		_, _, _ = report_errors(streams, program, "")
+		return 1
+	}
+
+	descriptor_buffer, size_buffer: [32]u8
+	descriptor, _ := strconv.format_i64(descriptor_buffer, i64(options.descriptor))
+	size, _       := strconv.format_u64(size_buffer, options.size)
+	arguments := [11]string {
+		path, snapshot.compiler_path, "lpf", "--descriptor", descriptor, "--size", size,
+		"--project-root", snapshot.root, "--approval", snapshot.fingerprint,
+	}
+	channel := os.File {kind = .Handle, descriptor = i32(options.descriptor), handle = rawptr(uintptr(options.descriptor))}
+	child, child_error := os.process_start(os.Process_Desc {
+			command = arguments[:], env = {installation}, inherit_file = channel, kill_with_parent = true,
+		})
+	_ = os.close(channel)
+	if child_error != .None {
+		report_message(streams, "cannot start the approved LPF driver")
+		return 1
+	}
+	defer _ = os.process_close(&child)
+	#if target.OS == .Linux {
+		// Once execve succeeds, the inode stays live without a path.
+		staging_live = os.remove_all(staging) != .None
+	}
+	checker.program_destroy(program)
+	program = nil
+	command_arena_release(arena)
+	arena^ = {}
+	result, result_error := os.process_wait(&child)
+	if result_error != .None {
+		_ = os.process_kill(&child)
+		report_message(streams, "cannot wait for the approved LPF driver")
+		return 1
+	}
+	return result.exit_code
+}
+
+@(private = "file")
+analyzer_launch_directory :: proc(allocator: Allocator) -> (directory: string, error: os.Error) {
+	#if target.OS == .Windows {
+		// The system's temporary folder can be shared. Use the user's profile ACL.
+		base := os.get_env("LOCALAPPDATA", allocator)
+		if base == "" do return "", .Invalid_Dir
+		defer memory.free(base, allocator)
+		return os.make_directory_temp(base, "formula-lpf-*", allocator)
+	} else {
+		return os.make_directory_temp("/tmp", "formula-lpf-*", allocator)
+	}
+}

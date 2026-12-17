@@ -1,0 +1,409 @@
+#module commands
+
+#import "std:collections"
+#import "std:encoding/json"
+#import "std:strings"
+#import "std:term/style"
+#import "std:term/widgets"
+
+@(private)
+Inspection_Terminal :: struct {
+	capabilities: style.Capabilities,
+	title:        string,
+	subject:      string,
+	before:       string,
+	after:        string,
+	details:      strings.Builder,
+	line:         strings.Builder,
+	escaped:      strings.Builder,
+	failed:       bool,
+	inputs:       int,
+	added:        int,
+	removed:      int,
+	changed:      int,
+	direct:       int,
+	transitive:   int,
+	declaration:  ^Inspection_Row,
+	public_changed: bool,
+}
+
+@(private = "file")
+Inspection_Span :: struct {
+	text: string,
+	role: style.Style,
+}
+
+@(private)
+inspection_terminal_make :: proc(streams: Streams, allocator: Allocator, title, subject: string, before, after := "") -> Inspection_Terminal {
+	if streams.format != .Text || !streams.report.terminal do return {}
+	return {
+		capabilities = streams.report, .title, .subject, .before, .after,
+		details = strings.builder_make(0, allocator), line = strings.builder_make(0, allocator),
+		escaped = strings.builder_make(0, allocator),
+	}
+}
+
+@(private = "file")
+inspection_terminal_controls :: proc(text: string) -> bool {
+	for byte in transmute([]u8) text {
+		if byte < 32 do return true
+	}
+
+	return false
+}
+
+@(private = "file")
+inspection_terminal_span :: proc(terminal: ^Inspection_Terminal, text: string, role: style.Style) {
+	if terminal.failed || text == "" do return
+	visible := text
+	if inspection_terminal_controls(text) {
+		terminal.escaped.length = 0
+		if json.escape_into(&terminal.escaped, text) != .None {
+			terminal.failed = true
+			return
+		}
+		visible = strings.to_string(&terminal.escaped)
+	}
+	output := style.Output {writer = strings.builder_to_writer(&terminal.line)}
+	style.output_span(&output, role, visible, terminal.capabilities)
+	terminal.failed = output.error != .None
+}
+
+@(private = "file")
+inspection_terminal_line :: proc(terminal: ^Inspection_Terminal, destination: ^strings.Builder, indent: int, parts: ..Inspection_Span) {
+	for part in parts do inspection_terminal_span(terminal, part.text, part.role)
+
+	if terminal.failed do return
+	width := terminal.capabilities.width
+	left  := min(indent, width / 4) if width > 0 else indent
+	block := style.Style {maximum_width = width, margin = {.left}}
+	error := style.render(block, strings.to_string(&terminal.line), terminal.capabilities, strings.builder_to_writer(destination))
+	terminal.failed      = error != .None || strings.builder_write_byte(destination, '\n') != .None
+	terminal.line.length = 0
+}
+
+@(private = "file")
+inspection_terminal_section :: proc(terminal: ^Inspection_Terminal, heading: string) {
+	if terminal.details.length > 0 {
+		terminal.failed = terminal.failed || strings.builder_write_byte(&terminal.details, '\n') != .None
+	}
+	inspection_terminal_line(terminal, &terminal.details, 2, {heading, widgets.THEME.accent})
+}
+
+@(private)
+inspection_terminal_input :: proc(terminal: ^Inspection_Terminal, input: string) {
+	if terminal.inputs == 0 do inspection_terminal_section(terminal, "Inputs")
+	terminal.inputs += 1
+	inspection_terminal_line(terminal, &terminal.details, 4, {"~ ", widgets.THEME.warning}, {input, widgets.THEME.path})
+}
+
+@(private = "file")
+inspection_terminal_declaration :: proc(terminal: ^Inspection_Terminal, row: ^Inspection_Row, event := "") {
+	if terminal.declaration == row do return
+	theme := widgets.THEME
+	if terminal.declaration == nil do inspection_terminal_section(terminal, "What changed")
+	terminal.declaration = row
+	label := ""
+	role  := theme.warning
+	switch event {
+	case "added":
+		terminal.added += 1
+		label, role     = "+ Added ", theme.success
+	case "removed":
+		terminal.removed += 1
+		label, role       = "− Removed ", theme.error
+	case:
+		terminal.changed += 1
+		label = "Changed "
+	}
+	inspection_terminal_line(terminal, &terminal.details, 4, {label, role}, {row.name, theme.strong})
+	if row.file_private do inspection_terminal_line(terminal, &terminal.details, 6, { row.file, theme.path })
+}
+
+@(private)
+inspection_terminal_change :: proc(terminal: ^Inspection_Terminal, event: string, before, after: ^Inspection_Row) {
+	row := after if after != nil else before
+	inspection_terminal_declaration(terminal, row, event)
+	if before == nil || after == nil do return
+	theme := widgets.THEME
+	if event == "location" {
+		inspection_terminal_line(terminal, &terminal.details, 6, {"Moved to another file", theme.muted})
+		inspection_terminal_line(terminal, &terminal.details, 8, {"− ", theme.error}, {before.file, theme.path})
+		inspection_terminal_line(terminal, &terminal.details, 8, {"+ ", theme.success}, {after.file, theme.path})
+	} else {
+		message := "Declaration changed"
+		switch event {
+		case "body": message = "The implementation changed."
+		case "signature": message = "The signature or visibility changed."
+		case "constant": message = "The constant declaration or value changed."
+		case "global declaration or initializer": message = "The global declaration or its initial value changed."
+		case "layout": message = "The memory layout changed."
+		case "attributes": message = "The declaration attributes changed."
+		case "location-dependent input": message = "The source location used by this code changed."
+		}
+		inspection_terminal_line(terminal, &terminal.details, 6, {message, {}})
+	}
+}
+
+@(private)
+inspection_terminal_contracts :: proc(terminal: ^Inspection_Terminal, before, after: ^Inspection_Row) {
+	inspection_terminal_declaration(terminal, after)
+	theme := widgets.THEME
+
+	for name, bit in INSPECTION_CONTRACT_NAMES {
+		mask := u32(1) << u32(bit)
+		if before.contracts & mask == after.contracts & mask do continue
+		added := (after.contracts & mask) != 0
+		inspection_terminal_line(terminal, &terminal.details, 6, { "Added contract: " if added else "Removed contract: ", theme.muted }, { name, theme.strong })
+	}
+
+	if before.stack_budget != after.stack_budget {
+		old_digits, new_digits: [32]u8
+		old     := widgets.format_unsigned(old_digits, before.stack_budget)
+		current := widgets.format_unsigned(new_digits, after.stack_budget)
+		inspection_terminal_line(terminal, &terminal.details, 8,
+			{"Stack bytes: ", {}}, {old, theme.number}, {" → ", theme.muted}, {current, theme.number})
+	}
+}
+
+@(private)
+inspection_terminal_binding :: proc(terminal: ^Inspection_Terminal, subject: ^Inspection_Row, role: string, before, after: ^Inspection_Row) {
+	inspection_terminal_declaration(terminal, subject)
+	theme := widgets.THEME
+	inspection_terminal_line(terminal, &terminal.details, 6, {"The target changed for this use: ", theme.muted}, {role, {}})
+
+	for row, index in ([2]^Inspection_Row { before, after }) {
+		label := "− " if index == 0 else "+ "
+		color := theme.error if index == 0 else theme.success
+		if row == nil {
+			inspection_terminal_line(terminal, &terminal.details, 8, {label, color}, {"(none)", theme.muted})
+		} else if before != nil && after != nil && before.name == after.name {
+			inspection_terminal_line(terminal, &terminal.details, 8, {label, color}, {row.name, theme.strong},
+				{" · ", theme.muted}, {row.module_path, theme.path}, {"/", theme.muted}, {row.file, theme.path})
+		} else {
+			inspection_terminal_line(terminal, &terminal.details, 8, {label, color}, {row.name, theme.strong})
+		}
+	}
+}
+
+@(private)
+inspection_terminal_effect :: proc(terminal: ^Inspection_Terminal, before, after: ^Inspection_Row, name, old, current: string, through, source: ^Inspection_Row) {
+	inspection_terminal_declaration(terminal, after)
+	theme   := widgets.THEME
+	present := current == "present"
+	action  := "can block"
+	if name == "allocation" do action = "can allocate memory"
+	if name == "active state required" do action = "requires an active context"
+	version := "The new version " if present else "The previous version "
+	if old == "absent" {
+		version = "This procedure "
+		action  = "can now block"
+		if name == "allocation" do action = "can now allocate memory"
+		if name == "active state required" do action = "now requires an active context"
+	}
+	inspection_terminal_span(terminal, version, {})
+	inspection_terminal_span(terminal, action, theme.warning)
+	if through != nil {
+		inspection_terminal_span(terminal, " because of ", {})
+		inspection_terminal_span(terminal, through.name, theme.path)
+	}
+	inspection_terminal_line(terminal, &terminal.details, 6, {".", {}})
+	if old == "unknown" || current == "unknown" {
+		other := "previous" if present else "new"
+		inspection_terminal_line(terminal, &terminal.details, 6, {"Formula could not verify this in the ", {}}, {other, theme.strong}, {" version.", {}})
+	} else if !present {
+		inspection_terminal_line(terminal, &terminal.details, 6, {"The new version no longer has this effect.", theme.success})
+	}
+	if source != nil && source != through && source != before && source != after {
+		inspection_terminal_line(terminal, &terminal.details, 8, {"declared by ", theme.muted}, {source.name, theme.path})
+	}
+}
+
+@(private)
+inspection_terminal_impact_section :: proc(terminal: ^Inspection_Terminal, side: string) {
+	inspection_terminal_section(terminal, "Impact before" if side == "old" else "Impact after")
+}
+
+@(private)
+inspection_terminal_reference :: proc(terminal: ^Inspection_Terminal, side: string, root, predecessor, user: ^Inspection_Row, role: string) {
+	theme  := widgets.THEME
+	direct := predecessor == root
+	indent := 6
+	if side == "" {
+		if direct && terminal.direct == 0 do inspection_terminal_section(terminal, "Who uses it directly?")
+		if !direct && terminal.transitive == 0 do inspection_terminal_section(terminal, "Who depends on it indirectly?")
+		terminal.direct     += 1 if direct else 0
+		terminal.transitive += 1 if !direct else 0
+		indent = 4
+	}
+	verb := " uses "
+	switch role {
+	case "call": verb = " calls "
+	case "resolved call": verb = " calls indirectly through a known target: "
+	case "replacement target": verb = " replaces "
+	case "replacement selection": verb = " selects the replacement "
+	case "specialized call": verb = " calls a specialized version of "
+	case "default call": verb = " calls in a default argument: "
+	case "default reference": verb = " uses in a default argument: "
+	case "expanded call": verb = " calls in expanded code: "
+	case "alias": verb = " is an alias for "
+	case "alias use": verb = " uses the alias "
+	case "generic instance": verb = " calls a specialization of "
+	case "type": verb = " uses the type "
+	case "constant": verb = " uses the constant "
+	case "initializer": verb = " is initialized using "
+	case "expansion": verb = " expands "
+	}
+	label := ("Direct: " if direct else "Transitive: ") if side != "" else ""
+	inspection_terminal_line(terminal, &terminal.details, indent,
+		{label, theme.muted}, {user.name, theme.strong}, {verb, {}}, {predecessor.name, theme.path})
+	if user.file_private do inspection_terminal_line(terminal, &terminal.details, indent + 2, { user.file, theme.path })
+}
+
+@(private)
+inspection_terminal_errors :: proc(terminal: ^Inspection_Terminal, subject: string, before, after: Property_Error_Report) {
+	theme := widgets.THEME
+	inspection_terminal_section(terminal, "Which errors can this procedure return?")
+	inspection_terminal_line(terminal, &terminal.details, 4, {subject, theme.strong})
+	if before.complete && after.complete && before.type_name != "" && before.type_name == after.type_name &&
+	!before.may_return_unnamed && !after.may_return_unnamed {
+		versions := collections.map_make(string, u8, allocator = terminal.details.allocator)
+
+		for summary, index in ([2]Property_Error_Report { before, after }) {
+			for variant in summary.variants {
+				mask, _ := collections.map_get(&versions, variant)
+				if collections.map_set(&versions, variant, mask | (u8(1) << u32(index))) != .None {
+					terminal.failed = true
+					return
+				}
+			}
+		}
+
+		for mask in ([3]u8 { 2, 1, 3 }) {
+			names := before.variants if mask == 1 else after.variants
+			label := "Can still return "
+			if mask == 2 do label = "Can now return "
+			if mask == 1 do label = "No longer returns "
+
+			for variant in names {
+				found, _ := collections.map_get(&versions, variant)
+				if found != mask do continue
+				inspection_terminal_line(terminal, &terminal.details, 6, { label, theme.warning if mask == 2 else {} }, { after.type_name, theme.path },
+					{ ".", theme.muted }, { variant, theme.warning if mask == 2 else theme.strong })
+			}
+		}
+
+		if len(before.variants) == 0 && len(after.variants) == 0 do inspection_terminal_line(terminal, &terminal.details, 6, { "Neither version returns an error.", {} })
+		if before.may_succeed || after.may_succeed {
+			message := "Both versions can also succeed."
+			if !before.may_succeed do message = "Only the new version can succeed."
+			if !after.may_succeed do message = "Only the previous version can succeed."
+			inspection_terminal_line(terminal, &terminal.details, 6, { message, theme.success if after.may_succeed else theme.warning })
+		}
+		return
+	}
+
+	for summary, index in ([2]Property_Error_Report { before, after }) {
+		side := "Before" if index == 0 else "After"
+		inspection_terminal_span(terminal, side, theme.muted)
+		inspection_terminal_span(terminal, ": ", theme.muted)
+		if summary.type_name != "" {
+			inspection_terminal_span(terminal, summary.type_name, theme.path)
+			inspection_terminal_span(terminal, " · ", theme.muted)
+			if !summary.complete do inspection_terminal_span(terminal, "Possible errors (analysis incomplete): ", theme.warning)
+			if len(summary.variants) == 0 && !summary.may_return_unnamed do inspection_terminal_span(terminal, "No errors", theme.success)
+
+			for variant, position in summary.variants {
+				inspection_terminal_span(terminal, "." if position == 0 else ", .", theme.muted)
+				inspection_terminal_span(terminal, variant, theme.strong)
+			}
+
+			if summary.may_return_unnamed do inspection_terminal_span(terminal, " · unnamed values possible", theme.warning)
+			if summary.may_succeed && !(before.known_may_succeed && after.known_may_succeed) {
+				inspection_terminal_span(terminal, " · can succeed" if summary.known_may_succeed else " · success not ruled out", theme.success)
+			}
+		} else {
+			inspection_terminal_span(terminal, "No error information available", theme.warning)
+		}
+		inspection_terminal_line(terminal, &terminal.details, 6)
+	}
+
+	if before.known_may_succeed && after.known_may_succeed do inspection_terminal_line(terminal, &terminal.details, 6, { "Both versions can also succeed.", theme.success })
+}
+
+@(private)
+inspection_terminal_finish :: proc(terminal: ^Inspection_Terminal, gaps: []string, streams: Streams) -> Inspection_Result {
+	if terminal.failed do return { exit_code = arena_failed(streams) }
+	theme        := widgets.THEME
+	capabilities := terminal.capabilities
+	output       := strings.builder_make(0, terminal.details.allocator)
+	subject      := terminal.subject
+	if inspection_terminal_controls(subject) || (capabilities.width > 0 &&
+		5 + style.display_width(terminal.title) + style.display_width(subject) > capabilities.width) {
+		subject = ""
+	}
+	if capabilities.width > 0 && capabilities.width < 8 {
+		inspection_terminal_line(terminal, &output, 2, {terminal.title, theme.accent})
+	} else {
+		report_heading(&output, capabilities, terminal.title, subject)
+	}
+	if subject == "" && terminal.subject != "" do inspection_terminal_line(terminal, &output, 2, { terminal.subject, theme.strong })
+	if terminal.title == "Diff" {
+		for root, index in ([2]string { terminal.before, terminal.after }) {
+			label := "Before" if index == 0 else "After"
+			if capabilities.width > 0 && 10 + style.display_width(root) > capabilities.width {
+				inspection_terminal_line(terminal, &output, 2, {label, theme.muted})
+				inspection_terminal_line(terminal, &output, 4, {root, theme.path})
+			} else {
+				inspection_terminal_line(terminal, &output, 2, {label, theme.muted},
+					{ "  " if index == 0 else "   ", {} }, { root, theme.path })
+			}
+		}
+
+		if terminal.added + terminal.removed + terminal.changed + terminal.inputs == 0 {
+			label := "No declaration or input changes" if len(gaps) == 0 else "No declaration or input changes found"
+			inspection_terminal_line(terminal, &output, 2, {label, theme.strong})
+		} else {
+			added, removed, changed: [32]u8
+			inspection_terminal_line(terminal, &output, 2,
+				{"Declarations: ", {}},
+				{widgets.format_count(added, i64(terminal.added)), theme.success}, {" added · ", theme.muted},
+				{widgets.format_count(removed, i64(terminal.removed)), theme.error}, {" removed · ", theme.muted},
+				{widgets.format_count(changed, i64(terminal.changed)), theme.warning}, {" changed", theme.muted})
+		}
+		if terminal.inputs != 0 {
+			digits: [32]u8
+			inspection_terminal_line(terminal, &output, 2,
+				{widgets.format_count(digits, i64(terminal.inputs)), theme.number},
+				{ " input changed" if terminal.inputs == 1 else " inputs changed", theme.muted })
+		}
+		signatures := "unchanged"
+		if terminal.public_changed {
+			signatures = "changed"
+		} else if len(gaps) != 0 {
+			signatures = "no changes found"
+		}
+		inspection_terminal_line(terminal, &output, 2, {"Public declarations and signatures: ", {}},
+			{ signatures, theme.warning if terminal.public_changed else theme.strong })
+	} else if terminal.direct == 0 {
+		inspection_terminal_line(terminal, &output, 2, {"No known references", theme.strong})
+	} else {
+		direct, transitive: [32]u8
+		inspection_terminal_line(terminal, &output, 2,
+			{"Declarations to review: ", {}}, {widgets.format_count(direct, i64(terminal.direct)), theme.number}, {" direct, ", {}},
+			{widgets.format_count(transitive, i64(terminal.transitive)), theme.number}, {" indirect.", {}})
+	}
+	if len(gaps) != 0 {
+		inspection_terminal_line(terminal, &output, 2, {"The analysis can miss results because of:", theme.warning})
+
+		for gap in gaps do inspection_terminal_line(terminal, &output, 4, { "· ", theme.muted }, { gap, {} })
+	}
+	if terminal.details.length != 0 {
+		terminal.failed = terminal.failed || strings.builder_write_byte(&output, '\n') != .None
+		_, error       := strings.builder_write_string(&output, strings.to_string(&terminal.details))
+		terminal.failed = terminal.failed || error != .None
+	}
+	if terminal.failed do return { exit_code = arena_failed(streams) }
+	artifact(streams, strings.to_string(&output))
+	return {}
+}

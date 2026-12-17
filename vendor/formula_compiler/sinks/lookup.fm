@@ -1,0 +1,120 @@
+#module sinks
+
+#import "std:strings"
+#import "std:term/style"
+#import "std:vendor"
+#import "../trace"
+
+@(private = "file")
+VENDOR_COLUMNS :: ["name", "source", "reference", "commit", "version", "state"]
+
+@(private = "file")
+vendor_cells :: proc(input: vendor.List_Entry) -> [6]string {
+	return {input.name, input.source, input.reference, input.commit, input.version, input.state}
+}
+
+@(private = "file")
+vendor_row_write :: proc(output: ^style.Output, display: ^Display, cells: [6]string, widths: [6]int, header: bool) {
+	for cell, index in cells {
+		role: style.Style
+		if header do role = display.theme.muted
+		else if index == 0 do role = display.theme.strong
+		style.output_span(output, role, cell, display.output_capabilities)
+		if index < len(cells) - 1 do style.output_spaces(output, widths[index] - style.display_width(cell) + 2)
+	}
+
+	style.output_write(output, "\n")
+}
+
+@(private)
+lookup_write :: proc(display: ^Display, value: ^trace.Lookup) {
+	output       := line_begin(display)
+	capabilities := display.output_capabilities
+	switch value.kind {
+	case .Symbol:
+		symbol := value.symbol
+		style.output_span(&output, display.theme.flag, symbol.module, capabilities)
+		style.output_write(&output, "  ")
+		style.output_span(&output, display.theme.strong, symbol.name, capabilities)
+		style.output_write(&output, " :: ")
+		style.output_write(&output, symbol.signature)
+		style.output_write(&output, "  (")
+		style.output_span(&output, display.theme.muted, symbol.path, capabilities)
+		style.output_write(&output, ":")
+		_, _ = strings.builder_write_i64(&display.line, i64(symbol.line))
+		style.output_write(&output, ")\n")
+		if symbol.doc != "" {
+			style.output_write(&output, "    ")
+			style.output_write(&output, symbol.doc)
+			style.output_write(&output, "\n")
+		}
+	case .Match_Count:
+		if value.matches.total == 0 {
+			style.output_write(&output, "no symbols matched\n")
+		} else if value.matches.shown < value.matches.total {
+			style.output_write(&output, "... ")
+			_, _ = strings.builder_write_i64(&display.line, i64(value.matches.total - value.matches.shown))
+			style.output_write(&output, " more matches (pass --limit 0 to show all)\n")
+		}
+	case .Vendor_List:
+		if len(value.inputs) == 0 {
+			style.output_write(&output, "no vendored inputs\n")
+		} else {
+			widths: [6]int
+
+			for title, index in VENDOR_COLUMNS do widths[index] = len(title)
+
+			for input in value.inputs {
+				cells := vendor_cells(input)
+
+				for cell, index in cells do widths[index] = max(widths[index], style.display_width(cell))
+			}
+
+			vendor_row_write(&output, display, VENDOR_COLUMNS, widths, true)
+
+			for input in value.inputs do vendor_row_write(&output, display, vendor_cells(input), widths, false)
+		}
+	case .Vendor_Note:
+		style.output_write(&output, value.note)
+		style.output_write(&output, "\n")
+		line_emit(display, .Error)
+		return
+	}
+	line_emit(display, .Catalog)
+}
+
+@(private)
+json_lookup :: proc(line: ^Json_Line, value: ^trace.Lookup) {
+	switch value.kind {
+	case .Symbol:
+		symbol := value.symbol
+		json_field_string(line, "event", "symbol_match")
+		json_field_string(line, "module", symbol.module)
+		json_field_string(line, "name", symbol.name)
+		json_field_string(line, "signature", symbol.signature)
+		json_field_string(line, "doc", symbol.doc)
+		json_field_string(line, "path", symbol.path)
+		json_field_int(line, "line", i64(symbol.line))
+	case .Match_Count:
+		json_field_string(line, "event", "symbol_match_count")
+		json_field_int(line, "shown", i64(value.matches.shown))
+		json_field_int(line, "total", i64(value.matches.total))
+	case .Vendor_List:
+		json_field_string(line, "event", "vendor_list")
+		json_open(line, "inputs", "[")
+
+		for input in value.inputs {
+			json_open(line, "", "{")
+			cells := vendor_cells(input)
+
+			for cell, index in cells do json_field_string(line, VENDOR_COLUMNS[index], cell)
+
+			json_close(line, "}")
+		}
+
+		json_close(line, "]")
+	case .Vendor_Note:
+		json_field_string(line, "event", "vendor_note")
+		json_field_string(line, "note", value.note)
+	}
+}

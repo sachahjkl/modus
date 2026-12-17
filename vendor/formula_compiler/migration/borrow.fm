@@ -1,0 +1,182 @@
+#module migration
+
+#import "../checker"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+
+@(private = "file")
+borrow_suffix :: proc(batch: ^checker.Batch, value: u32, parameter: checker.Type_Id, owner_token: u32, scratch := false) {
+	view  := batch.view
+	slice := checker.semantic_node(view, value)
+	if slice.kind != .Expr_Slice || slice.a == parser.NO_NODE || slice.b != parser.NO_NODE || slice.c != parser.NO_NODE ||
+	(slice.flags & parser.NODE_FLAG_VARIADIC) != 0 || checker.semantic_type(view, value) != parameter do return
+	// A name or field chain has the same type when checked against the
+	// parameter. Bound the depth of the checker lvalue walk.
+	base := slice.a
+
+	for _ in 0..<checker.CHECK_RECURSION_DEPTH {
+		selector := checker.semantic_node(view, base)
+		if selector.kind != .Expr_Selector do break
+		if selector.flags != 0 do return
+		base = selector.a
+	}
+
+	if checker.semantic_node_kind(view, base) != .Expr_Ident do return
+	if !checker.semantic_can_borrow_array(view, slice.a, parameter) do return
+
+	open := slice.token
+	if open <= owner_token || open + 3 >= checker.semantic_token_count(view) do return
+	first := checker.semantic_token(view, open)
+	colon := checker.semantic_token(view, open + 1)
+	last  := checker.semantic_token(view, open + 2)
+	if first.kind != .Left_Bracket || colon.kind != .Colon || last.kind != .Right_Bracket do return
+	before    := checker.semantic_token_kind(view, open - 1)
+	following := checker.semantic_token(view, open + 3)
+	after     := following.kind
+	if before != .Identifier && before != .Right_Paren do return
+	text := checker.semantic_source(view)
+	if scratch {
+		gap := text[token_end(last):int(following.start)]
+		if after != .Right_Paren && after != .Right_Brace && after != .Semicolon && after != .End_Of_File &&
+		!strings.contains_byte(gap, '\n') do return
+	} else if after != .Comma && after != .Right_Paren {
+		return
+	}
+
+	// These boundaries cannot form a new token. The lexer omits only trivia
+	// in the gaps, so comments and their terminating newlines stay in place.
+	left        := text[token_end(first):int(colon.start)]
+	right       := text[token_end(colon):int(last.start)]
+	replacement := ""
+	if len(left) + len(right) != 0 {
+		failure: memory.Allocator_Error
+		replacement, failure = strings.concatenate({left, right}, batch.scratch)
+		if failure != .None do return
+	}
+	start := int(first.start)
+	checker.report(batch, start, token_end(last) - start, "the full slice can borrow the array directly", replacement)
+}
+
+@(private = "file")
+borrow_commit_scratch :: proc(batch: ^checker.Batch, group: parser.Ast_Node) {
+	view := batch.view
+
+	for node := group.a; node != parser.NO_NODE; {
+		item := checker.semantic_node(view, node)
+		node  = item.next
+		if item.kind != .Stmt_Expr do continue
+		if item.a == parser.NO_NODE || item.token + 1 >= checker.semantic_token_count(view) || checker.semantic_token_kind(view, item.token + 1) != .Keyword_Using ||
+		checker.semantic_token_text(view, item.token) != "commit" do return
+		scratch_type := checker.semantic_type(view, item.a)
+		if scratch_type == checker.TYPE_INVALID do return
+		borrow_suffix(batch, item.a, scratch_type, item.token, scratch = true)
+		return
+	}
+}
+
+// Removes full-slice suffixes when the checked call or commit can borrow the same array place.
+check_full_slice_borrow :: proc(batch: ^checker.Batch) {
+	// Parallel write checks inspect a bare scratch place differently from
+	// an explicit slice. The batch includes loops but does not track ancestry.
+	parallel_checked := false
+	parallel         := false
+
+	for node in batch.nodes {
+		item := checker.semantic_node(batch.view, node)
+		#partial switch item.kind {
+		case .Stmt_Block:
+			if (item.flags & parser.NODE_FLAG_NEXT) == 0 do continue
+			if !parallel_checked {
+				parallel_checked = true
+
+				for candidate in batch.nodes {
+					if (checker.semantic_node(batch.view, candidate).flags & parser.NODE_FLAG_PARALLEL) != 0 {
+						parallel = true
+						break
+					}
+				}
+			}
+			if !parallel do borrow_commit_scratch(batch, item)
+		case .Expr_Call:
+			borrow_call(batch, node, item)
+		}
+	}
+}
+
+@(private = "file")
+borrow_call :: proc(batch: ^checker.Batch, node: u32, call: parser.Ast_Node) {
+	view := batch.view
+	if call.a == parser.NO_NODE || call.b == parser.NO_NODE || (call.flags & parser.NODE_FLAG_WITH) != 0 do return
+	slice_argument := call.b
+
+	for slice_argument != parser.NO_NODE {
+		item := checker.semantic_node(view, slice_argument)
+		if item.kind == .Expr_Slice || item.kind == .Field_Init && checker.semantic_node_kind(view, item.a) == .Expr_Slice do break
+		slice_argument = item.next
+	}
+
+	if slice_argument == parser.NO_NODE || checker.semantic_type(view, node) == checker.TYPE_INVALID do return
+	if call.token >= checker.semantic_token_count(view) || checker.semantic_token_kind(view, call.token) != .Left_Paren do return
+
+	callee := checker.semantic_node(view, call.a)
+	if callee.kind == .Expr_Ident {
+		// The parser also accepts type syntax after these spellings.
+		name := checker.semantic_token_text(view, callee.token)
+		if name == "size_of" || name == "align_of" || name == "offset_of" || name == "typeid_of" do return
+	} else if callee.kind != .Expr_Selector || callee.a == parser.NO_NODE ||
+	checker.semantic_node_kind(view, callee.a) != .Expr_Ident || checker.semantic_type(view, callee.a) != checker.TYPE_INVALID {
+		return
+	}
+	named_symbol    := checker.semantic_symbol(view, call.a)
+	selected_symbol := checker.semantic_symbol(view, node)
+	template        := checker.semantic_symbol_info(view, named_symbol)
+	selected        := checker.semantic_symbol_info(view, selected_symbol)
+	// In an overload group a bare array can select a different procedure.
+	if template.kind != .Proc || template.is_expand || template.removed || selected.kind != .Proc || selected.removed do return
+	if !template.is_polymorphic && named_symbol != selected_symbol do return
+	if selected.comptime_arg_mask != 0 do return
+	procedure_type := checker.semantic_type_info(view, selected.type_id)
+	if procedure_type.kind != .Proc || procedure_type.is_c_vararg do return
+	_, variadic := checker.semantic_variadic(view, selected.type_id)
+	if variadic do return
+
+	position := u32(0)
+
+	for next := call.b; next != parser.NO_NODE; {
+		argument := next
+		actual   := checker.semantic_node(view, argument)
+		next      = actual.next
+		value    := argument
+		index    := position
+		if actual.kind == .Field_Init {
+			name := checker.semantic_token_text(view, actual.token)
+			value = actual.a
+			index = procedure_type.field_count
+
+			for candidate in u32(0)..<procedure_type.field_count {
+				if checker.semantic_field(view, procedure_type.first_field + candidate).name == name {
+					index = candidate
+					break
+				}
+			}
+		} else {
+			position += 1
+		}
+		if index >= procedure_type.field_count || value == parser.NO_NODE do break
+		parameter  := checker.semantic_field(view, procedure_type.first_field + index).type_id
+		value_type := checker.semantic_type(view, value)
+		if parameter == checker.TYPE_INVALID || value_type == checker.TYPE_INVALID do break
+		parameter_kind := checker.semantic_type_info(view, parameter).kind
+		if actual.kind != .Field_Init && !template.is_polymorphic && parameter_kind != .Tuple {
+			value_info := checker.semantic_type_info(view, value_type)
+			if value_info.kind == .Tuple {
+				position += value_info.field_count - 1
+				continue
+			}
+		}
+		if parameter_kind != .Slice || checker.semantic_node_kind(view, value) != .Expr_Slice do continue
+		if template.is_polymorphic && !checker.semantic_slice_parameter_pattern(view, named_symbol, index) do continue
+		borrow_suffix(batch, value, parameter, call.token)
+	}
+}

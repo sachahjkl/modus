@@ -1,0 +1,52 @@
+#module commands
+
+#import "std:devenv/editorconfig"
+#import "std:memory"
+#import "std:strings"
+#import "std:text/strconv"
+
+@(private)
+Fmt_Style :: struct {
+	use_spaces:  bool,
+	indent_size: int,
+	tab_width:   int,
+	crlf:        bool,
+	keep_trailing:    bool,
+	no_final_newline: bool,
+}
+
+@(private = "file")
+fmt_editorconfig_width :: proc "contextless" (value: string) -> int {
+	width, valid := strconv.parse_int(value, 10)
+	// Bound the output of one indentation level even for an accidental large setting.
+	return width if valid && width > 0 && width <= 256 else 0
+}
+
+@(private)
+fmt_resolve_style :: proc(arena: ^memory.Arena, path: string, run: ^Fmt_Run) -> Fmt_Style {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	properties := editorconfig.resolve(&run.configuration, path, memory.arena_allocator(arena))
+	style: Fmt_Style
+
+	for property in properties {
+		switch property.key {
+		case "indent_style":
+			style.use_spaces = strings.ascii_equal_fold(property.value, "space")
+		case "indent_size":
+			style.indent_size = fmt_editorconfig_width(property.value)
+		case "tab_width":
+			style.tab_width = fmt_editorconfig_width(property.value)
+		case "end_of_line":
+			style.crlf = strings.ascii_equal_fold(property.value, "crlf")
+		case "trim_trailing_whitespace":
+			style.keep_trailing = strings.ascii_equal_fold(property.value, "false")
+		case "insert_final_newline":
+			style.no_final_newline = strings.ascii_equal_fold(property.value, "false")
+		}
+	}
+
+	if style.tab_width == 0 do style.tab_width = style.indent_size
+	if style.indent_size == 0 do style.indent_size = style.tab_width
+	return style
+}

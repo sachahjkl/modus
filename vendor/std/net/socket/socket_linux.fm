@@ -34,7 +34,7 @@ handle_local_address :: proc "contextless" (handle: Socket_Handle) -> (address: 
 	if linux.socket_local_name(i32(handle.raw), rawptr(&storage), &length) < 0 do return {}, .Io_Error
 	decoded, ok := decode_sockaddr(&storage, length, u16(linux.AF_INET6))
 	if !ok do return {}, .Invalid_Address
-	return decoded, .None
+	return decoded
 }
 
 @(private)
@@ -43,7 +43,7 @@ handle_set_option_duration :: proc "contextless" (handle: Socket_Handle, option:
 	if option != .Receive_Timeout && option != .Send_Timeout do return .Invalid_Address
 	nanoseconds := i64(value)
 	if nanoseconds < 0 do nanoseconds = 0
-	timeval := Linux_Timeval{
+	timeval := Linux_Timeval {
 		seconds      = nanoseconds / 1_000_000_000,
 		microseconds = (nanoseconds % 1_000_000_000) / 1_000,
 	}
@@ -76,7 +76,7 @@ handle_set_option_bool :: proc "contextless" (handle: Socket_Handle, option: Soc
 handle_close :: proc "contextless" (handle: ^Socket_Handle) {
 	if handle == nil || !handle.open do return
 	_ = linux.file_close(i32(handle.raw))
-	handle.raw = 0
+	handle.raw  = 0
 	handle.open = false
 }
 
@@ -96,7 +96,7 @@ tcp_listen :: proc "contextless" (address: net.Socket_Address, backlog: i32 = 12
 	fd := linux.socket_open(domain, linux.SOCK_STREAM | linux.SOCK_CLOEXEC, 0)
 	if fd < 0 do return {}, .Io_Error
 	reuse := i32(1)
-	_ = linux.socket_set_option(i32(fd), linux.SOL_SOCKET, linux.SO_REUSEADDR, rawptr(&reuse), u32(size_of(i32)))
+	_      = linux.socket_set_option(i32(fd), linux.SOL_SOCKET, linux.SO_REUSEADDR, rawptr(&reuse), u32(size_of(i32)))
 	if linux.socket_bind(i32(fd), rawptr(&storage), addr_len) < 0 {
 		_ = linux.file_close(i32(fd))
 		return {}, .Bind_Failed
@@ -105,7 +105,7 @@ tcp_listen :: proc "contextless" (address: net.Socket_Address, backlog: i32 = 12
 		_ = linux.file_close(i32(fd))
 		return {}, .Listen_Failed
 	}
-	return Tcp_Listener{handle = Socket_Handle{raw = uintptr(fd), open = true}}, .None
+	return Tcp_Listener {handle = Socket_Handle {raw = uintptr(fd), open = true}}
 }
 
 // Accepts one incoming TCP connection on `listener`, returning the connected
@@ -113,6 +113,7 @@ tcp_listen :: proc "contextless" (address: net.Socket_Address, backlog: i32 = 12
 @(require_results)
 tcp_accept :: proc "contextless" (listener: Tcp_Listener) -> (stream: Tcp_Stream, peer: net.Socket_Address, err: Socket_Error) {
 	if !listener.handle.open do return {}, {}, .Closed
+
 	for {
 		storage: Sockaddr_Storage
 		length := u32(size_of(Sockaddr_Storage))
@@ -123,7 +124,7 @@ tcp_accept :: proc "contextless" (listener: Tcp_Listener) -> (stream: Tcp_Stream
 			return {}, {}, .Accept_Failed
 		}
 		peer_addr, _ := decode_sockaddr(&storage, length, u16(linux.AF_INET6))
-		return Tcp_Stream{handle = Socket_Handle{raw = uintptr(client), open = true}}, peer_addr, .None
+		return Tcp_Stream {handle = Socket_Handle {raw = uintptr(client), open = true}}, peer_addr
 	}
 }
 
@@ -137,6 +138,7 @@ tcp_connect :: proc "contextless" (address: net.Socket_Address) -> (stream: Tcp_
 	if _, is_v6 := address.address.(net.Ip6); is_v6 do domain = linux.AF_INET6
 	fd := linux.socket_open(domain, linux.SOCK_STREAM | linux.SOCK_CLOEXEC, 0)
 	if fd < 0 do return {}, .Io_Error
+
 	for {
 		status := linux.socket_connect(i32(fd), rawptr(&storage), addr_len)
 		if status == linux.EINTR do continue
@@ -146,7 +148,8 @@ tcp_connect :: proc "contextless" (address: net.Socket_Address) -> (stream: Tcp_
 		}
 		break
 	}
-	return Tcp_Stream{handle = Socket_Handle{raw = uintptr(fd), open = true}}, .None
+
+	return Tcp_Stream {handle = Socket_Handle {raw = uintptr(fd), open = true}}
 }
 
 // Reads up to `len(buffer)` bytes from `stream`. Returns `(0, .Closed)` when the
@@ -154,13 +157,14 @@ tcp_connect :: proc "contextless" (address: net.Socket_Address) -> (stream: Tcp_
 @(require_results)
 tcp_read :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) -> (bytes_read: int, err: Socket_Error) {
 	if !stream.handle.open do return 0, .Closed
-	if len(buffer) == 0 do return 0, .None
+	if len(buffer) == 0 do return 0
+
 	for {
 		count := linux.socket_receive_from(i32(stream.handle.raw), buffer, 0, nil, nil)
 		if count == linux.EINTR do continue
 		if count == 0 do return 0, .Closed
 		if count < 0 do return 0, linux_classify_io_error(count)
-		return int(count), .None
+		return int(count)
 	}
 }
 
@@ -168,12 +172,13 @@ tcp_read :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) -> (bytes_read
 @(require_results)
 tcp_write :: proc "contextless" (stream: Tcp_Stream, data: []u8) -> (bytes_written: int, err: Socket_Error) {
 	if !stream.handle.open do return 0, .Closed
-	if len(data) == 0 do return 0, .None
+	if len(data) == 0 do return 0
+
 	for {
 		count := linux.socket_send_to(i32(stream.handle.raw), data, linux.MSG_NOSIGNAL, nil, 0)
 		if count == linux.EINTR do continue
 		if count < 0 do return 0, linux_classify_io_error(count)
-		return int(count), .None
+		return int(count)
 	}
 }
 
@@ -183,7 +188,7 @@ handle_set_nonblocking :: proc "contextless" (handle: Socket_Handle, nonblocking
 	if !handle.open do return .Closed
 	flags, get_err := linux.fcntl_getfl(i32(handle.raw), linux.F_GETFL)
 	if get_err != .NONE do return .Io_Error
-	updated := nonblocking ? (flags + {.NONBLOCK}) : (flags - {.NONBLOCK})
+	updated := nonblocking ? (flags + {.NONBLOCK}): (flags - {.NONBLOCK})
 	if linux.fcntl_setfl(i32(handle.raw), linux.F_SETFL, updated) != .NONE do return .Io_Error
 	return .None
 }
@@ -192,6 +197,7 @@ handle_set_nonblocking :: proc "contextless" (handle: Socket_Handle, nonblocking
 @(require_results)
 tcp_accept_nonblocking :: proc "contextless" (listener: Tcp_Listener) -> (stream: Tcp_Stream, peer: net.Socket_Address, err: Socket_Error) {
 	if !listener.handle.open do return {}, {}, .Closed
+
 	for {
 		storage: Sockaddr_Storage
 		length := u32(size_of(Sockaddr_Storage))
@@ -203,7 +209,7 @@ tcp_accept_nonblocking :: proc "contextless" (listener: Tcp_Listener) -> (stream
 			return {}, {}, .Accept_Failed
 		}
 		peer_addr, _ := decode_sockaddr(&storage, length, u16(linux.AF_INET6))
-		return Tcp_Stream{handle = Socket_Handle{raw = uintptr(client), open = true}}, peer_addr, .None
+		return Tcp_Stream {handle = Socket_Handle {raw = uintptr(client), open = true}}, peer_addr
 	}
 }
 
@@ -211,7 +217,8 @@ tcp_accept_nonblocking :: proc "contextless" (listener: Tcp_Listener) -> (stream
 @(require_results)
 tcp_read_nonblocking :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) -> (bytes_read: int, err: Socket_Error) {
 	if !stream.handle.open do return 0, .Closed
-	if len(buffer) == 0 do return 0, .None
+	if len(buffer) == 0 do return 0
+
 	for {
 		count := linux.socket_receive_from(i32(stream.handle.raw), buffer, 0, nil, nil)
 		if count == linux.EINTR do continue
@@ -220,7 +227,7 @@ tcp_read_nonblocking :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) ->
 			if count == linux.EAGAIN do return 0, .Would_Block
 			return 0, linux_classify_io_error(count)
 		}
-		return int(count), .None
+		return int(count)
 	}
 }
 
@@ -228,7 +235,8 @@ tcp_read_nonblocking :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) ->
 @(require_results)
 tcp_write_nonblocking :: proc "contextless" (stream: Tcp_Stream, data: []u8) -> (bytes_written: int, err: Socket_Error) {
 	if !stream.handle.open do return 0, .Closed
-	if len(data) == 0 do return 0, .None
+	if len(data) == 0 do return 0
+
 	for {
 		count := linux.socket_send_to(i32(stream.handle.raw), data, linux.MSG_NOSIGNAL, nil, 0)
 		if count == linux.EINTR do continue
@@ -236,7 +244,7 @@ tcp_write_nonblocking :: proc "contextless" (stream: Tcp_Stream, data: []u8) -> 
 			if count == linux.EAGAIN do return 0, .Would_Block
 			return 0, linux_classify_io_error(count)
 		}
-		return int(count), .None
+		return int(count)
 	}
 }
 
@@ -268,7 +276,7 @@ udp_bind :: proc "contextless" (address: net.Socket_Address) -> (sock: Udp_Socke
 		_ = linux.file_close(i32(fd))
 		return {}, .Bind_Failed
 	}
-	return Udp_Socket{handle = Socket_Handle{raw = uintptr(fd), open = true}}, .None
+	return Udp_Socket {handle = Socket_Handle {raw = uintptr(fd), open = true}}
 }
 
 // Sends one UDP datagram containing `data` to `destination`.
@@ -278,11 +286,12 @@ udp_send_to :: proc "contextless" (sock: Udp_Socket, data: []u8, destination: ne
 	storage: Sockaddr_Storage
 	addr_len, ok := encode_sockaddr(destination, &storage, u16(linux.AF_INET6))
 	if !ok do return 0, .Invalid_Address
+
 	for {
 		count := linux.socket_send_to(i32(sock.handle.raw), data, linux.MSG_NOSIGNAL, rawptr(&storage), addr_len)
 		if count == linux.EINTR do continue
 		if count < 0 do return 0, linux_classify_io_error(count)
-		return int(count), .None
+		return int(count)
 	}
 }
 
@@ -290,14 +299,15 @@ udp_send_to :: proc "contextless" (sock: Udp_Socket, data: []u8, destination: ne
 @(require_results)
 udp_recv_from :: proc "contextless" (sock: Udp_Socket, buffer: []u8) -> (bytes_read: int, peer: net.Socket_Address, err: Socket_Error) {
 	if !sock.handle.open do return 0, {}, .Closed
+
 	for {
 		storage: Sockaddr_Storage
 		length := u32(size_of(Sockaddr_Storage))
-		count := linux.socket_receive_from(i32(sock.handle.raw), buffer, 0, rawptr(&storage), &length)
+		count  := linux.socket_receive_from(i32(sock.handle.raw), buffer, 0, rawptr(&storage), &length)
 		if count == linux.EINTR do continue
 		if count < 0 do return 0, {}, linux_classify_io_error(count)
 		peer_addr, _ := decode_sockaddr(&storage, length, u16(linux.AF_INET6))
-		return int(count), peer_addr, .None
+		return int(count), peer_addr
 	}
 }
 
@@ -311,16 +321,17 @@ udp_recv_from :: proc "contextless" (sock: Udp_Socket, buffer: []u8) -> (bytes_r
 poll_readable_handle :: proc "contextless" (handle: Socket_Handle, timeout: temporal.Duration) -> (ready: bool, err: Socket_Error) {
 	if !handle.open do return false, .Closed
 	timeout_milliseconds := duration_to_poll_milliseconds(timeout)
-	descriptors := [1]linux.Poll_Descriptor{{
-		descriptor = i32(handle.raw),
-		events     = linux.POLLIN,
-	}}
+	descriptors := [1]linux.Poll_Descriptor {{
+			descriptor = i32(handle.raw),
+			events     = linux.POLLIN,
+		}}
+
 	for {
 		count := linux.poll_wait(descriptors[:], timeout_milliseconds)
 		if count == linux.EINTR do continue
 		if count < 0 do return false, .Io_Error
-		if count == 0 do return false, .None
+		if count == 0 do return false
 		is_ready := (descriptors[0].returned_events & (linux.POLLIN | linux.POLLHUP | linux.POLLERR)) != 0
-		return is_ready, .None
+		return is_ready
 	}
 }

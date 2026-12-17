@@ -1,0 +1,52 @@
+#module build_profile
+
+Timing_Kind :: enum u8 {
+	Unobserved,
+	Load,
+	Check,
+	Generate,
+	Sequential,
+	Join,
+	No_Task,
+	No_Worker,
+}
+
+Timing_Span :: struct {
+	start, end: i64,
+	kind:       Timing_Kind,
+}
+
+Timing_Bin :: struct {
+	kind:    Timing_Kind,
+	overlap: i64, // duration in nanoseconds multiplied by the number of bins
+}
+
+// Each bin identifies the span with the greatest overlap. Empty bins keep their unobserved state.
+// The caller initializes the bins to zero and uses the same duration for every lane.
+timing_add_span :: proc(bins: []Timing_Bin, duration: i64, span: Timing_Span) {
+	first := max(0, span.start)
+	last  := min(duration, span.end)
+	if len(bins) == 0 || last <= first || span.kind == .Unobserved do return
+	// Use a common scale so every bin has the same width, even for spans shorter than the bin count.
+	scale := i128(len(bins))
+	begin := i128(first) * scale
+	end   := i128(last) * scale
+	slot  := int(begin / i128(duration))
+	limit := int((end - 1) / i128(duration)) + 1
+
+	for index in slot..<limit {
+		bin_begin := i128(index) * i128(duration)
+		bin_end   := bin_begin + i128(duration)
+		weight    := i64(min(end, bin_end) - max(begin, bin_begin))
+		bin       := &bins[index]
+		if weight > bin.overlap || (weight == bin.overlap && u8(span.kind) < u8(bin.kind)) {
+			bin^ = {kind = span.kind, overlap = weight}
+		}
+	}
+}
+
+// Maps a timestamp or a cumulative duration to one horizontal boundary.
+timing_position :: proc(value, duration: i64, width: int) -> int {
+	if duration <= 0 || width <= 0 do return 0
+	return int(i128(min(max(value, 0), duration)) * i128(width) / i128(duration))
+}

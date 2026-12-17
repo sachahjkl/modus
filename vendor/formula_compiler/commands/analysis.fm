@@ -1,0 +1,181 @@
+#module commands
+
+#import "std:devenv/actions"
+#import "std:memory"
+#import "std:strings"
+#import "../checker"
+#import "../diagnostics"
+#import "../migration"
+#import "../trace"
+
+@(private = "file")
+analysis_owner_problem :: proc(id: string) -> string {
+	prefix := diagnostics.id_prefix(id)
+	if prefix == "" do return "invalid analysis owner ID: "
+	if strings.ascii_equal_fold(prefix, "A") || strings.ascii_equal_fold(prefix, "E") do return "reserved analysis owner ID: "
+	return ""
+}
+
+@(private = "file")
+rule_problem :: proc(rule: checker.Rule, previous: []checker.Rule) -> string {
+	problem := analysis_owner_problem(rule.id)
+	if problem != "" do return problem
+	if rule.name == "" || rule.check == nil do return "incomplete analysis rule: "
+	if rule.default_severity > .Error do return "invalid default severity in analysis rule: "
+
+	for prior in previous {
+		if strings.ascii_equal_fold(prior.id, rule.id) do return "duplicate analysis rule ID: "
+	}
+
+	for action, index in rule.actions {
+		for prior in rule.actions[:index] {
+			if prior.id == action.id do return "duplicate action ID in analysis rule: "
+		}
+
+		problem = action_problem(action)
+		if problem != "" do return problem
+	}
+
+	return trigger_problem(rule.trigger)
+}
+
+@(private = "file")
+refactor_problem :: proc(refactor: checker.Refactor, rules: []checker.Rule, previous: []checker.Refactor) -> string {
+	problem := analysis_owner_problem(refactor.id)
+	if problem != "" do return problem
+
+	for rule in rules {
+		if strings.ascii_equal_fold(rule.id, refactor.id) do return "duplicate analysis owner ID: "
+	}
+
+	for prior in previous {
+		if strings.ascii_equal_fold(prior.id, refactor.id) do return "duplicate analysis owner ID: "
+	}
+
+	if refactor.action.kind != .Refactor do return "invalid selection refactoring kind: "
+	problem = action_problem(refactor.action)
+	if problem != "" do return problem
+	return trigger_problem(refactor.trigger)
+}
+
+@(private = "file")
+action_problem :: proc(action: checker.Action) -> string {
+	if !actions.valid_id(action.id) || action.id == checker.INLINE_ACTION_ID do return "invalid or reserved action ID in analysis owner: "
+	if !actions.valid_label(action.title) || !checker.valid_action(action) do return "invalid action in analysis owner: "
+	if actions.validate_parameters(action.parameters).code != .None do return "invalid action parameters in analysis owner: "
+
+	for parameter in action.parameters {
+		if parameter.kind == .Identifier && parameter.presence == .Default && !checker.valid_action_identifier(parameter.default_value) do return "invalid default identifier in analysis owner: "
+	}
+
+	return ""
+}
+
+@(private = "file")
+trigger_problem :: proc(trigger: checker.Trigger) -> string {
+	kinds := trigger.kinds
+	if len(kinds) == 0 do return "missing syntax kinds in analysis owner: "
+
+	for kind, index in kinds {
+		if int(kind) <= 0 || int(kind) >= checker.ANALYSIS_KIND_COUNT do return "invalid syntax kind in analysis owner: "
+
+		for prior in kinds[:index] {
+			if prior == kind do return "duplicate syntax kind in analysis owner: "
+		}
+	}
+
+	return ""
+}
+
+// A project driver can select a pack for each invocation. Never mutate the shared catalog.
+@(private)
+command_pack :: proc(arena: ^memory.Arena, pack: checker.Pack) -> (checker.Pack, trace.Command_Error) {
+	groups := [9][]checker.Rule {
+		migration.rules(), migration.expression_rules(), checker.quality_rules(),
+		migration.style_or_rules(), migration.style_return_rules(),
+		migration.style_form_rules(), migration.style_loop_rules(), migration.style_initializer_rules(), pack.rules,
+	}
+
+	for rule, index in pack.rules {
+		problem := rule_problem(rule, pack.rules[:index])
+		if problem != "" {
+			return {}, {problem = .Analyzer, subject = rule.id, detail = problem}
+		}
+	}
+
+	for refactor, index in pack.refactors {
+		problem := refactor_problem(refactor, pack.rules, pack.refactors[:index])
+		if problem != "" {
+			return {}, {problem = .Analyzer, subject = refactor.id, detail = problem}
+		}
+	}
+
+	count := 0
+
+	for group in groups do count += len(group)
+
+	all, ok := memory.arena_allocate_slice(arena, checker.Rule, count)
+	if !ok do return {}, { problem = .Arena }
+	cursor := 0
+
+	for group in groups {
+		copy(all[cursor:], group)
+		cursor += len(group)
+	}
+
+	return {rules = all, refactors = pack.refactors}, {}
+}
+
+// Resolve names once per command. Groups precede individual choices regardless of argument order.
+@(private)
+warning_options :: proc(arena: ^memory.Arena, settings: ^Compile_Settings, arguments: []string) -> trace.Command_Error {
+	if len(arguments) == 0 do return {}
+	marks       := checker.analysis_rules()
+	rules       := settings.analysis_pack.rules
+	count       := len(marks) + len(rules)
+	options, ok := memory.arena_allocate_slice(arena, checker.Warning_Option, count)
+	if !ok do return { problem = .Arena }
+
+	for specific in 0..<2 {
+		for argument in arguments {
+			negative  := strings.has_prefix(argument, "no-")
+			name      := strings.trim_prefix(argument, "no-")
+			promotion := strings.has_prefix(name, "error=")
+			if promotion do name = strings.trim_prefix(name, "error=")
+			global := !promotion && name == "error"
+			group  := global || name == "all" || name == "extra" || name == "simplify" || name == "style" || name == "everything"
+			if group != (specific == 0) do continue
+			matched := 0
+
+			for index in 0..<count {
+				rule   := marks[index] if index < len(marks) else rules[index - len(marks)]
+				family := checker.analysis_group(rule.id)
+				if group {
+					if name == "all" && rule.default_severity <= .None do continue
+					if !global && name != "all" && name != "everything" && family != name do continue
+				} else if !strings.ascii_equal_fold(rule.id, name) && !strings.ascii_equal_fold(rule.name, name) {
+					continue
+				}
+
+				matched += 1
+				option  := &options[index]
+				if global {
+					option.promote = !negative
+				} else if promotion {
+					option.exempt = negative
+					if !negative do option.severity = .Error
+				} else if negative {
+					option.severity = .None
+				} else {
+					option.severity = .Suggestion if family == "style" else .Warning
+				}
+			}
+
+			if matched == 0 do return { problem = .Unknown_Warning, subject = argument }
+			if !group && matched > 1 do return { problem = .Ambiguous_Warning, subject = argument }
+		}
+	}
+
+	settings.warning_options = options
+	return {}
+}

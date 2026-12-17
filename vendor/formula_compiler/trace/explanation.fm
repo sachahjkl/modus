@@ -1,0 +1,20 @@
+#module trace
+
+// The optimization facts of a procedure marked with `#explain`.
+Explanation :: struct {
+	procedure:   string,
+	target_arch: string,
+	path:        string,
+	line:        int,
+	column:      int,
+	length:      int,
+	vectorized_loops:  u32,
+	vector_width_bits: u64,
+	tail: Vector_Tail,
+	bounds_checks_before: u32,
+	bounds_checks_after:  u32,
+	copies_before:        u32,
+	copies_after:         u32,
+}
+
+Vector_Tail :: enum u8 { None, Scalar }

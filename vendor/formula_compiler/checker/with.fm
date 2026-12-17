@@ -1,0 +1,213 @@
+#module checker
+
+#import "std:collections"
+#import "std:lang/parser"
+
+with_release :: proc(bc: ^Body_Checker, node: u32) -> u32 {
+	p     := bc.program
+	f     := &p.files[bc.file_index]
+	call  := f.ast.nodes[node]
+	owner := f.ast.nodes[f.ast.nodes[call.b].a]
+	local, found := body_lookup_local(bc, node_tok_text(p, bc.file_index, owner.token))
+	if !found {
+		program_error(p, bc.file_index, owner.token, "with requires a named owner", "E5301")
+		return 0
+	}
+	kind := p.locals[local].type_id
+	if kind == TYPE_INVALID do return 0
+	record      := &p.types[kind]
+	declaration := record.declaration
+	if record.kind != .Struct || declaration == nil || declaration.decl_node == 0 ||
+	parser.attribute_contracts(p.files[declaration.decl_file].ast.nodes, p.files[declaration.decl_file].ast.nodes[declaration.decl_node].attribute_metadata) & parser.CONTRACT_UNIQUE == 0 {
+		program_error(p, bc.file_index, owner.token, "with requires an @(unique) owner", "E5302")
+		return 0
+	}
+	// Workers can add procedure instances while the symbol table is being scanned.
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return 0
+	}
+	// The type's module defines cleanup. Unrelated imports cannot change it.
+	release := u32(0)
+
+	for sid := u32(1); sid < p.symbol_count; sid += 1 {
+		symbol := &p.symbols[sid]
+		if symbol.kind != .Proc || symbol.module_index != declaration.module_index || symbol.alias_target != 0 || symbol.is_polymorphic do continue
+		if symbol.is_private && symbol.module_index != bc.module_index do continue
+		if symbol.is_private_file && p.files[symbol.file_index].origin_file != f.origin_file do continue
+		if contract_flags(p, sid) & parser.CONTRACT_RELEASE == 0 do continue
+		signature := &p.types[symbol.type_id]
+		if signature.field_count != 1 || signature.kind_data.procedure_returns.count != 0 do continue
+		parameter := &p.types[p.fields[signature.first_field].type_id]
+		if parameter.kind != .Pointer || parameter.element_type != kind do continue
+		if release != 0 {
+			program_error(p, bc.file_index, owner.token, "with has multiple matching @(release) procedures", "E5303")
+			return 0
+		}
+		release = sid
+	}
+
+	if release == 0 do program_error(p, bc.file_index, owner.token, "with requires a visible @(release) procedure taking only the owner's address", "E5304")
+	return release
+}
+
+// One walk per owner keeps nested lifetimes independent. Symbols, not names,
+// distinguish a shadowed local from a destination outside the block.
+With_Local :: struct {
+	symbol:   u32,
+	borrowed: bool,
+}
+
+With_Scope :: struct {
+	walk:   ^Resource_Walk,
+	locals: collections.Stack(With_Local),
+	nodes:  collections.Stack(u32),
+}
+
+with_local :: proc(scope: ^With_Scope, symbol: u32) -> ^With_Local {
+	for index in 0..<scope.locals.count {
+		if scope.locals.items[index].symbol == symbol do return &scope.locals.items[index]
+	}
+
+	return nil
+}
+
+with_children :: proc(w: ^Resource_Walk, stack: ^collections.Stack(u32), node: u32) {
+	f        := &w.p.files[w.file]
+	n        := f.ast.nodes[node]
+	mask     := parser.node_child_mask(n.kind)
+	children := [4]u32 {n.a, n.b, n.c, n.d}
+
+	for first, index in children {
+		if mask & (u8(1) << u32(index)) == 0 do continue
+
+		for child := first; child != 0; child = f.ast.nodes[child].next {
+			if !collections.stack_push(stack, child) do w.p.table_full = true
+		}
+	}
+}
+
+// A scalar read ends a borrow. A view returned by a call can alias any argument.
+with_borrow :: proc(scope: ^With_Scope, root: u32) -> bool {
+	if root == 0 do return false
+	w     := scope.walk
+	f     := &w.p.files[w.file]
+	value := f.ast.nodes[root].a if f.ast.nodes[root].kind == .Field_Init else root
+	#partial switch w.p.types[type_unwrap_distinct(w.p, f.node_types[value])].kind {
+	case .Int, .Float, .Bool, .Enum, .Bit_Set, .Bit_Field, .Typeid, .Void: return false
+	}
+	// A with statement can run inside a value block with expression work still pending.
+	base := scope.nodes.count
+	defer scope.nodes.count = base
+	_ = collections.stack_push(&scope.nodes, value)
+
+	for scope.nodes.count > base {
+		scope.nodes.count -= 1
+		node := scope.nodes.items[scope.nodes.count]
+		n    := f.ast.nodes[node]
+		if n.kind == .Expr_Ident {
+			local := with_local(scope, f.node_symbols[node])
+			if local != nil && local.borrowed do return true
+			continue
+		}
+		if n.kind == .Expr_Proc_Lit || n.kind == .Expr_Run do continue
+		with_children(w, &scope.nodes, node)
+	}
+
+	return false
+}
+
+with_scope :: proc(w: ^Resource_Walk, binding: u32) {
+	f      := &w.p.files[w.file]
+	field  := f.ast.nodes[binding].a
+	symbol := f.node_symbols[field]
+	if symbol < LOCAL_SYMBOL_BASE do return
+	owner := resource_record(w, w.p.locals[symbol - LOCAL_SYMBOL_BASE].type_id, parser.CONTRACT_UNIQUE)
+	if owner == 0 do return
+	scope       := With_Scope {walk = w}
+	scope.nodes  = collections.stack_make([]u32 {}, context.temp_allocator)
+	scope.locals = collections.stack_make([]With_Local {}, context.temp_allocator)
+	defer collections.stack_release(&scope.nodes)
+	defer collections.stack_release(&scope.locals)
+	_ = collections.stack_push(&scope.locals, With_Local {.symbol, borrowed = true})
+	_ = collections.stack_push(&scope.nodes, f.ast.nodes[f.ast.nodes[binding].next].next)
+
+	for index := u32(0); index < scope.nodes.count; index += 1 {
+		node := scope.nodes.items[index]
+		n    := f.ast.nodes[node]
+		if n.kind == .Expr_Proc_Lit || n.kind == .Expr_Run do continue
+		if n.kind == .Stmt_Var_Decl {
+			for target := n.a; target != 0; target = f.ast.nodes[target].next {
+				local := f.node_symbols[target]
+				if local >= LOCAL_SYMBOL_BASE && w.p.locals[local - LOCAL_SYMBOL_BASE].static_symbol == 0 {
+					_ = collections.stack_push(&scope.locals, With_Local {symbol = local})
+				}
+			}
+		}
+		with_children(w, &scope.nodes, node)
+	}
+
+	// A back edge can carry an alias to an earlier statement.
+	changed := true
+
+	for changed {
+		changed = false
+
+		for node in scope.nodes.items[:scope.nodes.count] {
+			n := f.ast.nodes[node]
+			if n.kind != .Stmt_Var_Decl && n.kind != .Stmt_Assign && n.kind != .Stmt_For_In do continue
+			value  := n.c if n.kind == .Stmt_Var_Decl else n.b
+			target := node if n.kind == .Stmt_For_In else n.a
+
+			for target != 0 && value != 0 {
+				if with_borrow(&scope, value) {
+					local := with_local(&scope, f.node_symbols[target])
+					if n.kind == .Stmt_For_In && local == nil {
+						if !collections.stack_push(&scope.locals, With_Local { symbol = f.node_symbols[target], borrowed = true }) {
+							w.p.table_full = true
+							return
+						}
+						changed = true
+					} else if local == nil || (n.kind == .Stmt_Assign && f.ast.nodes[target].kind != .Expr_Ident) {
+						contract_error(w.p, w.file, target, "cannot store a borrow outside its with scope", owner, "E5305")
+						return
+					} else if !local.borrowed {
+						local.borrowed = true
+						changed        = true
+					}
+				}
+				if n.kind == .Stmt_For_In do break
+				target = f.ast.nodes[target].next
+				if f.ast.nodes[value].next != 0 do value = f.ast.nodes[value].next
+			}
+		}
+	}
+
+	for node in scope.nodes.items[:scope.nodes.count] {
+		n := f.ast.nodes[node]
+		#partial switch n.kind {
+		case .Stmt_Return:
+			for value := n.a; value != 0; value = f.ast.nodes[value].next {
+				if with_borrow(&scope, value) do contract_error(w.p, w.file, value, "cannot return a borrow from a with scope", owner, "E5306")
+			}
+		case .Expr_Proc_Lit:
+			sid := f.node_symbols[node]
+			if sid == 0 || sid >= w.p.symbol_count || w.p.symbols[sid].kind != .Proc || w.p.symbols[sid].kind_data.procedure.closure_info_id == 0 do continue
+			info := w.p.closures[w.p.symbols[sid].kind_data.procedure.closure_info_id - 1]
+
+			for index in 0..<info.capture_count {
+				capture := w.p.closure_captures[info.first_capture + index]
+				local   := with_local(&scope, LOCAL_SYMBOL_BASE + capture.outer_local_id)
+				if local != nil && local.borrowed do contract_error(w.p, w.file, node, "cannot capture a borrow from a with scope", owner, "E5307")
+			}
+		case .Expr_Call:
+			if n.flags & parser.NODE_FLAG_WITH != 0 || contract_flags(w.p, resource_callee(w, node)) & parser.CONTRACT_RELEASE == 0 do continue
+
+			for argument := n.b; argument != 0; argument = f.ast.nodes[argument].next {
+				if with_borrow(&scope, argument) {
+					contract_error(w.p, w.file, argument, "cannot release a borrow from a with scope", owner, "E5308")
+				}
+			}
+		}
+	}
+}

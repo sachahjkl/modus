@@ -92,6 +92,11 @@ WTF-8 forbids a high surrogate followed by a low one: the two must be the four b
 
 ## Measures
 
+Use `formulatool bench-utf` to compare UTF-8 validation, prefix length and both conversion directions. Use preallocated buffers and count source bytes, including two bytes per UTF-16 code unit. Separate ASCII, French, Japanese, emoji and malformed input. Check outputs before timing. A validation rate for malformed input counts only the bytes up to the error.
+
+Build one sample with the scalar `encode_next` operation before timing. Repeat it in the source buffer.
+The benchmark needs no terminating NUL. Avoid a computed array length that requires project execution to inspect the tool.
+
 Measured on 2026-12-10 with `perf stat -e instructions:u` (`nix develop .#bench`), release builds.
 
 - **A path of 149 ASCII bytes**, 2,000,000 times: `encode_terminated` takes 904 instructions for each call, the loop of `std:os` before it 8,511 (9.4 times as many); `decode` takes 988, a decode of one unit at a time with `utf8.encode_rune` 7,912 (8.0 times as many).

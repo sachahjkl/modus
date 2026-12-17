@@ -1,0 +1,187 @@
+#module build_profile
+
+#import "std:collections"
+#import "std:sort"
+#import "std:strings"
+
+// Use the compiler's qualified output symbol as identity. The index is local to one build.
+Size_Procedure :: struct {
+	module, identity: string,
+	bytes: i64,
+	index: int,
+}
+
+Size_Module :: struct {
+	name:       string,
+	bytes:      i64,
+	first, end: int,
+}
+
+@(private = "file")
+size_key_order :: proc(left, right: ^Size_Procedure) -> int {
+	order := strings.compare(left.module, right.module)
+	return order if order != 0 else strings.compare(left.identity, right.identity)
+}
+
+// Sorts the snapshot for size_compare. A duplicate identity is invalid.
+size_sort_snapshot :: proc(procedures: []Size_Procedure) {
+	sort.sort_slice(procedures, proc(left, right: Size_Procedure) -> bool {
+			return size_key_order(&left, &right) < 0
+		})
+}
+
+// Borrows snapshots sorted by size_sort_snapshot. Returns false on duplicate or unordered keys.
+size_compare :: proc(before, after: []Size_Procedure) -> (changes: collections.Diff(Size_Procedure), ok: bool) {
+	return collections.diff_sorted(before, after, size_key_order, proc(left, right: ^Size_Procedure) -> bool {
+			return left.bytes == right.bytes
+		})
+}
+
+// Groups positive sizes by module and ranks modules and their procedures by descending byte count.
+// The caller supplies module storage with room for at least len(procedures) entries.
+// The returned module offsets refer to the reordered procedure slice.
+size_group_modules :: proc(procedures: []Size_Procedure, storage: []Size_Module) -> []Size_Module {
+	if len(storage) < len(procedures) do return nil
+	sort.sort_slice(procedures, proc(left, right: Size_Procedure) -> bool {
+			module_order := strings.compare(left.module, right.module)
+			if module_order != 0 do return module_order < 0
+			if left.bytes != right.bytes do return left.bytes > right.bytes
+			return strings.compare(left.identity, right.identity) < 0
+		})
+
+	count := 0
+
+	for procedure, index in procedures {
+		if procedure.bytes <= 0 do continue
+		if count == 0 || storage[count - 1].name != procedure.module {
+			storage[count] = {name = procedure.module, first = index}
+			count         += 1
+		}
+		group       := &storage[count - 1]
+		group.bytes += procedure.bytes
+		group.end    = index + 1
+	}
+
+	modules := storage[:count]
+	sort.sort_slice(modules, proc(left, right: Size_Module) -> bool {
+			if left.bytes != right.bytes do return left.bytes > right.bytes
+			return strings.compare(left.name, right.name) < 0
+		})
+	return modules
+}
+
+Size_Tile :: struct {
+	left, top, right, bottom: f64,
+	bytes:      i64,
+	first, end: int,
+}
+
+@(private = "file")
+size_partition :: proc(tiles: []Size_Tile, total: i64, left, top, right, bottom: f64) {
+	if len(tiles) == 1 {
+		tiles[0].left, tiles[0].top, tiles[0].right, tiles[0].bottom = left, top, right, bottom
+		return
+	}
+	// Choose a cut near half the bytes, and never split one tile.
+	cut, subtotal := 1, tiles[0].bytes
+
+	for cut < len(tiles) - 1 && subtotal < total / 2 {
+		next := tiles[cut].bytes
+		if next >= total - subtotal * 2 do break
+		subtotal += next
+		cut      += 1
+	}
+
+	ratio := f64(subtotal) / f64(total)
+	if (right - left) * 2 >= bottom - top {
+		middle := left + (right - left) * ratio
+		size_partition(tiles[:cut], subtotal, left, top, middle, bottom)
+		size_partition(tiles[cut:], total - subtotal, middle, top, right, bottom)
+	} else {
+		middle := top + (bottom - top) * ratio
+		size_partition(tiles[:cut], subtotal, left, top, right, middle)
+		size_partition(tiles[cut:], total - subtotal, left, middle, right, bottom)
+	}
+}
+
+SIZE_TILE_LIMIT :: 64
+
+// Builds a treemap in normalized coordinates for a 2:1 display.
+// Pass positive items sorted by descending bytes. A tile with several items groups a contiguous tail.
+// The final tile absorbs items below minimum_fraction or beyond the caller's tile budget.
+size_treemap :: proc(items: [] $Item, bytes: proc(item: ^Item) -> i64, tiles: []Size_Tile, minimum_fraction: f64 = 0.002) -> []Size_Tile {
+	if len(tiles) == 0 do return nil
+	total: i64
+
+	for &item in items do total += bytes(&item)
+
+	return size_treemap_total(items, bytes, total, tiles, minimum_fraction)
+}
+
+// Builds a treemap from a known total. A tail tile provides the total for its drilldown.
+size_treemap_total :: proc(items: [] $Item, bytes: proc(item: ^Item) -> i64, total: i64,
+	tiles: []Size_Tile, minimum_fraction: f64 = 0.002) -> []Size_Tile {
+	capacity := min(len(tiles), SIZE_TILE_LIMIT)
+	if capacity == 0 || len(items) == 0 || total <= 0 do return nil
+	count, assigned := 0, i64(0)
+
+	for &item, index in items {
+		weight := bytes(&item)
+		if (count == capacity - 1 && index + 1 < len(items)) ||
+		(count > 0 && f64(weight) < f64(total) * minimum_fraction) {
+			tiles[count] = {bytes = total - assigned, first = index, end = len(items)}
+			count       += 1
+			break
+		}
+		tiles[count] = {bytes = weight, first = index, end = index + 1}
+		count       += 1
+		assigned    += weight
+	}
+
+	size_partition(tiles[:count], total, 0, 0, 1, 1)
+	return tiles[:count]
+}
+
+Size_Measurement :: struct {
+	nanoseconds, code_bytes: i64,
+}
+
+Size_Sample :: struct {
+	build:        i64,
+	value, delta: Size_Measurement,
+	has_delta:    bool,
+}
+
+Size_History :: struct {
+	@(private) samples: collections.Ring_Buffer(Size_Sample),
+}
+
+// Wraps caller-provided sample storage. Keep it alive while using the history.
+size_history_make :: proc(storage: []Size_Sample) -> Size_History {
+	return {samples = collections.ring_buffer_make(storage)}
+}
+
+// Records a successful measurement and discards the oldest sample when storage is full.
+size_history_push :: proc(history: ^Size_History, measurement: Size_Measurement) {
+	previous, found := collections.ring_peek_back(&history.samples)
+	sample := Size_Sample {build = previous.build + 1, value = measurement, has_delta = found}
+	if found {
+		sample.delta = {
+			measurement.nanoseconds - previous.value.nanoseconds,
+			measurement.code_bytes - previous.value.code_bytes,
+		}
+	}
+	if collections.ring_is_full(&history.samples) do _, _ = collections.ring_pop(&history.samples)
+	_ = collections.ring_push(&history.samples, sample)
+}
+
+size_history_count :: proc(history: ^Size_History) -> int {
+	return collections.ring_len(&history.samples)
+}
+
+// Reads a sample in chronological order, starting at the oldest retained sample.
+size_history_at :: proc(history: ^Size_History, index: int) -> (sample: Size_Sample, ok: bool) {
+	if index < 0 || index >= size_history_count(history) do return {}, false
+	ring := &history.samples
+	return ring.buffer[(ring.head + index) % len(ring.buffer)], true
+}

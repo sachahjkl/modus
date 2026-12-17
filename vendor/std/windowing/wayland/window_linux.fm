@@ -1,0 +1,261 @@
+#module wayland
+
+#import "std:memory"
+#import "std:os"
+#import "std:sys/linux"
+
+Event_Kind :: enum {
+	None, Configure, Release, Close, Move, Button, Axis, Key, Blur, Paste,
+}
+
+Event :: struct {
+	target:      ^Window,
+	kind:        Event_Kind,
+	x, y, wheel: int,
+	time, button, symbol, modifiers: u32,
+	pressed, repeated: bool,
+	text: string,
+}
+
+Window :: struct {
+	connection:    ^Connection,
+	parent, child: ^Window,
+	title:         string,
+	surface, shell_surface, toplevel, viewport, dialog: u32,
+	decoration, fractional_scale: u32,
+	server_decoration, pending_server_decoration:        bool,
+	width, height, pixel_width, pixel_height, scale_120: int,
+	storage:    [2][]u8,
+	buffers:    [2]u32,
+	busy:       [2]bool,
+	configured: bool,
+	x, y:       int,
+}
+
+Connection :: struct {
+	root, pointer_focus, keyboard_focus: ^Window,
+	mapping:   Keymap,
+	clipboard: Clipboard,
+	stream:    Stream,
+	compositor, shell, shared_memory, seat, seat_version: u32,
+	decoration_manager, fractional_scale_manager:         u32,
+	viewporter, dialog_manager, cursor_manager, cursor, pointer, keyboard: u32,
+	pointer_enter_serial, cursor_shape: u32,
+	serial, modifiers, group: u32,
+	repeat_delay, repeat_interval, repeat_at: int,
+	repeat_code: u32,
+}
+
+@(private)
+bind :: proc(connection: ^Connection, name, version: u32, interface_name: string, object: ^u32) -> bool {
+	if object^ != 0 do return true
+	object^ = allocate_id(&connection.stream)
+	return request(&connection.stream, 2, 0, {name}, -1, interface_name, {version, object^})
+}
+
+@(private)
+global :: proc(connection: ^Connection, arguments: []u32) -> bool {
+	if len(arguments) < 4 do return false
+	name := arguments[0]
+	interface_name := read_string(arguments[1:])
+	version        := arguments[len(arguments) - 1]
+	switch interface_name {
+	case "wl_compositor": return bind(connection, name, 6 if version >= 6 else version, interface_name, &connection.compositor)
+	case "zxdg_decoration_manager_v1": return bind(connection, name, 1, interface_name, &connection.decoration_manager)
+	case "wp_fractional_scale_manager_v1": return bind(connection, name, 1, interface_name, &connection.fractional_scale_manager)
+	case "wl_shm": return bind(connection, name, 1, interface_name, &connection.shared_memory)
+	case "wl_data_device_manager": return bind(connection, name, 1, interface_name, &connection.clipboard.manager)
+	case "xdg_wm_base": return bind(connection, name, 1, interface_name, &connection.shell)
+	case "xdg_wm_dialog_v1": return bind(connection, name, 1, interface_name, &connection.dialog_manager)
+	case "wp_viewporter": return bind(connection, name, 1, interface_name, &connection.viewporter)
+	case "wp_cursor_shape_manager_v1": return bind(connection, name, 1, interface_name, &connection.cursor_manager)
+	case "wl_seat":
+		if connection.seat != 0 do return true
+		connection.seat_version = 4 if version >= 4 else version
+		return bind(connection, name, connection.seat_version, interface_name, &connection.seat)
+	}
+	return true
+}
+
+@(private)
+create_buffer :: proc(window: ^Window, index: int) -> bool {
+	stream := &window.connection.stream
+	size   := window.pixel_width * window.pixel_height * 4
+	descriptor, error := linux.memfd_create("formula", {.CLOEXEC})
+	if error != .NONE do return false
+	defer _ = linux.file_close(descriptor)
+	if linux.file_truncate(descriptor, i64(size)) != 0 do return false
+	address := linux.memory_map_raw(nil, uint(size), linux.PROT_READ | linux.PROT_WRITE, linux.MAP_SHARED, descriptor, 0)
+	if address < 0 do return false
+	window.storage[index] = ([^]u8)(uintptr(address))[:size]
+	pool := allocate_id(stream)
+	if !request(stream, window.connection.shared_memory, 0, { pool, u32(size) }, descriptor) do return false
+	buffer := allocate_id(stream)
+	window.buffers[index] = buffer
+	// XRGB8888 ignores the alpha channel of the BGRA image.
+	return request(stream, pool, 0, {buffer, 0, u32(window.pixel_width), u32(window.pixel_height), u32(window.pixel_width * 4), 1}) &&
+	request(stream, pool, 1)
+}
+
+// The compositor keeps its own mapping. Never reuse the memory of a busy buffer.
+@(private)
+destroy_buffers :: proc(window: ^Window) -> bool {
+	ok := true
+
+	for buffer, index in window.buffers {
+		if buffer != 0 && !request(&window.connection.stream, buffer, 0) do ok = false
+		if len(window.storage[index]) > 0 do _ = linux.memory_free(window.storage[index])
+		window.storage[index] = nil
+		window.buffers[index] = 0
+		window.busy[index]    = false
+	}
+
+	return ok
+}
+
+@(private)
+create_surface :: proc(window: ^Window) -> bool {
+	connection := window.connection
+	if connection.compositor == 0 || connection.shell == 0 || connection.shared_memory == 0 do return false
+	stream        := &connection.stream
+	window.surface = allocate_id(stream)
+	if !request(stream, connection.compositor, 0, { window.surface }) do return false
+	window.shell_surface = allocate_id(stream)
+	if !request(stream, connection.shell, 2, { window.shell_surface, window.surface }) do return false
+	window.toplevel = allocate_id(stream)
+	if !request(stream, window.shell_surface, 1, { window.toplevel }) do return false
+	if window.parent != nil {
+		if !request(stream, window.toplevel, 1, { window.parent.toplevel }) do return false
+		if connection.dialog_manager != 0 {
+			window.dialog = allocate_id(stream)
+			if !request(stream, connection.dialog_manager, 1, { window.dialog, window.toplevel }) ||
+			!request(stream, window.dialog, 1) do return false
+		}
+	} else {
+		if connection.decoration_manager != 0 {
+			window.decoration = allocate_id(stream)
+			if !request(stream, connection.decoration_manager, 1, { window.decoration, window.toplevel }) ||
+			!request(stream, window.decoration, 1, {2}) do return false
+		}
+		if connection.clipboard.manager != 0 && connection.seat != 0 {
+			connection.clipboard.device = allocate_id(stream)
+			if !request(stream, connection.clipboard.manager, 1, { connection.clipboard.device, connection.seat }) do return false
+		}
+	}
+	if len(window.title) > 0 && !request(stream, window.toplevel, 2, nil, -1, window.title) do return false
+	size := [2]u32 {u32(window.width), u32(window.height)}
+	if !request(stream, window.toplevel, 7, size[:]) || !request(stream, window.toplevel, 8, size[:]) do return false
+	if connection.viewporter != 0 {
+		window.viewport = allocate_id(stream)
+		if !request(stream, connection.viewporter, 1, { window.viewport, window.surface }) ||
+		!request(stream, window.viewport, 2, size[:]) do return false
+		if connection.fractional_scale_manager != 0 {
+			window.fractional_scale = allocate_id(stream)
+			if !request(stream, connection.fractional_scale_manager, 1, { window.fractional_scale, window.surface }) do return false
+		}
+	}
+	// The initial commit must have no buffer until xdg_surface.configure.
+	return request(stream, window.surface, 6)
+}
+
+// Each wl_shm_pool has a signed 32-bit byte size.
+@(private)
+valid_size :: proc(width, height: int) -> bool {
+	return width > 0 && height > 0 && width <= (2147483647 / 4) / height
+}
+
+// Start registry discovery. Call close after a successful open.
+open :: proc(window: ^Window, title: string, width, height: int) -> bool {
+	if !valid_size(width, height) do return false
+	connection, error := memory.new(Connection, os.heap_allocator())
+	if error != .None do return false
+	window^         = Window {connection = connection, title = title, width = width, height = height, pixel_width = width, pixel_height = height, scale_120 = 120}
+	connection.root = window
+	connection.clipboard.input  = -1
+	connection.clipboard.output = -1
+	stream        := &connection.stream
+	stream.socket  = connect()
+	stream.next_id = 3
+	if stream.socket < 0 || !request(stream, 1, 1, { 2 }) || !request(stream, 1, 0, { 3 }) {
+		close(window)
+		return false
+	}
+	return true
+}
+
+// Open a modal on the parent's connection. Wait for Configure before presenting.
+open_modal :: proc(window, parent: ^Window, title: string, width, height: int) -> bool {
+	if !valid_size(width, height) || !parent.configured || parent.child != nil do return false
+	connection := parent.connection
+	window^     = Window {connection = connection, parent = parent, title = title, width = width, height = height, pixel_width = width, pixel_height = height, scale_120 = 120}
+	connection.repeat_at = 0
+	stop_transfer(&connection.clipboard.input)
+	parent.child = window
+	if !create_surface(window) {
+		close(window)
+		return false
+	}
+	return true
+}
+
+close :: proc(window: ^Window) {
+	connection := window.connection
+	stream     := &connection.stream
+	current    := window
+
+	for current.child != nil do current = current.child
+
+	for {
+		if connection.pointer_focus == current do connection.pointer_focus = nil
+		if connection.keyboard_focus == current {
+			blur: Event
+			lose_focus(connection, &blur)
+		}
+		if connection.clipboard.target == current {
+			stop_transfer(&connection.clipboard.input)
+			connection.clipboard.target = nil
+		}
+		if current.parent != nil do current.parent.child = nil
+		objects := [7]u32 {current.dialog, current.decoration, current.toplevel, current.shell_surface, current.fractional_scale, current.viewport, current.surface}
+
+		for object in objects {
+			if object != 0 do _ = request(stream, object, 0)
+		}
+
+		_ = destroy_buffers(current)
+		if current == window do break
+		current = current.parent
+	}
+
+	if window.parent != nil do return
+	if connection.decoration_manager != 0 do _ = request(stream, connection.decoration_manager, 0)
+	if connection.fractional_scale_manager != 0 do _ = request(stream, connection.fractional_scale_manager, 0)
+	if connection.viewporter != 0 do _ = request(stream, connection.viewporter, 0)
+	stop_transfer(&connection.clipboard.input)
+	stop_transfer(&connection.clipboard.output)
+	memory.free_slice(connection.clipboard.incoming, os.heap_allocator())
+	memory.free_slice(connection.clipboard.outgoing, os.heap_allocator())
+	if stream.socket >= 0 do _ = linux.file_close(stream.socket)
+
+	for stream.count > 0 do _ = linux.file_close(take_descriptor(stream))
+
+	memory.free_ptr(connection, os.heap_allocator())
+}
+
+can_present :: proc(window: ^Window) -> bool {
+	return window.configured && (!window.busy[0] || !window.busy[1])
+}
+
+// Copy a complete image into a buffer that the compositor has released.
+present :: proc(window: ^Window, pixels: []u32) -> bool {
+	if !can_present(window) || len(pixels) != window.pixel_width * window.pixel_height do return false
+	index := 1 if window.busy[0] else 0
+	if window.buffers[index] == 0 && !create_buffer(window, index) do return false
+	size := len(pixels) * 4
+	_     = memory.bytes_copy(window.storage[index], ([^]u8)(raw_data(pixels))[:size])
+	window.busy[index] = true
+	stream := &window.connection.stream
+	return request(stream, window.surface, 1, {window.buffers[index], 0, 0}) &&
+	request(stream, window.surface, 2, {0, 0, u32(window.width), u32(window.height)}) &&
+	request(stream, window.surface, 6)
+}

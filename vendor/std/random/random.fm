@@ -43,7 +43,7 @@ Generator :: Xoshiro256_Plus_Plus
 
 // Creates a `Splitmix64` generator from an arbitrary 64-bit seed.
 splitmix64_from_seed :: proc "contextless" (seed: u64) -> Splitmix64 {
-	return Splitmix64{state = seed}
+	return Splitmix64 {state = seed}
 }
 
 // Advances SplitMix64 and returns the next 64-bit pseudo-random word.
@@ -51,8 +51,8 @@ splitmix64_next :: proc "contextless" (generator: ^Splitmix64) -> u64 {
 	if generator == nil do return 0
 	generator.state += 0x9E3779B97F4A7C15
 	mixed := generator.state
-	mixed = (mixed ~ (mixed >> 30)) * 0xBF58476D1CE4E5B9
-	mixed = (mixed ~ (mixed >> 27)) * 0x94D049BB133111EB
+	mixed  = (mixed ~ (mixed >> 30)) * 0xBF58476D1CE4E5B9
+	mixed  = (mixed ~ (mixed >> 27)) * 0x94D049BB133111EB
 	return mixed ~ (mixed >> 31)
 }
 
@@ -65,8 +65,8 @@ rotate_left_u64 :: proc "contextless" (value: u64, count: u64) -> u64 {
 // Safe for any seed, including 0.
 random_from_seed :: proc "contextless" (seed: u64) -> Generator {
 	expander := splitmix64_from_seed(seed)
-	return Generator{
-		state = [4]u64{
+	return Generator {
+		state = [4]u64 {
 			splitmix64_next(&expander),
 			splitmix64_next(&expander),
 			splitmix64_next(&expander),
@@ -81,15 +81,16 @@ random_jump :: proc "contextless" (generator: ^Generator) {
 	if generator.state[0] == 0 && generator.state[1] == 0 && generator.state[2] == 0 && generator.state[3] == 0 {
 		generator^ = random_from_seed(0)
 	}
-	jump_polynomial := [4]u64{
+	jump_polynomial := [4]u64 {
 		0x180EC6D33CFD0ABA,
 		0xD5A61266F0C9392C,
 		0xA9582618E03FC9AA,
 		0x39ABDC4529B1661C,
 	}
 	accumulator: [4]u64
-	for word_index in 0 ..< 4 {
-		for bit_index in 0 ..< 64 {
+
+	for word_index in 0..<4 {
+		for bit_index in 0..<64 {
 			if (jump_polynomial[word_index] & (u64(1) << u64(bit_index))) != 0 {
 				accumulator[0] ~= generator.state[0]
 				accumulator[1] ~= generator.state[1]
@@ -99,6 +100,7 @@ random_jump :: proc "contextless" (generator: ^Generator) {
 			_ = next_u64(generator)
 		}
 	}
+
 	generator.state = accumulator
 }
 
@@ -108,7 +110,7 @@ next_u64 :: proc "contextless" (generator: ^Generator) -> u64 {
 	if generator.state[0] == 0 && generator.state[1] == 0 && generator.state[2] == 0 && generator.state[3] == 0 {
 		generator^ = random_from_seed(0)
 	}
-	result := rotate_left_u64(generator.state[0] + generator.state[3], 23) + generator.state[0]
+	result  := rotate_left_u64(generator.state[0] + generator.state[3], 23) + generator.state[0]
 	shifted := generator.state[1] << 17
 
 	generator.state[2] ~= generator.state[0]
@@ -116,7 +118,7 @@ next_u64 :: proc "contextless" (generator: ^Generator) -> u64 {
 	generator.state[1] ~= generator.state[2]
 	generator.state[0] ~= generator.state[3]
 	generator.state[2] ~= shifted
-	generator.state[3] = rotate_left_u64(generator.state[3], 45)
+	generator.state[3]  = rotate_left_u64(generator.state[3], 45)
 	return result
 }
 
@@ -130,15 +132,16 @@ next_u32 :: proc "contextless" (generator: ^Generator) -> u32 {
 next_bounded_u64 :: proc "contextless" (generator: ^Generator, upper_exclusive: u64) -> u64 {
 	if generator == nil || upper_exclusive <= 1 do return 0
 	product := u128(next_u64(generator)) * u128(upper_exclusive)
-	low := u64(product)
-	high := u64(product >> 64)
+	low     := u64(product)
+	high    := u64(product >> 64)
 	if low < upper_exclusive {
 		// (-upper_exclusive) mod upper_exclusive without signed negation.
 		threshold := (~upper_exclusive + 1) % upper_exclusive
+
 		for low < threshold {
 			product = u128(next_u64(generator)) * u128(upper_exclusive)
-			low = u64(product)
-			high = u64(product >> 64)
+			low     = u64(product)
+			high    = u64(product >> 64)
 		}
 	}
 	return high
@@ -160,8 +163,8 @@ default_splitmix_state: Atomic(u64)
 @(private)
 default_next_u64 :: proc "contextless" () -> u64 {
 	mixed := default_splitmix_state.add(0x9E3779B97F4A7C15, .Relaxed) + 0x9E3779B97F4A7C15
-	mixed = (mixed ~ (mixed >> 30)) * 0xBF58476D1CE4E5B9
-	mixed = (mixed ~ (mixed >> 27)) * 0x94D049BB133111EB
+	mixed  = (mixed ~ (mixed >> 30)) * 0xBF58476D1CE4E5B9
+	mixed  = (mixed ~ (mixed >> 27)) * 0x94D049BB133111EB
 	return mixed ~ (mixed >> 31)
 }
 
@@ -172,16 +175,17 @@ int_max :: proc "contextless" (upper_exclusive: int, generator: ^Generator = nil
 	if generator != nil {
 		return int(next_bounded_u64(generator, u64(upper_exclusive)))
 	}
-	bound := u64(upper_exclusive)
+	bound   := u64(upper_exclusive)
 	product := u128(default_next_u64()) * u128(bound)
-	low := u64(product)
-	high := u64(product >> 64)
+	low     := u64(product)
+	high    := u64(product >> 64)
 	if low < bound {
 		threshold := (~bound + 1) % bound
+
 		for low < threshold {
 			product = u128(default_next_u64()) * u128(bound)
-			low = u64(product)
-			high = u64(product >> 64)
+			low     = u64(product)
+			high    = u64(product >> 64)
 		}
 	}
 	return int(high)
@@ -199,11 +203,12 @@ next_bool :: proc "contextless" (generator: ^Generator) -> bool {
 }
 
 // Randomly permutes items in place using an unbiased Fisher-Yates shuffle.
-shuffle_slice :: proc "contextless" (generator: ^Generator, items: []$Element) {
+shuffle_slice :: proc "contextless" (generator: ^Generator, items: [] $Element) {
 	if generator == nil || len(items) <= 1 do return
+
 	for index := len(items) - 1; index > 0; index -= 1 {
-		swap_index := int(next_bounded_u64(generator, u64(index + 1)))
-		saved := items[index]
+		swap_index  := int(next_bounded_u64(generator, u64(index + 1)))
+		saved       := items[index]
 		items[index] = items[swap_index]
 		items[swap_index] = saved
 	}
@@ -216,7 +221,7 @@ uuid_v7_bytes :: proc "contextless" (generator: ^Generator, unix_milliseconds: i
 	if unix_milliseconds > 0 do milliseconds = u64(unix_milliseconds)
 
 	random_high := next_u64(generator)
-	random_low := next_u32(generator)
+	random_low  := next_u32(generator)
 
 	result: [16]u8
 	result[0] = u8((milliseconds >> 40) & 0xFF)
@@ -226,10 +231,10 @@ uuid_v7_bytes :: proc "contextless" (generator: ^Generator, unix_milliseconds: i
 	result[4] = u8((milliseconds >> 8) & 0xFF)
 	result[5] = u8(milliseconds & 0xFF)
 
-	result[6] = u8((random_low >> 24) & 0x0F) | 0x70
-	result[7] = u8((random_low >> 16) & 0xFF)
-	result[8] = u8((random_high >> 56) & 0x3F) | 0x80
-	result[9] = u8((random_high >> 48) & 0xFF)
+	result[6]  = u8((random_low >> 24) & 0x0F) | 0x70
+	result[7]  = u8((random_low >> 16) & 0xFF)
+	result[8]  = u8((random_high >> 56) & 0x3F) | 0x80
+	result[9]  = u8((random_high >> 48) & 0xFF)
 	result[10] = u8((random_high >> 40) & 0xFF)
 	result[11] = u8((random_high >> 32) & 0xFF)
 	result[12] = u8((random_high >> 24) & 0xFF)
@@ -241,25 +246,27 @@ uuid_v7_bytes :: proc "contextless" (generator: ^Generator, unix_milliseconds: i
 
 // Formats a 16-byte UUID into canonical 36-byte lowercase ASCII (`8-4-4-4-12`) with zero allocations.
 uuid_format :: proc "contextless" (bytes: [16]u8) -> [36]u8 {
-	hex_digits := transmute([]u8)string("0123456789abcdef")
+	hex_digits := transmute([]u8) string("0123456789abcdef")
 	output: [36]u8
 	cursor := 0
-	for index in 0 ..< 16 {
+
+	for index in 0..<16 {
 		if index == 4 || index == 6 || index == 8 || index == 10 {
 			output[cursor] = '-'
-			cursor += 1
+			cursor        += 1
 		}
-		value := bytes[index]
+		value         := bytes[index]
 		output[cursor] = hex_digits[value >> 4]
 		output[cursor + 1] = hex_digits[value & 0x0F]
 		cursor += 2
 	}
+
 	return output
 }
 
 // Appends canonical lowercase UUID text (`8-4-4-4-12`) to builder.
 uuid_append :: proc(builder: ^strings.Builder, bytes: [16]u8, location := #caller_location) -> bool {
 	formatted := uuid_format(bytes)
-	_, err := strings.builder_write_bytes(builder, formatted[:], location)
+	_, err    := strings.builder_write_bytes(builder, formatted[:], location)
 	return err == .None
 }

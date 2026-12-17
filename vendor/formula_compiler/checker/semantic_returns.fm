@@ -1,0 +1,21 @@
+#module checker
+
+// Returning an any can take the address of the original value.
+semantic_boxes_any :: proc(view: Semantic_View, node: u32) -> bool {
+	file := semantic_source_file(view)
+	return file != nil && node < u32(len(file.any_temp_locals)) && file.any_temp_locals[node] != 0
+}
+
+// A moved call must not change a default argument that observes its source location.
+semantic_has_caller_location_parameter :: proc(view: Semantic_View, type: Type_Id) -> bool {
+	program := semantic_program(view)
+	if program == nil || !type_id_valid(program, type) do return true
+	signature := &program.types[type]
+	if signature.kind != .Proc do return true
+
+	for position in signature.first_field..<signature.first_field + signature.field_count {
+		if .Caller_Location in program.fields[position].flags do return true
+	}
+
+	return false
+}

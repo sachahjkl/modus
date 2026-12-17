@@ -1,0 +1,133 @@
+#module vendor
+
+#import "std:encoding/lex"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+Dependency_Collection :: struct {
+	name:   string,
+	folder: string,
+}
+
+Dependency_Collections :: struct {
+	root:       string,
+	private:    []Dependency_Collection,
+	descriptor: string,
+	descriptor_bytes: []u8,
+}
+
+// Checks paths in a collection descriptor and import paths that use it.
+dependency_collection_path_valid :: proc(relative: string) -> bool {
+	if !pin_path_valid(relative) do return false
+
+	for byte in transmute([]u8) relative {
+		if byte < ' ' || byte == 127 || byte == ':' do return false
+	}
+
+	start := 0
+
+	for end in 0..<len(relative) + 1 {
+		if end < len(relative) && relative[end] != '/' do continue
+		segment := relative[start:end]
+		if segment != "." && (relative[end - 1] == '.' || relative[end - 1] == ' ') do return false
+		start = end + 1
+	}
+
+	return true
+}
+
+@(private = "file")
+collections_error :: proc(descriptor: string, place: lex.Place, message: string, allocator: Allocator) -> string {
+	return lex.format_error(lex.Error {path = descriptor, line = place.line, column = place.column, message = message}, allocator)
+}
+
+@(private = "file")
+collections_folder :: proc(copy: string, descriptor: string, value: lex.Value, allocator: Allocator) -> (folder: string, message: string, ok: bool) {
+	if value.kind != .String || !dependency_collection_path_valid(value.text) {
+		return "", collections_error(descriptor, value.place, "expected a clean relative collection folder path", allocator), false
+	}
+	relative := value.text
+	if relative == "." do return copy, "", true
+
+	// Check every component: an intermediate symlink can lead outside the pinned copy.
+	for end in 0..<len(relative) + 1 {
+		if end < len(relative) && relative[end] != '/' do continue
+		prefix, joined := join_path(copy, relative[:end], allocator)
+		if !joined do return "", "out of memory while reading collections.lex", false
+		info, problem := os.lstat(prefix, Allocator {})
+		if problem != .None || info.type != .Directory {
+			detail := strings.concatenate({"collection folder `", prefix, "` is missing or is not a directory inside the pinned copy"}, allocator) or_else "invalid collection folder"
+			return "", collections_error(descriptor, value.place, detail, allocator), false
+		}
+		folder = prefix
+	}
+
+	return folder, "", true
+}
+
+// Reads the public root and private collections of a pinned copy. An absent descriptor uses the copy itself.
+dependency_collections_load :: proc(copy: string, allocator: Allocator = context.allocator, capture := false) -> (layout: Dependency_Collections, message: string, ok: bool) {
+	descriptor, joined := join_path(copy, "collections.lex", allocator)
+	if !joined do return {}, "out of memory while reading collections.lex", false
+	info, problem := os.lstat(descriptor, Allocator {})
+	if problem == .Not_Found do return Dependency_Collections { root = copy }, "", true
+	if problem != .None || info.type != .Regular {
+		message = strings.concatenate({"expected a regular file at `", descriptor, "`"}, allocator) or_else "cannot read collections.lex"
+		return {}, message, false
+	}
+	raw: []u8
+	read_error: os.Error
+	if capture {
+		raw, layout.descriptor, read_error = os.read_regular_file(descriptor, allocator)
+		layout.descriptor_bytes = raw
+	} else {
+		raw, read_error = os.read_entire_file(descriptor, allocator)
+	}
+	if read_error != .None {
+		message = strings.concatenate({"cannot read `", descriptor, "`"}, allocator) or_else "cannot read collections.lex"
+		return {}, message, false
+	}
+	document, parse_error, parsed := lex.parse(transmute(string) raw, descriptor, allocator)
+	if !parsed do return {}, lex.format_error(parse_error, allocator), false
+	top := document.values[document.root]
+	if top.kind != .Record {
+		return {}, collections_error(descriptor, top.place, "expected a collection descriptor record", allocator), false
+	}
+
+	for field in lex.record_fields(&document, document.root) {
+		value := document.values[field.value]
+		switch field.name {
+		case "root":
+			layout.root, message, ok = collections_folder(copy, descriptor, value, allocator)
+			if !ok do return {}, message, false
+		case "collections":
+			if value.kind != .Record {
+				return {}, collections_error(descriptor, value.place, "`collections` must be a record", allocator), false
+			}
+			fields := lex.record_fields(&document, field.value)
+			if len(fields) == 0 do continue
+			storage, allocation_error := memory.allocate_bytes(len(fields) * size_of(Dependency_Collection), align_of(Dependency_Collection), allocator)
+			if allocation_error != .None do return {}, "out of memory while reading collections.lex", false
+			layout.private = ([^]Dependency_Collection)(raw_data(storage))[:len(fields)]
+
+			for entry, index in fields {
+				if !pin_name_valid(entry.name) || entry.name == "base" || entry.name == "formula" || entry.name == "std" {
+					detail := strings.concatenate({"invalid private collection name `", entry.name, "`"}, allocator) or_else "invalid private collection name"
+					return {}, collections_error(descriptor, entry.place, detail, allocator), false
+				}
+				folder, folder_error, folder_ok := collections_folder(copy, descriptor, document.values[entry.value], allocator)
+				if !folder_ok do return {}, folder_error, false
+				layout.private[index] = Dependency_Collection {name = entry.name, folder = folder}
+			}
+		case:
+			detail := strings.concatenate({"unknown collection descriptor field `", field.name, "`"}, allocator) or_else "unknown collection descriptor field"
+			return {}, collections_error(descriptor, field.place, detail, allocator), false
+		}
+	}
+
+	if len(layout.root) == 0 {
+		return {}, collections_error(descriptor, top.place, "collection descriptor needs a `root` folder", allocator), false
+	}
+	return layout, "", true
+}

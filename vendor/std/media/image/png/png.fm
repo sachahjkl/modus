@@ -38,21 +38,21 @@ byte_codec :: #import "std:bytes"
 @(private)
 image_error_from_compress :: proc "contextless" (error: compress.Error) -> image.Image_Error {
 	switch error {
-	case .None:               return .None
-	case .Invalid_Argument:   return .Invalid_Argument
-	case .Invalid_Header:     return .Invalid_Data
-	case .Invalid_Data:       return .Invalid_Data
-	case .Invalid_Checksum:   return .Invalid_Checksum
+	case .None: return .None
+	case .Invalid_Argument: return .Invalid_Argument
+	case .Invalid_Header: return .Invalid_Data
+	case .Invalid_Data: return .Invalid_Data
+	case .Invalid_Checksum: return .Invalid_Checksum
 	case .Unsupported_Format: return .Unsupported_Format
-	case .Truncated_Input:    return .Truncated_Input
-	case .Output_Too_Small:   return .Invalid_Data
-	case .Out_Of_Memory:      return .Out_Of_Memory
+	case .Truncated_Input: return .Truncated_Input
+	case .Output_Too_Small: return .Invalid_Data
+	case .Out_Of_Memory: return .Out_Of_Memory
 	}
 	return .Invalid_Data
 }
 
 @(private)
-PNG_SIGNATURE :: [8]u8{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+PNG_SIGNATURE :: [8]u8 {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
 
 @(private)
 paeth_predictor :: proc "contextless" (left: u8, above: u8, upper_left: u8) -> u8 {
@@ -60,7 +60,7 @@ paeth_predictor :: proc "contextless" (left: u8, above: u8, upper_left: u8) -> u
 	b := int(above)
 	c := int(upper_left)
 	prediction := a + b - c
-	dist_left := prediction - a
+	dist_left  := prediction - a
 	if dist_left < 0 do dist_left = -dist_left
 	dist_above := prediction - b
 	if dist_above < 0 do dist_above = -dist_above
@@ -69,11 +69,6 @@ paeth_predictor :: proc "contextless" (left: u8, above: u8, upper_left: u8) -> u
 	if dist_left <= dist_above && dist_left <= dist_upper_left do return left
 	if dist_above <= dist_upper_left do return above
 	return upper_left
-}
-
-@(private)
-png_chunk_type_equals :: proc "contextless" (data: []u8, offset: int, a: u8, b: u8, c: u8, d: u8) -> bool {
-	return data[offset] == a && data[offset + 1] == b && data[offset + 2] == c && data[offset + 3] == d
 }
 
 @(private)
@@ -134,55 +129,57 @@ png_scale_subbyte_gray :: proc "contextless" (sample: u8, bit_depth: u8) -> u8 {
 
 @(private)
 png_parse_ihdr :: proc "contextless" (data: []u8) -> (header: image.Image_Header, color_type: u8, error: image.Image_Error) {
-	if len(data) < 8 do return image.Image_Header{}, 0, .Truncated_Input
-	for index in 0 ..< 8 {
-		if data[index] != PNG_SIGNATURE[index] do return image.Image_Header{}, 0, .Invalid_Signature
+	if len(data) < 8 do return image.Image_Header {}, 0, .Truncated_Input
+
+	for index in 0..<8 {
+		if data[index] != PNG_SIGNATURE[index] do return image.Image_Header {}, 0, .Invalid_Signature
 	}
+
 	// Minimum IHDR chunk: 4 length + 4 type + 13 payload + 4 CRC = 25 bytes.
-	if len(data) < 8 + 25 do return image.Image_Header{}, 0, .Truncated_Input
+	if len(data) < 8 + 25 do return image.Image_Header {}, 0, .Truncated_Input
 	ihdr_length := byte_codec.unchecked_get_u32_be(data[8:])
-	if ihdr_length != 13 do return image.Image_Header{}, 0, .Invalid_Header
-	if !png_chunk_type_equals(data, 12, 'I', 'H', 'D', 'R') do return image.Image_Header{}, 0, .Invalid_Header
+	if ihdr_length != 13 do return image.Image_Header {}, 0, .Invalid_Header
+	if transmute(string) data[12:16] != "IHDR" do return image.Image_Header {}, 0, .Invalid_Header
 
 	expected_crc := byte_codec.unchecked_get_u32_be(data[12 + 4 + 13:])
-	actual_crc := hash.crc32(data[12 : 12 + 4 + 13])
-	if actual_crc != expected_crc do return image.Image_Header{}, 0, .Invalid_Checksum
+	actual_crc   := hash.crc32(data[12:12 + 4 + 13])
+	if actual_crc != expected_crc do return image.Image_Header {}, 0, .Invalid_Checksum
 
-	raw_width := byte_codec.unchecked_get_u32_be(data[16:])
+	raw_width  := byte_codec.unchecked_get_u32_be(data[16:])
 	raw_height := byte_codec.unchecked_get_u32_be(data[20:])
 	if raw_width == 0 || raw_height == 0 || raw_width > u32(image.MAX_IMAGE_DIMENSION) || raw_height > u32(image.MAX_IMAGE_DIMENSION) {
-		return image.Image_Header{}, 0, .Invalid_Dimensions
+		return image.Image_Header {}, 0, .Invalid_Dimensions
 	}
-	width := int(raw_width)
+	width  := int(raw_width)
 	height := int(raw_height)
 	if _, valid := image.image_byte_size(width, height); !valid {
-		return image.Image_Header{}, 0, .Invalid_Dimensions
+		return image.Image_Header {}, 0, .Invalid_Dimensions
 	}
 
-	bit_depth := data[24]
-	raw_color_type := data[25]
-	compression := data[26]
-	filter_method := data[27]
+	bit_depth        := data[24]
+	raw_color_type   := data[25]
+	compression      := data[26]
+	filter_method    := data[27]
 	interlace_method := data[28]
 
 	if compression != 0 || filter_method != 0 {
-		return image.Image_Header{}, 0, .Invalid_Header
+		return image.Image_Header {}, 0, .Invalid_Header
 	}
 	if interlace_method != 0 {
-		if interlace_method == 1 do return image.Image_Header{}, 0, .Unsupported_Format
-		return image.Image_Header{}, 0, .Invalid_Header
+		if interlace_method == 1 do return image.Image_Header {}, 0, .Unsupported_Format
+		return image.Image_Header {}, 0, .Invalid_Header
 	}
-	channels := png_color_type_channels(raw_color_type) or { return image.Image_Header{}, 0, .Invalid_Header }
+	channels := png_color_type_channels(raw_color_type) or { return image.Image_Header {}, 0, .Invalid_Header }
 	if !png_valid_bit_depth(raw_color_type, bit_depth) {
-		return image.Image_Header{}, 0, .Invalid_Header
+		return image.Image_Header {}, 0, .Invalid_Header
 	}
 
-	return image.Image_Header{
+	return image.Image_Header {
 		width     = width,
 		height    = height,
 		channels  = channels,
 		bit_depth = bit_depth,
-	}, raw_color_type, .None
+	}, raw_color_type
 }
 
 // Parses and validates the PNG signature and image header chunk (including CRC-32)
@@ -194,16 +191,17 @@ decode_header :: proc "contextless" (data: []u8) -> (header: image.Image_Header,
 
 @(private)
 png_filter_row :: proc "contextless" (
-	destination:  []u8,
-	current_row:  []u8,
+	destination: []u8,
+	current_row: []u8,
 	previous_row: []u8,
-	filter_type:  u8,
-	stride:       int,
+	filter_type: u8,
+	stride: int,
 ) -> int {
 	bytes_per_pixel := 4
 	score := 0
-	for index in 0 ..< stride {
-		raw := current_row[index]
+
+	for index in 0..<stride {
+		raw  := current_row[index]
 		left := u8(0)
 		if index >= bytes_per_pixel do left = current_row[index - bytes_per_pixel]
 		above := u8(0)
@@ -221,33 +219,34 @@ png_filter_row :: proc "contextless" (
 		}
 		filtered := raw - predictor
 		destination[index] = filtered
-		signed_value := int(transmute(i8)filtered)
+		signed_value      := int(transmute(i8) filtered)
 		if signed_value < 0 do signed_value = -signed_value
 		score += signed_value
 	}
+
 	return score
 }
 
 @(private)
 png_write_chunk :: proc "contextless" (
 	destination: []u8,
-	position:    ^int,
-	type_a:      u8,
-	type_b:      u8,
-	type_c:      u8,
-	type_d:      u8,
-	payload:     []u8,
+	position: ^int,
+	type_a: u8,
+	type_b: u8,
+	type_c: u8,
+	type_d: u8,
+	payload: []u8,
 ) {
 	byte_codec.unchecked_put_u32_be(destination[position^:], u32(len(payload)))
 	type_offset := position^ + 4
-	destination[type_offset] = type_a
+	destination[type_offset]     = type_a
 	destination[type_offset + 1] = type_b
 	destination[type_offset + 2] = type_c
 	destination[type_offset + 3] = type_d
 	if len(payload) > 0 {
-		_ = memory.bytes_copy(destination[type_offset + 4 : type_offset + 4 + len(payload)], payload)
+		_ = memory.bytes_copy(destination[type_offset + 4:type_offset + 4 + len(payload)], payload)
 	}
-	crc := hash.crc32(destination[type_offset : type_offset + 4 + len(payload)])
+	crc := hash.crc32(destination[type_offset:type_offset + 4 + len(payload)])
 	byte_codec.unchecked_put_u32_be(destination[type_offset + 4 + len(payload):], crc)
 	position^ += 12 + len(payload)
 }
@@ -262,7 +261,7 @@ png_alloc_bytes_scratch :: proc(size: int, allocator: Allocator, location: Sourc
 		if alloc_err == .Invalid_Argument do return nil, .Invalid_Argument
 		return nil, .Out_Of_Memory
 	}
-	return buf, .None
+	return buf
 }
 
 // Encodes an RGBA8 `image.Image` as a standard 8-bit RGBA PNG (color type 6) using
@@ -285,27 +284,30 @@ encode :: proc(img: image.Image, allocator: Allocator = context.allocator, locat
 	defer memory.free_slice(candidate_row, allocator, location)
 
 	// Adaptive per-scanline filtering across all 5 PNG filter types.
-	for row in 0 ..< img.height {
-		current_row := img.pixels[row * row_bytes : (row + 1) * row_bytes]
+	for row in 0..<img.height {
+		current_row := img.pixels[row * row_bytes:(row + 1) * row_bytes]
 		previous_row: []u8
 		if row > 0 {
-			previous_row = img.pixels[(row - 1) * row_bytes : row * row_bytes]
+			previous_row = img.pixels[(row - 1) * row_bytes:row * row_bytes]
 		}
 		target_offset := row * filtered_row_stride
-		target_row := filtered[target_offset + 1 : target_offset + filtered_row_stride]
+		target_row    := filtered[target_offset + 1:target_offset + filtered_row_stride]
 
 		best_filter := u8(0)
-		best_score := png_filter_row(target_row, current_row, previous_row, 0, row_bytes)
-		for filter_type in u8(1) ..= u8(4) {
+		best_score  := png_filter_row(target_row, current_row, previous_row, 0, row_bytes)
+
+		for filter_type in u8(1)..=u8(4) {
 			score := png_filter_row(candidate_row, current_row, previous_row, filter_type, row_bytes)
 			if score < best_score {
-				best_score = score
+				best_score  = score
 				best_filter = filter_type
 				_ = memory.bytes_copy(target_row, candidate_row)
 			}
 		}
+
 		filtered[target_offset] = best_filter
 	}
+
 	memory.free_slice(candidate_row, allocator, location)
 	candidate_row = nil
 
@@ -318,19 +320,20 @@ encode :: proc(img: image.Image, allocator: Allocator = context.allocator, locat
 
 	// PNG layout: 8 signature + 25 IHDR + (12 + zlib) IDAT + 12 IEND.
 	total_png_size := 8 + 25 + 12 + len(compressed) + 12
-	output := png_alloc_bytes_scratch(total_png_size, allocator, location) or output_err { return nil, output_err }
+	output         := png_alloc_bytes_scratch(total_png_size, allocator, location) or output_err { return nil, output_err }
 
 	// Write signature and IHDR chunk directly into output.
-	for index in 0 ..< 8 {
+	for index in 0..<8 {
 		output[index] = PNG_SIGNATURE[index]
 	}
+
 	position := 8
 
 	ihdr_payload: [13]u8
 	byte_codec.unchecked_put_u32_be(ihdr_payload[:], u32(img.width))
 	byte_codec.unchecked_put_u32_be(ihdr_payload[4:], u32(img.height))
-	ihdr_payload[8] = 8  // bit depth
-	ihdr_payload[9] = 6  // color type: RGBA
+	ihdr_payload[8]  = 8 // bit depth
+	ihdr_payload[9]  = 6 // color type: RGBA
 	ihdr_payload[10] = 0 // compression method: deflate
 	ihdr_payload[11] = 0 // filter method: adaptive
 	ihdr_payload[12] = 0 // interlace method: none
@@ -340,7 +343,7 @@ encode :: proc(img: image.Image, allocator: Allocator = context.allocator, locat
 	png_write_chunk(output, &position, 'I', 'D', 'A', 'T', compressed)
 	png_write_chunk(output, &position, 'I', 'E', 'N', 'D', nil)
 
-	return output[:position], .None
+	return output[:position]
 }
 
 // Decodes a non-interlaced RFC 2083 PNG byte stream (color types 0, 2, 3, 4, 6;
@@ -348,19 +351,19 @@ encode :: proc(img: image.Image, allocator: Allocator = context.allocator, locat
 // `image.Image` allocated using `allocator`. Validates signature, chunk CRCs, Zlib
 // Adler-32 checksum, and all 5 PNG scanline filters.
 decode :: proc(data: []u8, allocator: Allocator = context.allocator, location := #caller_location) -> (img: image.Image, error: image.Image_Error) {
-	if allocator.procedure == nil do return image.Image{}, .Invalid_Argument
+	if allocator.procedure == nil do return image.Image {}, .Invalid_Argument
 	header, color_type, header_error := png_parse_ihdr(data)
-	if header_error != .None do return image.Image{}, header_error
+	if header_error != .None do return image.Image {}, header_error
 
 	// First pass: validate every chunk's structure and CRC-32, capture PLTE/tRNS, and measure IDAT total size.
-	cursor := 8 + 25 // right after IHDR
+	cursor     := 8 + 25 // right after IHDR
 	idat_count := 0
-	single_idat_start := 0
+	single_idat_start  := 0
 	single_idat_length := 0
-	total_idat_length := 0
-	seen_idat := false
+	total_idat_length  := 0
+	seen_idat     := false
 	idat_finished := false
-	seen_iend := false
+	seen_iend     := false
 
 	seen_plte := false
 	plte_data: []u8
@@ -369,92 +372,93 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 	seen_trns := false
 	trns_data: []u8
 	trns_gray := u16(0)
-	trns_r := u16(0)
-	trns_g := u16(0)
-	trns_b := u16(0)
+	trns_r    := u16(0)
+	trns_g    := u16(0)
+	trns_b    := u16(0)
 
 	for cursor < len(data) {
-		if cursor + 12 > len(data) do return image.Image{}, .Truncated_Input
+		if cursor + 12 > len(data) do return image.Image {}, .Truncated_Input
 		raw_length := byte_codec.unchecked_get_u32_be(data[cursor:])
-		if raw_length > 0x7FFF_FFFF do return image.Image{}, .Invalid_Data
-		chunk_length := int(raw_length)
-		type_offset := cursor + 4
+		if raw_length > 0x7FFF_FFFF do return image.Image {}, .Invalid_Data
+		chunk_length   := int(raw_length)
+		type_offset    := cursor + 4
 		payload_offset := cursor + 8
-		if chunk_length > len(data) - payload_offset - 4 do return image.Image{}, .Truncated_Input
+		if chunk_length > len(data) - payload_offset - 4 do return image.Image {}, .Truncated_Input
 
 		expected_crc := byte_codec.unchecked_get_u32_be(data[payload_offset + chunk_length:])
-		actual_crc := hash.crc32(data[type_offset : payload_offset + chunk_length])
-		if actual_crc != expected_crc do return image.Image{}, .Invalid_Checksum
+		actual_crc   := hash.crc32(data[type_offset:payload_offset + chunk_length])
+		if actual_crc != expected_crc do return image.Image {}, .Invalid_Checksum
 
-		if png_chunk_type_equals(data, type_offset, 'I', 'D', 'A', 'T') {
-			if idat_finished do return image.Image{}, .Invalid_Data
-			seen_idat = true
+		chunk_type := transmute(string) data[type_offset:type_offset + 4]
+		if chunk_type == "IDAT" {
+			if idat_finished do return image.Image {}, .Invalid_Data
+			seen_idat   = true
 			idat_count += 1
 			if idat_count == 1 {
-				single_idat_start = payload_offset
+				single_idat_start  = payload_offset
 				single_idat_length = chunk_length
 			}
-			if chunk_length > image.MAX_IMAGE_BYTES - total_idat_length do return image.Image{}, .Invalid_Data
+			if chunk_length > image.MAX_IMAGE_BYTES - total_idat_length do return image.Image {}, .Invalid_Data
 			total_idat_length += chunk_length
-		} else if png_chunk_type_equals(data, type_offset, 'I', 'E', 'N', 'D') {
-			if chunk_length != 0 do return image.Image{}, .Invalid_Data
+		} else if chunk_type == "IEND" {
+			if chunk_length != 0 do return image.Image {}, .Invalid_Data
 			seen_iend = true
 			break
-		} else if png_chunk_type_equals(data, type_offset, 'P', 'L', 'T', 'E') {
-			if seen_idat || seen_plte || seen_trns do return image.Image{}, .Invalid_Data
-			if color_type == 0 || color_type == 4 do return image.Image{}, .Invalid_Data
-			if chunk_length < 3 || chunk_length > 768 || (chunk_length % 3) != 0 do return image.Image{}, .Invalid_Data
-			seen_plte = true
-			plte_data = data[payload_offset : payload_offset + chunk_length]
+		} else if chunk_type == "PLTE" {
+			if seen_idat || seen_plte || seen_trns do return image.Image {}, .Invalid_Data
+			if color_type == 0 || color_type == 4 do return image.Image {}, .Invalid_Data
+			if chunk_length < 3 || chunk_length > 768 || (chunk_length % 3) != 0 do return image.Image {}, .Invalid_Data
+			seen_plte    = true
+			plte_data    = data[payload_offset:payload_offset + chunk_length]
 			plte_entries = chunk_length / 3
-		} else if png_chunk_type_equals(data, type_offset, 't', 'R', 'N', 'S') {
-			if seen_idat || seen_trns do return image.Image{}, .Invalid_Data
+		} else if chunk_type == "tRNS" {
+			if seen_idat || seen_trns do return image.Image {}, .Invalid_Data
 			seen_trns = true
 			switch color_type {
 			case 0:
-				if chunk_length != 2 do return image.Image{}, .Invalid_Data
+				if chunk_length != 2 do return image.Image {}, .Invalid_Data
 				trns_gray = byte_codec.unchecked_get_u16_be(data[payload_offset:])
 			case 2:
-				if chunk_length != 6 do return image.Image{}, .Invalid_Data
+				if chunk_length != 6 do return image.Image {}, .Invalid_Data
 				trns_r = byte_codec.unchecked_get_u16_be(data[payload_offset:])
 				trns_g = byte_codec.unchecked_get_u16_be(data[payload_offset + 2:])
 				trns_b = byte_codec.unchecked_get_u16_be(data[payload_offset + 4:])
 			case 3:
-				if !seen_plte || chunk_length > plte_entries do return image.Image{}, .Invalid_Data
-				trns_data = data[payload_offset : payload_offset + chunk_length]
+				if !seen_plte || chunk_length > plte_entries do return image.Image {}, .Invalid_Data
+				trns_data = data[payload_offset:payload_offset + chunk_length]
 			case:
-				return image.Image{}, .Invalid_Data
+				return image.Image {}, .Invalid_Data
 			}
 		} else {
 			if seen_idat do idat_finished = true
 			// Reject duplicate IHDR or unknown critical chunks (uppercase first letter).
 			is_critical := (data[type_offset] & 0x20) == 0
 			if is_critical {
-				if png_chunk_type_equals(data, type_offset, 'I', 'H', 'D', 'R') do return image.Image{}, .Invalid_Data
-				return image.Image{}, .Unsupported_Format
+				if chunk_type == "IHDR" do return image.Image {}, .Invalid_Data
+				return image.Image {}, .Unsupported_Format
 			}
 		}
 		cursor = payload_offset + chunk_length + 4
 	}
 
 	if !seen_iend || !seen_idat || total_idat_length < 6 {
-		return image.Image{}, .Truncated_Input
+		return image.Image {}, .Truncated_Input
 	}
 	if color_type == 3 && !seen_plte {
-		return image.Image{}, .Invalid_Data
+		return image.Image {}, .Invalid_Data
 	}
 
 	bits_per_pixel := int(header.channels) * int(header.bit_depth)
 	// Per RFC 2083 section 6.1, filter byte stride rounds sub-byte pixels up to 1.
 	bytes_per_pixel := (bits_per_pixel + 7) / 8
-	row_bytes := (header.width * bits_per_pixel + 7) / 8
+	row_bytes       := (header.width * bits_per_pixel + 7) / 8
 	filtered_row_stride := 1 + row_bytes
-	if header.height > image.MAX_IMAGE_BYTES / filtered_row_stride do return image.Image{}, .Invalid_Dimensions
+	if header.height > image.MAX_IMAGE_BYTES / filtered_row_stride do return image.Image {}, .Invalid_Dimensions
 	expected_inflated_size := header.height * filtered_row_stride
 
 	palette_rgba: [256][4]u8
 	if color_type == 3 {
-		for entry_index in 0 ..< plte_entries {
+		for entry_index in 0..<plte_entries {
 			palette_rgba[entry_index][0] = plte_data[entry_index * 3]
 			palette_rgba[entry_index][1] = plte_data[entry_index * 3 + 1]
 			palette_rgba[entry_index][2] = plte_data[entry_index * 3 + 2]
@@ -466,7 +470,7 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 		}
 	}
 
-	result := image.image_make(header.width, header.height, allocator, location) or alloc_error { return image.Image{}, alloc_error }
+	result      := image.image_make(header.width, header.height, allocator, location) or alloc_error { return image.Image {}, alloc_error }
 	keep_result := false
 	defer if !keep_result do image.image_destroy(&result, allocator, location)
 
@@ -474,70 +478,73 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 	defer memory.free_slice(joined, allocator, location)
 	idat_stream: []u8
 	if idat_count == 1 {
-		idat_stream = data[single_idat_start : single_idat_start + single_idat_length]
+		idat_stream = data[single_idat_start:single_idat_start + single_idat_length]
 	} else {
 		joined_err: image.Image_Error
 		joined, joined_err = png_alloc_bytes_scratch(total_idat_length, allocator, location)
 		if joined_err != .None {
-			return image.Image{}, joined_err
+			return image.Image {}, joined_err
 		}
 		write_offset := 0
-		scan_cursor := 8 + 25
+		scan_cursor  := 8 + 25
+
 		for scan_cursor < len(data) {
-			chunk_length := int(byte_codec.unchecked_get_u32_be(data[scan_cursor:]))
-			type_offset := scan_cursor + 4
+			chunk_length   := int(byte_codec.unchecked_get_u32_be(data[scan_cursor:]))
+			type_offset    := scan_cursor + 4
 			payload_offset := scan_cursor + 8
-			if png_chunk_type_equals(data, type_offset, 'I', 'D', 'A', 'T') {
+			chunk_type     := transmute(string) data[type_offset:type_offset + 4]
+			if chunk_type == "IDAT" {
 				if chunk_length > 0 {
-					_ = memory.bytes_copy(joined[write_offset : write_offset + chunk_length], data[payload_offset : payload_offset + chunk_length])
+					_ = memory.bytes_copy(joined[write_offset:write_offset + chunk_length], data[payload_offset:payload_offset + chunk_length])
 					write_offset += chunk_length
 				}
-			} else if png_chunk_type_equals(data, type_offset, 'I', 'E', 'N', 'D') {
+			} else if chunk_type == "IEND" {
 				break
 			}
 			scan_cursor = payload_offset + chunk_length + 4
 		}
+
 		idat_stream = joined
 	}
 
 	inflated := png_alloc_bytes_scratch(expected_inflated_size, allocator, location) or inflated_err {
-		return image.Image{}, inflated_err
+		return image.Image {}, inflated_err
 	}
 	defer memory.free_slice(inflated, allocator, location)
 
 	inflated_length := zlib.decompress_into(inflated, idat_stream) or zlib_error {
-		return image.Image{}, image_error_from_compress(zlib_error)
+		return image.Image {}, image_error_from_compress(zlib_error)
 	}
 	if inflated_length != expected_inflated_size {
-		return image.Image{}, .Invalid_Data
+		return image.Image {}, .Invalid_Data
 	}
 
 	// Reverse all 5 PNG scanline filters in place and expand into RGBA8 pixels.
-	for row in 0 ..< header.height {
-		row_offset := row * filtered_row_stride
+	for row in 0..<header.height {
+		row_offset  := row * filtered_row_stride
 		filter_type := inflated[row_offset]
-		current_row := inflated[row_offset + 1 : row_offset + filtered_row_stride]
+		current_row := inflated[row_offset + 1:row_offset + filtered_row_stride]
 		previous_row: []u8
 		if row > 0 {
 			prev_offset := (row - 1) * filtered_row_stride
-			previous_row = inflated[prev_offset + 1 : prev_offset + filtered_row_stride]
+			previous_row = inflated[prev_offset + 1:prev_offset + filtered_row_stride]
 		}
 
 		switch filter_type {
 		case 0:
 			// Filter None: bytes are already raw.
 		case 1:
-			for index in bytes_per_pixel ..< row_bytes {
+			for index in bytes_per_pixel..<row_bytes {
 				current_row[index] = current_row[index] + current_row[index - bytes_per_pixel]
 			}
 		case 2:
 			if len(previous_row) > 0 {
-				for index in 0 ..< row_bytes {
+				for index in 0..<row_bytes {
 					current_row[index] = current_row[index] + previous_row[index]
 				}
 			}
 		case 3:
-			for index in 0 ..< row_bytes {
+			for index in 0..<row_bytes {
 				left := 0
 				if index >= bytes_per_pixel do left = int(current_row[index - bytes_per_pixel])
 				above := 0
@@ -545,7 +552,7 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 				current_row[index] = current_row[index] + u8((left + above) >> 1)
 			}
 		case 4:
-			for index in 0 ..< row_bytes {
+			for index in 0..<row_bytes {
 				left := u8(0)
 				if index >= bytes_per_pixel do left = current_row[index - bytes_per_pixel]
 				above := u8(0)
@@ -555,43 +562,43 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 				current_row[index] = current_row[index] + paeth_predictor(left, above, upper_left)
 			}
 		case:
-			return image.Image{}, .Invalid_Data
+			return image.Image {}, .Invalid_Data
 		}
 
 		destination_row_offset := row * header.width * 4
 		switch color_type {
 		case 0: // Grayscale (1, 2, 4, 8, 16-bit) -> RGBA8
 			if header.bit_depth == 16 {
-				for column in 0 ..< header.width {
-					raw := byte_codec.unchecked_get_u16_be(current_row[column * 2:])
-					gray := png_scale_16_to_8(raw)
+				for column in 0..<header.width {
+					raw   := byte_codec.unchecked_get_u16_be(current_row[column * 2:])
+					gray  := png_scale_16_to_8(raw)
 					alpha := u8(255)
 					if seen_trns && raw == trns_gray do alpha = 0
 					out := destination_row_offset + column * 4
-					result.pixels[out] = gray
+					result.pixels[out]     = gray
 					result.pixels[out + 1] = gray
 					result.pixels[out + 2] = gray
 					result.pixels[out + 3] = alpha
 				}
 			} else if header.bit_depth == 8 {
-				for column in 0 ..< header.width {
-					gray := current_row[column]
+				for column in 0..<header.width {
+					gray  := current_row[column]
 					alpha := u8(255)
 					if seen_trns && u16(gray) == trns_gray do alpha = 0
 					out := destination_row_offset + column * 4
-					result.pixels[out] = gray
+					result.pixels[out]     = gray
 					result.pixels[out + 1] = gray
 					result.pixels[out + 2] = gray
 					result.pixels[out + 3] = alpha
 				}
 			} else {
-				for column in 0 ..< header.width {
-					raw := png_unpack_subbyte(current_row, column, header.bit_depth)
-					gray := png_scale_subbyte_gray(raw, header.bit_depth)
+				for column in 0..<header.width {
+					raw   := png_unpack_subbyte(current_row, column, header.bit_depth)
+					gray  := png_scale_subbyte_gray(raw, header.bit_depth)
 					alpha := u8(255)
 					if seen_trns && u16(raw) == trns_gray do alpha = 0
 					out := destination_row_offset + column * 4
-					result.pixels[out] = gray
+					result.pixels[out]     = gray
 					result.pixels[out + 1] = gray
 					result.pixels[out + 2] = gray
 					result.pixels[out + 3] = alpha
@@ -599,70 +606,69 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 			}
 		case 2: // RGB (8, 16-bit) -> RGBA8
 			if header.bit_depth == 16 {
-				for column in 0 ..< header.width {
-					src := column * 6
+				for column in 0..<header.width {
+					src   := column * 6
 					raw_r := byte_codec.unchecked_get_u16_be(current_row[src:])
 					raw_g := byte_codec.unchecked_get_u16_be(current_row[src + 2:])
 					raw_b := byte_codec.unchecked_get_u16_be(current_row[src + 4:])
 					alpha := u8(255)
 					if seen_trns && raw_r == trns_r && raw_g == trns_g && raw_b == trns_b do alpha = 0
 					out := destination_row_offset + column * 4
-					result.pixels[out] = png_scale_16_to_8(raw_r)
+					result.pixels[out]     = png_scale_16_to_8(raw_r)
 					result.pixels[out + 1] = png_scale_16_to_8(raw_g)
 					result.pixels[out + 2] = png_scale_16_to_8(raw_b)
 					result.pixels[out + 3] = alpha
 				}
 			} else {
-				for column in 0 ..< header.width {
-					src := column * 3
-					r := current_row[src]
-					g := current_row[src + 1]
-					b := current_row[src + 2]
+				for column in 0..<header.width {
+					src   := column * 3
+					r     := current_row[src]
+					g     := current_row[src + 1]
+					b     := current_row[src + 2]
 					alpha := u8(255)
 					if seen_trns && u16(r) == trns_r && u16(g) == trns_g && u16(b) == trns_b do alpha = 0
 					out := destination_row_offset + column * 4
-					result.pixels[out] = r
+					result.pixels[out]     = r
 					result.pixels[out + 1] = g
 					result.pixels[out + 2] = b
 					result.pixels[out + 3] = alpha
 				}
 			}
 		case 3: // Indexed palette (1, 2, 4, 8-bit) -> RGBA8
-			for column in 0 ..< header.width {
-				idx: u8
-				if header.bit_depth < 8 {
-					idx = png_unpack_subbyte(current_row, column, header.bit_depth)
+			for column in 0..<header.width {
+				idx: u8 = if header.bit_depth < 8 {
+					png_unpack_subbyte(current_row, column, header.bit_depth)
 				} else {
-					idx = current_row[column]
+					current_row[column]
 				}
 				if int(idx) >= plte_entries {
-					return image.Image{}, .Invalid_Data
+					return image.Image {}, .Invalid_Data
 				}
 				entry := palette_rgba[idx]
-				out := destination_row_offset + column * 4
-				result.pixels[out] = entry[0]
+				out   := destination_row_offset + column * 4
+				result.pixels[out]     = entry[0]
 				result.pixels[out + 1] = entry[1]
 				result.pixels[out + 2] = entry[2]
 				result.pixels[out + 3] = entry[3]
 			}
 		case 4: // Grayscale + Alpha (8, 16-bit) -> RGBA8
 			if header.bit_depth == 16 {
-				for column in 0 ..< header.width {
-					src := column * 4
-					gray := png_scale_16_to_8(byte_codec.unchecked_get_u16_be(current_row[src:]))
+				for column in 0..<header.width {
+					src   := column * 4
+					gray  := png_scale_16_to_8(byte_codec.unchecked_get_u16_be(current_row[src:]))
 					alpha := png_scale_16_to_8(byte_codec.unchecked_get_u16_be(current_row[src + 2:]))
-					out := destination_row_offset + column * 4
-					result.pixels[out] = gray
+					out   := destination_row_offset + column * 4
+					result.pixels[out]     = gray
 					result.pixels[out + 1] = gray
 					result.pixels[out + 2] = gray
 					result.pixels[out + 3] = alpha
 				}
 			} else {
-				for column in 0 ..< header.width {
-					src := column * 2
+				for column in 0..<header.width {
+					src  := column * 2
 					gray := current_row[src]
-					out := destination_row_offset + column * 4
-					result.pixels[out] = gray
+					out  := destination_row_offset + column * 4
+					result.pixels[out]     = gray
 					result.pixels[out + 1] = gray
 					result.pixels[out + 2] = gray
 					result.pixels[out + 3] = current_row[src + 1]
@@ -670,20 +676,20 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 			}
 		case 6: // RGBA (8, 16-bit) -> RGBA8
 			if header.bit_depth == 16 {
-				for column in 0 ..< header.width {
+				for column in 0..<header.width {
 					src := column * 8
 					out := destination_row_offset + column * 4
-					result.pixels[out] = png_scale_16_to_8(byte_codec.unchecked_get_u16_be(current_row[src:]))
+					result.pixels[out]     = png_scale_16_to_8(byte_codec.unchecked_get_u16_be(current_row[src:]))
 					result.pixels[out + 1] = png_scale_16_to_8(byte_codec.unchecked_get_u16_be(current_row[src + 2:]))
 					result.pixels[out + 2] = png_scale_16_to_8(byte_codec.unchecked_get_u16_be(current_row[src + 4:]))
 					result.pixels[out + 3] = png_scale_16_to_8(byte_codec.unchecked_get_u16_be(current_row[src + 6:]))
 				}
 			} else {
-				_ = memory.bytes_copy(result.pixels[destination_row_offset : destination_row_offset + row_bytes], current_row)
+				_ = memory.bytes_copy(result.pixels[destination_row_offset:destination_row_offset + row_bytes], current_row)
 			}
 		}
 	}
 
 	keep_result = true
-	return result, .None
+	return result
 }

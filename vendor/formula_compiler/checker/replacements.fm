@@ -1,0 +1,1066 @@
+#module checker
+
+#import "std:collections"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+
+Replacement_Root :: struct {
+	symbol, token: u32,
+	file:       File_Id,
+	selections: ^Replacement_Selection,
+	next:       ^Replacement_Root,
+}
+
+Replacement_Selection :: struct {
+	original, selected, token: u32,
+	next: ^Replacement_Selection,
+}
+
+Replacement_Binding :: struct {
+	original, replacement: u32,
+	state:        Type_Id,
+	local, block: u32,
+	incoming_index: int, // Negative for a binding made in this body.
+}
+
+Replacement_Instance :: struct {
+	original, selected, bypass: u32,
+	parameters: []u32,
+	incoming:   []Replacement_Binding,
+	required:   []bool,
+	uses:       ^Replacement_Use,
+	next:       ^Replacement_Instance,
+	pending:    ^Replacement_Instance,
+	uncloned_execution: Effect_Place,
+	root: ^Replacement_Root,
+}
+
+Replacement_Use :: struct {
+	target:        ^Replacement_Instance,
+	source_target: u32,
+	signature:     Type_Id,
+	file:     File_Id,
+	token:    u32,
+	binding:  int, // One plus the selected entry's index in bindings.
+	bindings: []Replacement_Binding,
+	value:    bool,
+	rewriteable, parameter_call: bool,
+	next: ^Replacement_Use,
+}
+
+Replacement_Check :: struct {
+	program:   ^Program,
+	proofs:    ^Replacement_Proof,
+	visit:     u32,
+	allocator: Allocator,
+	instances, pending: ^Replacement_Instance,
+	callbacks:  ^Replacement_Callback,
+	call_types: ^Replacement_Call_Type,
+}
+
+Replacement_Call_Type :: struct {
+	target: u32,
+	call_type, signature: Type_Id,
+	next: ^Replacement_Call_Type,
+}
+
+Replacement_Callback :: struct {
+	caller:   ^Replacement_Instance,
+	use:      Replacement_Use,
+	bindings: []Replacement_Binding,
+	examined: u32,
+	next:     ^Replacement_Callback,
+}
+
+Replacement_Frame :: struct {
+	node, block, final_expression: u32,
+	arguments:    []u32,
+	file:         File_Id,
+	default_site: Effect_Place,
+	bindings:     []Replacement_Binding,
+	shared, single, local_context: bool,
+}
+replacement_reference :: proc(bc: ^Body_Checker, node: u32) -> u32 {
+	p := bc.program
+	f := &p.files[bc.file_index]
+	n := f.ast.nodes[node]
+	if n.kind != .Expr_Ident && !(n.kind == .Expr_Selector && n.a != parser.NO_NODE && f.ast.nodes[n.a].kind == .Expr_Ident) do return 0
+	_ = check_expr(bc, node, TYPE_INVALID)
+	if n.kind == .Expr_Selector && f.node_types[n.a] != TYPE_INVALID do return 0
+	symbol := f.node_symbols[node]
+	if symbol == 0 || symbol >= p.symbol_count do return 0
+	symbol = resolve_symbol_alias(p, symbol)
+	if p.symbols[symbol].kind != .Proc && p.symbols[symbol].kind != .Proc_Group do return 0
+	return symbol
+}
+
+replacement_members :: proc(p: ^Program, symbol: u32, single: []u32) -> []u32 {
+	declaration := p.symbols[symbol]
+	if declaration.kind == .Proc {
+		single[0] = symbol
+		return single
+	}
+	group := declaration.kind_data.group
+	return p.group_members[group.first_member:group.first_member + group.member_count]
+}
+
+replacement_signature :: proc(p: ^Program, symbol: u32) -> bool {
+	s := &p.symbols[symbol]
+	return s.kind == .Proc && !s.is_polymorphic && !s.is_expand && s.comptime_arg_mask == 0 &&
+	s.kind_data.procedure.closure_info_id == 0 && p.types[s.type_id].kind == .Proc &&
+	!p.types[s.type_id].is_c_vararg
+}
+
+replacement_matches :: proc(p: ^Program, original, replacement: u32, state: Type_Id) -> bool {
+	if !replacement_signature(p, original) || !replacement_signature(p, replacement) do return false
+	expected := &p.types[p.symbols[original].type_id]
+	actual   := &p.types[p.symbols[replacement].type_id]
+	expected_results := expected.kind_data.procedure_returns
+	actual_results   := actual.kind_data.procedure_returns
+	extra := u32(1) if state != TYPE_INVALID else 0
+	if actual.field_count != expected.field_count + extra || actual_results.count != expected_results.count ||
+	actual.abi_id != expected.abi_id || actual.calling_convention != expected.calling_convention ||
+	actual.is_noreturn != expected.is_noreturn || actual.is_pure != expected.is_pure do return false
+	if extra != 0 && p.fields[actual.first_field].type_id != state do return false
+
+	for index in u32(0)..<expected.field_count {
+		left  := &p.fields[expected.first_field + index]
+		right := &p.fields[actual.first_field + extra + index]
+		flags := PROCEDURE_TYPE_FIELD_FLAGS | Field_Flags {.No_Alias}
+		if left.type_id != right.type_id || left.flags & flags != right.flags & flags do return false
+	}
+
+	for index in u32(0)..<expected_results.count {
+		if p.fields[expected_results.first_field + index].type_id != p.fields[actual_results.first_field + index].type_id do return false
+	}
+
+	return true
+}
+
+check_replacement_binding :: proc(bc: ^Body_Checker, node: u32) {
+	p := bc.program
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return
+	}
+	file := bc.file_index
+	f    := &p.files[file]
+	n    := f.ast.nodes[node]
+	if bc.proc_symbol == 0 || p.lowering_for_run || p.symbols[bc.proc_symbol].is_expand ||
+	p.symbols[bc.proc_symbol].file_index != file {
+		program_error(p, file, n.token, "a replacement binding needs a runtime procedure", "E5600")
+		return
+	}
+	errors      := p.error_count
+	original    := replacement_reference(bc, n.a)
+	replacement := replacement_reference(bc, n.b)
+	if p.error_count != errors || p.waiting_hit do return
+	if original == 0 || replacement == 0 || p.symbols[original].kind != p.symbols[replacement].kind {
+		program_error(p, file, n.token, "a replacement needs two static procedures or two procedure groups", "E5601")
+		return
+	}
+	f.node_symbols[n.a] = original
+	f.node_symbols[n.b] = replacement
+
+	original_single, replacement_single: [1]u32
+	originals    := replacement_members(p, original, original_single)
+	replacements := replacement_members(p, replacement, replacement_single)
+	if len(originals) == 0 || len(originals) != len(replacements) {
+		program_error(p, file, n.token, "replacement groups must contain the same member names", "E5604")
+		return
+	}
+	group := p.symbols[original].kind == .Proc_Group
+	state := TYPE_INVALID
+	if n.c != parser.NO_NODE {
+		expected  := TYPE_INVALID
+		signature := &p.types[p.symbols[replacements[0]].type_id]
+		if signature.kind == .Proc && signature.field_count != 0 do expected = p.fields[signature.first_field].type_id
+		state = check_expr(bc, n.c, expected)
+		if state == TYPE_INVALID || p.error_count != errors do return
+		state = type_default_concrete(p, state)
+	}
+
+	for member, index in originals {
+		name     := p.symbols[member].name
+		selected := replacements[0]
+		if group {
+			for earlier in originals[:index] {
+				if p.symbols[earlier].name != name do continue
+				program_error_named(p, file, n.token, "the target group repeats member ", name, "", "E5604")
+				return
+			}
+
+			selected = 0
+
+			for candidate in replacements {
+				if p.symbols[candidate].name != name do continue
+				if selected != 0 {
+					program_error_named(p, file, n.token, "the replacement group repeats member ", name, "", "E5604")
+					return
+				}
+				selected = candidate
+			}
+		}
+		if selected == 0 || !replacement_matches(p, member, selected, state) {
+			program_error_named(p, file, n.token, "the replacement has no matching signature for ", name, "", "E5604")
+			return
+		}
+	}
+
+	if state != TYPE_INVALID {
+		local := body_alloc_local_only(bc, "$replacement_state", state, false, 0)
+		f.node_symbols[node] = LOCAL_SYMBOL_BASE + local
+	}
+	if f.replacement_original != 0 do return
+
+	for entry := p.replacement_roots; entry != nil; entry = entry.next {
+		if entry.symbol == bc.proc_symbol && entry.file == file do return
+	}
+
+	entries, failure := memory.make_slice(Replacement_Root, 1, memory.arena_allocator(p.arena))
+	if failure != .None {
+		p.table_full = true
+		return
+	}
+	entries[0] = {symbol = bc.proc_symbol, token = n.token, .file, next = p.replacement_roots}
+	p.replacement_roots = &entries[0]
+}
+
+replacement_source_procedure :: proc(p: ^Program, symbol: u32) -> u32 {
+	source := &p.symbols[symbol]
+	if u32(source.file_index) >= p.file_count do return symbol
+	file := &p.files[source.file_index]
+	if file.replacement_original != 0 && file.ast.root == source.decl_node do return file.replacement_original
+	return symbol
+}
+
+replacement_cloneable :: proc(p: ^Program, symbol: u32) -> bool {
+	s := &p.symbols[symbol]
+	return !s.is_asm && s.comptime_arg_mask == 0 && s.kind_data.procedure.nested_scope == nil &&
+	s.kind_data.procedure.closure_info_id == 0 &&
+	(s.calling_convention == .Formula || s.calling_convention == .Contextless)
+}
+
+replacement_bind :: proc(check: ^Replacement_Check, file: File_Id, node, block: u32, incoming: []Replacement_Binding, root: ^Replacement_Root) -> []Replacement_Binding {
+	p        := check.program
+	f        := &p.files[file]
+	n        := f.ast.nodes[node]
+	original := f.node_symbols[n.a]
+	replacement := f.node_symbols[n.b]
+	original_single, replacement_single: [1]u32
+	originals         := replacement_members(p, original, original_single)
+	replacements      := replacement_members(p, replacement, replacement_single)
+	bindings, failure := memory.make_slice(Replacement_Binding, len(incoming) + len(originals), check.allocator)
+	if failure != .None {
+		p.table_full = true
+		return nil
+	}
+
+	for binding, index in incoming do bindings[index] = binding
+
+	count := len(incoming)
+
+	for member in originals {
+		selected := replacements[0]
+		if p.symbols[original].kind == .Proc_Group {
+			for candidate in replacements {
+				if p.symbols[candidate].name != p.symbols[member].name do continue
+				selected = candidate
+				break
+			}
+		}
+		index := 0
+
+		for index < count && bindings[index].original < member do index += 1
+
+		if index < count && bindings[index].original == member {
+			if bindings[index].incoming_index < 0 && bindings[index].block == block {
+				program_error_named(p, file, n.token, "the block already replaces ", p.symbols[member].name, "", "E5606")
+				return nil
+			}
+		} else {
+			for shift := count; shift > index; shift -= 1 do bindings[shift] = bindings[shift - 1]
+
+			count += 1
+		}
+		local := f.node_symbols[node]
+		state := p.locals[local - LOCAL_SYMBOL_BASE].type_id if local >= LOCAL_SYMBOL_BASE else TYPE_INVALID
+		bindings[index] = {original = member, replacement = selected, .state, .local, .block, incoming_index = -1}
+		// Inspection needs the source selection after the statement becomes a state local.
+		if root != nil && p.no_project_execution {
+			site, allocation := memory.new_clone(Replacement_Selection {
+					original = member, .selected, token = n.token, next = root.selections,
+				}, check.allocator)
+			if allocation != .None {
+				p.table_full = true
+				return nil
+			}
+			root.selections = site
+		}
+	}
+
+	return bindings[:count]
+}
+
+// Extend only files with selected calls. The new argument nodes need independent
+// next links; their local references still belong to the checked caller.
+replacement_argument :: proc(p: ^Program, file: File_Id, value: parser.Ast_Node, symbol: u32, kind: Type_Id) -> u32 {
+	f     := &p.files[file]
+	index := f.ast.node_count
+	if int(index) >= len(f.node_symbols) || int(index) >= len(f.node_types) || int(index) >= len(f.ast.nodes) {
+		count     := int(index) + max(16, int(index) / 2)
+		allocator := memory.arena_allocator(p.arena)
+		nodes, node_error     := memory.make_slice(parser.Ast_Node, count, allocator)
+		types, type_error     := memory.make_slice(Type_Id, count, allocator)
+		symbols, symbol_error := memory.make_slice(u32, count, allocator)
+		if node_error != .None || type_error != .None || symbol_error != .None {
+			p.table_full = true
+			return parser.NO_NODE
+		}
+
+		for i in u32(0)..<index {
+			nodes[i]   = f.ast.nodes[i]
+			types[i]   = f.node_types[i]
+			symbols[i] = f.node_symbols[i]
+		}
+
+		f.ast.nodes    = nodes
+		f.node_types   = types
+		f.node_symbols = symbols
+	}
+	f.ast.node_count     += 1
+	f.ast.nodes[index]    = value
+	f.node_symbols[index] = symbol
+	f.node_types[index]   = kind
+	return index
+}
+
+replacement_state_argument :: proc(p: ^Program, caller, token, head: u32, binding: Replacement_Binding, instance: ^Replacement_Instance) -> u32 {
+	if binding.state == TYPE_INVALID do return head
+	symbol := binding.local
+	if binding.incoming_index >= 0 {
+		slot := u32(0)
+
+		for index in 0..<binding.incoming_index {
+			if instance.required[index] && instance.incoming[index].state != TYPE_INVALID do slot += 1
+		}
+
+		symbol = LOCAL_SYMBOL_BASE + p.symbols[caller].kind_data.procedure.first_local + slot
+	}
+	return replacement_argument(p, p.symbols[caller].file_index, {kind = .Expr_Ident, .token, next = head}, symbol, binding.state)
+}
+
+// The checked call supplies the names and defaults. Hidden state has no name.
+replacement_call_type :: proc(check: ^Replacement_Check, call_type: Type_Id, target: u32) -> Type_Id {
+	p        := check.program
+	actual   := p.types[p.symbols[target].type_id]
+	expected := p.types[call_type]
+	hidden   := actual.field_count - expected.field_count
+
+	for entry := check.call_types; entry != nil; entry = entry.next {
+		if entry.call_type == call_type && entry.target == target do return entry.signature
+	}
+
+	fields    := field_add(p, actual.field_count)
+	signature := type_add(p)
+	entries, failure := memory.make_slice(Replacement_Call_Type, 1, check.allocator)
+	if p.table_full || failure != .None {
+		p.table_full = true
+		return TYPE_INVALID
+	}
+
+	for index in u32(0)..<hidden {
+		p.fields[fields + index]      = p.fields[actual.first_field + index]
+		p.fields[fields + index].name = ""
+	}
+
+	for index in u32(0)..<expected.field_count do p.fields[fields + hidden + index] = p.fields[expected.first_field + index]
+
+	actual.first_field       = fields
+	actual.is_canonical_proc = false
+	p.types[signature]       = actual
+	entries[0]       = {.call_type, .target, .signature, next = check.call_types}
+	check.call_types = &entries[0]
+	return signature
+}
+
+replacement_retarget :: proc(check: ^Replacement_Check, caller, node: u32, use: Replacement_Use, frame: Replacement_Frame, original: ^Replacement_Instance) {
+	if !use.rewriteable || (use.target.selected == use.target.original && use.binding == 0 && !use.parameter_call) do return
+	p         := check.program
+	target    := use.target.selected
+	file      := p.symbols[caller].file_index
+	f         := &p.files[file]
+	call      := f.ast.nodes[node]
+	head      := call.b
+	bindings  := use.bindings
+	call_type := type_unwrap_distinct(p, f.node_types[call.a])
+	signature := call_type
+	if p.types[p.symbols[target].type_id].field_count != p.types[call_type].field_count {
+		signature = replacement_call_type(check, call_type, target)
+	}
+	if p.table_full do return
+	if use.binding != 0 {
+		head = replacement_state_argument(p, caller, call.token, head, bindings[use.binding - 1], original)
+	}
+
+	for index := len(bindings) - 1; index >= 0; index -= 1 {
+		if !use.target.required[index] do continue
+		head = replacement_state_argument(p, caller, call.token, head, bindings[index], original)
+	}
+
+	if p.table_full do return
+
+	f.ast.nodes[node].b    = head
+	f.node_symbols[node]   = target
+	f.node_symbols[call.a] = target
+	f.node_types[call.a]   = signature
+	if symbol_is_weak_import(p, target) do p.symbols[caller].marks |= SYMBOL_MARK_WEAK_IMPORT
+
+	for i in u32(0)..<p.context_call_count {
+		edge := &p.context_calls[i]
+		if edge.caller_sym == caller && edge.file_index == file && edge.tok == call.token && edge.callee_sym == use.source_target {
+			edge.callee_sym = target
+			return
+		}
+	}
+
+	if !frame.local_context && p.symbols[caller].calling_convention != .Contextless {
+		context_call_push(p, {caller_sym = caller, callee_sym = target, file_index = file, tok = call.token})
+	}
+}
+
+// The procedure cache already holds the concrete types of a generic helper.
+replacement_generic_scope :: proc(p: ^Program, symbol: u32) -> (^Nested_Scope, bool) {
+	for instance in p.poly_instances[:p.poly_instance_count] {
+		if !instance.is_proc || instance.result_id != symbol do continue
+		template := &p.symbols[instance.template_sym]
+		file     := &p.files[template.file_index]
+		names: [MAX_POLY_PARAMS]string
+		count := u32(0)
+
+		for parameter := file.ast.nodes[template.decl_node].a; parameter != parser.NO_NODE; parameter = file.ast.nodes[parameter].next {
+			collect_poly_names_in_type(p, template.file_index, file.ast.nodes[parameter].a, names, &count)
+		}
+
+		if count != instance.arg_count do return nil, false
+
+		for index in u32(0)..<count {
+			if !type_id_valid(p, p.poly_type_args[instance.first_arg + index]) do return nil, false
+		}
+
+		allocator := memory.arena_allocator(p.arena)
+		scopes, scope_error     := memory.make_slice(Nested_Scope, 1, allocator)
+		bindings, binding_error := memory.make_slice(Poly_Binding, int(count), allocator)
+		if scope_error != .None || binding_error != .None {
+			p.table_full = true
+			return nil, false
+		}
+
+		for index in u32(0)..<count {
+			bindings[index] = {name = names[index], type_id = p.poly_type_args[instance.first_arg + index]}
+		}
+
+		scopes[0].poly_bindings = bindings
+		return &scopes[0], true
+	}
+
+	return nil, false
+}
+
+replacement_clone :: proc(p: ^Program, instance: ^Replacement_Instance) -> u32 {
+	source := p.symbols[instance.original]
+	nested_scope: ^Nested_Scope
+	if p.files[source.file_index].origin_file != source.file_index {
+		generic: bool
+		nested_scope, generic = replacement_generic_scope(p, instance.original)
+		if !generic {
+			program_error_named(p, source.file_index, p.files[source.file_index].ast.nodes[source.decl_node].token,
+				"the replacement-dependent procedure ", source.name, " has no recoverable type bindings", "E5608")
+			return 0
+		}
+	}
+	file, declaration, ok := clone_subtree_for_expand(p, source.file_index, source.decl_node, source.file_index, p.files[source.file_index].ast.nodes[source.decl_node].token, replacement_original = instance.original)
+	if !ok do return 0
+	signature := p.types[source.type_id]
+	first     := signature.first_field
+	extra     := u32(0)
+
+	for needed, index in instance.required {
+		if needed && instance.incoming[index].state != TYPE_INVALID do extra += 1
+	}
+
+	signature.first_field = field_add(p, signature.field_count + extra)
+	if p.table_full do return 0
+
+	for i in u32(0)..<signature.field_count do p.fields[signature.first_field + extra + i] = p.fields[first + i]
+
+	signature.field_count      += extra
+	signature.is_canonical_proc = false
+	allocator := memory.arena_allocator(p.arena)
+	name      := strings.builder_make(0, allocator)
+	_, _       = strings.builder_write_string(&name, source.name)
+	cursor    := signature.first_field
+
+	for target in instance.parameters {
+		_, _ = strings.builder_write_string(&name, "$callback$")
+		_, _ = strings.builder_write_u64(&name, u64(target))
+	}
+
+	if instance.bypass != 0 {
+		_, _ = strings.builder_write_string(&name, "$original$")
+		_, _ = strings.builder_write_u64(&name, u64(instance.bypass))
+	}
+
+	for binding, index in instance.incoming {
+		if !instance.required[index] do continue
+		if binding.state != TYPE_INVALID {
+			parameter := strings.builder_make(0, allocator)
+			_, _       = strings.builder_write_string(&parameter, "$state")
+			_, _       = strings.builder_write_u64(&parameter, u64(cursor - signature.first_field))
+			p.fields[cursor] = {name = strings.to_string(&parameter), type_id = binding.state, file_index = file}
+			cursor += 1
+		}
+		_, _ = strings.builder_write_string(&name, "$replace$")
+		_, _ = strings.builder_write_u64(&name, u64(binding.original))
+		_    = strings.builder_write_byte(&name, '$')
+		_, _ = strings.builder_write_u64(&name, u64(binding.replacement))
+		_    = strings.builder_write_byte(&name, '$')
+		_, _ = strings.builder_write_u64(&name, u64(binding.state))
+	}
+
+	kind   := type_add(p)
+	symbol := symbol_add(p)
+	if p.table_full do return 0
+	p.types[kind] = signature
+	p.symbols[symbol] = Symbol_Info {
+		kind = .Proc, name = strings.to_string(&name), module_index = source.module_index,
+		file_index = file, decl_node = declaration, type_id = kind,
+		span_start = source.span_start, span_end = source.span_end,
+		calling_convention = source.calling_convention, abi_id = source.abi_id,
+		is_private = source.is_private, is_private_file = source.is_private_file,
+		is_cold = source.is_cold, require_results = source.require_results,
+	}
+	p.symbols[symbol].kind_data.procedure.nested_scope = nested_scope
+	check_single_proc_body(p, symbol)
+	return symbol
+}
+
+replacement_same_selection :: proc(left, right: []Replacement_Binding, left_required, right_required: []bool = nil) -> bool {
+	a, b := 0, 0
+
+	for {
+		for a < len(left) && len(left_required) != 0 && !left_required[a] do a += 1
+
+		for b < len(right) && len(right_required) != 0 && !right_required[b] do b += 1
+
+		if a == len(left) || b == len(right) do return a == len(left) && b == len(right)
+		if left[a].original != right[b].original || left[a].replacement != right[b].replacement || left[a].state != right[b].state do return false
+		a += 1
+		b += 1
+	}
+}
+
+replacement_instance :: proc(check: ^Replacement_Check, original: u32, bindings: []Replacement_Binding, root: ^Replacement_Root = nil, bypass: u32 = 0, parameters: []u32 = nil) -> ^Replacement_Instance {
+	if root == nil {
+		for entry := check.instances; entry != nil; entry = entry.next {
+			if entry.root == nil && entry.original == original && entry.bypass == bypass &&
+			replacement_same_parameters(entry.parameters, parameters) && replacement_same_selection(entry.incoming, bindings) do return entry
+		}
+	}
+	entries, entry_error     := memory.make_slice(Replacement_Instance, 1, check.allocator)
+	required, required_error := memory.make_slice(bool, len(bindings), check.allocator)
+	if entry_error != .None || required_error != .None {
+		check.program.table_full = true
+		return nil
+	}
+	entry := &entries[0]
+	entry^ = {.original, .bypass, .parameters, incoming = bindings, .required, .root, next = check.instances, pending = check.pending}
+	check.instances = entry
+	check.pending   = entry
+	return entry
+}
+
+replacement_named_callee :: proc(f: ^Source_File, node: u32) -> bool {
+	callee := f.ast.nodes[node]
+	return callee.kind == .Expr_Ident ||
+	(callee.kind == .Expr_Selector && callee.a != parser.NO_NODE && f.node_types[callee.a] == TYPE_INVALID)
+}
+
+replacement_alias_target :: proc(check: ^Replacement_Check, file: File_Id, symbol: u32, locals: Effect_Bindings) -> u32 {
+	p := check.program
+	index, found := effect_local_index(locals, symbol)
+	if !found do return 0
+	local := locals.locals[index]
+	if local.unproven || local.non_call_use || !local.single_initializer || local.initializer.file != file do return 0
+	if !replacement_synchronous(check, local.forwarded) do return 0
+
+	f := &p.files[file]
+	initializer := local.initializer.node
+	if !replacement_named_callee(f, initializer) do return 0
+	reference := f.node_symbols[initializer]
+	if reference == 0 || reference >= p.symbol_count do return 0
+	if p.symbols[resolve_symbol_alias(p, reference)].kind != .Proc do return 0
+	return effect_reference_symbol(p, reference)
+}
+
+replacement_call :: proc(check: ^Replacement_Check, file: File_Id, node: u32, bindings: []Replacement_Binding, locals: Effect_Bindings, bypass, parameter: u32, parameters: []u32) -> Replacement_Use {
+	p        := check.program
+	f        := &p.files[file]
+	call     := f.ast.nodes[node]
+	original := f.node_symbols[node]
+	if original >= BUILTIN_SYMBOL_BASE && original < PATTERN_TAG_SYMBOL_BASE || node_sym_is_type(original) do return {}
+	if original >= EXPAND_SYMBOL_BASE && original - EXPAND_SYMBOL_BASE < p.expand_instance_count do return {}
+	resolution := effect_call_target(p, {file, node}, locals)
+	if parameter != 0 do resolution = { symbol = parameter }
+	if resolution.symbol == 0 {
+		if resolution.indirect do return { signature = type_unwrap_distinct(p, f.node_types[call.a]), .file, token = call.token }
+		return {}
+	}
+	original   = resolution.symbol
+	s         := &p.symbols[original]
+	call_type := type_unwrap_distinct(p, f.node_types[call.a])
+	signature := &p.types[call_type]
+	declared  := &p.types[s.type_id]
+	literal   := f.ast.nodes[call.a].kind == .Expr_Proc_Lit
+	direct    := (replacement_named_callee(f, call.a) || resolution.constant_projection || literal) && signature.kind == .Proc &&
+	(call_type == s.type_id || (s.comptime_arg_mask == 0 &&
+			proc_abi_assignable(signature, declared) && proc_shape_assignable(p, signature, declared)))
+
+	for binding, index in bindings {
+		if binding.original != original do continue
+		if original == bypass && binding.incoming_index >= 0 && direct &&
+		(!resolution.indirect || replacement_alias_target(check, file, f.node_symbols[call.a], locals) == original) {
+			// The original can recurse through other procedures. Keep this one selection out of its path.
+			remaining, failure := memory.make_slice(Replacement_Binding, len(bindings) - 1, check.allocator)
+			if failure != .None {
+				p.table_full = true
+				return {}
+			}
+
+			for previous in 0..<index do remaining[previous] = bindings[previous]
+
+			for next in index..<len(remaining) do remaining[next] = bindings[next + 1]
+
+			return {target = replacement_instance(check, original, remaining), source_target = original,
+				.file, token = call.token, bindings = remaining, rewriteable = true}
+		}
+		target := replacement_instance(check, binding.replacement, bindings, bypass = original)
+		return {.target, source_target = original, .file, token = call.token, binding = index + 1, .bindings, rewriteable = direct}
+	}
+
+	if s.is_foreign || s.is_asm do return {}
+	return {target = replacement_instance(check, original, bindings, parameters = parameters), source_target = original, .file, token = call.token, .bindings, rewriteable = direct}
+}
+
+replacement_value_use :: proc(check: ^Replacement_Check, file: File_Id, node: u32, bindings: []Replacement_Binding, locals: Effect_Bindings) -> Replacement_Use {
+	p         := check.program
+	f         := &p.files[file]
+	reference := effect_value_target(p, {file, node}, locals).symbol
+	if reference == 0 do return {}
+
+	for binding in bindings {
+		if binding.original != reference do continue
+		program_error_named(p, file, f.ast.nodes[node].token, "the replaced procedure ", p.symbols[reference].name, " cannot be used as a procedure value", "E5608")
+		return {}
+	}
+
+	if p.symbols[reference].is_foreign || p.symbols[reference].is_asm do return {}
+	return {target = replacement_instance(check, reference, bindings), .file, token = f.ast.nodes[node].token, .bindings, value = true}
+}
+
+replacement_walk :: proc(check: ^Replacement_Check, caller, first: u32, bindings: []Replacement_Binding, instance: ^Replacement_Instance, rewrite: bool) -> bool {
+	p     := check.program
+	stack := collections.array_make(Replacement_Frame, allocator = check.allocator)
+	defer collections.array_destroy(&stack)
+	defaults := collections.stack_make([]Effect_Node {}, check.allocator)
+	defer collections.stack_release(&defaults)
+	seen := collections.map_make(Effect_Default, bool, allocator = check.allocator)
+	defer collections.map_destroy(&seen)
+	environment, environment_error := memory.make_slice(Replacement_Binding, len(bindings), check.allocator)
+	locals, local_error := effect_bindings(p, caller, check.allocator, track_value_uses = true, track_forwarding = true)
+	if environment_error != .None || local_error != .None {
+		p.table_full = true
+		return false
+	}
+
+	for binding, index in bindings {
+		environment[index] = binding
+		environment[index].incoming_index = index
+	}
+
+	frame  := Replacement_Frame {node = first, file = p.symbols[caller].file_index, bindings = environment}
+	hidden := p.types[p.symbols[caller].type_id].field_count - p.types[p.symbols[instance.original].type_id].field_count
+
+	for {
+		for frame.node == parser.NO_NODE {
+			if frame.final_expression != parser.NO_NODE {
+				frame.node = frame.final_expression
+				frame.final_expression = parser.NO_NODE
+				frame.single = true
+				break
+			}
+			previous, found := collections.array_pop(&stack)
+			if !found do return true
+			frame = previous
+		}
+
+		if p.error_count != 0 || p.table_full do return false
+		file      := frame.file
+		f         := &p.files[file]
+		node      := frame.node
+		n         := f.ast.nodes[node]
+		frame.node = parser.NO_NODE if frame.single else n.next
+		forwarded := false
+
+		for argument in frame.arguments {
+			if argument == node || (n.kind == .Field_Init && argument != parser.NO_NODE && argument == n.a) do forwarded = true
+		}
+
+		if forwarded {
+			value := n.a if n.kind == .Field_Init else node
+			if !rewrite && instance.root == nil && f.ast.nodes[value].kind == .Expr_Proc_Lit do instance.uncloned_execution = { file, value }
+			continue
+		}
+		arguments: []u32
+		active      := len(frame.bindings) != 0
+		mask        := parser.node_child_mask(n.kind)
+		child_block := parser.NO_NODE
+		final_expression := parser.NO_NODE
+		a := n.a
+		b := n.b
+		use: Replacement_Use
+		parent_frame := frame
+		#partial switch n.kind {
+		case .Stmt_Replace:
+			if frame.shared || frame.block == parser.NO_NODE {
+				program_error(p, file, n.token, "a replacement binding needs a runtime block", "E5611")
+				return false
+			}
+			frame.bindings = replacement_bind(check, file, node, frame.block, frame.bindings, instance.root if rewrite else nil)
+			if rewrite {
+				if n.c == parser.NO_NODE {
+					f.ast.nodes[node] = {kind = .Stmt_Block, token = n.token, next = n.next, span_end = n.span_end}
+				} else {
+					local := f.node_symbols[node]
+					state := p.locals[local - LOCAL_SYMBOL_BASE].type_id
+					field := replacement_argument(p, file, {kind = .Field, token = n.token}, local, state)
+					f.ast.nodes[node] = {kind = .Stmt_Var_Decl, token = n.token, a = field, c = n.c, next = n.next, span_end = n.span_end}
+				}
+			}
+			mask = parser.AST_CHILD_C
+		case .Stmt_Block:
+			child_block = node
+		case .Expr_Block, .Expr_Yield_Block:
+			// The final expression executes in the scope of the prefix statements.
+			if n.a != parser.NO_NODE {
+				child_block = n.a
+				a = f.ast.nodes[n.a].a
+				final_expression = n.b
+				mask = parser.AST_CHILD_A
+			}
+		case .Stmt_Assign:
+			if n.a != parser.NO_NODE && f.ast.nodes[n.a].kind == .Expr_Context do frame.local_context = true
+		case .Stmt_Var_Decl:
+			if active && !frame.shared && n.a != parser.NO_NODE && n.c != parser.NO_NODE &&
+			replacement_alias_target(check, file, f.node_symbols[n.a], locals) != 0 {
+				// The initializer names the original. Only the calls use the active selection.
+				mask &= ~parser.AST_CHILD_C
+			}
+		case .Stmt_When:
+			b    = n.b if f.node_symbols[node] == 1 else n.c
+			mask = parser.AST_CHILD_B
+		case .Expr_Call:
+			if active {
+				if f.node_symbols[node] == BUILTIN_SYMBOL_BASE + BUILTIN_TYPEID_OF do continue
+				parameters: []u32
+				parameter := u32(0)
+				if f.ast.nodes[n.a].kind == .Expr_Ident do parameter = replacement_parameter(p, instance, locals, f.node_symbols[n.a], hidden)
+				if !frame.shared && parameter == 0 {
+					parameters, arguments = replacement_parameters(check, {file, node}, instance, locals, hidden)
+				}
+				use = replacement_call(check, file, node, frame.bindings, locals, instance.bypass, parameter, parameters)
+				use.parameter_call = parameter != 0
+				if use.target == nil || use.binding != 0 || !use.rewriteable || len(use.target.parameters) == 0 do arguments = nil
+				if !rewrite {
+					if instance.root == nil && !frame.shared && f.ast.nodes[n.a].kind == .Expr_Proc_Lit {
+						instance.uncloned_execution = {file, n.a}
+					}
+					if !effect_call_defaults(p, Effect_Node { file, node, frame.default_site }, &defaults, &seen) {
+						p.table_full = true
+						return false
+					}
+					binding := f.node_symbols[node]
+					if binding >= EXPAND_SYMBOL_BASE && binding - EXPAND_SYMBOL_BASE < p.expand_instance_count {
+						expanded := &p.expand_instances[binding - EXPAND_SYMBOL_BASE]
+						if !collections.stack_push(&defaults, Effect_Node { expanded.body_file, expanded.body_node, frame.default_site }) {
+							p.table_full = true
+							return false
+						}
+					}
+				}
+				if node_sym_is_type(f.node_symbols[node]) || replacement_named_callee(f, n.a) || use.rewriteable do mask = parser.AST_CHILD_B
+			}
+		case .Expr_Ident:
+			if active && replacement_parameter(p, instance, locals, f.node_symbols[node], hidden) != 0 {
+				program_error(p, file, n.token, "the replacement callback needs a synchronous call", "E5608")
+				return false
+			}
+			if active do use = replacement_value_use(check, file, node, frame.bindings, locals)
+		case .Expr_Selector:
+			if active do use = replacement_value_use(check, file, node, frame.bindings, locals)
+			// A resolved module qualifier is not a value expression.
+			if n.a != parser.NO_NODE && f.node_types[n.a] == TYPE_INVALID {
+				mask &= ~parser.AST_CHILD_A
+			}
+		case .Expr_Index:
+			if active do use = replacement_value_use(check, file, node, frame.bindings, locals)
+		case .Expr_Insert, .Stmt_Insert, .Stmt_Comptime_For:
+			if active && !rewrite {
+				generated := effect_generated_nodes(p, f.node_symbols[node])
+
+				for child := generated.node; child != parser.NO_NODE; child = p.files[generated.file].ast.nodes[child].next {
+					if !collections.stack_push(&defaults, Effect_Node { generated.file, child, frame.default_site }) {
+						p.table_full = true
+						return false
+					}
+				}
+			}
+			mask = 0
+		case .Expr_Run:
+			if active {
+				if !rewrite && instance.root == nil && !frame.shared && !node_sym_is_comptime(f.node_symbols[node]) do instance.uncloned_execution = { file, node }
+				use = replacement_value_use(check, file, node, frame.bindings, locals)
+			}
+			mask = 0
+		case .Expr_Proc_Lit:
+			if active {
+				if !rewrite && instance.root == nil && !frame.shared do instance.uncloned_execution = { file, node }
+				if p.types[type_unwrap_distinct(p, f.node_types[node])].kind == .Proc {
+					use = replacement_value_use(check, file, node, frame.bindings, locals)
+				}
+				if use.target == nil && p.error_count == 0 do program_error(p, file, n.token, "the replacement scope accepts only synchronous runtime calls", "E5612")
+			}
+			mask = 0
+		case .Expr_Bake_Arguments, .Expr_Code:
+			if active do program_error(p, file, n.token, "the replacement scope accepts only synchronous runtime calls", "E5612")
+			continue
+		}
+		if active && (n.kind == .Stmt_Var_Decl || n.kind == .Stmt_For || n.kind == .Stmt_For_In || n.kind == .Stmt_For_Range || n.kind == .Stmt_For_Zip) &&
+		n.flags & (parser.NODE_FLAG_STATIC | parser.NODE_FLAG_THREAD_LOCAL | parser.NODE_FLAG_PARALLEL) != 0 {
+			program_error(p, file, n.token, "a replacement binding cannot cross static storage or parallel execution", "E5612")
+			return false
+		}
+
+		if use.signature != TYPE_INVALID && !rewrite {
+			callbacks, failure := memory.make_slice(Replacement_Callback, 1, check.allocator)
+			if failure != .None {
+				p.table_full = true
+				return false
+			}
+			callbacks[0]    = {caller = instance, .use, bindings = frame.bindings, examined = 1, next = check.callbacks}
+			check.callbacks = &callbacks[0]
+		}
+		if use.target != nil {
+			use.rewriteable &&= !frame.shared
+			if rewrite {
+				if !use.value do replacement_retarget(check, caller, node, use, parent_frame, instance)
+			} else {
+				uses, failure := memory.make_slice(Replacement_Use, 1, check.allocator)
+				if failure != .None {
+					p.table_full = true
+					return false
+				}
+				uses[0]       = use
+				uses[0].next  = instance.uses
+				instance.uses = &uses[0]
+				if use.binding != 0 {
+					incoming := use.bindings[use.binding - 1].incoming_index
+					if incoming >= 0 do instance.required[incoming] = true
+				}
+			}
+		}
+
+		children := [4]u32 {a, b, n.c, n.d}
+
+		for index := 3; index >= 0; index -= 1 {
+			child := children[index]
+			final := final_expression if index == 0 else parser.NO_NODE
+			bit   := u8(1) << u8(index)
+			if mask & bit == 0 || (child == parser.NO_NODE && final == parser.NO_NODE) do continue
+			if (frame.node != parser.NO_NODE || frame.final_expression != parser.NO_NODE) && collections.array_append(&stack, frame) != .None {
+				p.table_full = true
+				return false
+			}
+			local_context := parent_frame.local_context || (n.kind == .Stmt_Push_Context && index == 1)
+			frame = {node = child, block = child_block, final_expression = final, .file, default_site = parent_frame.default_site, bindings = parent_frame.bindings, shared = parent_frame.shared, .local_context}
+			if index == 1 do frame.arguments = arguments
+		}
+
+		for defaults.count != 0 {
+			defaults.count -= 1
+			item := defaults.items[defaults.count]
+			if (frame.node != parser.NO_NODE || frame.final_expression != parser.NO_NODE) && collections.array_append(&stack, frame) != .None {
+				p.table_full = true
+				return false
+			}
+			frame = {node = item.node, file = item.file, default_site = item.default_site, bindings = parent_frame.bindings, shared = true, single = true}
+		}
+	}
+}
+
+// An unresolved call keeps its existing ABI. Consider every declared target
+// that fits it, including one passed from outside the lexical block.
+replacement_callback_edges :: proc(check: ^Replacement_Check) -> bool {
+	p := check.program
+
+	for callback := check.callbacks; callback != nil; callback = callback.next {
+		for callback.examined < p.symbol_count {
+			target := callback.examined
+			callback.examined += 1
+			s := &p.symbols[target]
+			if s.kind != .Proc || s.is_polymorphic || s.is_expand || s.removed ||
+			s.alias_target != 0 || !type_id_valid(p, s.type_id) ||
+			!types_assignable(p, callback.use.signature, s.type_id) do continue
+
+			for binding in callback.bindings {
+				if binding.original != target do continue
+				program_error_named(p, callback.use.file, callback.use.token, "the indirect call can reach the replaced procedure ", s.name, "", "E5608")
+				return false
+			}
+
+			if s.is_foreign || s.is_asm do continue
+			uses, failure := memory.make_slice(Replacement_Use, 1, check.allocator)
+			if failure != .None {
+				p.table_full = true
+				return false
+			}
+			uses[0] = callback.use
+			uses[0].bindings = callback.bindings
+			uses[0].target   = replacement_instance(check, target, callback.bindings)
+			if uses[0].target == nil do return false
+			uses[0].next         = callback.caller.uses
+			callback.caller.uses = &uses[0]
+		}
+	}
+
+	return true
+}
+
+check_replacements :: proc(p: ^Program) {
+	check := Replacement_Check {program = p, allocator = memory.arena_allocator(p.arena)}
+	processed: ^Replacement_Root
+
+	for {
+		head := p.replacement_roots
+
+		for root := head; root != processed; root = root.next {
+			s := &p.symbols[root.symbol]
+			if s.removed || !s.checked || s.file_index != root.file do continue
+			if replacement_instance(&check, root.symbol, nil, root) == nil do return
+		}
+
+		processed = head
+
+		for check.pending != nil {
+			entry        := check.pending
+			check.pending = entry.pending
+			check_single_proc_body(p, entry.original)
+			if p.error_count != 0 || p.table_full do return
+			s := &p.symbols[entry.original]
+			if s.is_foreign || s.is_asm do continue
+			body := p.files[s.file_index].ast.nodes[s.decl_node].c
+			if !replacement_walk(&check, entry.original, body, entry.incoming, entry, false) do return
+		}
+
+		if !replacement_callback_edges(&check) do return
+		if check.pending == nil && processed == p.replacement_roots do break
+	}
+
+	changed := true
+
+	for changed {
+		changed = false
+
+		for entry := check.instances; entry != nil; entry = entry.next {
+			for use := entry.uses; use != nil; use = use.next {
+				if use.value do continue
+
+				for needed, index in use.target.required {
+					if !needed do continue
+					incoming := use.bindings[index].incoming_index
+					if incoming < 0 || entry.required[incoming] do continue
+					entry.required[incoming] = true
+					changed = true
+				}
+			}
+		}
+	}
+
+	for entry := check.instances; entry != nil; entry = entry.next {
+		for use := entry.uses; use != nil; use = use.next {
+			depends := use.binding != 0
+
+			for needed in use.target.required do depends ||= needed
+
+			if !depends do continue
+			name := p.symbols[use.target.original].name
+			if use.value {
+				program_error_named(p, use.file, use.token, "the replacement-dependent procedure ", name, " cannot be used as a procedure value", "E5608")
+				return
+			}
+			if !use.rewriteable {
+				program_error_named(p, use.file, use.token, "the replacement-dependent call to ", name, " needs a direct call with its declared signature", "E5608")
+				return
+			}
+		}
+	}
+
+	for entry := check.instances; entry != nil; entry = entry.next {
+		entry.selected = entry.original
+		depends       := false
+
+		for needed in entry.required do depends ||= needed
+
+		if !depends do continue
+		if place := entry.uncloned_execution; place.node != parser.NO_NODE {
+			program_error(p, place.file, p.files[place.file].ast.nodes[place.node].token, "replacement specialization cannot recheck this compile-time expression or procedure literal", "E5612")
+			return
+		}
+		if !replacement_cloneable(p, entry.original) {
+			s := &p.symbols[entry.original]
+			program_error_named(p, s.file_index, p.files[s.file_index].ast.nodes[s.decl_node].token, "the replacement-dependent procedure ", s.name, " cannot be specialized", "E5608")
+			return
+		}
+		shared := false
+
+		for other := check.instances; other != entry; other = other.next {
+			if other.original != entry.original || other.bypass != entry.bypass ||
+			!replacement_same_parameters(other.parameters, entry.parameters) ||
+			!replacement_same_selection(entry.incoming, other.incoming, entry.required, other.required) do continue
+			entry.selected = other.selected
+			shared         = true
+			break
+		}
+
+		if !shared do entry.selected = replacement_clone(p, entry)
+		if entry.selected == 0 || p.error_count != 0 || p.table_full do return
+	}
+
+	for entry := check.instances; entry != nil; entry = entry.next {
+		if entry.root == nil {
+			if entry.selected == entry.original do continue
+			shared := false
+
+			for other := check.instances; other != entry; other = other.next {
+				if other.selected != entry.selected do continue
+				shared = true
+				break
+			}
+
+			if shared do continue
+		}
+		s := &p.symbols[entry.selected]
+		if !replacement_walk(&check, entry.selected, p.files[s.file_index].ast.nodes[s.decl_node].c, entry.incoming, entry, true) do return
+	}
+}

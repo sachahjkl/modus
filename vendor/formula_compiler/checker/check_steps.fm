@@ -1,0 +1,98 @@
+#module checker
+
+#import "../trace"
+
+Check_Step_Kind :: enum u8 {
+	Prepare_Analysis,
+	Register_Declarations,
+	Prepare_Declarations,
+	Resolve_Declarations,
+	Check_Assertions,
+	Check_Defaults_And_Global_Values,
+	Check_Context_Defaults,
+	Check_Procedure_Bodies,
+	Finalize_Deferred_Type_Layouts,
+	Check_Contracts,
+	Check_Context_Closure,
+	Check_Import_Guards,
+	Execute_Top_Level_Run,
+	Find_Entry_Points_And_Check_Identity,
+	Check_Warnings,
+	End,
+}
+
+// The number of steps in a successful check_program call.
+CHECK_STEP_COUNT :: int(Check_Step_Kind.End)
+
+@(private = "file")
+check_step_name :: proc(step: Check_Step_Kind) -> string {
+	switch step {
+	case .Prepare_Analysis: return "Prepare analysis"
+	case .Register_Declarations: return "Register declarations"
+	case .Prepare_Declarations: return "Prepare declarations"
+	case .Resolve_Declarations: return "Resolve declarations"
+	case .Check_Assertions: return "Check assertions"
+	case .Check_Defaults_And_Global_Values: return "Check defaults and global values"
+	case .Check_Context_Defaults: return "Check context defaults"
+	case .Check_Procedure_Bodies: return "Check procedure bodies"
+	case .Finalize_Deferred_Type_Layouts: return "Finalize deferred type layouts"
+	case .Check_Contracts: return "Check contracts"
+	case .Check_Context_Closure: return "Check context closure"
+	case .Check_Import_Guards: return "Check import guards"
+	case .Execute_Top_Level_Run: return "Execute top-level #run"
+	case .Find_Entry_Points_And_Check_Identity: return "Entry points and identity"
+	case .Check_Warnings: return "Check warnings"
+	case .End: return ""
+	}
+	return ""
+}
+
+// Optional storage owned by the caller of check_program. The caller supplies Program.timing_clock.
+Check_Steps :: struct {
+	boundaries: [CHECK_STEP_COUNT + 1]i64,
+	steps:      [CHECK_STEP_COUNT]Check_Step_Kind,
+	count:      int,
+}
+
+@(private = "file")
+check_step_trace :: proc(log: ^trace.Trace, step: Check_Step_Kind, start, end: i64, thread: u32 = 0) {
+	fields := trace.Check_Pass {name = check_step_name(step)}
+	trace.complete(log, .Check_Pass, trace.Tick(start), trace.Tick(end - start), &fields, thread)
+}
+
+// Writes the saved intervals to the trace in check order.
+check_steps_trace :: proc(log: ^trace.Trace, steps: ^Check_Steps, thread: u32) {
+	if steps == nil do return
+
+	for step, index in steps.steps[:steps.count] {
+		check_step_trace(log, step, steps.boundaries[index], steps.boundaries[index + 1], thread)
+	}
+}
+
+@(private)
+Check_Step_Recorder :: struct {
+	clock:    proc "contextless" () -> i64,
+	log:      ^trace.Trace,
+	saved:    ^Check_Steps,
+	step:     Check_Step_Kind,
+	start_ns: i64,
+}
+
+// A transition uses one clock reading for both steps. End closes the final step.
+@(private)
+check_step_advance :: proc(recorder: ^Check_Step_Recorder, next: Check_Step_Kind) {
+	if recorder.clock == nil do return
+	boundary := recorder.clock()
+	active   := recorder.step != .End
+	saved    := recorder.saved
+	if saved != nil {
+		if active {
+			saved.steps[saved.count] = recorder.step
+			saved.count += 1
+		}
+		saved.boundaries[saved.count] = boundary
+	}
+	if active && recorder.log != nil do check_step_trace(recorder.log, recorder.step, recorder.start_ns, boundary)
+	recorder.step     = next
+	recorder.start_ns = boundary
+}

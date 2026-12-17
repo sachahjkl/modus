@@ -1,0 +1,189 @@
+#module wire
+
+#import "std:bytes"
+#import "std:devenv/actions"
+#import "std:text/utf8"
+
+MAX_ACTION_TARGETS :: MAX_ACTION_DOCUMENTS - 1
+MAX_ACTION_TARGET_PATH :: 4096
+
+@(private = "file")
+DISCOVER_ACTION_TARGETS_PREFIX_SIZE :: 16
+@(private = "file")
+TARGETED_ACTION_HEADER_SIZE :: 16
+@(private = "file")
+TARGETED_ACTION_DOCUMENT_SIZE :: 16
+
+Decoded_Discover_Action_Targets :: struct {
+	entry_doc_id: u32,
+	entry_rev:    u64,
+	action:       Decoded_Resolve_Action,
+}
+
+encode_discover_action_targets :: proc "contextless" (
+	buffer: []u8, entry_doc_id: u32, entry_rev: u64, handle: u64,
+	owner, id: string, scope: actions.Action_Scope, values: []actions.Argument,
+) -> ([]u8, bool) {
+	if len(buffer) < DISCOVER_ACTION_TARGETS_PREFIX_SIZE || entry_doc_id & 0x0000_fc00 != 0 ||
+	scope != .Occurrence do return nil, false
+	body, ok := encode_resolve_action(buffer[DISCOVER_ACTION_TARGETS_PREFIX_SIZE:min(len(buffer), MAX_ACTION_PAYLOAD)],
+		handle, owner, id, scope, values)
+	if !ok do return nil, false
+	bytes.unchecked_put_u32_le(buffer, entry_doc_id)
+	bytes.unchecked_put_u32_le(buffer[4:], 0)
+	bytes.unchecked_put_u64_le(buffer[8:], entry_rev)
+	return buffer[:DISCOVER_ACTION_TARGETS_PREFIX_SIZE + len(body)], true
+}
+
+// Keep the borrowed payload unchanged while reading the embedded action.
+decode_discover_action_targets :: proc "contextless" (payload: []u8) -> (Decoded_Discover_Action_Targets, bool) {
+	if len(payload) < DISCOVER_ACTION_TARGETS_PREFIX_SIZE || len(payload) > MAX_ACTION_PAYLOAD do return {}, false
+	entry_doc_id := bytes.unchecked_get_u32_le(payload)
+	if entry_doc_id & 0x0000_fc00 != 0 || bytes.unchecked_get_u32_le(payload[4:]) != 0 do return {}, false
+	action, ok := decode_resolve_action(payload[DISCOVER_ACTION_TARGETS_PREFIX_SIZE:])
+	if !ok || action.scope != .Occurrence do return {}, false
+	return {entry_doc_id = entry_doc_id, entry_rev = bytes.unchecked_get_u64_le(payload[8:]), action = action}, true
+}
+
+Decoded_Action_Targets :: struct {
+	target_count: int,
+	@(private) records, pool: []u8,
+}
+
+@(private = "file")
+valid_action_target_path :: proc "contextless" (path: string) -> bool {
+	if len(path) == 0 || len(path) > MAX_ACTION_TARGET_PATH || !utf8.is_valid(path, true) do return false
+	path_bytes := str_bytes(path)
+	first      := path_bytes[0] | 0x20
+	if len(path) >= 2 && first >= 'a' && first <= 'z' && path_bytes[1] == ':' do return false
+	component_start := 0
+
+	for index in 0..=len(path) {
+		if index < len(path) {
+			character := path_bytes[index]
+			if character == '\\' do return false
+			if character != '/' do continue
+		}
+		component := path[component_start:index]
+		if component == "" || component == "." || component == ".." do return false
+		component_start = index + 1
+	}
+
+	return true
+}
+
+encode_action_targets_result :: proc "contextless" (buffer: []u8, paths: []string) -> ([]u8, bool) {
+	if len(paths) > MAX_ACTION_TARGETS do return nil, false
+	pool_start := size_of(List_Header) + len(paths) * size_of(Str_Ref)
+	if pool_start > min(len(buffer), MAX_ACTION_PAYLOAD) do return nil, false
+	writer := Action_Pool_Writer {buffer = buffer[pool_start:min(len(buffer), MAX_ACTION_PAYLOAD)]}
+
+	for path, index in paths {
+		action_write_text(&writer, buffer[size_of(List_Header) + index * size_of(Str_Ref):], path)
+	}
+
+	if writer.failed do return nil, false
+	bytes.unchecked_put_u32_le(buffer, u32(len(paths)))
+	bytes.unchecked_put_u32_le(buffer[4:], u32(writer.length))
+	payload := buffer[:pool_start + writer.length]
+	if _, ok := decode_action_targets_result(payload); !ok do return nil, false
+	return payload, true
+}
+
+action_target :: proc "contextless" (result: Decoded_Action_Targets, index: int) -> (string, bool) {
+	if index < 0 || index >= len(result.records) / size_of(Str_Ref) do return "", false
+	return action_read_text(result.pool, result.records[index * size_of(Str_Ref):])
+}
+
+// Validate the full list before using any path. The paths borrow the payload.
+decode_action_targets_result :: proc "contextless" (payload: []u8) -> (Decoded_Action_Targets, bool) {
+	if len(payload) < size_of(List_Header) || len(payload) > MAX_ACTION_PAYLOAD do return {}, false
+	count       := u64(bytes.unchecked_get_u32_le(payload))
+	pool_length := u64(bytes.unchecked_get_u32_le(payload[4:]))
+	pool_start  := size_of(List_Header) + count * size_of(Str_Ref)
+	if count > MAX_ACTION_TARGETS || pool_start + pool_length != u64(len(payload)) do return {}, false
+	result := Decoded_Action_Targets {
+		target_count = int(count), records = payload[size_of(List_Header):int(pool_start)], pool = payload[int(pool_start):],
+	}
+	paths: [MAX_ACTION_TARGETS]string = ---
+
+	for index in 0..<result.target_count {
+		path, ok := action_target(result, index)
+		if !ok || !valid_action_target_path(path) do return {}, false
+
+		for previous in paths[:index] {
+			if path == previous do return {}, false
+		}
+
+		paths[index] = path
+	}
+
+	return result, true
+}
+
+Action_Target_Document :: struct {
+	doc_id: u32,
+	rev:    u64,
+}
+
+Decoded_Resolve_Targeted_Action :: struct {
+	discovery_req_id: u64,
+	target_count:     int,
+	@(private) records: []u8,
+}
+
+encode_resolve_targeted_action :: proc "contextless" (
+	buffer: []u8, discovery_req_id: u64, targets: []Action_Target_Document,
+) -> ([]u8, bool) {
+	if len(targets) > MAX_ACTION_TARGETS do return nil, false
+	payload_length := TARGETED_ACTION_HEADER_SIZE + len(targets) * TARGETED_ACTION_DOCUMENT_SIZE
+	if payload_length > len(buffer) do return nil, false
+	bytes.unchecked_put_u64_le(buffer, discovery_req_id)
+	bytes.unchecked_put_u32_le(buffer[8:], u32(len(targets)))
+	bytes.unchecked_put_u32_le(buffer[12:], 0)
+
+	for target, index in targets {
+		record := buffer[TARGETED_ACTION_HEADER_SIZE + index * TARGETED_ACTION_DOCUMENT_SIZE:]
+		bytes.unchecked_put_u32_le(record, target.doc_id)
+		bytes.unchecked_put_u32_le(record[4:], 0)
+		bytes.unchecked_put_u64_le(record[8:], target.rev)
+	}
+
+	payload := buffer[:payload_length]
+	if _, ok := decode_resolve_targeted_action(payload); !ok do return nil, false
+	return payload, true
+}
+
+resolve_targeted_action_document :: proc "contextless" (request: Decoded_Resolve_Targeted_Action, index: int) -> (Action_Target_Document, bool) {
+	if index < 0 || index >= len(request.records) / TARGETED_ACTION_DOCUMENT_SIZE do return {}, false
+	record := request.records[index * TARGETED_ACTION_DOCUMENT_SIZE:]
+	doc_id := bytes.unchecked_get_u32_le(record)
+	if doc_id & 0x0000_fc00 != 0 || bytes.unchecked_get_u32_le(record[4:]) != 0 do return {}, false
+	return {doc_id = doc_id, rev = bytes.unchecked_get_u64_le(record[8:])}, true
+}
+
+// Keep the borrowed payload unchanged while reading the ordered bindings.
+decode_resolve_targeted_action :: proc "contextless" (payload: []u8) -> (Decoded_Resolve_Targeted_Action, bool) {
+	if len(payload) < TARGETED_ACTION_HEADER_SIZE do return {}, false
+	discovery_req_id := bytes.unchecked_get_u64_le(payload)
+	count := u64(bytes.unchecked_get_u32_le(payload[8:]))
+	if discovery_req_id == 0 || count > MAX_ACTION_TARGETS || bytes.unchecked_get_u32_le(payload[12:]) != 0 ||
+	TARGETED_ACTION_HEADER_SIZE + count * TARGETED_ACTION_DOCUMENT_SIZE != u64(len(payload)) do return {}, false
+	request := Decoded_Resolve_Targeted_Action {
+		discovery_req_id = discovery_req_id, target_count = int(count), records = payload[TARGETED_ACTION_HEADER_SIZE:],
+	}
+	documents: [MAX_ACTION_TARGETS]u32 = ---
+
+	for index in 0..<request.target_count {
+		target, ok := resolve_targeted_action_document(request, index)
+		if !ok do return {}, false
+
+		for previous in documents[:index] {
+			if target.doc_id == previous do return {}, false
+		}
+
+		documents[index] = target.doc_id
+	}
+
+	return request, true
+}

@@ -1,0 +1,44 @@
+#module checker
+
+#import "std:memory"
+#import "std:sys/linux"
+#import "std:threads"
+
+Declaration_Pages :: [2][]u8
+
+declaration_pages :: proc(p: ^Program, table: Program_Table, used: u32, count: int) -> []u8 {
+	held  := program_table(p, table)
+	end   := min(held.capacity, int(used) + count)
+	start := memory.align_forward(int(used) * held.entry_size, TABLE_PAGE_BYTES)
+	if end * held.entry_size <= start do return nil
+	program_table_commit_range(p, table, 0, end)
+	return held.base[start:end * held.entry_size]
+}
+
+prepare_declaration_pages :: proc "contextless" (raw: rawptr) {
+	for region in (^Declaration_Pages)(raw)^ {
+		if len(region) > 0 do _ = linux.madvise(rawptr(raw_data(region)), uint(len(region)), linux.MADV_POPULATE_WRITE)
+	}
+}
+
+start_declaration_pages :: proc(p: ^Program, pages: ^Declaration_Pages) -> (threads.Thread, bool) {
+	if p.thread_count < 2 || p.parallel_mode do return {}, false
+	count := 0
+
+	for fi in 0..<int(p.file_count) {
+		for records in p.files[fi].prepared_procedures do count += len(records)
+	}
+
+	if count * size_of(Symbol_Info) < HUGE_PAGE_SIZE_BYTES do return {}, false
+	pages[0] = declaration_pages(p, .Symbols, p.symbol_count, count)
+	pages[1] = declaration_pages(p, .Types, p.type_count, count)
+	return profile_spawn(p.native_profile, PAGE_WORKER_SLOT, PAGE_WORKER_SLOT, prepare_declaration_pages, rawptr(pages))
+}
+
+advise_huge_pages :: proc "contextless" (base: [^]u8, start: int, end: int) {
+	address := int(uintptr(base))
+	first   := memory.align_forward(address + start, HUGE_PAGE_SIZE_BYTES)
+	stop    := (address + end) &~ (HUGE_PAGE_SIZE_BYTES - 1)
+	if stop <= first do return
+	_ = linux.madvise(rawptr(uintptr(first)), uint(stop - first), linux.MADV_HUGEPAGE)
+}

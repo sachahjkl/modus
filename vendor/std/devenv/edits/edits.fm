@@ -1,0 +1,174 @@
+#module edits
+
+#import "std:slice"
+#import "std:text/utf8"
+
+Text_Edit :: struct {
+	offset:      u32,
+	length:      u32,
+	replacement: string,
+}
+
+// Returns a nonempty borrowed chunk starting at the requested byte.
+// The chunk can end inside a UTF-8 character.
+Chunk_At :: proc "contextless" (data: rawptr, offset: int) -> string
+
+Source_View :: struct {
+	@(private) length: int,
+	@(private) text: string,
+	@(private) data: rawptr,
+	@(private) chunk_at: Chunk_At,
+}
+
+// Borrows a contiguous source. Rejects invalid UTF-8.
+contiguous :: proc "contextless" (source: string) -> (Source_View, bool) {
+	if !utf8.is_valid_string(source) do return { length = -1 }, false
+	return {length = len(source), text = source}, true
+}
+
+// Borrows an immutable, valid UTF-8 revision. The caller guarantees valid UTF-8 across chunks.
+segmented :: proc "contextless" (length: int, data: rawptr, chunk_at: Chunk_At) -> Source_View {
+	if length < 0 || (length != 0 && chunk_at == nil) do return { length = -1 }
+	return {length = length, data = data, chunk_at = chunk_at}
+}
+
+// Orders edits by start byte, then puts the wider span first at each start byte.
+span_before :: proc "contextless" (left_offset, left_length, right_offset, right_length: u32) -> bool {
+	if left_offset != right_offset do return left_offset < right_offset
+	return left_length > right_length
+}
+
+Ordered_Edit :: enum {
+	Invalid,
+	Unique,
+	Duplicate,
+	Unchanged,
+}
+
+// One zero-initialized state per document. Replacement strings remain borrowed.
+Ordered_Check :: struct {
+	@(private) previous: Text_Edit,
+	@(private) have_previous: bool,
+}
+
+@(private = "file")
+edit_end :: proc "contextless" (edit: Text_Edit) -> u64 {
+	return u64(edit.offset) + u64(edit.length)
+}
+
+@(private = "file")
+valid_edit :: proc "contextless" (edit: Text_Edit) -> bool {
+	return edit_end(edit) <= 0xFFFF_FFFF && utf8.is_valid_string(edit.replacement)
+}
+
+@(private = "file")
+source_chunk :: proc "contextless" (source: Source_View, offset: int) -> string {
+	if source.chunk_at == nil do return source.text[offset:]
+	return source.chunk_at(source.data, offset)
+}
+
+@(private = "file")
+source_boundary :: proc "contextless" (source: Source_View, offset: int) -> bool {
+	if offset == source.length do return true
+	chunk := source_chunk(source, offset)
+	return len(chunk) != 0 && len(chunk) <= source.length - offset && utf8.rune_start(chunk[0])
+}
+
+@(private = "file")
+source_range :: proc "contextless" (source: Source_View, offset, length: u32) -> bool {
+	end := u64(offset) + u64(length)
+	if source.length < 0 || end > 0xFFFF_FFFF || end > u64(source.length) do return false
+	return source_boundary(source, int(offset)) && source_boundary(source, int(end))
+}
+
+// Checks byte bounds and character boundaries without scanning the borrowed UTF-8 source.
+valid_range :: proc "contextless" (source: string, offset, length: u32) -> bool {
+	return source_range({length = len(source), text = source}, offset, length)
+}
+
+@(private = "file")
+classify_edit :: proc "contextless" (source: Source_View, edit: Text_Edit) -> Ordered_Edit {
+	if !source_range(source, edit.offset, edit.length) do return .Invalid
+	start := int(edit.offset)
+	end   := int(edit_end(edit))
+	if int(edit.length) != len(edit.replacement) do return .Unique
+
+	for offset := start; offset < end; {
+		chunk := source_chunk(source, offset)
+		if len(chunk) == 0 || len(chunk) > source.length - offset do return .Invalid
+		count := min(len(chunk), end - offset)
+		if chunk[:count] != edit.replacement[offset - start:offset - start + count] do return .Unique
+		offset += count
+	}
+
+	return .Unchanged
+}
+
+// Checks one edit against the source before a caller applies its own selection policy.
+check_source :: proc "contextless" (source: Source_View, edit: Text_Edit) -> Ordered_Edit {
+	if !valid_edit(edit) do return .Invalid
+	return classify_edit(source, edit)
+}
+
+// Streams ordered input. Emit only Unique edits. Discard the whole plan on Invalid.
+// Without a source, this checks the edit structure and replacement only.
+// Supply the same source for every edit to check boundaries and detect unchanged ranges.
+check_ordered :: proc "contextless" (check: ^Ordered_Check, edit: Text_Edit, source: ^Source_View = nil) -> Ordered_Edit {
+	if !valid_edit(edit) do return .Invalid
+	if check.have_previous {
+		previous := check.previous
+		if edit.offset == previous.offset {
+			if edit.length == previous.length && edit.replacement == previous.replacement do return .Duplicate
+			return .Invalid
+		}
+		if u64(edit.offset) < edit_end(previous) do return .Invalid
+	}
+
+	selection := Ordered_Edit.Unique
+	if source != nil do selection = classify_edit(source^, edit)
+	if selection == .Invalid do return .Invalid
+
+	check.previous      = edit
+	check.have_previous = true
+	return selection
+}
+
+// Sorts producer edits in place. On success, the prefix of the returned length holds
+// the unique edits that change the source. On failure, discard the entire plan.
+order_and_select :: proc(source: Source_View, items: []Text_Edit) -> (int, bool) {
+	if source.length < 0 do return 0, false
+	slice.sort_by(items, proc(left, right: Text_Edit) -> bool {
+			return span_before(left.offset, left.length, right.offset, right.length)
+		})
+
+	check: Ordered_Check
+	count := 0
+
+	for edit in items {
+		switch check_ordered(&check, edit, &source) {
+		case .Invalid: return 0, false
+		case .Unique:
+			items[count] = edit
+			count       += 1
+		case .Duplicate, .Unchanged:
+		}
+	}
+
+	return count, true
+}
+
+// Computes the final size of a checked plan before an output allocation.
+result_size :: proc "contextless" (source_length: int, selected: []Text_Edit) -> (int, bool) {
+	maximum_length :: int(0x7FFF_FFFF_FFFF_FFFF)
+	retained_length    := source_length
+	replacement_length := 0
+
+	for edit in selected {
+		if int(edit.length) > retained_length || len(edit.replacement) > maximum_length - replacement_length do return 0, false
+		retained_length    -= int(edit.length)
+		replacement_length += len(edit.replacement)
+	}
+
+	if retained_length < 0 || replacement_length > maximum_length - retained_length do return 0, false
+	return retained_length + replacement_length, true
+}

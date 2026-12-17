@@ -1,0 +1,6 @@
+#+build !windows
+#module d3d12
+
+#import "std:render/device"
+
+driver :: proc() -> device.Driver { return { backend = .D3D12 } }

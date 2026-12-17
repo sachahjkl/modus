@@ -1,0 +1,112 @@
+#module ui
+
+@(private)
+ITEM_HEIGHT :: 28
+
+@(private)
+draw_popup :: proc(state: ^Context, visible: []string) {
+	panel := state.popup_bounds
+	box(state, panel, state.theme.surface, state.theme.border)
+
+	for text, index in visible {
+		top  := panel.top + 1 + index * ITEM_HEIGHT
+		line := Rect {panel.left + 1, top, panel.right - 1, top + ITEM_HEIGHT}
+		if index + state.popup_first == state.popup_index do fill(state, line, state.theme.selection)
+		line.left += 10
+		label(state, line, text)
+	}
+}
+
+@(private)
+popup_action :: proc(state: ^Context, id: int, bounds: Rect, text: string, items: []string, initial: int, disabled: bool) -> int {
+	inert  := disabled || len(items) == 0
+	over   := register_control(state, id, bounds, inert)
+	opened := state.popup == id
+	frame_control(state, id, bounds, over || opened, inert)
+	caption(state, { bounds.left + 10, bounds.top, bounds.right - 22, bounds.bottom }, text, state.theme.muted if inert else state.theme.text)
+	if bounds.right - bounds.left >= 20 && bounds.bottom - bounds.top >= 8 {
+		icon(state, { bounds.right - 20, bounds.top, bounds.right - 2, bounds.bottom }, .Chevron_Up if opened else .Chevron_Down)
+	}
+	if inert || id <= 0 do return -1
+	if !opened {
+		if !activate(state, id, over) && !(state.focus == id && shortcut(state, .Down)) do return -1
+		state.popup         = id
+		state.popup_index   = initial
+		state.popup_pressed = 0
+	}
+	return popup_items(state, bounds, items)
+}
+
+@(private)
+popup_items :: proc(state: ^Context, bounds: Rect, items: []string) -> int {
+	event := state.event
+	state.popup_index = min(max(state.popup_index, 0), len(items) - 1)
+	below := state.viewport_height - bounds.bottom - 4
+	above := bounds.top - 4
+	rows  := len(items)
+	if state.viewport_height > 0 do rows = min(rows, max(1, max(above, below) / ITEM_HEIGHT))
+	height := rows * ITEM_HEIGHT + 2
+	top    := bounds.bottom + 2
+	if state.viewport_height > 0 && rows * ITEM_HEIGHT > below && above > below do top = bounds.top - height - 2
+	panel := Rect {bounds.left, top, bounds.right, top + height}
+	state.popup_bounds = panel
+	state.popup_first  = min(state.popup_index, max(state.popup_first, state.popup_index - rows + 1))
+	state.popup_first  = min(state.popup_first, len(items) - rows)
+	if state.renderer != nil {
+		depth := state.clips.count
+		state.clips.count = 0
+		draw_popup(state, items[state.popup_first:state.popup_first + rows])
+		state.clips.count = depth
+	}
+	state.popup_visible = true
+	if state.consumed do return -1
+	state.consumed = true
+	choice_index  := -1
+	switch event.kind {
+	case .Key_Down:
+		switch event.key {
+		case .Up: state.popup_index = (state.popup_index + len(items) - 1) % len(items)
+		case .Down: state.popup_index = (state.popup_index + 1) % len(items)
+		case .Home: state.popup_index = 0
+		case .End: state.popup_index = len(items) - 1
+		case .Enter, .Space:
+			if !event.repeated do choice_index = state.popup_index
+		case:
+		}
+	case .Context_Menu:
+		close_popup(state)
+	case .Move, .Press, .Release:
+		inside := contains({panel.left + 1, panel.top + 1, panel.right - 1, panel.bottom - 1}, state.x, state.y)
+		if inside do state.popup_index = state.popup_first + (state.y - panel.top - 1) / ITEM_HEIGHT
+		if event.kind == .Press {
+			if !inside {
+				close_popup(state)
+			} else {
+				state.popup_pressed = state.popup_index + 1
+			}
+		} else if event.kind == .Release {
+			if inside && state.popup_pressed == state.popup_index + 1 do choice_index = state.popup_index
+			state.popup_pressed = 0
+		}
+	case .Wheel:
+		state.popup_index = min(max(state.popup_index - event.wheel, 0), len(items) - 1)
+	case:
+	}
+	if choice_index >= 0 do close_popup(state)
+	return choice_index
+}
+
+// Return the chosen command index or -1.
+menu :: proc(state: ^Context, id: int, bounds: Rect, title: string, items: []string, disabled: bool = false) -> int {
+	return popup_action(state, id, bounds, title, items, 0, disabled)
+}
+
+// Bind a drop-down list to an index. An invalid index displays a dash.
+dropdown :: proc(state: ^Context, id: int, bounds: Rect, items: []string, selected: ^int, disabled: bool = false) -> bool {
+	text := "-"
+	if selected^ >= 0 && selected^ < len(items) do text = items[selected^]
+	index := popup_action(state, id, bounds, text, items, selected^, disabled)
+	if index < 0 || index == selected^ do return false
+	selected^ = index
+	return true
+}

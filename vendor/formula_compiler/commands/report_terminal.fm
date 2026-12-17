@@ -1,0 +1,24 @@
+#module commands
+
+#import "std:strings"
+#import "std:term/style"
+#import "std:term/widgets"
+
+report_span :: proc(builder: ^strings.Builder, capabilities: style.Capabilities, role: style.Style, text: string) {
+	output := style.Output {writer = strings.builder_to_writer(builder)}
+	style.output_span(&output, role, text, capabilities)
+}
+
+report_heading :: proc(builder: ^strings.Builder, capabilities: style.Capabilities, title: string, subject: string) {
+	_, _ = strings.builder_write_string(builder, "  ")
+	report_span(builder, capabilities, widgets.THEME.accent, title)
+	if len(subject) != 0 {
+		if capabilities.width > 0 && 5 + style.display_width(title) + style.display_width(subject) > capabilities.width {
+			_, _ = strings.builder_write_string(builder, "\n  ")
+		} else {
+			report_span(builder, capabilities, widgets.THEME.muted, " · ")
+		}
+		report_span(builder, capabilities, widgets.THEME.strong, subject)
+	}
+	_, _ = strings.builder_write_string(builder, "\n\n")
+}

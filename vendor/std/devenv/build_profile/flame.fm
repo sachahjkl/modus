@@ -1,0 +1,68 @@
+#module build_profile
+
+#import "std:sort"
+#import "std:strings"
+
+Flame_Item :: struct {
+	module, file, name: string,
+	procedure:   int,
+	nanoseconds: i64,
+}
+
+Flame_Frame :: struct {
+	name:       string,
+	start, end: i64,
+	procedure:  int,
+}
+
+Flame_Graph :: struct {
+	rows:  [3][]Flame_Frame,
+	total: i64,
+}
+
+// Sorts items in place. Each level partitions the same cumulative worker time.
+flame_graph :: proc(items: []Flame_Item, storage: []Flame_Frame) -> Flame_Graph {
+	if len(storage) / 3 < len(items) do return {}
+	sort.sort_slice(items, proc(left, right: Flame_Item) -> bool {
+			if left.module != right.module do return strings.compare(left.module, right.module) < 0
+			if left.file != right.file do return strings.compare(left.file, right.file) < 0
+			if left.nanoseconds != right.nanoseconds do return left.nanoseconds > right.nanoseconds
+			return left.procedure < right.procedure
+		})
+	graph: Flame_Graph
+	counts: [3]int
+
+	for item in items {
+		if item.nanoseconds <= 0 do continue
+		if item.nanoseconds > max(i64) - graph.total do return {}
+		names      := [item.module, item.file, item.name]
+		new_parent := false
+
+		for name, level in names {
+			base  := level * len(items)
+			count := counts[level]
+			if new_parent || level == 2 || count == 0 || storage[base + count - 1].name != name {
+				new_parent = true
+				storage[base + count] = { name, graph.total, graph.total, item.procedure if level == 2 else -1 }
+				counts[level]        += 1
+			}
+			storage[base + counts[level] - 1].end += item.nanoseconds
+		}
+
+		graph.total += item.nanoseconds
+	}
+
+	for count, level in counts {
+		base := level * len(items)
+		graph.rows[level] = storage[base:base + count]
+	}
+
+	return graph
+}
+
+// Returns the frame at a cumulative time, or the row length at the right edge.
+flame_frame_at :: proc(row: []Flame_Frame, time: i64) -> int {
+	return sort.upper_bound(row, Flame_Frame { end = time }, proc(left, right: Flame_Frame) -> bool {
+			return left.end < right.end
+		})
+}

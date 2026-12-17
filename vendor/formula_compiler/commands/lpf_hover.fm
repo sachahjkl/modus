@@ -1,0 +1,237 @@
+#module commands
+
+#import "std:devenv/lpf/transport"
+#import "std:devenv/lpf/wire"
+#import "std:format"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+#import "../checker"
+
+@(private)
+LPF_OVERLAY_LIMIT :: 64
+
+@(private)
+Lpf_Position_Query :: enum { Hover, Definition }
+
+@(private)
+Lpf_Position_Request :: struct {
+	header:     wire.Msg_Header,
+	offset:     u32,
+	generation: u64,
+	buffer:     []u8,
+	reply:      []u8,
+}
+
+@(private)
+lpf_snapshot_current :: proc "contextless" (server: ^Lpf_Server) -> bool {
+	return server.checked_valid && server.checked_generation == server.source_generation && lpf_document_revisions_current(server)
+}
+
+@(private)
+lpf_document_revisions_current :: proc "contextless" (server: ^Lpf_Server) -> bool {
+	for &document in server.store.docs {
+		if document.active && wire.doc_is_stale(server.ch.ctrl, document.doc_id, document.rev) do return false
+	}
+
+	return true
+}
+
+@(private)
+lpf_document_overlays :: proc(server: ^Lpf_Server, active: ^transport.Document, job: ^Lpf_Document_Check) -> ([]checker.Source_Override, bool) {
+	TEXT_LIMIT :: 8 * 1024 * 1024
+	remaining := TEXT_LIMIT
+	allocator := memory.arena_allocator(job.arena)
+	overrides, failure := memory.make_slice(checker.Source_Override, LPF_OVERLAY_LIMIT, allocator)
+	if failure != .None do return nil, false
+	count := 0
+
+	for &document in server.store.docs {
+		if !document.active || document.doc_id == active.doc_id || document.lang != active.lang ||
+		!strings.has_suffix(document.path, ".fm") do continue
+		if count == len(overrides) || !document.complete do return nil, false
+		text := transport.store_text(&document)
+		if len(text) + len(document.path) > remaining do return nil, false
+		source := lpf_copy_string(job.arena, string(text))
+		path   := lpf_copy_string(job.arena, document.path)
+		if len(source) != len(text) || len(path) != len(document.path) do return nil, false
+		overrides[count] = {.path, .source}
+		job.overlay_documents[count] = document.doc_id
+		count     += 1
+		remaining -= len(text) + len(path)
+	}
+
+	return overrides[:count], true
+}
+
+// A generated file can use the origin path with a different source buffer.
+@(private)
+lpf_written_file :: proc(program: ^checker.Program, index: checker.File_Id) -> bool {
+	if u32(index) >= program.file_count do return false
+	file := &program.files[index]
+	if file.path == "" || file.place_file != 0 || u32(file.origin_file) >= program.file_count do return false
+	origin := &program.files[file.origin_file]
+	return origin.origin_file == file.origin_file && raw_data(file.ast.source) == raw_data(origin.ast.source) && len(file.ast.source) == len(origin.ast.source)
+}
+
+@(private)
+lpf_definition_document :: proc(server: ^Lpf_Server, index: checker.File_Id) -> u32 {
+	file := &server.checked_program.files[index]
+	if file.origin_file == server.checked_target do return server.checked_doc_id
+	if len(file.ast.source) == 0 do return 0
+
+	for override, slot in server.checked_program.overrides {
+		if raw_data(file.ast.source) != raw_data(override.source) || len(file.ast.source) != len(override.source) do continue
+		return server.checked_doc_id if slot == 0 else server.overlay_documents[slot - 1]
+	}
+
+	return 0
+}
+
+@(private)
+lpf_definition_path :: proc(server: ^Lpf_Server, document_id: u32, fallback: string) -> string {
+	if document_id == 0 do return fallback
+	document := transport.store_get(&server.store, document_id)
+	if document != nil && document.path != "" do return document.path
+	return fallback
+}
+
+@(private)
+Lpf_Hover_Subject :: struct {
+	symbol: u32,
+	call:   checker.Effect_Place,
+}
+
+@(private)
+lpf_hover_subject :: proc(server: ^Lpf_Server, offset: u32) -> Lpf_Hover_Subject {
+	program := &server.checked_program
+	view    := checker.semantic_view(program, server.checked_target)
+	count   := checker.semantic_node_count(view)
+	if program.table_full || count > 4096 do return {}
+	if !program.semantic_check_passed && server.hover_caps == 0 do return {}
+	subject: Lpf_Hover_Subject
+
+	for index in u32(1)..<count {
+		node := checker.semantic_node(view, index)
+		target, token := u32(0), node.token
+		#partial switch node.kind {
+		case .Decl_Proc:
+			target = checker.semantic_symbol(view, index)
+			if target == 0 || target >= program.symbol_count do continue
+			symbol := &program.symbols[target]
+			if symbol.kind != .Proc || symbol.file_index != server.checked_target || symbol.decl_node != index || symbol.removed do continue
+		case .Expr_Call:
+			callee := checker.semantic_node(view, node.a)
+			if callee.kind != .Expr_Ident && callee.kind != .Expr_Selector do continue
+			token  = callee.token
+			target = property_target(program, view, index)
+		case:
+			continue
+		}
+
+		place := checker.semantic_token(view, token)
+		if offset < place.start || offset >= place.start + place.length do continue
+		if target == 0 || (subject.symbol != 0 && target != subject.symbol) do return {}
+		if subject.symbol != 0 {
+			// Several nodes at one token do not identify a unique argument list.
+			subject.call = {}
+			continue
+		}
+		subject.symbol = target
+		if node.kind == .Expr_Call do subject.call = { server.checked_target, index }
+	}
+
+	return subject
+}
+
+@(private = "file")
+lpf_write_effect_step :: proc(server: ^Lpf_Server, builder: ^strings.Builder, step: Property_Step) -> bool {
+	program := &server.checked_program
+	if step.path == "" || step.start >= step.end || u32(step.file) >= program.file_count do return false
+	file := &program.files[step.file]
+	if !lpf_written_file(program, step.file) do return false
+	if step.end > len(file.ast.source) do return false
+	kind := "Declaration" if step.role == "declared" || step.role == "excluded" else "Call"
+	if step.role == "uses_default" do kind = "Default selected by"
+	if step.role == "implicit_call" {
+		if _, failure := strings.builder_write_string(builder, "\nImplicit call to context.assertion_failed"); failure != .None do return false
+	} else if step.role == "indirect_call" {
+		if _, failure := strings.builder_write_string(builder, "\nIndirect call target not established"); failure != .None do return false
+	} else if step.target == 0 {
+		if _, failure := format.write_builder(builder, "\n{} an indirect call", kind); failure != .None do return false
+	} else {
+		module := program.modules[program.symbols[step.target].module_index].name
+		if _, failure := format.write_builder(builder, "\n{} {}.{}", kind, module, step.name); failure != .None do return false
+	}
+	path := lpf_definition_path(server, lpf_definition_document(server, step.file), step.path)
+	if len(file.line_offsets) == 0 && step.start > 64 * 1024 {
+		_, failure := format.write_builder(builder, " — {} (byte {})", path, step.start)
+		return failure == .None
+	}
+	place      := lexer.location_of_lines(file.line_offsets, step.start) if len(file.line_offsets) != 0 else lexer.location_of(file.ast.source, step.start)
+	_, failure := format.write_builder(builder, " — {}:{}:{}", path, place.line, place.column)
+	return failure == .None
+}
+
+@(private)
+lpf_effect_note :: proc(server: ^Lpf_Server, hover: wire.Hover_Input, subject: Lpf_Hover_Subject) -> string {
+	if subject.symbol == 0 || !server.overlays_valid || hover.symbol_kind != .Function || !hover.has_def do return ""
+	query := Property_Query {
+		program = &server.checked_program, hover = true, remaining = 256,
+		requested_effects = parser.CONTRACT_BLOCKING | parser.CONTRACT_FILESYSTEM,
+	}
+	if !property_query(&query, subject.symbol, subject.call) && query.gap != "hover search limit" do return ""
+	buffer, allocated := memory.arena_allocate_bytes(server.check_arena, 4096, 1)
+	if !allocated do return ""
+	note   := strings.builder_from_bytes(buffer)
+	shared := !query.excluded && query.blocking_witness == query.filesystem_witness &&
+	(query.blocking_witness != 0 || query.gap_location.role != "" || query.implicit_call.role == "")
+	if shared {
+		if !lpf_write_effect(server, &note, query, false, "filesystem and blocking") do return ""
+	} else {
+		if !lpf_write_effect(server, &note, query, false, "blocking") do return ""
+		if strings.builder_write_byte(&note, '\n') != .None do return ""
+		if !lpf_write_effect(server, &note, query, true, "filesystem") do return ""
+	}
+	return strings.to_string(&note)
+}
+
+@(private = "file")
+lpf_write_effect :: proc(server: ^Lpf_Server, note: ^strings.Builder, query: Property_Query, filesystem: bool, name: string) -> bool {
+	program := query.program
+	if !property_effect_evidence(&query, filesystem) do return false
+	if !query.present && !query.excluded {
+		if query.gap_location.role != "" {
+			if _, failure := format.write_builder(note, "{}: unknown", name); failure != .None do return false
+			return lpf_write_effect_step(server, note, query.gap_location)
+		}
+		reason     := "no known source path" if query.gap == "implicit calls not covered" else query.gap
+		_, failure := format.write_builder(note, "{}: unknown ({})", name, reason)
+		return failure == .None
+	}
+	calls := query.evidence.count - 1
+	label := " (declared)" if calls == 0 else " (known source path)"
+	if query.excluded do label = ": absent (verified @(no_filesystem))"
+	if _, failure := format.write_builder(note, "{}{}", name, label); failure != .None do return false
+
+	for index in u32(0)..<min(calls, u32(3)) {
+		step := query.evidence.items[index]
+		site := step.default_site
+		if site.node != parser.NO_NODE {
+			view      := checker.semantic_view(program, site.file)
+			target    := property_target(program, view, site.node)
+			selection := property_step(&query, step.caller, target, site.file, checker.semantic_node(view, site.node).a, "uses_default")
+			if !lpf_write_effect_step(server, note, selection) do return false
+		}
+		if !lpf_write_effect_step(server, note, step) do return false
+	}
+
+	if calls > 3 {
+		remaining  := calls - 3
+		unit       := "call" if remaining == 1 else "calls"
+		_, omitted := format.write_builder(note, "\n… {} more {}", remaining, unit)
+		if omitted != .None do return false
+	}
+	return lpf_write_effect_step(server, note, query.evidence.items[calls])
+}

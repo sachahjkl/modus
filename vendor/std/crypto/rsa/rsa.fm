@@ -1,6 +1,6 @@
 #module rsa
 
-// Freestanding RFC 8017 RSA signature verification (RSASSA-PSS and
+// Freestanding RFC 8017 RSA signature verification and signing (RSASSA-PSS and
 // RSASSA-PKCS1-v1_5 with SHA-256, SHA-384, and SHA-512) supporting moduli up
 // to 4096 bits with zero heap allocation and zero OS imports.
 //
@@ -29,7 +29,7 @@ MIN_MODULUS_BYTES :: 128
 @(private = "file")
 MAX_LIMBS :: 64
 
-// Hash algorithms supported for RSA-PSS and RSA-PKCS1-v1_5 verification.
+// Hash algorithms supported for RSA-PSS and RSA-PKCS1-v1_5 signing and verification.
 Hash_Algorithm :: enum u8 {
 	Sha256 = 0,
 	Sha384 = 1,
@@ -40,6 +40,20 @@ Hash_Algorithm :: enum u8 {
 Public_Key :: struct {
 	modulus:  []u8,
 	exponent: u64,
+}
+
+// Borrowed RSA private key (big-endian unsigned integers with no leading zero).
+// When `prime_p`, `prime_q`, and `qinv` (`q^-1 mod p`) are populated, signing uses
+// CRT acceleration and computes `dp` / `dq` automatically if omitted.
+Private_Key :: struct {
+	modulus:  []u8,
+	exponent: u64,
+	private_exponent: []u8,
+	prime_p: []u8,
+	prime_q: []u8,
+	dp:      []u8,
+	dq:      []u8,
+	qinv:    []u8,
 }
 
 // Parses a DER-encoded `RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER }`.
@@ -57,13 +71,80 @@ parse_public_key_der :: proc "contextless" (der: []u8) -> (key: Public_Key, ok: 
 	exp_raw, after_exp, e_ok := der_read_positive_int(after_mod)
 	if !e_ok || len(after_exp) != 0 || len(exp_raw) == 0 || len(exp_raw) > 8 do return {}, false
 	exp: u64 = 0
+
 	for b in exp_raw {
 		exp = (exp << 8) | u64(b)
 	}
+
 	// Exponent must be >= 3 and odd.
 	if exp < 3 || (exp & 1) == 0 do return {}, false
 
-	return Public_Key{modulus = mod_raw, exponent = exp}, true
+	return Public_Key {modulus = mod_raw, exponent = exp}, true
+}
+
+// Parses a DER-encoded RFC 8017 Appendix A.1.2 RSA private key
+// (`RSAPrivateKey ::= SEQUENCE { version(0), n, e, d, p, q, dp, dq, qinv }`).
+@(require_results)
+parse_private_key_der :: proc "contextless" (der: []u8) -> (key: Private_Key, ok: bool) {
+	if len(der) < 16 || der[0] != 0x30 do return {}, false
+	seq_len, seq_off, seq_ok := der_read_length(der, 1)
+	if !seq_ok || seq_off + seq_len != len(der) do return {}, false
+
+	version_raw, rest, version_ok := der_read_positive_int(der[seq_off:])
+	if !version_ok || len(version_raw) != 1 || version_raw[0] != 0 do return {}, false
+
+	modulus_raw, after_modulus, modulus_ok := der_read_positive_int(rest)
+	if !modulus_ok || len(modulus_raw) < MIN_MODULUS_BYTES || len(modulus_raw) > MAX_MODULUS_BYTES do return {}, false
+	if modulus_raw[0] == 0 || (modulus_raw[len(modulus_raw) - 1] & 1) == 0 do return {}, false
+
+	exponent_raw, after_exponent, exponent_ok := der_read_positive_int(after_modulus)
+	if !exponent_ok || len(exponent_raw) == 0 || len(exponent_raw) > 8 || exponent_raw[0] == 0 do return {}, false
+	exponent: u64 = 0
+
+	for byte_value in exponent_raw {
+		exponent = (exponent << 8) | u64(byte_value)
+	}
+
+	if exponent < 3 || (exponent & 1) == 0 do return {}, false
+
+	private_exponent_raw, after_d, d_ok := der_read_positive_int(after_exponent)
+	if !d_ok || len(private_exponent_raw) == 0 || len(private_exponent_raw) > len(modulus_raw) || private_exponent_raw[0] == 0 {
+		return {}, false
+	}
+
+	prime_p_raw, after_p, p_ok := der_read_positive_int(after_d)
+	if !p_ok || len(prime_p_raw) < 64 || len(prime_p_raw) > len(modulus_raw) || prime_p_raw[0] == 0 {
+		return {}, false
+	}
+	if (prime_p_raw[len(prime_p_raw) - 1] & 1) == 0 do return {}, false
+
+	prime_q_raw, after_q, q_ok := der_read_positive_int(after_p)
+	if !q_ok || len(prime_q_raw) < 64 || len(prime_q_raw) > len(modulus_raw) || prime_q_raw[0] == 0 {
+		return {}, false
+	}
+	if (prime_q_raw[len(prime_q_raw) - 1] & 1) == 0 do return {}, false
+
+	dp_raw, after_dp, dp_ok := der_read_positive_int(after_q)
+	if !dp_ok || len(dp_raw) == 0 || len(dp_raw) > len(prime_p_raw) || dp_raw[0] == 0 do return {}, false
+
+	dq_raw, after_dq, dq_ok := der_read_positive_int(after_dp)
+	if !dq_ok || len(dq_raw) == 0 || len(dq_raw) > len(prime_q_raw) || dq_raw[0] == 0 do return {}, false
+
+	qinv_raw, after_qinv, qinv_ok := der_read_positive_int(after_dq)
+	if !qinv_ok || len(after_qinv) != 0 || len(qinv_raw) == 0 || len(qinv_raw) > len(prime_p_raw) || qinv_raw[0] == 0 {
+		return {}, false
+	}
+
+	return Private_Key {
+		modulus  = modulus_raw,
+		exponent = exponent,
+		private_exponent = private_exponent_raw,
+		prime_p = prime_p_raw,
+		prime_q = prime_q_raw,
+		dp      = dp_raw,
+		dq      = dq_raw,
+		qinv    = qinv_raw,
+	}, true
 }
 
 @(private = "file")
@@ -74,9 +155,11 @@ der_read_length :: proc "contextless" (input: []u8, offset: int) -> (length: int
 	octets := int(first & 0x7F)
 	if octets == 0 || octets > 3 || offset + 1 + octets > len(input) do return 0, 0, false
 	val := 0
-	for i in 0 ..< octets {
+
+	for i in 0..<octets {
 		val = (val << 8) | int(input[offset + 1 + i])
 	}
+
 	return val, offset + 1 + octets, true
 }
 
@@ -85,7 +168,7 @@ der_read_positive_int :: proc "contextless" (input: []u8) -> (value: []u8, rest:
 	if len(input) < 3 || input[0] != 0x02 do return nil, nil, false
 	length, val_off, len_ok := der_read_length(input, 1)
 	if !len_ok || length == 0 || val_off + length > len(input) do return nil, nil, false
-	raw := input[val_off : val_off + length]
+	raw := input[val_off:val_off + length]
 	if (raw[0] & 0x80) != 0 do return nil, nil, false
 	if len(raw) > 1 && raw[0] == 0 && (raw[1] & 0x80) == 0 do return nil, nil, false
 	trimmed := raw[1:] if (len(raw) > 1 && raw[0] == 0) else raw
@@ -100,26 +183,29 @@ Big_Uint :: struct {
 
 @(private = "file")
 big_from_be :: proc "contextless" (bytes: []u8, limb_count: int) -> Big_Uint {
-	out := Big_Uint{count = limb_count}
-	n := len(bytes)
-	for i in 0 ..< n {
+	out := Big_Uint {count = limb_count}
+	n   := len(bytes)
+
+	for i in 0..<n {
 		byte_pos := n - 1 - i
 		limb_idx := i >> 3
-		shift := u64((i & 7) << 3)
+		shift    := u64((i & 7) << 3)
 		if limb_idx < limb_count {
 			out.limbs[limb_idx] |= u64(bytes[byte_pos]) << shift
 		}
 	}
+
 	return out
 }
 
 @(private = "file")
 big_to_be :: proc "contextless" (value: ^Big_Uint, out: []u8) {
 	n := len(out)
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		byte_pos := n - 1 - i
 		limb_idx := i >> 3
-		shift := u64((i & 7) << 3)
+		shift    := u64((i & 7) << 3)
 		if limb_idx < value.count {
 			out[byte_pos] = u8((value.limbs[limb_idx] >> shift) & 0xFF)
 		} else {
@@ -134,47 +220,114 @@ big_gte :: proc "contextless" (left: ^Big_Uint, right: ^Big_Uint) -> bool {
 		if left.limbs[i] > right.limbs[i] do return true
 		if left.limbs[i] < right.limbs[i] do return false
 	}
+
 	return true
 }
 
 @(private = "file")
-big_sub_inplace :: proc "contextless" (left: ^Big_Uint, right: ^Big_Uint) {
+big_ct_select :: proc "contextless" (destination: ^Big_Uint, when_true: ^Big_Uint, when_false: ^Big_Uint, condition: bool) {
+	destination.count = when_false.count
+
+	for index in 0..<destination.count {
+		destination.limbs[index] = crypto.constant_time_select_u64(
+			condition,
+			when_true.limbs[index],
+			when_false.limbs[index],
+		)
+	}
+}
+
+@(private = "file")
+big_sub_borrow :: proc "contextless" (left: ^Big_Uint, right: ^Big_Uint, out: ^Big_Uint) -> u64 {
 	borrow: u128 = 0
-	for i in 0 ..< left.count {
-		diff := u128(left.limbs[i]) - u128(right.limbs[i]) - borrow
-		left.limbs[i] = u64(diff)
+	out.count    = left.count
+
+	for index in 0..<left.count {
+		diff := u128(left.limbs[index]) - u128(right.limbs[index]) - borrow
+		out.limbs[index] = u64(diff)
 		borrow = (diff >> 127) & 1
 	}
+
+	return u64(borrow)
+}
+
+@(private = "file")
+big_add_carry :: proc "contextless" (left: ^Big_Uint, right: ^Big_Uint, out: ^Big_Uint) -> u64 {
+	carry: u128 = 0
+	out.count   = left.count
+
+	for index in 0..<left.count {
+		sum := u128(left.limbs[index]) + u128(right.limbs[index]) + carry
+		out.limbs[index] = u64(sum)
+		carry = sum >> 64
+	}
+
+	return u64(carry)
+}
+
+// Reduces a big-endian unsigned integer `bytes` modulo `modulus` (odd or even, > 0)
+// without secret-dependent branches on the bit values of `bytes`.
+@(private = "file")
+big_mod_reduce :: proc "contextless" (bytes: []u8, modulus: ^Big_Uint) -> Big_Uint {
+	remainder := Big_Uint {count = modulus.count}
+	subtracted: Big_Uint
+	defer crypto.wipe_value(&subtracted)
+
+	for byte_value in bytes {
+		for bit_index := 7; bit_index >= 0; bit_index -= 1 {
+			carry := u64((byte_value >> u32(bit_index)) & 1)
+
+			for index in 0..<remainder.count {
+				next_carry := remainder.limbs[index] >> 63
+				remainder.limbs[index] = (remainder.limbs[index] << 1) | carry
+				carry = next_carry
+			}
+
+			borrow   := big_sub_borrow(&remainder, modulus, &subtracted)
+			need_sub := (carry != 0) || (borrow == 0)
+			big_ct_select(&remainder, &subtracted, &remainder, need_sub)
+		}
+	}
+
+	return remainder
 }
 
 // Computes -n0^(-1) mod 2^64 via Newton-Raphson (5 iterations for 64-bit precision).
 @(private = "file")
 mont_n0_inv :: proc "contextless" (n0: u64) -> u64 {
 	inv := n0
-	for _ in 0 ..< 5 {
+
+	for _ in 0..<5 {
 		inv *= 2 - n0 * inv
 	}
+
 	return u64(0) - inv
 }
 
 // Computes R^2 mod m where R = 2^(64 * m.count) via repeated doubling from 1.
 @(private = "file")
 mont_r2 :: proc "contextless" (modulus: ^Big_Uint) -> Big_Uint {
-	r := Big_Uint{count = modulus.count}
+	r         := Big_Uint {count = modulus.count}
 	r.limbs[0] = 1
+	subtracted: Big_Uint
+	defer crypto.wipe_value(&subtracted)
 	total_bits := modulus.count * 64 * 2
-	for _ in 0 ..< total_bits {
-		// Double r modulo modulus.
+
+	for _ in 0..<total_bits {
+		// Double r modulo modulus without secret-dependent branches.
 		carry: u64 = 0
-		for i in 0 ..< r.count {
+
+		for i in 0..<r.count {
 			next_carry := r.limbs[i] >> 63
-			r.limbs[i] = (r.limbs[i] << 1) | carry
-			carry = next_carry
+			r.limbs[i]  = (r.limbs[i] << 1) | carry
+			carry       = next_carry
 		}
-		if carry != 0 || big_gte(&r, modulus) {
-			big_sub_inplace(&r, modulus)
-		}
+
+		borrow   := big_sub_borrow(&r, modulus, &subtracted)
+		need_sub := (carry != 0) || (borrow == 0)
+		big_ct_select(&r, &subtracted, &r, need_sub)
 	}
+
 	return r
 }
 
@@ -183,35 +336,99 @@ mont_r2 :: proc "contextless" (modulus: ^Big_Uint) -> Big_Uint {
 big_mont_mul :: proc "contextless" (left: ^Big_Uint, right: ^Big_Uint, modulus: ^Big_Uint, n0_inv: u64, out: ^Big_Uint) {
 	n := modulus.count
 	t: [MAX_LIMBS + 2]u64
-	for i in 0 ..< n {
+	defer crypto.wipe_value(&t)
+
+	for i in 0..<n {
 		carry: u128 = 0
-		ai := u128(left.limbs[i])
-		for j in 0 ..< n {
+		ai         := u128(left.limbs[i])
+
+		for j in 0..<n {
 			prod := u128(t[j]) + ai * u128(right.limbs[j]) + carry
-			t[j] = u64(prod)
+			t[j]  = u64(prod)
 			carry = prod >> 64
 		}
-		sum := u128(t[n]) + carry
-		t[n] = u64(sum)
+
+		sum     := u128(t[n]) + carry
+		t[n]     = u64(sum)
 		t[n + 1] = u64(sum >> 64)
 
-		m := t[0] * n0_inv
+		m    := t[0] * n0_inv
 		m128 := u128(m)
 		carry = (u128(t[0]) + m128 * u128(modulus.limbs[0])) >> 64
-		for j in 1 ..< n {
-			prod := u128(t[j]) + m128 * u128(modulus.limbs[j]) + carry
+
+		for j in 1..<n {
+			prod    := u128(t[j]) + m128 * u128(modulus.limbs[j]) + carry
 			t[j - 1] = u64(prod)
-			carry = prod >> 64
+			carry    = prod >> 64
 		}
-		sum = u128(t[n]) + carry
+
+		sum      = u128(t[n]) + carry
 		t[n - 1] = u64(sum)
-		t[n] = t[n + 1] + u64(sum >> 64)
+		t[n]     = t[n + 1] + u64(sum >> 64)
 	}
+
 	out.count = n
-	for i in 0 ..< n do out.limbs[i] = t[i]
-	if t[n] != 0 || big_gte(out, modulus) {
-		big_sub_inplace(out, modulus)
+
+	for i in 0..<n do out.limbs[i] = t[i]
+
+	subtracted: Big_Uint
+	defer crypto.wipe_value(&subtracted)
+	borrow   := big_sub_borrow(out, modulus, &subtracted)
+	need_sub := (t[n] != 0) || (borrow == 0)
+	big_ct_select(out, &subtracted, out, need_sub)
+}
+
+// Constant-time-exponent modular exponentiation in Montgomery form using precomputed `n0_inv` and `r2`.
+@(private = "file")
+big_mod_exp_mont :: proc "contextless" (
+	base: ^Big_Uint,
+	exponent: ^Big_Uint,
+	modulus: ^Big_Uint,
+	n0_inv: u64,
+	r2: ^Big_Uint,
+	out: ^Big_Uint,
+) {
+	limb_count := modulus.count
+	base_mont: Big_Uint
+	defer crypto.wipe_value(&base_mont)
+	big_mont_mul(base, r2, modulus, n0_inv, &base_mont)
+
+	one         := Big_Uint {count = limb_count}
+	one.limbs[0] = 1
+	accumulator: Big_Uint
+	defer crypto.wipe_value(&accumulator)
+	big_mont_mul(&one, r2, modulus, n0_inv, &accumulator)
+
+	temporary: Big_Uint
+	defer crypto.wipe_value(&temporary)
+
+	for limb_index := exponent.count - 1; limb_index >= 0; limb_index -= 1 {
+		word := exponent.limbs[limb_index]
+
+		for bit_index := 63; bit_index >= 0; bit_index -= 1 {
+			big_mont_mul(&accumulator, &accumulator, modulus, n0_inv, &temporary)
+			accumulator = temporary
+			big_mont_mul(&accumulator, &base_mont, modulus, n0_inv, &temporary)
+			exponent_bit_is_one := ((word >> u64(bit_index)) & 1) != 0
+			big_ct_select(&accumulator, &temporary, &accumulator, exponent_bit_is_one)
+		}
 	}
+
+	big_mont_mul(&accumulator, &one, modulus, n0_inv, out)
+}
+
+// Constant-time-exponent modular exponentiation `out = base^exponent mod modulus`.
+@(private = "file")
+big_mod_exp :: proc "contextless" (
+	base: ^Big_Uint,
+	exponent: ^Big_Uint,
+	modulus: ^Big_Uint,
+	out: ^Big_Uint,
+) {
+	n0_inv := mont_n0_inv(modulus.limbs[0])
+	r2     := mont_r2(modulus)
+	defer crypto.wipe_value(&r2)
+	big_mod_exp_mont(base, exponent, modulus, n0_inv, &r2, out)
 }
 
 // Computes `em = signature^exponent mod modulus` (big-endian `k = len(key.modulus)` bytes).
@@ -226,8 +443,8 @@ rsa_public_op :: proc "contextless" (key: Public_Key, signature: []u8, em_out: [
 	}
 
 	limb_count := (k + 7) >> 3
-	mod := big_from_be(key.modulus, limb_count)
-	sig := big_from_be(signature, limb_count)
+	mod        := big_from_be(key.modulus, limb_count)
+	sig        := big_from_be(signature, limb_count)
 	// RFC 8017 Section 5.2.2: signature integer must be strictly less than modulus.
 	if big_gte(&sig, &mod) do return false
 
@@ -237,18 +454,20 @@ rsa_public_op :: proc "contextless" (key: Public_Key, signature: []u8, em_out: [
 	base_mont: Big_Uint
 	big_mont_mul(&sig, &r2, &mod, n0, &base_mont)
 
-	one := Big_Uint{count = limb_count}
+	one         := Big_Uint {count = limb_count}
 	one.limbs[0] = 1
 	acc: Big_Uint
 	big_mont_mul(&one, &r2, &mod, n0, &acc)
 
 	// Find highest set bit of key.exponent (at most 63).
 	top_bit := 63
+
 	for top_bit > 0 && ((key.exponent >> u64(top_bit)) & 1) == 0 {
 		top_bit -= 1
 	}
 
 	tmp: Big_Uint
+
 	for bit := top_bit; bit >= 0; bit -= 1 {
 		big_mont_mul(&acc, &acc, &mod, n0, &tmp)
 		acc = tmp
@@ -261,6 +480,189 @@ rsa_public_op :: proc "contextless" (key: Public_Key, signature: []u8, em_out: [
 	result: Big_Uint
 	big_mont_mul(&acc, &one, &mod, n0, &result)
 	big_to_be(&result, em_out[:k])
+	return true
+}
+
+// Computes `signature = em^d mod n` using CRT when `prime_p`, `prime_q`, and `qinv` are present,
+// or direct constant-time exponentiation otherwise. Verifies `signature^e mod n == em` before
+// returning to prevent Bellcore CRT fault attacks.
+@(private = "file")
+rsa_private_op :: proc "contextless" (key: Private_Key, em: []u8, signature_out: []u8) -> bool {
+	modulus_bytes := len(key.modulus)
+	if modulus_bytes < MIN_MODULUS_BYTES || modulus_bytes > MAX_MODULUS_BYTES {
+		return false
+	}
+	if len(em) != modulus_bytes || len(signature_out) < modulus_bytes {
+		return false
+	}
+	if key.modulus[0] == 0 || (key.modulus[modulus_bytes - 1] & 1) == 0 {
+		return false
+	}
+	if key.exponent < 3 || (key.exponent & 1) == 0 {
+		return false
+	}
+	if len(key.private_exponent) == 0 || len(key.private_exponent) > modulus_bytes || key.private_exponent[0] == 0 {
+		return false
+	}
+
+	modulus_limbs := (modulus_bytes + 7) >> 3
+	modulus       := big_from_be(key.modulus, modulus_limbs)
+	message       := big_from_be(em, modulus_limbs)
+	defer crypto.wipe_value(&message)
+	if big_gte(&message, &modulus) do return false
+
+	result: Big_Uint
+	defer crypto.wipe_value(&result)
+
+	if len(key.prime_p) > 0 && len(key.prime_q) > 0 && len(key.qinv) > 0 {
+		if len(key.prime_p) < 64 || len(key.prime_p) > modulus_bytes || key.prime_p[0] == 0 {
+			return false
+		}
+		if (key.prime_p[len(key.prime_p) - 1] & 1) == 0 do return false
+		if len(key.prime_q) < 64 || len(key.prime_q) > modulus_bytes || key.prime_q[0] == 0 {
+			return false
+		}
+		if (key.prime_q[len(key.prime_q) - 1] & 1) == 0 do return false
+		if len(key.qinv) > len(key.prime_p) do return false
+
+		p_limbs := (len(key.prime_p) + 7) >> 3
+		q_limbs := (len(key.prime_q) + 7) >> 3
+		prime_p := big_from_be(key.prime_p, p_limbs)
+		prime_q := big_from_be(key.prime_q, q_limbs)
+		defer crypto.wipe_value(&prime_p)
+		defer crypto.wipe_value(&prime_q)
+
+		dp: Big_Uint
+		dq: Big_Uint
+		defer crypto.wipe_value(&dp)
+		defer crypto.wipe_value(&dq)
+
+		if len(key.dp) > 0 {
+			if len(key.dp) > len(key.prime_p) do return false
+			dp = big_from_be(key.dp, p_limbs)
+		} else {
+			p_minus_one := prime_p
+			defer crypto.wipe_value(&p_minus_one)
+			p_minus_one.limbs[0] -= 1
+			dp = big_mod_reduce(key.private_exponent, &p_minus_one)
+		}
+
+		if len(key.dq) > 0 {
+			if len(key.dq) > len(key.prime_q) do return false
+			dq = big_from_be(key.dq, q_limbs)
+		} else {
+			q_minus_one := prime_q
+			defer crypto.wipe_value(&q_minus_one)
+			q_minus_one.limbs[0] -= 1
+			dq = big_mod_reduce(key.private_exponent, &q_minus_one)
+		}
+
+		n0_p := mont_n0_inv(prime_p.limbs[0])
+		r2_p := mont_r2(&prime_p)
+		defer crypto.wipe_value(&r2_p)
+
+		em_mod_p := big_mod_reduce(em, &prime_p)
+		defer crypto.wipe_value(&em_mod_p)
+		m1: Big_Uint
+		defer crypto.wipe_value(&m1)
+		big_mod_exp_mont(&em_mod_p, &dp, &prime_p, n0_p, &r2_p, &m1)
+
+		em_mod_q := big_mod_reduce(em, &prime_q)
+		defer crypto.wipe_value(&em_mod_q)
+		m2: Big_Uint
+		defer crypto.wipe_value(&m2)
+		big_mod_exp(&em_mod_q, &dq, &prime_q, &m2)
+
+		// Reduce m2 modulo p via big-endian bytes so both p > q and q > p work identically.
+		m2_bytes: [MAX_MODULUS_BYTES]u8
+		defer crypto.wipe_value(&m2_bytes)
+		big_to_be(&m2, m2_bytes[:len(key.prime_q)])
+		m2_mod_p := big_mod_reduce(m2_bytes[:len(key.prime_q)], &prime_p)
+		defer crypto.wipe_value(&m2_mod_p)
+
+		// diff = (m1 - (m2 mod p)) mod p without secret-dependent branches.
+		raw_diff: Big_Uint
+		wrapped_diff: Big_Uint
+		diff: Big_Uint
+		defer crypto.wipe_value(&raw_diff)
+		defer crypto.wipe_value(&wrapped_diff)
+		defer crypto.wipe_value(&diff)
+		borrow := big_sub_borrow(&m1, &m2_mod_p, &raw_diff)
+		_       = big_add_carry(&raw_diff, &prime_p, &wrapped_diff)
+		big_ct_select(&diff, &wrapped_diff, &raw_diff, borrow != 0)
+
+		// h = (qinv * diff) mod p via Montgomery multiplication.
+		qinv_mod_p := big_mod_reduce(key.qinv, &prime_p)
+		defer crypto.wipe_value(&qinv_mod_p)
+		diff_mont: Big_Uint
+		h: Big_Uint
+		defer crypto.wipe_value(&diff_mont)
+		defer crypto.wipe_value(&h)
+		big_mont_mul(&diff, &r2_p, &prime_p, n0_p, &diff_mont)
+		big_mont_mul(&qinv_mod_p, &diff_mont, &prime_p, n0_p, &h)
+
+		// s = m2 + h * q (bounded to modulus_limbs; any overflow indicates a malformed key).
+		result.count = modulus_limbs
+
+		for i in 0..<p_limbs {
+			carry: u128 = 0
+			hi         := u128(h.limbs[i])
+
+			for j in 0..<q_limbs {
+				target_index := i + j
+				prod         := hi * u128(prime_q.limbs[j]) + carry
+				if target_index < modulus_limbs {
+					prod += u128(result.limbs[target_index])
+					result.limbs[target_index] = u64(prod)
+					carry = prod >> 64
+				} else {
+					if prod != 0 do return false
+					carry = 0
+				}
+			}
+
+			carry_index := i + q_limbs
+
+			for carry != 0 {
+				if carry_index >= modulus_limbs do return false
+				sum := u128(result.limbs[carry_index]) + carry
+				result.limbs[carry_index] = u64(sum)
+				carry        = sum >> 64
+				carry_index += 1
+			}
+		}
+
+		add_carry: u128 = 0
+
+		for i in 0..<modulus_limbs {
+			m2_limb := u128(m2.limbs[i]) if i < q_limbs else u128(0)
+			sum     := u128(result.limbs[i]) + m2_limb + add_carry
+			result.limbs[i] = u64(sum)
+			add_carry       = sum >> 64
+		}
+
+		if add_carry != 0 || big_gte(&result, &modulus) do return false
+	} else {
+		private_exp := big_from_be(key.private_exponent, modulus_limbs)
+		defer crypto.wipe_value(&private_exp)
+		big_mod_exp(&message, &private_exp, &modulus, &result)
+	}
+
+	signature_buffer: [MAX_MODULUS_BYTES]u8
+	defer crypto.wipe_value(&signature_buffer)
+	big_to_be(&result, signature_buffer[:modulus_bytes])
+
+	// Bellcore fault countermeasure: verify s^e mod n == em before releasing signature bytes.
+	check_em: [MAX_MODULUS_BYTES]u8
+	defer crypto.wipe_value(&check_em)
+	public_key := Public_Key {modulus = key.modulus, exponent = key.exponent}
+	if !rsa_public_op(public_key, signature_buffer[:modulus_bytes], check_em[:]) do return false
+	if !crypto.constant_time_equal(check_em[:modulus_bytes], em[:modulus_bytes]) do return false
+
+	for index in 0..<modulus_bytes {
+		signature_out[index] = signature_buffer[index]
+	}
+
 	return true
 }
 
@@ -279,15 +681,21 @@ compute_hash :: proc "contextless" (alg: Hash_Algorithm, data: []u8, out: ^[64]u
 	switch alg {
 	case .Sha256:
 		d := sha256.hash_bytes(data)
-		for i in 0 ..< 32 do out[i] = d[i]
+
+		for i in 0..<32 do out[i] = d[i]
+
 		return 32
 	case .Sha384:
 		d := sha512.hash_384_bytes(data)
-		for i in 0 ..< 48 do out[i] = d[i]
+
+		for i in 0..<48 do out[i] = d[i]
+
 		return 48
 	case .Sha512:
 		d := sha512.hash_bytes(data)
-		for i in 0 ..< 64 do out[i] = d[i]
+
+		for i in 0..<64 do out[i] = d[i]
+
 		return 64
 	}
 	return 0
@@ -295,24 +703,24 @@ compute_hash :: proc "contextless" (alg: Hash_Algorithm, data: []u8, out: ^[64]u
 
 // DER DigestInfo prefixes per RFC 8017 Section 9.2.
 @(private = "file")
-DIGEST_INFO_SHA256 :: [19]u8{
+DIGEST_INFO_SHA256 :: [19]u8 {
 	0x30, 0x31, 0x30, 0x0D, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20,
 }
 @(private = "file")
-DIGEST_INFO_SHA384 :: [19]u8{
+DIGEST_INFO_SHA384 :: [19]u8 {
 	0x30, 0x41, 0x30, 0x0D, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02, 0x05, 0x00, 0x04, 0x30,
 }
 @(private = "file")
-DIGEST_INFO_SHA512 :: [19]u8{
+DIGEST_INFO_SHA512 :: [19]u8 {
 	0x30, 0x51, 0x30, 0x0D, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40,
 }
 
 // Verifies an RFC 8017 Section 8.2.2 RSASSA-PKCS1-v1_5 signature over `message`.
 @(require_results)
 verify_pkcs1_v15 :: proc "contextless" (
-	key:       Public_Key,
-	alg:       Hash_Algorithm,
-	message:   []u8,
+	key: Public_Key,
+	alg: Hash_Algorithm,
+	message: []u8,
 	signature: []u8,
 ) -> bool {
 	k := len(key.modulus)
@@ -338,33 +746,90 @@ verify_pkcs1_v15 :: proc "contextless" (
 	expected: [MAX_MODULUS_BYTES]u8
 	expected[0] = 0x00
 	expected[1] = 0x01
-	for i in 0 ..< ps_len do expected[2 + i] = 0xFF
+
+	for i in 0..<ps_len do expected[2 + i] = 0xFF
+
 	expected[2 + ps_len] = 0x00
-	for i in 0 ..< 19 do expected[3 + ps_len + i] = prefix[i]
-	for i in 0 ..< hlen do expected[3 + ps_len + 19 + i] = digest[i]
+
+	for i in 0..<19 do expected[3 + ps_len + i] = prefix[i]
+
+	for i in 0..<hlen do expected[3 + ps_len + 19 + i] = digest[i]
 
 	return crypto.constant_time_equal(em[:k], expected[:k])
+}
+
+// Signs `message` using RFC 8017 Section 8.2.1 RSASSA-PKCS1-v1_5 and writes the
+// `len(key.modulus)`-byte signature into `signature_out`.
+@(require_results)
+sign_pkcs1_v15 :: proc "contextless" (
+	key: Private_Key,
+	alg: Hash_Algorithm,
+	message: []u8,
+	signature_out: []u8,
+) -> (signature: []u8, ok: bool) {
+	modulus_bytes := len(key.modulus)
+	if modulus_bytes < MIN_MODULUS_BYTES || modulus_bytes > MAX_MODULUS_BYTES || len(signature_out) < modulus_bytes {
+		return nil, false
+	}
+
+	digest: [64]u8
+	defer crypto.wipe_value(&digest)
+	hash_bytes := compute_hash(alg, message, &digest)
+	if hash_bytes == 0 do return nil, false
+
+	prefix: [19]u8
+	switch alg {
+	case .Sha256: prefix = DIGEST_INFO_SHA256
+	case .Sha384: prefix = DIGEST_INFO_SHA384
+	case .Sha512: prefix = DIGEST_INFO_SHA512
+	}
+
+	digest_info_bytes := 19 + hash_bytes
+	if modulus_bytes < digest_info_bytes + 11 do return nil, false
+	padding_bytes := modulus_bytes - digest_info_bytes - 3
+
+	encoded: [MAX_MODULUS_BYTES]u8
+	defer crypto.wipe_value(&encoded)
+	encoded[0] = 0x00
+	encoded[1] = 0x01
+
+	for index in 0..<padding_bytes do encoded[2 + index] = 0xFF
+
+	encoded[2 + padding_bytes] = 0x00
+
+	for index in 0..<19 do encoded[3 + padding_bytes + index] = prefix[index]
+
+	for index in 0..<hash_bytes do encoded[3 + padding_bytes + 19 + index] = digest[index]
+
+	if !rsa_private_op(key, encoded[:modulus_bytes], signature_out[:modulus_bytes]) {
+		return nil, false
+	}
+	return signature_out[:modulus_bytes], true
 }
 
 // MGF1 XORs generated mask directly into `target` using `alg` and `seed`.
 @(private = "file")
 mgf1_xor :: proc "contextless" (alg: Hash_Algorithm, seed: []u8, target: []u8) {
-	hlen := hash_len(alg)
+	hlen        := hash_len(alg)
 	counter: u32 = 0
-	offset := 0
+	offset      := 0
 	input_buf: [68]u8
-	for i in 0 ..< len(seed) do input_buf[i] = seed[i]
+
+	for i in 0..<len(seed) do input_buf[i] = seed[i]
+
 	block: [64]u8
 
 	for offset < len(target) {
 		byte_codec.unchecked_put_u32_be(input_buf[len(seed):], counter)
-		_ = compute_hash(alg, input_buf[:len(seed) + 4], &block)
+		_     = compute_hash(alg, input_buf[:len(seed) + 4], &block)
 		take := len(target) - offset
 		if take > hlen do take = hlen
-		for i in 0 ..< take {
+
+		for i in 0..<take {
 			target[offset + i] ~= block[i]
 		}
-		offset += take
+
+		offset  += take
 		counter += 1
 	}
 }
@@ -374,10 +839,10 @@ mgf1_xor :: proc "contextless" (alg: Hash_Algorithm, seed: []u8, target: []u8) {
 // (the RFC 8446 Section 4.2.3 TLS 1.3 requirement).
 @(require_results)
 verify_pss :: proc "contextless" (
-	key:         Public_Key,
-	alg:         Hash_Algorithm,
-	message:     []u8,
-	signature:   []u8,
+	key: Public_Key,
+	alg: Hash_Algorithm,
+	message: []u8,
+	signature: []u8,
 	salt_length: int = -1,
 ) -> bool {
 	k := len(key.modulus)
@@ -389,14 +854,16 @@ verify_pss :: proc "contextless" (
 	if hlen == 0 do return false
 
 	// Compute mod_bits = bit length of modulus (modulus[0] != 0).
-	lead := key.modulus[0]
+	lead      := key.modulus[0]
 	lead_bits := 0
+
 	for lead > 0 {
 		lead_bits += 1
-		lead >>= 1
+		lead     >>= 1
 	}
+
 	em_bits := (k - 1) * 8 + lead_bits - 1
-	em_len := (em_bits + 7) >> 3
+	em_len  := (em_bits + 7) >> 3
 	// If em_len == k - 1, top byte em[0] must be 0 and we verify em[1:k].
 	em_slice := em[:k]
 	if em_len == k - 1 {
@@ -418,9 +885,11 @@ verify_pss :: proc "contextless" (
 		if (em_slice[0] & top_mask) != 0 do return false
 	}
 
-	h_bytes := em_slice[db_len : db_len + hlen]
+	h_bytes := em_slice[db_len:db_len + hlen]
 	db: [MAX_MODULUS_BYTES]u8
-	for i in 0 ..< db_len do db[i] = em_slice[i]
+
+	for i in 0..<db_len do db[i] = em_slice[i]
+
 	mgf1_xor(alg, h_bytes, db[:db_len])
 
 	if top_zero_bits > 0 {
@@ -429,19 +898,106 @@ verify_pss :: proc "contextless" (
 
 	// Verify PS (0x00...) || 0x01 || salt (slen bytes).
 	ps_len := db_len - slen - 1
-	for i in 0 ..< ps_len {
+
+	for i in 0..<ps_len {
 		if db[i] != 0x00 do return false
 	}
+
 	if db[ps_len] != 0x01 do return false
-	salt := db[ps_len + 1 : db_len]
+	salt := db[ps_len + 1:db_len]
 
 	// M' = 0x00*8 || mHash || salt
 	m_prime: [8 + 64 + 64]u8
 	if slen > 64 do return false
-	for i in 0 ..< hlen do m_prime[8 + i] = m_hash[i]
-	for i in 0 ..< slen do m_prime[8 + hlen + i] = salt[i]
+
+	for i in 0..<hlen do m_prime[8 + i] = m_hash[i]
+
+	for i in 0..<slen do m_prime[8 + hlen + i] = salt[i]
 
 	h_prime: [64]u8
 	_ = compute_hash(alg, m_prime[:8 + hlen + slen], &h_prime)
 	return crypto.constant_time_equal(h_prime[:hlen], h_bytes)
+}
+
+// Signs `message` using RFC 8017 Section 8.1.1 RSASSA-PSS with caller-supplied `salt`
+// (up to 64 bytes) and writes the `len(key.modulus)`-byte signature into `signature_out`.
+@(require_results)
+sign_pss :: proc "contextless" (
+	key: Private_Key,
+	alg: Hash_Algorithm,
+	message: []u8,
+	salt: []u8,
+	signature_out: []u8,
+) -> (signature: []u8, ok: bool) {
+	modulus_bytes := len(key.modulus)
+	if modulus_bytes < MIN_MODULUS_BYTES || modulus_bytes > MAX_MODULUS_BYTES || len(signature_out) < modulus_bytes {
+		return nil, false
+	}
+	if key.modulus[0] == 0 do return nil, false
+
+	message_hash: [64]u8
+	defer crypto.wipe_value(&message_hash)
+	hash_bytes := compute_hash(alg, message, &message_hash)
+	if hash_bytes == 0 do return nil, false
+
+	lead      := key.modulus[0]
+	lead_bits := 0
+
+	for lead > 0 {
+		lead_bits += 1
+		lead     >>= 1
+	}
+
+	em_bits    := (modulus_bytes - 1) * 8 + lead_bits - 1
+	em_bytes   := (em_bits + 7) >> 3
+	salt_bytes := len(salt)
+	if salt_bytes > 64 || em_bytes < hash_bytes + salt_bytes + 2 do return nil, false
+
+	m_prime: [8 + 64 + 64]u8
+	defer crypto.wipe_value(&m_prime)
+
+	for index in 0..<hash_bytes do m_prime[8 + index] = message_hash[index]
+
+	for index in 0..<salt_bytes do m_prime[8 + hash_bytes + index] = salt[index]
+
+	h_bytes: [64]u8
+	defer crypto.wipe_value(&h_bytes)
+	_ = compute_hash(alg, m_prime[:8 + hash_bytes + salt_bytes], &h_bytes)
+
+	db_bytes      := em_bytes - hash_bytes - 1
+	padding_bytes := db_bytes - salt_bytes - 1
+
+	db: [MAX_MODULUS_BYTES]u8
+	defer crypto.wipe_value(&db)
+	db[padding_bytes] = 0x01
+
+	for index in 0..<salt_bytes do db[padding_bytes + 1 + index] = salt[index]
+
+	mgf1_xor(alg, h_bytes[:hash_bytes], db[:db_bytes])
+
+	top_zero_bits := u32(8 * em_bytes - em_bits)
+	if top_zero_bits > 0 {
+		db[0] &= u8(0xFF) >> top_zero_bits
+	}
+
+	encoded: [MAX_MODULUS_BYTES]u8
+	defer crypto.wipe_value(&encoded)
+	encoded_slice := encoded[:modulus_bytes]
+	if em_bytes == modulus_bytes - 1 {
+		encoded[0]    = 0x00
+		encoded_slice = encoded[1:modulus_bytes]
+	} else if em_bytes != modulus_bytes {
+		return nil, false
+	}
+
+	for index in 0..<db_bytes do encoded_slice[index] = db[index]
+
+	for index in 0..<hash_bytes do encoded_slice[db_bytes + index] = h_bytes[index]
+
+	encoded_slice[em_bytes - 1] = 0xBC
+
+	if !rsa_private_op(key, encoded[:modulus_bytes], signature_out[:modulus_bytes]) {
+		return nil, false
+	}
+	return signature_out[:modulus_bytes], true
 }

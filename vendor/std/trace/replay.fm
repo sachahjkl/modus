@@ -1,0 +1,126 @@
+#module trace
+
+// End marks the absent side of a mismatch at the end of a stream.
+Request_Kind :: enum u8 {
+	End,
+	Clock,
+	Input,
+	External,
+}
+
+// Use a stable source name. Include arguments that distinguish requests.
+Request :: struct {
+	kind:   Request_Kind,
+	source: string,
+}
+
+// Only the field selected by request.kind carries a value. Keep source
+// names and data referenced by values immutable through replay.
+Event :: struct ($Input: typeid, $Result: typeid) {
+	request: Request,
+	tick:    Tick,
+	input:   Input,
+	result:  Result,
+}
+
+// Supply each callback used during recording. Encode absence and errors in
+// the input and result types. Callbacks must not reenter the same stream.
+Provider :: struct ($Input: typeid, $Result: typeid) {
+	data:     rawptr,
+	clock:    proc(data: rawptr, source: string) -> Tick,
+	input:    proc(data: rawptr, source: string) -> Input,
+	external: proc(data: rawptr, source: string) -> Result,
+}
+
+// Full means recording ran out of storage. Exhausted means replay asked
+// for another event. Remaining means replay stopped early.
+@(error)
+Replay_Error :: enum u8 {
+	None,
+	Full,
+	Diverged,
+	Exhausted,
+	Remaining,
+}
+
+// The first failure, with a zero-based index, recorded request and actual request.
+Mismatch :: struct {
+	error:    Replay_Error,
+	index:    int,
+	expected: Request,
+	actual:   Request,
+}
+
+// Count is the length of the recorded or consumed prefix. A failed
+// operation leaves that prefix intact and stops the stream.
+Stream :: struct ($Input: typeid, $Result: typeid) {
+	events:    []Event(Input, Result),
+	count:     int,
+	replaying: bool,
+	provider:  Provider(Input, Result),
+	mismatch:  Mismatch,
+}
+
+// Record into caller-owned storage. Check capacity before each live operation.
+record :: proc(storage: []Event($Input, $Result), provider: Provider(Input, Result)) -> Stream(Input, Result) {
+	return Stream(Input, Result) {events = storage, provider = provider}
+}
+
+// Borrow exactly the recorded prefix. Replay never calls a live operation.
+replay :: proc(events: []Event($Input, $Result)) -> Stream(Input, Result) {
+	return Stream(Input, Result) {events = events, replaying = true}
+}
+
+@(private)
+next_event :: proc(stream: ^Stream($Input, $Result), request: Request) -> ^Event(Input, Result) {
+	if stream.mismatch.error != .None do return nil
+	index := stream.count
+	if index == len(stream.events) {
+		stream.mismatch = Mismatch {error = .Full, index = index, actual = request}
+		if stream.replaying do stream.mismatch.error = .Exhausted
+		return nil
+	}
+	event := &stream.events[index]
+	if stream.replaying {
+		if event.request.kind != request.kind || event.request.source != request.source {
+			stream.mismatch = Mismatch {error = .Diverged, index = index, expected = event.request, actual = request}
+			return nil
+		}
+	} else {
+		event^ = Event(Input, Result) {request = request}
+	}
+	stream.count += 1
+	return event
+}
+
+// Read a clock sample or its recording. On failure, inspect stream.mismatch.
+read_clock :: proc(stream: ^Stream($Input, $Result), source: string) -> (tick: Tick, ok: bool) {
+	event := next_event(stream, Request {kind = .Clock, source = source})
+	if event == nil do return 0, false
+	if !stream.replaying do event.tick = stream.provider.clock(stream.provider.data, source)
+	return event.tick, true
+}
+
+// Read an input or its recording. On failure, inspect stream.mismatch.
+read_input :: proc(stream: ^Stream($Input, $Result), source: string) -> (value: Input, ok: bool) {
+	event := next_event(stream, Request {kind = .Input, source = source})
+	if event == nil do return value, false
+	if !stream.replaying do event.input = stream.provider.input(stream.provider.data, source)
+	return event.input, true
+}
+
+// Read an external result or its recording. On failure, inspect stream.mismatch.
+read_external :: proc(stream: ^Stream($Input, $Result), source: string) -> (value: Result, ok: bool) {
+	event := next_event(stream, Request {kind = .External, source = source})
+	if event == nil do return value, false
+	if !stream.replaying do event.result = stream.provider.external(stream.provider.data, source)
+	return event.result, true
+}
+
+// Report the first failure or the first recorded request that replay skipped.
+finish :: proc(stream: ^Stream($Input, $Result)) -> Mismatch {
+	if stream.mismatch.error == .None && stream.replaying && stream.count < len(stream.events) {
+		stream.mismatch = Mismatch {error = .Remaining, index = stream.count, expected = stream.events[stream.count].request}
+	}
+	return stream.mismatch
+}

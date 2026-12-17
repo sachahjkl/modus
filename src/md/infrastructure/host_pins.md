@@ -10,6 +10,9 @@ A source of another lexicon (`lexpkgs`, and later the Odin fork and the C works 
 
 ## Constraints
 
+- The standalone Lex CLI uses its own pinned Formula compiler. Its source predates the array syntax required by the Modus compiler.
+  Modus evaluates declarations with its embedded Lex evaluator. The host CLI does not select the compiler for Modus.
+
 - [`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "11. Reproducible system": an input is named by the hash of its content.
 - [../features/declarations.md](../features/declarations.md), "Declaration inputs and pins": `pins.lex` is a reviewable Lex text that the one parser reads; pins in a second text format are refused there.
 - [../features/sources_over_https.md](../features/sources_over_https.md): the source functions of the catalog declaration, and the refusal of the archive that `codeload.github.com` makes of a commit.

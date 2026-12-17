@@ -1,0 +1,56 @@
+#module windows
+
+// Extended startup information for CreateProcessW.
+STARTUPINFOEXW :: struct {
+	startup:    Startup_Info_W,
+	attributes: rawptr,
+}
+
+PROC_THREAD_ATTRIBUTE_HANDLE_LIST :: uint(0x00020002)
+PROC_THREAD_ATTRIBUTE_JOB_LIST :: uint(0x0002000D)
+JobObjectExtendedLimitInformation :: i32(9)
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE :: u32(0x00002000)
+
+JOBOBJECT_BASIC_LIMIT_INFORMATION :: struct {
+	PerProcessUserTimeLimit: i64,
+	PerJobUserTimeLimit:     i64,
+	LimitFlags: u32,
+	MinimumWorkingSetSize: uint,
+	MaximumWorkingSetSize: uint,
+	ActiveProcessLimit:    u32,
+	Affinity:        uint,
+	PriorityClass:   u32,
+	SchedulingClass: u32,
+}
+
+IO_COUNTERS :: struct {
+	ReadOperationCount:  u64,
+	WriteOperationCount: u64,
+	OtherOperationCount: u64,
+	ReadTransferCount:   u64,
+	WriteTransferCount:  u64,
+	OtherTransferCount:  u64,
+}
+
+JOBOBJECT_EXTENDED_LIMIT_INFORMATION :: struct {
+	BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION,
+	IoInfo: IO_COUNTERS,
+	ProcessMemoryLimit:    uint,
+	JobMemoryLimit:        uint,
+	PeakProcessMemoryUsed: uint,
+	PeakJobMemoryUsed:     uint,
+}
+
+#if size_of(rawptr) == 8 {
+	#assert(size_of(STARTUPINFOEXW) == 112)
+	#assert(size_of(JOBOBJECT_EXTENDED_LIMIT_INFORMATION) == 144)
+}
+
+#foreign _ {
+	InitializeProcThreadAttributeList :: proc "win64" (attributes: rawptr, count: u32, flags: u32, size: ^uint) -> BOOL ---
+	UpdateProcThreadAttribute :: proc "win64" (attributes: rawptr, flags: u32, attribute: uint, value: rawptr, size: uint, previous_value: rawptr, return_size: ^uint) -> BOOL ---
+	DeleteProcThreadAttributeList :: proc "win64" (attributes: rawptr) ---
+	CreateJobObjectW :: proc "win64" (attributes: ^SECURITY_ATTRIBUTES, name: wstring) -> HANDLE ---
+	SetInformationJobObject :: proc "win64" (job: HANDLE, information_class: i32, information: rawptr, size: u32) -> BOOL ---
+	TerminateJobObject :: proc "win64" (job: HANDLE, exit_code: u32) -> BOOL ---
+}

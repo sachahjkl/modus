@@ -1,0 +1,129 @@
+#module commands
+
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:memory"
+
+@(private = "file")
+Fmt_Group_Kind :: enum {
+	Other,
+	Loop,
+	Procedure,
+}
+
+@(private = "file")
+fmt_group_kind :: proc(nodes: []parser.Ast_Node, index: u32) -> Fmt_Group_Kind {
+	node := nodes[index]
+
+	for node.kind == .Stmt_Labeled {
+		node = nodes[node.a]
+	}
+
+	#partial switch node.kind {
+	case .Stmt_For, .Stmt_For_Range, .Stmt_For_In, .Stmt_For_Zip, .Stmt_Comptime_For:
+		return .Loop
+	case .Decl_Proc:
+		if node.c != 0 do return .Procedure
+	case .Stmt_Const_Decl:
+		if node.a == 0 && node.b != 0 {
+			value := nodes[node.b]
+			if value.kind == .Expr_Proc_Lit && value.c != 0 do return .Procedure
+		}
+	}
+	return .Other
+}
+
+// Find a line boundary in the trivia between sibling nodes. Comments that start
+// on the previous node's line stay with it. Standalone comments stay with the
+// next node. Newlines inside comments do not count as blank lines.
+@(private = "file")
+fmt_group_boundary :: proc(source: string, previous_end: u32, next_start: u32) -> int {
+	cursor := int(previous_end)
+	limit  := int(next_start)
+	if cursor == 0 || cursor >= limit || limit > len(source) do return -1
+
+	line_start    := -1
+	comment_start := -1
+
+	for cursor < limit {
+		switch source[cursor] {
+		case ' ', '\t':
+			cursor += 1
+		case '\n':
+			if line_start >= 0 do return -1
+			cursor    += 1
+			line_start = cursor
+		case ';':
+			cursor       += 1
+			line_start    = -1
+			comment_start = -1
+		case '/':
+			if cursor + 1 >= limit do return -1
+			if comment_start < 0 && line_start >= 0 do comment_start = line_start
+			line_start = -1
+			if source[cursor + 1] == '/' {
+				for cursor < limit && source[cursor] != '\n' do cursor += 1
+			} else if source[cursor + 1] == '*' {
+				cursor += 2
+				depth  := 1
+
+				for cursor + 1 < limit && depth > 0 {
+					if source[cursor] == '/' && source[cursor + 1] == '*' {
+						depth  += 1
+						cursor += 2
+					} else if source[cursor] == '*' && source[cursor + 1] == '/' {
+						depth  -= 1
+						cursor += 2
+					} else {
+						cursor += 1
+					}
+				}
+
+				if depth != 0 do return -1
+			} else {
+				return -1
+			}
+		case:
+			return -1
+		}
+	}
+
+	return comment_start if comment_start >= 0 else line_start
+}
+
+@(private = "file")
+fmt_group_list :: proc(ast: ^parser.Ast, head: u32, insertions: []bool) {
+	if head == 0 do return
+	previous      := head
+	previous_kind := fmt_group_kind(ast.nodes, previous)
+
+	for index := ast.nodes[head].next; index != 0; index = ast.nodes[index].next {
+		kind := fmt_group_kind(ast.nodes, index)
+		if previous_kind == .Loop || kind == .Loop || (previous_kind == .Procedure && kind == .Procedure) {
+			boundary := fmt_group_boundary(ast.source, ast.nodes[previous].span_end, ast.nodes[index].span_start)
+			if boundary >= 0 do insertions[boundary] = true
+		}
+		previous      = index
+		previous_kind = kind
+	}
+}
+
+fmt_groups :: proc(arena: ^memory.Arena, source: string, tokens: lexer.Token_List, insertions: []bool) {
+	// Only the line boundaries outlive the syntax tree.
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	ast, parsed := parser.parse_file_with_spans(source, tokens, memory.arena_allocator(arena))
+	if !parsed do return
+
+	for node in ast.nodes[1:] {
+		#partial switch node.kind {
+		case .File, .Decl_Foreign, .Stmt_Block:
+			fmt_group_list(&ast, node.a, insertions)
+		case .Decl_When:
+			fmt_group_list(&ast, node.b, insertions)
+			fmt_group_list(&ast, node.c, insertions)
+		case .Switch_Case:
+			fmt_group_list(&ast, node.b, insertions)
+		}
+	}
+}

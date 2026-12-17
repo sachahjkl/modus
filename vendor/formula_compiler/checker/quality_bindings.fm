@@ -1,0 +1,246 @@
+#module checker
+
+#import "std:lang/parser"
+#import "std:memory"
+
+QUALITY_SHADOWED_LOCAL :: u8(1 << 0)
+QUALITY_UNUSED_PARAMETER :: u8(1 << 1)
+QUALITY_UNUSED_PRIVATE_PROCEDURE :: u8(1 << 2)
+QUALITY_UNUSED_PRIVATE_ID :: "A2007"
+
+quality_prepare :: proc(file: ^Source_File, policy: ^Analysis_Policy) {
+	mask := u8(0)
+
+	for rule, index in policy.rules {
+		bit := u8(0)
+		switch rule.id {
+		case "A2005": bit = QUALITY_SHADOWED_LOCAL
+		case "A2006": bit = QUALITY_UNUSED_PARAMETER
+		case QUALITY_UNUSED_PRIVATE_ID: bit = QUALITY_UNUSED_PRIVATE_PROCEDURE
+		case: continue
+		}
+		if analysis_severity(policy, ANALYSIS_RULE_COUNT + index) != .None do mask |= bit
+	}
+
+	file.quality_mask = mask if mask != 0 && !analysis_generated(file.ast.source, file.ast.tokens) else 0
+}
+
+quality_mark_shadowed_local :: proc(bc: ^Body_Checker, local_id: u32, name: string) {
+	index, found := body_lookup_local_binding(bc, name)
+	if !found do return
+	outer := &body_bindings(bc)[index]
+	if outer.scope_id != bc.current_scope && !outer.is_scope_param {
+		bc.program.locals[local_id].flags += {.Shadowed}
+	}
+}
+
+quality_mark_parameter :: proc(bc: ^Body_Checker, local_id: u32) {
+	if bc.scope_count == 0 do return
+	binding := &body_bindings(bc)[bc.scope_count - 1]
+	if binding.local_id != local_id do return
+	binding.marks |= BINDING_UNREAD
+}
+
+// Parameters remain in the root scope after the procedure body closes.
+quality_finish_parameters :: proc(bc: ^Body_Checker) {
+	bindings := body_bindings(bc)
+
+	for index in u32(0)..<bc.scope_count {
+		binding := &bindings[index]
+		if (binding.marks & BINDING_UNREAD) == 0 do continue
+		local := &bc.program.locals[binding.local_id]
+		if local.is_param do local.flags += { .Unused_Parameter }
+	}
+}
+
+quality_shadowed_local :: proc(batch: ^Batch) {
+	for declaration in batch.nodes {
+		node := &quality_ast(batch.view).nodes[declaration]
+		#partial switch node.kind {
+		case .Stmt_Var_Decl, .Stmt_For_Zip:
+			for name := node.a; name != parser.NO_NODE; name = semantic_node_next(batch.view, name) {
+				quality_report_shadow(batch, semantic_symbol(batch.view, name), semantic_node(batch.view, name).token)
+			}
+		case .Stmt_For_Range, .Stmt_For_In:
+			symbol := semantic_symbol(batch.view, declaration)
+			quality_report_shadow(batch, symbol, node.token)
+			if node.kind == .Stmt_For_In && node.a != 0 && symbol >= LOCAL_SYMBOL_BASE {
+				// The collection index follows the value in the local table.
+				quality_report_shadow(batch, symbol + 1, node.a - 1)
+			}
+		}
+	}
+}
+
+@(private = "file")
+quality_report_shadow :: proc(batch: ^Batch, symbol, token: u32) {
+	local := quality_local_symbol(batch, symbol)
+	if local != nil && .Shadowed in local.flags && node_tok_text(semantic_program(batch.view), semantic_file(batch.view), token) == local.name {
+		quality_report_token(batch, token, "this declaration shadows a local in an enclosing scope")
+	}
+}
+
+@(private)
+quality_declared_procedure :: proc(batch: ^Batch, index: u32) -> ^Symbol_Info {
+	id := semantic_symbol(batch.view, index)
+	if id == 0 || id >= semantic_program(batch.view).symbol_count do return nil
+	symbol := &semantic_program(batch.view).symbols[id]
+	if symbol.kind != .Proc || symbol.file_index != semantic_file(batch.view) || symbol.decl_node != index || symbol.removed ||
+	symbol.is_foreign || symbol.is_asm || symbol.alias_target != 0 do return nil
+	return symbol
+}
+
+quality_unused_parameter :: proc(batch: ^Batch) {
+	for index in batch.nodes {
+		symbol := quality_declared_procedure(batch, index)
+		if symbol == nil || !symbol.checked || symbol.is_polymorphic || symbol.is_expand do continue
+		if (symbol.marks & SYMBOL_MARK_SKIPPED_BRANCH) != 0 do continue
+		// The parameter tokens are in the declaration, even when the procedure type is shared.
+		parameter_index := u32(0)
+
+		for field := semantic_node(batch.view, index).a; field != parser.NO_NODE; field = semantic_node_next(batch.view, field) {
+			if parameter_index >= symbol.kind_data.procedure.local_count do break
+			local := &semantic_program(batch.view).locals[symbol.kind_data.procedure.first_local + parameter_index]
+			parameter_index += 1
+			token := semantic_node(batch.view, field).token
+			if local.is_param && .Unused_Parameter in local.flags && node_tok_text(semantic_program(batch.view), semantic_file(batch.view), token) == local.name {
+				quality_report_token(batch, token, "this parameter is never used")
+			}
+		}
+	}
+}
+
+// Most candidates have a typed reference. Scan tokens for the rest to cover skipped code.
+quality_index_private_procedures :: proc(program: ^Program, scratch: Allocator) -> []bool {
+	enabled := false
+
+	for file_index in u32(0)..<program.file_count {
+		if (program.files[file_index].quality_mask & QUALITY_UNUSED_PRIVATE_PROCEDURE) != 0 {
+			enabled = true
+			break
+		}
+	}
+
+	if !enabled do return nil
+
+	candidates, allocation_error := memory.make_slice(bool, int(program.symbol_count), scratch)
+	if allocation_error != .None do return nil
+	modules: [CAP_MODULES]bool
+
+	for id in u32(1)..<program.symbol_count {
+		symbol := &program.symbols[id]
+		if symbol.kind != .Proc || (!symbol.is_private && !symbol.is_private_file) || symbol.removed ||
+		symbol.is_export || symbol.is_init || symbol.is_test || symbol.is_foreign || symbol.is_asm ||
+		symbol.alias_target != 0 || symbol_has_link_name(symbol) || symbol.name == "main" || symbol.name == "_" do continue
+		file := &program.files[symbol.file_index]
+		if (file.quality_mask & QUALITY_UNUSED_PRIVATE_PROCEDURE) == 0 do continue
+		node := &file.ast.nodes[symbol.decl_node]
+		if node.kind != .Decl_Proc || node.c == parser.NO_NODE || file.node_symbols[symbol.decl_node] != id do continue
+		modules[symbol.module_index] = true
+		candidates[id] = true
+	}
+
+	for file_index in u32(0)..<program.file_count {
+		file := &program.files[file_index]
+		if !modules[file.module_index] || quality_borrows_tokens(program, File_Id(file_index)) do continue
+		quality_private_typed_uses(program, File_Id(file_index), candidates)
+	}
+
+	filters, filter_error := memory.make_slice(Demand_Mod_Bloom, int(program.module_count), scratch)
+	if filter_error != .None do return nil
+	remaining: [CAP_MODULES]int
+
+	for candidate, id in candidates {
+		if !candidate do continue
+		symbol := &program.symbols[id]
+		demand_bloom_set(&filters[symbol.module_index], symbol.name)
+		remaining[symbol.module_index] += 1
+	}
+
+	for file_index in u32(0)..<program.file_count {
+		file   := &program.files[file_index]
+		module := file.module_index
+		if remaining[module] == 0 do continue
+		if quality_borrows_tokens(program, File_Id(file_index)) do continue
+		quality_private_token_uses(program, File_Id(file_index), candidates, &filters[module], &remaining[module])
+	}
+
+	return candidates
+}
+
+quality_mark_private_procedures :: proc(program: ^Program, candidates: []bool) {
+	for candidate, id in candidates {
+		if candidate do program.symbols[id].marks |= SYMBOL_MARK_UNUSED_PRIVATE_PROCEDURE
+	}
+}
+
+@(private = "file")
+quality_borrows_tokens :: proc(program: ^Program, file_index: File_Id) -> bool {
+	file := &program.files[file_index]
+	// A specialization borrows the original tokens. Generated source can have its own tokens.
+	return file.origin_file != file_index && u32(file.origin_file) < program.file_count &&
+	raw_data(file.ast.tokens) == raw_data(program.files[file.origin_file].ast.tokens)
+}
+
+@(private = "file")
+quality_private_typed_uses :: proc(program: ^Program, file_index: File_Id, candidates: []bool) #no_bounds_check {
+	file   := &program.files[file_index]
+	limit  := u32(len(candidates))
+	active := raw_data(candidates)
+
+	for symbol, index in file.node_symbols {
+		// Symbol zero is never a candidate, including for encoded local and type references.
+		id := symbol if symbol < limit else u32(0)
+		if !active[id] do continue
+		node := &file.ast.nodes[index]
+		if node.kind == .Expr_Ident || (node.kind == .Expr_Selector && quality_private_selector(program, file_index, node.token, id)) {
+			active[id] = false
+		}
+	}
+}
+
+@(private = "file", cold)
+quality_private_selector :: proc(program: ^Program, file: File_Id, token, symbol: u32) -> bool {
+	return node_tok_text(program, file, token) == program.symbols[symbol].name
+}
+
+@(private = "file")
+quality_private_token_uses :: proc(program: ^Program, file_index: File_Id, candidates: []bool, filter: ^Demand_Mod_Bloom, remaining: ^int) #no_bounds_check {
+	file := &program.files[file_index]
+
+	for token, index in file.ast.tokens {
+		if token.kind != .Identifier do continue
+		if token.length == 0 do continue
+		initial := file.ast.source[token.start]
+		if (filter.initial_bytes[token.length & DEMAND_INITIAL_LENGTH_MASK] & (u64(1) << u64(u32(initial) & U64_BIT_INDEX_MASK))) == 0 do continue
+		name := file.ast.source[token.start:token.start + token.length]
+		if !demand_bloom_has(filter, name) do continue
+		id := lookup_module_symbol_in_file(program, file.module_index, file_index, name)
+		if id == 0 do continue
+		quality_private_token_use(program, file_index, u32(index), id, candidates, remaining)
+		if program.symbols[id].is_private_file {
+			// A qualified name can select a module declaration hidden from unqualified lookup.
+			module_id := lookup_module_symbol(program, file.module_index, name)
+			if module_id != 0 do quality_private_token_use(program, file_index, u32(index), module_id, candidates, remaining)
+		}
+		if remaining^ == 0 do return
+	}
+}
+
+@(private = "file")
+quality_private_token_use :: proc(program: ^Program, file: File_Id, token, id: u32, candidates: []bool, remaining: ^int) {
+	if !candidates[id] do return
+	symbol := &program.symbols[id]
+	if symbol.file_index == file && program.files[file].ast.nodes[symbol.decl_node].token == token do return
+	candidates[id] = false
+	remaining^    -= 1
+}
+
+quality_unused_private_procedure :: proc(batch: ^Batch) {
+	for index in batch.nodes {
+		symbol := quality_declared_procedure(batch, index)
+		if symbol != nil && (symbol.marks & SYMBOL_MARK_UNUSED_PRIVATE_PROCEDURE) != 0 {
+			quality_report_token(batch, semantic_node(batch.view, index).token, "this private procedure is never used")
+		}
+	}
+}

@@ -43,8 +43,8 @@ thread_spawn :: proc(entry: Thread_Entry, user_data: rawptr, stack_size: int = T
 		if entry == nil do return {}, false
 		// Reserve one extra page at the bottom of the mapping for the control
 		// block so `thread_spawn` needs zero heap allocation.
-		req_stack := stack_size if stack_size >= 16 * modus.PAGE_SIZE else 16 * modus.PAGE_SIZE
-		total_bytes := ((req_stack + modus.PAGE_SIZE - 1) / modus.PAGE_SIZE + 1) * modus.PAGE_SIZE
+		req_stack         := stack_size if stack_size >= 16 * modus.PAGE_SIZE else 16 * modus.PAGE_SIZE
+		total_bytes       := ((req_stack + modus.PAGE_SIZE - 1) / modus.PAGE_SIZE + 1) * modus.PAGE_SIZE
 		backing, alloc_ok := modus.memory_allocate(total_bytes)
 		if !alloc_ok || len(backing) < 2 * modus.PAGE_SIZE {
 			return {}, false
@@ -55,14 +55,14 @@ thread_spawn :: proc(entry: Thread_Entry, user_data: rawptr, stack_size: int = T
 			user_data = user_data,
 			done      = 0,
 		}
-		stack_top := uintptr(raw_data(backing)) + uintptr(len(backing))
+		stack_top       := uintptr(raw_data(backing)) + uintptr(len(backing))
 		handle, created := modus.thread_create(modus_thread_trampoline, stack_top, rawptr(ctrl))
 		if !created {
 			_ = modus.memory_free(backing)
 			return {}, false
 		}
 		ctrl.handle = handle
-		return Thread{
+		return Thread {
 			handle  = rawptr(ctrl),
 			backing = backing,
 		}, true
@@ -80,13 +80,9 @@ thread_join :: proc(thread: ^Thread) -> bool {
 	if thread == nil || thread.handle == nil do return false
 	#if target.OS == .Modus {
 		ctrl := (^Modus_Thread_Control)(thread.handle)
-		for intrinsics.atomic_load_explicit(&ctrl.done, .Acquire) == 0 {
-			modus.word_wait(&ctrl.done, 0, modus.WAIT_FOREVER)
-		}
-		// Synchronously halt the worker thread off all CPUs before unmapping its stack.
-		// Otherwise the worker can still be returning from `word_wake` on another core
-		// when `memory_free` unmaps `thread.backing`.
-		_, _ = modus.kernel_call(modus.command_thread_stop(ctrl.handle))
+
+		wait_for_modus_thread(ctrl)
+
 		_ = modus.handle_close(ctrl.handle)
 		if len(thread.backing) > 0 {
 			_ = modus.memory_free(thread.backing)
@@ -106,7 +102,21 @@ sleep :: proc "contextless" (duration: temporal.Duration) {
 		if ms == 0 {
 			ms = 1
 		}
-		modus.sleep_milliseconds(ms)
+		modus_sleep(ms)
+	}
+}
+
+#if target.OS == .Modus {
+	@(private = "file", contract = "blocking")
+	wait_for_modus_thread :: proc "contextless" (control: ^Modus_Thread_Control) {
+		for intrinsics.atomic_load_explicit(&control.done, .Acquire) == 0 {
+			modus.word_wait(&control.done, 0, modus.WAIT_FOREVER)
+		}
+	}
+
+	@(private = "file", contract = "blocking")
+	modus_sleep :: proc "contextless" (milliseconds: u64) {
+		modus.sleep_milliseconds(milliseconds)
 	}
 }
 
@@ -126,8 +136,7 @@ detached_release :: proc(handle: rawptr, backing: []u8) {
 	#if target.OS == .Modus {
 		if handle != nil {
 			ctrl := (^Modus_Thread_Control)(handle)
-			_, _ = modus.kernel_call(modus.command_thread_stop(ctrl.handle))
-			_ = modus.handle_close(ctrl.handle)
+			_     = modus.handle_close(ctrl.handle)
 		}
 		if len(backing) > 0 {
 			_ = modus.memory_free(backing)

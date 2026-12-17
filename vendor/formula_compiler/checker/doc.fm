@@ -39,7 +39,7 @@ The `checker` module transforms source files into a fully typed `Program` ready 
 
 ## Parallel Pass 4 & Demand-Driven Checking
 
-- **Demand-Driven BFS (`check_pass4_demand_driven`)**: When enabled for non-library builds without top-level `#run`, Pass 4 seeds a work queue from the entry symbol, exports, `#init` procedures, and tests, using per-module Bloom filters over token identifiers to check only reachable bodies.
+- **Demand-Driven BFS (`check_pass4_demand_driven`)**: Pass 4 seeds the queue with project procedures, exports, initializers, and tests. Project procedures stay in the queue when analysis is disabled. Pass 4 uses token identifiers and per-module Bloom filters to find reachable dependency bodies.
 - **Parallel Pass 4 (`run_pass4_parallel_wave`)**: Splits independent procedure bodies across worker threads with per-worker scratch arenas and an atomic work queue. Workers lock shared type interning via `Program.type_lock`; any procedure that triggers global mutation (such as polymorphic instantiation or `#insert`) aborts cleanly and replays serially on the main thread for deterministic results.
 
 ## Compile-Time `#run` & Workspaces

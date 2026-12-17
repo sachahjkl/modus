@@ -1,0 +1,413 @@
+#module migration
+
+#import "../checker"
+#import "std:collections"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+
+@(private = "file")
+style_or_kinds := [1]parser.Node_Kind {.Decl_Proc}
+
+@(private = "file")
+style_or_catalog := [4]checker.Rule {
+	{id = "A3001", name = "prefer-or-return", default_severity = .None, trigger = {kinds = style_or_kinds[:]}, check = check_or_return},
+	{id = "A3002", name = "prefer-or-else", default_severity = .None, trigger = {kinds = style_or_kinds[:]}, check = check_or_else},
+	{id = "A3003", name = "prefer-or-break", default_severity = .None, trigger = {kinds = style_or_kinds[:]}, check = check_or_break},
+	{id = "A3004", name = "prefer-or-continue", default_severity = .None, trigger = {kinds = style_or_kinds[:]}, check = check_or_continue},
+}
+
+style_or_rules :: proc() -> []checker.Rule {
+	return style_or_catalog[:]
+}
+
+@(private = "file")
+Style_Or_Scan :: struct {
+	batch:         ^checker.Batch,
+	action:        parser.Node_Kind,
+	operator:      string,
+	message:       string,
+	declaration:   u32,
+	eligible:      bool,
+	first_result:  u32,
+	result_count:  u32,
+	next_mentions: []u32,
+	next_generated: []u32,
+}
+
+@(private = "file")
+check_or_return :: proc(batch: ^checker.Batch) {
+	style_or_check(batch, .Stmt_Return, " or_return", "use `or_return` to propagate failure")
+}
+
+@(private = "file")
+check_or_else :: proc(batch: ^checker.Batch) {
+	style_or_check(batch, .Stmt_Assign, " or_else ", "use `or_else` to choose a fallback")
+}
+
+@(private = "file")
+check_or_break :: proc(batch: ^checker.Batch) {
+	style_or_check(batch, .Stmt_Break, " or_break", "use `or_break` to exit on failure")
+}
+
+@(private = "file")
+check_or_continue :: proc(batch: ^checker.Batch) {
+	style_or_check(batch, .Stmt_Continue, " or_continue", "use `or_continue` to skip a turn on failure")
+}
+
+@(private = "file")
+style_or_check :: proc(batch: ^checker.Batch, action: parser.Node_Kind, operator, message: string) {
+	scan := Style_Or_Scan {.batch, .action, .operator, .message}
+	view := batch.view
+
+	for index in batch.nodes {
+		declaration := checker.semantic_node(view, index)
+		if declaration.c == parser.NO_NODE ||
+		(declaration.flags & (parser.NODE_FLAG_POLYMORPHIC | parser.NODE_FLAG_EXPAND)) != 0 ||
+		(action == .Stmt_Return && declaration.b == parser.NO_NODE) do continue
+		scan.declaration = index
+		scan.eligible    = false
+		node := checker.semantic_node(view, declaration.c)
+		style_or_scan(&scan, &node, false)
+	}
+}
+
+@(private = "file")
+style_or_scan :: proc(scan: ^Style_Or_Scan, node: ^parser.Ast_Node, in_loop: bool) {
+	view := scan.batch.view
+	#partial switch node.kind {
+	case .Stmt_Block:
+		if node.flags != 0 || checker.semantic_token_kind(view, node.token) != .Left_Brace do return
+		block_end    := u32(0)
+		previous     := parser.Ast_Node {}
+		check_locals := in_loop || scan.action == .Stmt_Return || scan.action == .Stmt_Assign
+
+		for statement := node.a; statement != parser.NO_NODE; {
+			child    := checker.semantic_node(view, statement)
+			statement = child.next
+			#partial switch child.kind {
+			case .Stmt_Var_Decl:
+				if check_locals && child.flags == 0 && child.b == parser.NO_NODE && child.c != parser.NO_NODE {
+					previous = child
+					continue
+				}
+			case .Stmt_Block, .Stmt_If, .Stmt_For, .Stmt_For_Range, .Stmt_For_In, .Stmt_For_Zip, .Stmt_Labeled:
+				if child.kind == .Stmt_If && previous.kind == .Stmt_Var_Decl {
+					style_or_candidate(scan, &previous, &child, node.token, &block_end, in_loop)
+				}
+				style_or_scan(scan, &child, in_loop)
+			}
+			previous.kind = .Invalid
+		}
+	case .Stmt_If:
+		body := checker.semantic_node(view, node.b)
+		style_or_scan(scan, &body, in_loop)
+
+		for clause := node.c; clause != parser.NO_NODE; {
+			part := checker.semantic_node(view, clause)
+			if part.kind != .If_Clause {
+				style_or_scan(scan, &part, in_loop)
+				break
+			}
+			body = checker.semantic_node(view, part.b)
+			style_or_scan(scan, &body, in_loop)
+			clause = part.next
+		}
+	case .Stmt_For:
+		body := checker.semantic_node(view, node.d)
+		style_or_scan(scan, &body, true)
+	case .Stmt_For_Range, .Stmt_For_In, .Stmt_For_Zip:
+		body := checker.semantic_node(view, node.c)
+		style_or_scan(scan, &body, true)
+	case .Stmt_Labeled:
+		body := checker.semantic_node(view, node.a)
+		style_or_scan(scan, &body, in_loop)
+	}
+}
+
+@(private = "file")
+style_or_zero_end :: proc(view: checker.Semantic_View, index, first: u32, type: checker.Type_Id) -> u32 {
+	node := checker.semantic_node(view, index)
+	kind := checker.semantic_type_info(view, checker.semantic_underlying_type(view, type)).kind
+	if kind == .Enum {
+		if !checker.semantic_is_zero_enum_member(view, index) do return 0
+		if node.a == parser.NO_NODE && first + 1 == node.token && checker.semantic_token_kind(view, first) == .Dot do return node.token
+		base := checker.semantic_node(view, node.a)
+		if node.a != parser.NO_NODE && base.kind == .Expr_Ident && base.token == first &&
+		first + 2 == node.token && checker.semantic_token_kind(view, first + 1) == .Dot do return node.token
+		return 0
+	}
+	if node.token != first do return 0
+	if !(kind == .Int && node.kind == .Expr_Int ||
+		kind == .Float && (node.kind == .Expr_Float || node.kind == .Expr_Int) ||
+		kind == .Bool && node.kind == .Expr_Bool ||
+		(kind == .Pointer || kind == .Rawptr || kind == .Union) && node.kind == .Expr_Nil) do return 0
+	return first if checker.semantic_is_zero_literal(view, index) else 0
+}
+
+@(private = "file")
+style_or_status :: proc(view: checker.Semantic_View, status, expression: u32, type: checker.Type_Id) -> bool {
+	node := checker.semantic_node(view, expression)
+	return node.kind == .Expr_Ident && node.b == 0 && checker.semantic_symbol(view, expression) == status &&
+	checker.semantic_type(view, expression) == type
+}
+
+@(private = "file")
+style_or_condition :: proc(view: checker.Semantic_View, index, first, status: u32, type: checker.Type_Id) -> (last, mention: u32) {
+	if checker.semantic_type(view, index) != checker.TYPE_BOOL do return 0, 0
+	entry    := checker.semantic_node(view, index)
+	operator := checker.semantic_token_kind(view, entry.token)
+	kind     := checker.semantic_type_info(view, checker.semantic_underlying_type(view, type)).kind
+	if kind == .Bool && entry.kind == .Expr_Unary && operator == .Bang &&
+	entry.token == first && style_or_status(view, status, entry.a, type) &&
+	checker.semantic_node(view, entry.a).token == first + 1 do return first + 1, first + 1
+	if entry.kind != .Expr_Binary || operator != (.Equal_Equal if kind == .Bool else .Bang_Equal) do return 0, 0
+
+	if style_or_status(view, status, entry.a, type) && checker.semantic_node(view, entry.a).token == first && entry.token == first + 1 {
+		last = style_or_zero_end(view, entry.b, entry.token + 1, type)
+		return last, first
+	}
+	if style_or_status(view, status, entry.b, type) && checker.semantic_node(view, entry.b).token == entry.token + 1 &&
+	style_or_zero_end(view, entry.a, first, type) == entry.token - 1 do return entry.token + 1, entry.token + 1
+	return 0, 0
+}
+
+@(private = "file")
+style_or_return_end :: proc(view: checker.Semantic_View, branch: parser.Ast_Node, status: u32, type: checker.Type_Id, first, count: u32) -> u32 {
+	if count == 0 do return 0
+	current := branch.a
+	token   := branch.token + 1
+	end     := u32(0)
+
+	for position in u32(0)..<count {
+		if current == parser.NO_NODE do return 0
+		field := checker.semantic_field(view, first + position)
+		if position + 1 == count {
+			if field.type_id != type do return 0
+			if style_or_status(view, status, current, type) && checker.semantic_node(view, current).token == token {
+				end = token
+			} else if type == checker.TYPE_BOOL {
+				end = style_or_zero_end(view, current, token, type)
+			} else {
+				return 0
+			}
+		} else {
+			// `or_return` preserves the previous values of named results.
+			if field.name != "" do return 0
+			end = style_or_zero_end(view, current, token, field.type_id)
+		}
+		if end == 0 do return 0
+		if position + 1 < count && checker.semantic_token_kind(view, end + 1) != .Comma do return 0
+		current = checker.semantic_node_next(view, current)
+		token   = end + 2
+	}
+
+	return end if current == parser.NO_NODE else 0
+}
+
+@(private = "file")
+style_or_fallback_end :: proc(view: checker.Semantic_View, index, first, value, status: u32, type: checker.Type_Id) -> u32 {
+	actual := checker.semantic_type(view, index)
+	if actual != type && !checker.semantic_is_untyped(view, actual) do return 0
+	entry := checker.semantic_node(view, index)
+	if entry.next != parser.NO_NODE || entry.token != first do return 0
+	#partial switch entry.kind {
+	case .Expr_Bool, .Expr_Int, .Expr_Float, .Expr_String, .Expr_Nil:
+		return first
+	case .Expr_Ident:
+		binding      := checker.semantic_symbol(view, index)
+		local, found := checker.semantic_local(view, binding)
+		if found && local.type_id == type && entry.b == 0 && binding != value && binding != status do return first
+	case .Expr_Unary:
+		if checker.semantic_token_kind(view, first) != .Minus do return 0
+		number := checker.semantic_node(view, entry.a)
+		if number.token == first + 1 && (number.kind == .Expr_Int || number.kind == .Expr_Float) do return first + 1
+	}
+	return 0
+}
+
+@(private)
+style_mark_expansions :: proc(view: checker.Semantic_View, tokens: []u32) {
+	for index in u32(1)..<checker.semantic_node_count(view) {
+		node := checker.semantic_node(view, index)
+		if node.kind != .Expr_Call || int(node.token) >= len(tokens) do continue
+		binding  := checker.semantic_symbol(view, index)
+		instance := binding >= checker.EXPAND_SYMBOL_BASE && binding < checker.BUILTIN_SYMBOL_BASE
+		if instance || checker.semantic_symbol_info(view, binding).is_expand do tokens[node.token] = 1
+	}
+}
+
+@(private = "file")
+style_or_index_mentions :: proc(scan: ^Style_Or_Scan) -> bool {
+	view  := scan.batch.view
+	count := int(checker.semantic_token_count(view))
+	mentions, mention_error     := memory.make_slice(u32, count, scan.batch.scratch)
+	generated, generation_error := memory.make_slice(u32, count, scan.batch.scratch)
+	if mention_error != .None || generation_error != .None do return false
+	last := collections.Map(string, u32) {allocator = scan.batch.scratch}
+	defer collections.map_destroy(&last)
+	following_generated := u32(count)
+	style_mark_expansions(view, generated)
+
+	for position := count - 1; position >= 0; position -= 1 {
+		token := u32(position)
+		kind  := checker.semantic_token_kind(view, token)
+		macro := generated[position] != 0
+		generated[position] = following_generated
+		if macro do following_generated = token
+		if kind == .Directive {
+			switch checker.semantic_token_text(view, token) {
+			case "#insert", "#if", "#for", "#run", "#scope_caller":
+				following_generated = token
+			case:
+			}
+		}
+		if kind != .Identifier do continue
+		name := checker.semantic_token_text(view, token)
+		mentions[position], _ = collections.map_get(&last, name)
+		if collections.map_set(&last, name, token) != .None do return false
+	}
+
+	scan.next_mentions  = mentions
+	scan.next_generated = generated
+	return true
+}
+
+@(private = "file")
+style_or_candidate :: proc(scan: ^Style_Or_Scan, local, guard: ^parser.Ast_Node, block_start: u32, block_end: ^u32, in_loop: bool) {
+	view := scan.batch.view
+	if guard.c != parser.NO_NODE || guard.d != parser.NO_NODE || guard.flags != 0 do return
+	body   := checker.semantic_node(view, guard.b)
+	braced := body.kind == .Stmt_Block
+	branch := checker.semantic_node(view, body.a) if braced else body
+	if branch.kind != scan.action || branch.next != parser.NO_NODE || branch.flags != 0 do return
+	if braced && (body.flags != 0 || checker.semantic_token_kind(view, body.token) != .Left_Brace) do return
+	if (branch.kind == .Stmt_Break || branch.kind == .Stmt_Continue) && (!in_loop || branch.a != 0) do return
+
+	call := checker.semantic_node(view, local.c)
+	if call.kind != .Expr_Call || call.flags != 0 || call.next != parser.NO_NODE ||
+	checker.semantic_token_kind(view, call.token) != .Left_Paren do return
+
+	if scan.declaration != parser.NO_NODE {
+		symbol := checker.semantic_declaration(view, scan.declaration)
+		scan.declaration = parser.NO_NODE
+		if symbol.kind != .Proc || symbol.file_index == checker.NO_FILE || symbol.is_polymorphic || symbol.is_expand do return
+		if scan.action == .Stmt_Return {
+			scan.first_result, scan.result_count = checker.semantic_procedure_results(view, symbol.type_id)
+			if scan.result_count == 0 do return
+		}
+		scan.eligible = true
+	}
+	if !scan.eligible do return
+
+	callee   := checker.semantic_node(view, call.a)
+	selected := checker.semantic_symbol_info(view, checker.semantic_symbol(view, local.c))
+	if selected.kind != .Proc || selected.is_expand do return
+	call_close := checker.semantic_group_close(view, call.token)
+	if call_close <= call.token do return
+	after := call_close + 1
+
+	for checker.semantic_token_kind(view, after) == .Semicolon do after += 1
+
+	if after != guard.token do return
+
+	operand := checker.semantic_type(view, local.c)
+	tuple   := checker.semantic_type_info(view, operand)
+	count   := tuple.field_count if tuple.kind == .Tuple else u32(1)
+	if count == 0 || scan.action == .Stmt_Assign && count != 2 do return
+	name       := local.a
+	previous   := u32(0)
+	expected   := local.token
+	value_type := checker.TYPE_INVALID
+
+	for position in u32(0)..<(count - 1) {
+		entry := checker.semantic_node(view, name)
+		if entry.kind != .Field || entry.token != expected || checker.semantic_token_kind(view, expected + 1) != .Comma do return
+		value_type = checker.semantic_field(view, tuple.first_field + position).type_id
+		kind      := checker.semantic_type_info(view, value_type).kind
+		if checker.semantic_is_untyped(view, value_type) || kind == .Rel_Pointer || kind == .Rel_Slice ||
+		checker.semantic_type(view, name) != value_type do return
+		previous  = expected
+		expected += 2
+		name      = entry.next
+	}
+
+	binding := checker.semantic_node(view, name)
+	if binding.kind != .Field || binding.token != expected || binding.next != parser.NO_NODE ||
+	checker.semantic_token_kind(view, expected + 1) != .Colon_Assign do return
+	call_first := expected + 2
+	if !(callee.kind == .Expr_Ident && callee.token == call_first && call.token == call_first + 1 ||
+		callee.kind == .Expr_Selector && checker.semantic_node_kind(view, callee.a) == .Expr_Ident &&
+		checker.semantic_node(view, callee.a).token == call_first && callee.token == call_first + 2 &&
+		checker.semantic_token_kind(view, call_first + 1) == .Dot && call.token == callee.token + 1) do return
+
+	status      := checker.semantic_symbol(view, name)
+	status_type := checker.semantic_field(view, tuple.first_field + count - 1).type_id if tuple.kind == .Tuple else operand
+	local_status, is_local := checker.semantic_local(view, status)
+	if !is_local || local_status.type_id != status_type || !checker.semantic_is_or_status(view, status_type, is_return = scan.action == .Stmt_Return) do return
+	condition_end, mention := style_or_condition(view, guard.a, guard.token + 1, status, status_type)
+	if condition_end == 0 do return
+	branch_close := checker.semantic_group_close(view, body.token) if braced else u32(0)
+	branch_start := condition_end + 1
+	if checker.semantic_token_kind(view, branch_start) == .Keyword_Do do branch_start += 1
+	body_token := body.token
+	if branch_close == 0 && branch.kind == .Stmt_Assign do body_token = checker.semantic_node(view, branch.a).token
+	if branch_start != body_token do return
+
+	end      := branch.token
+	fallback := ""
+	#partial switch branch.kind {
+	case .Stmt_Return:
+		end = style_or_return_end(view, branch, status, status_type, scan.first_result, scan.result_count)
+	case .Stmt_Assign:
+		value  := checker.semantic_symbol(view, local.a)
+		target := checker.semantic_node(view, branch.a)
+		if checker.semantic_token_kind(view, branch.token) != .Assign || !style_or_status(view, value, branch.a, value_type) ||
+		target.next != parser.NO_NODE || target.token + 1 != branch.token do return
+		end = style_or_fallback_end(view, branch.b, branch.token + 1, value, status, value_type)
+		if end == 0 do return
+		fallback = expression_text(view, branch.token + 1, end)
+	}
+	if end == 0 do return
+	if branch_close != 0 {
+		following := end + 1
+
+		for checker.semantic_token_kind(view, following) == .Semicolon do following += 1
+
+		if following != branch_close do return
+		end = branch_close
+	} else if checker.semantic_token_kind(view, branch_start - 1) != .Keyword_Do {
+		return
+	}
+	if !expression_clear_gaps(view, call_close, end) do return
+
+	// A name in skipped code or inserted source can still bind to the removed declaration.
+	if block_end^ == 0 do block_end^ = checker.semantic_group_close(view, block_start)
+	if block_end^ <= end || len(scan.next_mentions) == 0 && !style_or_index_mentions(scan) do return
+	next := scan.next_mentions[mention]
+
+	for next != 0 && next <= end do next = scan.next_mentions[next]
+
+	if next != 0 && next < block_end^ || scan.next_generated[end] < block_end^ do return
+
+	start  := local.token
+	prefix := ""
+	if previous != 0 {
+		start  = previous + 1
+		prefix = " := "
+		// The first gap starts after the last retained name, before the removed comma.
+		if !expression_clear_gaps(view, previous, call_first) do return
+	} else if !expression_clear_gaps(view, local.token, call_first) {
+		return
+	}
+	replacement, failure := strings.concatenate({prefix, expression_text(view, call_first, call_close), scan.operator, fallback}, scan.batch.scratch)
+	if failure == .None {
+		if previous == 0 {
+			expression_report_tokens(scan.batch, start, end, scan.message, replacement)
+		} else {
+			token := checker.semantic_token(view, previous)
+			last  := checker.semantic_token(view, end)
+			expression_report(scan.batch, token.start + token.length, last.start + last.length, scan.message, replacement)
+		}
+	}
+}

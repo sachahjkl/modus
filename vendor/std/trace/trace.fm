@@ -53,10 +53,10 @@ MAXIMUM_SINKS :: 8
 // One record of a trace.
 Record :: struct {
 	phase:    Phase,
-	kind:     u8,     // the kind of span or event, below MAXIMUM_KINDS, which the program defines
-	thread:   u32,    // the thread of the record, as the program numbers them
+	kind:     u8, // the kind of span or event, below MAXIMUM_KINDS, which the program defines
+	thread:   u32, // the thread of the record, as the program numbers them
 	start:    Tick,
-	duration: Tick,   // a span that ended
+	duration: Tick, // a span that ended
 	fields:   rawptr, // the fields of the kind, which the program defines: valid while a sink reads the record
 }
 
@@ -82,7 +82,7 @@ cycle_clock :: proc() -> Tick {
 
 // Returns a trace with no sink, which reads clock.
 trace_make :: proc(clock: proc() -> Tick) -> Trace {
-	return Trace{clock = clock}
+	return Trace {clock = clock}
 }
 
 // Adds sink to trace. False when trace has MAXIMUM_SINKS sinks.
@@ -90,7 +90,7 @@ trace_add_sink :: proc(trace: ^Trace, sink: Sink) -> bool {
 	if trace.sink_count >= MAXIMUM_SINKS do return false
 	trace.sinks[trace.sink_count] = sink
 	trace.sink_count += 1
-	trace.kinds |= sink.kinds
+	trace.kinds      |= sink.kinds
 	return true
 }
 
@@ -109,7 +109,8 @@ trace_now :: proc(trace: ^Trace) -> Tick {
 trace_record :: proc(trace: ^Trace, record: Record) {
 	if !trace_reads(trace, record.kind) do return
 	recorded := record
-	for index in 0 ..< trace.sink_count {
+
+	for index in 0..<trace.sink_count {
 		sink := trace.sinks[index]
 		if sink.kinds & (u64(1) << record.kind) != 0 do sink.receive(sink.data, &recorded)
 	}
@@ -119,24 +120,24 @@ trace_record :: proc(trace: ^Trace, record: Record) {
 trace_begin :: proc(trace: ^Trace, kind: u8, fields: rawptr, thread: u32 = 0) -> Tick {
 	if !trace_reads(trace, kind) do return trace_now(trace)
 	start := trace_now(trace)
-	trace_record(trace, Record{phase = .Begin, kind = kind, thread = thread, start = start, fields = fields})
+	trace_record(trace, Record {phase = .Begin, kind = kind, thread = thread, start = start, fields = fields})
 	return start
 }
 
 // Records the end of the span of kind that started at start.
 trace_end :: proc(trace: ^Trace, kind: u8, start: Tick, fields: rawptr, thread: u32 = 0) {
 	if !trace_reads(trace, kind) do return
-	trace_record(trace, Record{phase = .End, kind = kind, thread = thread, start = start, duration = trace_now(trace) - start, fields = fields})
+	trace_record(trace, Record {phase = .End, kind = kind, thread = thread, start = start, duration = trace_now(trace) - start, fields = fields})
 }
 
 // Records a whole span of kind after it ended.
 trace_complete :: proc(trace: ^Trace, kind: u8, start: Tick, duration: Tick, fields: rawptr, thread: u32 = 0) {
 	if !trace_reads(trace, kind) do return
-	trace_record(trace, Record{phase = .Complete, kind = kind, thread = thread, start = start, duration = duration, fields = fields})
+	trace_record(trace, Record {phase = .Complete, kind = kind, thread = thread, start = start, duration = duration, fields = fields})
 }
 
 // Records an event of kind now.
 trace_instant :: proc(trace: ^Trace, kind: u8, fields: rawptr, thread: u32 = 0) {
 	if !trace_reads(trace, kind) do return
-	trace_record(trace, Record{phase = .Instant, kind = kind, thread = thread, start = trace_now(trace), fields = fields})
+	trace_record(trace, Record {phase = .Instant, kind = kind, thread = thread, start = trace_now(trace), fields = fields})
 }

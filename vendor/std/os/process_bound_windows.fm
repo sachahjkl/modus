@@ -1,0 +1,78 @@
+#module os
+
+#import "std:memory"
+#import "std:sys/windows"
+
+@(private)
+windows_create_controlled_process :: proc(
+	arena: ^memory.Growing_Arena, desc: Process_Desc, command: windows.wstring, flags: u32,
+	startup: windows.Startup_Info_W, information: ^windows.Process_Information,
+	environment: rawptr, directory: windows.wstring,
+) -> (job: windows.Handle, error: Error) {
+	bound      := desc.kill_tree || desc.kill_with_parent
+	restricted := desc.inherit_file.kind == .Handle || (startup.flags & windows.STARTF_USESTDHANDLES) != 0
+	attribute_count := (1 if bound else 0) + (1 if restricted else 0)
+	size: uint
+	_ = windows.InitializeProcThreadAttributeList(nil, u32(attribute_count), 0, &size)
+	if size == 0 do return nil, windows_error_to_error(windows.last_error())
+	storage, allocated := memory.growing_arena_allocate_bytes(arena, int(size), align_of(rawptr))
+	if !allocated do return nil, .Out_Of_Memory
+	attributes := rawptr(raw_data(storage))
+	if !bool(windows.InitializeProcThreadAttributeList(attributes, u32(attribute_count), 0, &size)) {
+		return nil, windows_error_to_error(windows.last_error())
+	}
+	defer windows.DeleteProcThreadAttributeList(attributes)
+
+	handles: [4]windows.Handle
+	count := 0
+	if restricted {
+		if desc.inherit_file.kind == .Handle {
+			if !windows.handle_valid(desc.inherit_file.handle) do return nil, .Invalid_File
+			handles[count] = desc.inherit_file.handle
+			count         += 1
+		}
+		standard_handles := [3]windows.Handle {startup.std_input, startup.std_output, startup.std_error}
+
+		for handle in standard_handles {
+			if !windows.handle_valid(handle) do continue
+			duplicate := false
+
+			for previous in handles[:count] {
+				if previous == handle do duplicate = true
+			}
+
+			if duplicate do continue
+			handles[count] = handle
+			count         += 1
+		}
+
+		if count > 0 && !bool(windows.UpdateProcThreadAttribute(
+				attributes, 0, windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &handles[0], uint(count * size_of(windows.Handle)), nil, nil,
+			)) do return nil, windows_error_to_error(windows.last_error())
+	}
+
+	job_handle: windows.Handle
+	started := false
+	defer {
+		if !started && windows.handle_valid(job_handle) do _ = windows.file_close(job_handle)
+	}
+	if bound {
+		job_handle = windows.CreateJobObjectW(nil, nil)
+		if !windows.handle_valid(job_handle) do return nil, windows_error_to_error(windows.last_error())
+		limits: windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+		if !bool(windows.SetInformationJobObject(job_handle, windows.JobObjectExtendedLimitInformation, &limits, u32(size_of(type_of(limits))))) {
+			return nil, windows_error_to_error(windows.last_error())
+		}
+		// Add the job during process creation so launcher death cannot leave a child outside it.
+		if !bool(windows.UpdateProcThreadAttribute(
+				attributes, 0, windows.PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, uint(size_of(windows.Handle)), nil, nil,
+			)) do return nil, windows_error_to_error(windows.last_error())
+	}
+
+	extended := windows.STARTUPINFOEXW {startup = startup, attributes = attributes}
+	extended.startup.cb = u32(size_of(windows.STARTUPINFOEXW))
+	started = windows.process_create(nil, command, count > 0, flags | windows.EXTENDED_STARTUPINFO_PRESENT, &extended.startup, information, environment, directory)
+	if !started do return nil, windows_error_to_error(windows.last_error())
+	return job_handle
+}

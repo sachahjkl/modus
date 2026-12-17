@@ -28,7 +28,7 @@
 
 // Non-elidably overwrites every byte of buffer with zero using `#secure` stores.
 wipe :: proc "contextless" (buffer: []u8) {
-	for index in 0 ..< len(buffer) {
+	for index in 0..<len(buffer) {
 		#secure buffer[index] = 0
 	}
 }
@@ -41,14 +41,14 @@ wipe_value :: proc "contextless" (target: ^$T) {
 
 // Branchlessly selects `when_true` if `condition` is true, or `when_false` otherwise.
 constant_time_select_u8 :: proc "contextless" (condition: bool, when_true: u8, when_false: u8) -> u8 {
-	bit := transmute(u8)condition & 1
+	bit  := transmute(u8) condition & 1
 	mask := u8(0) - bit
 	return when_false ~ ((when_true ~ when_false) & mask)
 }
 
 // Branchlessly selects `when_true` if `condition` is true, or `when_false` otherwise.
 constant_time_select_u64 :: proc "contextless" (condition: bool, when_true: u64, when_false: u64) -> u64 {
-	bit := u64(transmute(u8)condition & 1)
+	bit  := u64(transmute(u8) condition & 1)
 	mask := u64(0) - bit
 	return when_false ~ ((when_true ~ when_false) & mask)
 }
@@ -58,8 +58,10 @@ constant_time_select_u64 :: proc "contextless" (condition: bool, when_true: u64,
 constant_time_equal :: proc "contextless" (left: []u8, right: []u8) -> bool {
 	if len(left) != len(right) do return false
 	difference: u8 = 0
-	for index in 0 ..< len(left) {
+
+	for index in 0..<len(left) {
 		difference |= left[index] ~ right[index]
 	}
+
 	return ((u32(difference) - 1) >> 31) != 0
 }

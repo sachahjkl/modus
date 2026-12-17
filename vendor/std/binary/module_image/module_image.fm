@@ -42,24 +42,27 @@ segment_add :: proc(segments: []modus.Segment_Part, count: int, image: []u8, sta
 		data_end := end
 		if trim_tail_zeros && data_end > start {
 			base := raw_data(image)
+
 			for data_end - start >= 64 {
-				words := ([^]u64)(&base[data_end - 64])
+				words    := ([^]u64)(&base[data_end - 64])
 				combined := words[0] | words[1] | words[2] | words[3] | words[4] | words[5] | words[6] | words[7]
 				if combined != 0 do break
 				data_end -= 64
 			}
+
 			for data_end - start >= 8 {
 				if (^u64)(&base[data_end - 8])^ != 0 do break
 				data_end -= 8
 			}
+
 			for data_end > start && image[data_end - 1] == 0 {
 				data_end -= 1
 			}
 		}
-		segments[count] = modus.Segment_Part{
+		segments[count] = modus.Segment_Part {
 			memory_offset = u64(start),
-			memory_size = pages_round(u64(end - start)),
-			flags = flags,
+			memory_size   = pages_round(u64(end - start)),
+			flags         = flags,
 			data = image[start:data_end],
 		}
 		result = count + 1
@@ -72,16 +75,16 @@ segment_add :: proc(segments: []modus.Segment_Part, count: int, image: []u8, sta
 // memory comes from `compiler.bytes_new`.
 parts :: proc(w: compiler.Workspace, entry_name: string, about: string) -> modus.Module_Parts {
 	allocator := image.compiler_bytes_allocator()
-	entry := compiler.procedure_place(w, entry_name)
+	entry     := compiler.procedure_place(w, entry_name)
 	assert(entry >= 0)
 	program, program_ok := image.from_workspace(w)
 	assert(program_ok)
 	exports := ([^]modus.Export_Part)(raw_data(compiler.bytes_new(size_of(modus.Export_Part))))[:1]
-	exports[0] = modus.Export_Part{
-		name = modus.ENTRY_EXPORT_NAME,
+	exports[0] = modus.Export_Part {
+		name        = modus.ENTRY_EXPORT_NAME,
 		code_offset = u64(entry),
-		about = about,
-		result = .Integer,
+		about       = about,
+		result      = .Integer,
 	}
 	// If the module references `std:sys/linux`'s `linux_slots`, emit the
 	// `.Imports` and `.Import_Slots` records for all 24 Linux syscall slots.
@@ -89,14 +92,15 @@ parts :: proc(w: compiler.Workspace, entry_name: string, about: string) -> modus
 	slots_slice: []modus.Import_Slot
 	slots_place := compiler.global_place(w, "linux_slots")
 	if slots_place >= 0 {
-		imports_slice = ([^][modus.HASH_SIZE]u8)(raw_data(compiler.bytes_new(modus.HASH_SIZE)))[:1]
+		imports_slice    = ([^][modus.HASH_SIZE]u8)(raw_data(compiler.bytes_new(modus.HASH_SIZE)))[:1]
 		imports_slice[0] = linux.IMPORT_HASH
-		slots_slice = ([^]modus.Import_Slot)(raw_data(compiler.bytes_new(linux.EXPORT_COUNT * size_of(modus.Import_Slot))))[:linux.EXPORT_COUNT]
-		for index in 0 ..< linux.EXPORT_COUNT {
-			slots_slice[index] = modus.Import_Slot{
+		slots_slice      = ([^]modus.Import_Slot)(raw_data(compiler.bytes_new(linux.EXPORT_COUNT * size_of(modus.Import_Slot))))[:linux.EXPORT_COUNT]
+
+		for index in 0..<linux.EXPORT_COUNT {
+			slots_slice[index] = modus.Import_Slot {
 				memory_offset = u64(slots_place + index * 8),
-				import_index = 1,
-				export_index = u32(index + 1),
+				import_index  = 1,
+				export_index  = u32(index + 1),
 			}
 		}
 	}
@@ -112,7 +116,7 @@ write :: proc(w: compiler.Workspace, entry_name: string, about: string) -> (file
 	size: u64
 	size, refusal = modus.file_size_needed(module_parts)
 	if refusal.refusal == .None {
-		file = compiler.bytes_new(int(size))
+		file       = compiler.bytes_new(int(size))
 		_, refusal = modus.write(module_parts, file)
 	}
 	return file, refusal
@@ -123,18 +127,20 @@ write :: proc(w: compiler.Workspace, entry_name: string, about: string) -> (file
 // take memory of `allocator`.
 image_parts :: proc(program: image.Image, exports: []modus.Export_Part, imports: [][modus.HASH_SIZE]u8, import_slots: []modus.Import_Slot, about: string, category: modus.Module_Category, has_floor: bool, allocator: Allocator, location := #caller_location) -> (parts: modus.Module_Parts, ok: bool) {
 	segments, segments_error := memory.make_slice(modus.Segment_Part, 3, allocator, location)
-	rebases, rebases_error := memory.make_slice(u64, len(program.rebases), allocator, location)
+	rebases, rebases_error   := memory.make_slice(u64, len(program.rebases), allocator, location)
 	if segments_error != .None || rebases_error != .None do return {}, false
 	// The code runs; the constant data holds the rebases that point into the image, so the loader writes it once: the
 	// writer removes Write and Read_Only_After_Load when no rebase is there. The data is written.
-	end := program.data_start + program.data_size
+	end   := program.data_start + program.data_size
 	count := 0
-	count = segment_add(segments, count, program.bytes, 0, program.rodata_start, {.Read, .Execute})
-	count = segment_add(segments, count, program.bytes, program.rodata_start, program.data_start, {.Read, .Write, .Read_Only_After_Load})
-	count = segment_add(segments, count, program.bytes, program.data_start, end, {.Read, .Write}, true)
+	count  = segment_add(segments, count, program.bytes, 0, program.rodata_start, {.Read, .Execute})
+	count  = segment_add(segments, count, program.bytes, program.rodata_start, program.data_start, {.Read, .Write, .Read_Only_After_Load})
+	count  = segment_add(segments, count, program.bytes, program.data_start, end, {.Read, .Write}, true)
+
 	for place, index in program.rebases do rebases[index] = u64(place)
+
 	memory_pages := pages_round(u64(end)) / modus.PAGE_SIZE
-	parts = modus.Module_Parts{
+	parts = modus.Module_Parts {
 		segments     = segments[:count],
 		exports      = exports,
 		imports      = imports,
@@ -144,7 +150,7 @@ image_parts :: proc(program: image.Image, exports: []modus.Export_Part, imports:
 		category     = category,
 		has_floor    = has_floor,
 	}
-	if has_floor do parts.floor = {pages = memory_pages + STACK_PAGES, processes = 1, threads = 1}
+	if has_floor do parts.floor = { pages = memory_pages + STACK_PAGES, processes = 1, threads = 1 }
 	return parts, true
 }
 
@@ -154,33 +160,37 @@ image_parts :: proc(program: image.Image, exports: []modus.Export_Part, imports:
 // file is written.
 module_file :: proc(program: image.Image, about: string, allocator: Allocator, location := #caller_location) -> (file: []u8, refusal: modus.Refusal_Record) {
 	exports, exports_error := memory.make_slice(modus.Export_Part, len(program.exports), allocator, location)
-	if exports_error != .None do return nil, {refusal = .Output_Too_Small}
+	if exports_error != .None do return nil, { refusal = .Output_Too_Small }
 	has_entry := false
+
 	for export, index in program.exports {
 		count := min(len(export.parameters), modus.PARAMETER_CAPACITY)
 		types, types_error := memory.make_slice(modus.Type, count, allocator, location)
 		names, names_error := memory.make_slice(string, count, allocator, location)
-		if types_error != .None || names_error != .None do return nil, {refusal = .Output_Too_Small}
-		for parameter in 0 ..< count {
+		if types_error != .None || names_error != .None do return nil, { refusal = .Output_Too_Small }
+
+		for parameter in 0..<count {
 			types[parameter] = .Integer
 			names[parameter] = export.parameters[parameter] if len(export.parameters[parameter]) > 0 else "arg"
 		}
-		exports[index] = modus.Export_Part{
-			name            = export.name,
-			code_offset     = u64(export.place),
-			parameters      = types,
+
+		exports[index] = modus.Export_Part {
+			name        = export.name,
+			code_offset = u64(export.place),
+			parameters  = types,
 			parameter_names = names,
-			result          = .Integer if export.has_result else .None,
+			result = .Integer if export.has_result else .None,
 		}
 		if export.name == modus.ENTRY_EXPORT_NAME do has_entry = true
 	}
+
 	parts, parts_ok := image_parts(program, exports, nil, nil, about, .Test if has_entry else .Library, has_entry, allocator, location)
-	if !parts_ok do return nil, {refusal = .Output_Too_Small}
+	if !parts_ok do return nil, { refusal = .Output_Too_Small }
 	size: u64
 	size, refusal = modus.file_size_needed(parts)
 	if refusal.refusal != .None do return nil, refusal
 	bytes, bytes_error := memory.make_slice(u8, int(size), allocator, location)
-	if bytes_error != .None do return nil, {refusal = .Output_Too_Small, value = size}
+	if bytes_error != .None do return nil, { refusal = .Output_Too_Small, value = size }
 	_, refusal = modus.write(parts, bytes)
 	return bytes, refusal
 }
@@ -195,18 +205,21 @@ DEBUG_VERSION :: 1
 // the line and the column), then the strings. Nil when `program` has no debug data.
 debug_file :: proc(program: image.Image, allocator: Allocator, location := #caller_location) -> []u8 {
 	procedure_count := 0
-	strings_size := 1 // offset 0 is the empty string
+	strings_size    := 1 // offset 0 is the empty string
+
 	for file in program.files do strings_size += len(file) + 1
+
 	for procedure in program.procedures {
 		if procedure.size <= 0 || procedure.foreign do continue
 		procedure_count += 1
-		strings_size += len(procedure.name) + 1
+		strings_size    += len(procedure.name) + 1
 	}
+
 	size := 24 + 8 * len(program.files) + 24 * procedure_count + 16 * len(program.lines) + strings_size
 	bytes, bytes_error := memory.make_slice(u8, size, allocator, location)
 	if bytes_error != .None do return nil
 	put :: proc(bytes: []u8, at: int, value: int) {
-		for index in 0 ..< 4 do bytes[at + index] = u8(value >> uint(8 * index))
+		for index in 0..<4 do bytes[at + index] = u8(value >> uint(8 * index))
 	}
 	bytes[0], bytes[1], bytes[2], bytes[3] = 'F', 'M', 'D', 'B'
 	put(bytes, 4, DEBUG_VERSION)
@@ -214,16 +227,18 @@ debug_file :: proc(program: image.Image, allocator: Allocator, location := #call
 	put(bytes, 12, procedure_count)
 	put(bytes, 16, len(program.lines))
 	put(bytes, 20, strings_size)
-	strings_at := size - strings_size
+	strings_at    := size - strings_size
 	string_cursor := 1
-	cursor := 24
+	cursor        := 24
+
 	for file in program.files {
 		put(bytes, cursor, string_cursor)
 		put(bytes, cursor + 4, len(file))
 		copy(bytes[strings_at + string_cursor:], file)
 		string_cursor += len(file) + 1
-		cursor += 8
+		cursor        += 8
 	}
+
 	for procedure in program.procedures {
 		if procedure.size <= 0 || procedure.foreign do continue
 		put(bytes, cursor, string_cursor)
@@ -234,8 +249,9 @@ debug_file :: proc(program: image.Image, allocator: Allocator, location := #call
 		put(bytes, cursor + 20, procedure.line)
 		copy(bytes[strings_at + string_cursor:], procedure.name)
 		string_cursor += len(procedure.name) + 1
-		cursor += 24
+		cursor        += 24
 	}
+
 	for row in program.lines {
 		put(bytes, cursor, row.place)
 		put(bytes, cursor + 4, row.file)
@@ -243,5 +259,6 @@ debug_file :: proc(program: image.Image, allocator: Allocator, location := #call
 		put(bytes, cursor + 12, row.column)
 		cursor += 16
 	}
+
 	return bytes
 }

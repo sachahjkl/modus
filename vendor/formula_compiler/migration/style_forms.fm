@@ -1,0 +1,273 @@
+#module migration
+
+#import "../checker"
+#import "std:lang/parser"
+#import "std:strings"
+
+@(private = "file")
+style_enum_kinds := [6]parser.Node_Kind {.Decl_Var, .Decl_Proc, .Stmt_Var_Decl, .Stmt_Assign, .Expr_Binary, .Expr_Call}
+
+@(private = "file")
+style_inferred_type_kinds := [2]parser.Node_Kind {.Decl_Var, .Stmt_Var_Decl}
+
+@(private = "file")
+style_do_kinds := [1]parser.Node_Kind {.Stmt_If}
+
+@(private = "file")
+style_form_catalog := [3]checker.Rule {
+	{id = "A3008", name = "prefer-implicit-enum", trigger = {kinds = style_enum_kinds[:]}, check = check_implicit_enum},
+	{id = "A3009", name = "prefer-inferred-type", trigger = {kinds = style_inferred_type_kinds[:]}, check = check_inferred_type},
+	{id = "A3010", name = "prefer-do", trigger = {kinds = style_do_kinds[:]}, check = check_do},
+}
+
+style_form_rules :: proc() -> []checker.Rule {
+	return style_form_catalog[:]
+}
+
+@(private = "file")
+style_enum_candidate :: proc(view: checker.Semantic_View, index: u32, item: parser.Ast_Node) -> bool #expand {
+	// Enum qualifiers have no value type. Imported constants have a symbol.
+	return item.kind == .Expr_Selector && item.flags == 0 && item.a != parser.NO_NODE &&
+	checker.semantic_type(view, item.a) == checker.TYPE_INVALID && checker.semantic_symbol(view, index) == 0
+}
+
+@(private = "file")
+style_enum_member :: proc(batch: ^checker.Batch, index: u32, item: parser.Ast_Node, expected: checker.Type_Id) {
+	view := batch.view
+	if checker.semantic_type(view, index) != expected ||
+	!checker.semantic_names_enum(view, item.a, expected) do return
+	base  := checker.semantic_node(view, item.a)
+	first := base.token
+	if base.kind == .Expr_Selector && base.a != parser.NO_NODE {
+		module := checker.semantic_node(view, base.a)
+		if module.kind != .Expr_Ident || base.flags != 0 || module.token + 2 != base.token ||
+		checker.semantic_token_kind(view, module.token + 1) != .Dot do return
+		first = module.token
+	} else if base.kind != .Expr_Ident {
+		return
+	}
+	if first == 0 || base.token + 2 != item.token || checker.semantic_token_kind(view, item.token - 1) != .Dot ||
+	!expression_clear_gaps(view, first, item.token, horizontal = true) do return
+	expression_report(batch, checker.semantic_token(view, first).start, checker.semantic_token(view, item.token).start,
+		"the expected enum type supplies the qualifier", ".")
+}
+
+@(private = "file")
+style_enum_call :: proc(batch: ^checker.Batch, node: u32, call: parser.Ast_Node) {
+	view  := batch.view
+	named := checker.semantic_symbol(view, call.a)
+	if named == 0 || named != checker.semantic_symbol(view, node) do return
+	symbol := checker.semantic_symbol_info(view, named)
+	if symbol.kind != .Proc || symbol.is_polymorphic || symbol.is_expand || symbol.removed || symbol.comptime_arg_mask != 0 do return
+	signature := checker.semantic_type_info(view, symbol.type_id)
+	if signature.kind != .Proc || signature.is_c_vararg do return
+	_, variadic := checker.semantic_variadic(view, symbol.type_id)
+	if variadic do return
+	position := u32(0)
+	argument := call.b
+
+	for argument != parser.NO_NODE {
+		actual := checker.semantic_node(view, argument)
+		// Named arguments and tuple forwarding use a different parameter mapping.
+		if actual.kind == .Field_Init || position >= signature.field_count ||
+		checker.semantic_type_info(view, checker.semantic_type(view, argument)).kind == .Tuple do return
+		if style_enum_candidate(view, argument, actual) {
+			parameter := checker.semantic_field(view, signature.first_field + position)
+			style_enum_member(batch, argument, actual, parameter.type_id)
+		}
+		argument  = actual.next
+		position += 1
+	}
+}
+
+@(private = "file")
+style_enum_returns :: proc(batch: ^checker.Batch, first: u32, expected: checker.Type_Id, depth: u32) {
+	if depth == checker.CHECK_RECURSION_DEPTH do return
+	view := batch.view
+
+	node := first
+
+	for node != parser.NO_NODE {
+		entry := checker.semantic_node(view, node)
+		node   = entry.next
+		// Follow statement lists only. A procedure literal or a compile-time
+		// expression in a statement does not inherit these result types.
+		#partial switch entry.kind {
+		case .Stmt_Block:
+			if entry.flags == 0 do style_enum_returns(batch, entry.a, expected, depth + 1)
+		case .Stmt_If, .If_Clause:
+			style_enum_returns(batch, entry.b, expected, depth + 1)
+			style_enum_returns(batch, entry.c, expected, depth + 1)
+		case .Stmt_Return:
+			if entry.a == parser.NO_NODE do continue
+			item := checker.semantic_node(view, entry.a)
+			if item.next == parser.NO_NODE && style_enum_candidate(view, entry.a, item) {
+				style_enum_member(batch, entry.a, item, expected)
+			}
+		}
+	}
+}
+
+@(private = "file")
+check_implicit_enum :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for index in batch.nodes {
+		entry := checker.semantic_node(view, index)
+		#partial switch entry.kind {
+		case .Decl_Var:
+			if entry.flags != 0 || entry.a == parser.NO_NODE || entry.b == parser.NO_NODE do continue
+			item := checker.semantic_node(view, entry.b)
+			if !style_enum_candidate(view, entry.b, item) do continue
+			declaration := checker.semantic_declaration(view, index)
+			style_enum_member(batch, entry.b, item, declaration.type_id)
+		case .Decl_Proc:
+			if entry.b == parser.NO_NODE || entry.c == parser.NO_NODE do continue
+			declaration := checker.semantic_declaration(view, index)
+			if declaration.kind != .Proc || declaration.is_polymorphic || declaration.is_expand || declaration.removed do continue
+			expected := checker.semantic_single_result(view, declaration.type_id)
+			if checker.semantic_type_info(view, expected).kind == .Enum {
+				style_enum_returns(batch, entry.c, expected, 0)
+			}
+		case .Stmt_Var_Decl:
+			if entry.flags != 0 || entry.a == parser.NO_NODE || entry.b == parser.NO_NODE || entry.c == parser.NO_NODE do continue
+			item := checker.semantic_node(view, entry.c)
+			if style_enum_candidate(view, entry.c, item) && checker.semantic_node_next(view, entry.a) == parser.NO_NODE {
+				style_enum_member(batch, entry.c, item, checker.semantic_type(view, index))
+			}
+		case .Stmt_Assign:
+			if entry.flags != 0 || entry.a == parser.NO_NODE || entry.b == parser.NO_NODE do continue
+			item := checker.semantic_node(view, entry.b)
+			if style_enum_candidate(view, entry.b, item) && checker.semantic_token_kind(view, entry.token) == .Assign &&
+			checker.semantic_node_next(view, entry.a) == parser.NO_NODE {
+				style_enum_member(batch, entry.b, item, checker.semantic_type(view, entry.a))
+			}
+		case .Expr_Binary:
+			operator := checker.semantic_token_kind(view, entry.token)
+			if operator != .Equal_Equal && operator != .Bang_Equal && operator != .Less && operator != .Less_Equal &&
+			operator != .Greater && operator != .Greater_Equal do continue
+			right := checker.semantic_node(view, entry.b)
+			if style_enum_candidate(view, entry.b, right) {
+				left := checker.semantic_node(view, entry.a)
+				// Shorthand on the left already depends on the type on the right.
+				if left.kind == .Expr_Selector && left.a == parser.NO_NODE do continue
+				style_enum_member(batch, entry.b, right, checker.semantic_type(view, entry.a))
+			} else if right.kind == .Expr_Ident {
+				// Moving contextual checking to the left is safe only when the
+				// right operand keeps its type without that context.
+				left := checker.semantic_node(view, entry.a)
+				if style_enum_candidate(view, entry.a, left) {
+					style_enum_member(batch, entry.a, left, style_inferred_type(view, entry.b))
+				}
+			}
+		case .Expr_Call:
+			if entry.a == parser.NO_NODE || entry.flags != 0 do continue
+			// The callee and parameter mapping matter only if an argument qualifies.
+			argument := entry.b
+
+			for argument != parser.NO_NODE {
+				item := checker.semantic_node(view, argument)
+				if item.kind == .Field_Init do break
+				if style_enum_candidate(view, argument, item) {
+					style_enum_call(batch, index, entry)
+					break
+				}
+				argument = item.next
+			}
+		}
+	}
+}
+
+// Only these forms have a type independent of the declaration's expected type.
+@(private = "file")
+style_inferred_type :: proc(view: checker.Semantic_View, value: u32) -> checker.Type_Id {
+	entry := checker.semantic_node(view, value)
+	#partial switch entry.kind {
+	case .Expr_Int, .Expr_Char: return checker.TYPE_INT
+	case .Expr_Float: return checker.TYPE_F64
+	case .Expr_Bool: return checker.TYPE_BOOL
+	case .Expr_String: return checker.TYPE_STRING
+	case .Expr_Ident:
+		symbol       := checker.semantic_symbol(view, value)
+		local, found := checker.semantic_local(view, symbol)
+		info         := checker.semantic_symbol_info(view, symbol)
+		type         := local.type_id if found else (info.type_id if info.kind == .Global else checker.TYPE_INVALID)
+		kind         := checker.semantic_type_info(view, type).kind
+		// Inference converts relative places to absolute pointers or slices.
+		if type != checker.TYPE_INVALID && !checker.semantic_is_untyped(view, type) &&
+		kind != .Rel_Pointer && kind != .Rel_Slice do return type
+	}
+	return checker.TYPE_INVALID
+}
+
+@(private = "file")
+check_inferred_type :: proc(batch: ^checker.Batch) {
+	view := batch.view
+
+	for index in batch.nodes {
+		entry := checker.semantic_node(view, index)
+		if entry.flags != 0 || entry.a == parser.NO_NODE || entry.b == parser.NO_NODE do continue
+		name     := entry.token
+		declared := entry.a
+		value    := entry.b
+		type     := checker.semantic_type(view, index)
+		if entry.kind == .Decl_Var {
+			declaration := checker.semantic_declaration(view, index)
+			if declaration.kind != .Global || name == 0 || checker.semantic_token_kind(view, name - 1) == .Comma do continue
+			type = declaration.type_id
+		} else {
+			binding := checker.semantic_node(view, entry.a)
+			if binding.next != parser.NO_NODE || entry.c == parser.NO_NODE do continue
+			name     = binding.token
+			declared = entry.b
+			value    = entry.c
+		}
+		if checker.semantic_node_next(view, value) != parser.NO_NODE || type == checker.TYPE_INVALID ||
+		type != style_inferred_type(view, value) || type != checker.semantic_type(view, value) do continue
+		type_token := checker.semantic_node(view, declared).token
+		// A single type name cannot hide another expression or a declaration.
+		if checker.semantic_node_kind(view, declared) != .Type_Named || type_token != name + 2 ||
+		checker.semantic_token_kind(view, name + 1) != .Colon || checker.semantic_token_kind(view, type_token) != .Identifier ||
+		checker.semantic_token_kind(view, type_token + 1) != .Assign ||
+		!expression_clear_gaps(view, name, type_token + 2, horizontal = true) do continue
+		before := checker.semantic_token(view, name)
+		after  := checker.semantic_token(view, type_token + 2)
+		expression_report(batch, before.start + before.length, after.start, "the initializer already determines the variable type", " := ")
+	}
+}
+
+@(private = "file")
+check_do :: proc(batch: ^checker.Batch) {
+	view   := batch.view
+	source := checker.semantic_source(view)
+
+	for index in batch.nodes {
+		entry := checker.semantic_node(view, index)
+		if entry.flags != 0 || entry.c != parser.NO_NODE || entry.d != parser.NO_NODE ||
+		checker.semantic_type(view, entry.a) == checker.TYPE_INVALID do continue
+		block := checker.semantic_node(view, entry.b)
+		if block.kind != .Stmt_Block || block.flags != 0 || block.a == parser.NO_NODE ||
+		checker.semantic_token_kind(view, block.token) != .Left_Brace || block.token <= entry.token + 1 ||
+		checker.semantic_token_kind(view, block.token - 1) == .Keyword_Do do continue
+		statement := checker.semantic_node(view, block.a)
+		// These exits introduce no bindings or cleanup in the removed block.
+		if statement.next != parser.NO_NODE || statement.token != block.token + 1 ||
+		(statement.kind != .Stmt_Return && statement.kind != .Stmt_Break && statement.kind != .Stmt_Continue) do continue
+		open  := checker.semantic_token(view, block.token)
+		start := checker.semantic_token(view, entry.token).start
+		if open.start - start > 80 || strings.contains_byte(source[start:open.start], '\n') do continue
+		close := checker.semantic_group_close(view, block.token)
+		if close <= statement.token || !expression_clear_gaps(view, block.token - 1, statement.token) do continue
+		last := close - 1
+		if checker.semantic_token_kind(view, last) == .Semicolon do last -= 1
+		if last < statement.token || checker.semantic_token_kind(view, last) == .Semicolon ||
+		!expression_clear_gaps(view, last, close) do continue
+		body   := expression_text(view, statement.token, last)
+		before := checker.semantic_token(view, block.token - 1)
+		if len(body) > 40 || int(before.start + before.length - start) + len(body) + len(" do ") > 80 ||
+		strings.contains_byte(body, '\n') do continue
+		replacement := strings.concatenate({" do ", body}, batch.scratch) or_continue
+		end         := checker.semantic_token(view, close)
+		expression_report(batch, before.start + before.length, end.start + end.length, "use do for this short branch", replacement)
+	}
+}

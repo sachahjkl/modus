@@ -33,14 +33,15 @@ chacha_quarter_round :: #force_inline proc "contextless" (s: ^[16]u32, a, b, c, 
 
 @(private = "file")
 chacha20_block :: proc "contextless" (key: ^[8]u32, counter: u64, nonce: u64) -> [64]u8 {
-	init := [16]u32{
+	init := [16]u32 {
 		0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
 		key[0], key[1], key[2], key[3],
 		key[4], key[5], key[6], key[7],
 		u32(counter), u32(counter >> 32), u32(nonce), u32(nonce >> 32),
 	}
 	x := init
-	for _ in 0 ..< 10 {
+
+	for _ in 0..<10 {
 		chacha_quarter_round(&x, 0, 4, 8, 12)
 		chacha_quarter_round(&x, 1, 5, 9, 13)
 		chacha_quarter_round(&x, 2, 6, 10, 14)
@@ -50,10 +51,12 @@ chacha20_block :: proc "contextless" (key: ^[8]u32, counter: u64, nonce: u64) ->
 		chacha_quarter_round(&x, 2, 7, 8, 13)
 		chacha_quarter_round(&x, 3, 4, 9, 14)
 	}
-	for i in 0 ..< 16 {
+
+	for i in 0..<16 {
 		x[i] += init[i]
 	}
-	out := transmute([64]u8)x
+
+	out := transmute([64]u8) x
 	#secure x = {}
 	#secure init = {}
 	return out
@@ -64,12 +67,13 @@ modus_rng_ensure_seeded :: proc "contextless" () -> bool {
 	state := modus_rng_state.load(.Acquire)
 	if state == 2 do return true
 	if state == 3 do return false
+
 	for {
 		old, swapped := modus_rng_state.compare_exchange(0, 1, .Acquire, .Relaxed)
 		if swapped {
 			seed, ok := modus.take_process_seed()
 			if ok {
-				modus_rng_key = transmute([8]u32)seed
+				modus_rng_key = transmute([8]u32) seed
 				#secure seed = {}
 				modus_rng_state.store(2, .Release)
 				return true
@@ -89,19 +93,23 @@ rand_bytes :: proc "contextless" (dst: []u8) {
 	if len(dst) == 0 do return
 	#if target.OS == .Modus {
 		if modus_rng_ensure_seeded() {
-			nonce := u64(intrinsics.read_cycle_counter())
+			nonce  := u64(intrinsics.read_cycle_counter())
 			offset := 0
+
 			for offset < len(dst) {
-				ctr := modus_rng_counter.add(1, .Relaxed) + 1
-				block := chacha20_block(&modus_rng_key, ctr, nonce)
+				ctr       := modus_rng_counter.add(1, .Relaxed) + 1
+				block     := chacha20_block(&modus_rng_key, ctr, nonce)
 				remaining := len(dst) - offset
-				take := remaining if remaining < 64 else 64
-				for i in 0 ..< take {
+				take      := remaining if remaining < 64 else 64
+
+				for i in 0..<take {
 					dst[offset + i] = block[i]
 				}
+
 				#secure block = {}
 				offset += take
 			}
+
 			return
 		}
 	}

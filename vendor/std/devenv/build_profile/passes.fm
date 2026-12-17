@@ -1,0 +1,27 @@
+#module build_profile
+
+Pass_Change :: enum { Unchanged, Changed, Unavailable }
+
+// Compare the printed IR exactly. Equal row counts alone say nothing about the changes.
+compare_pass_ir :: proc(before, after: Code_Text) -> Pass_Change {
+	if len(before.lines) == 0 || len(after.lines) == 0 do return .Unavailable
+	if len(before.lines) != len(after.lines) do return .Changed
+
+	for line, index in before.lines {
+		if line.text != after.lines[index].text do return .Changed
+	}
+
+	return .Unchanged
+}
+
+Register_Range :: struct {
+	start, end: u32,
+}
+
+// Scale an allocator interval to a visible track. The end is exclusive.
+register_range_pixels :: proc(range: Register_Range, extent: u32, width: int) -> (start, end: int) {
+	if width <= 0 || range.end <= range.start || range.start >= extent do return 0, 0
+	start = int(u128(range.start) * u128(width) / u128(extent))
+	end   = int(u128(min(range.end, extent)) * u128(width) / u128(extent))
+	return start, max(start + 1, end)
+}

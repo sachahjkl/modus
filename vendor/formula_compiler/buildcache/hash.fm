@@ -1,0 +1,125 @@
+#module buildcache
+
+#import "base:intrinsics"
+#import "std:memory"
+
+Cache_Hash :: struct {
+	lo: u64,
+	hi: u64,
+}
+
+CACHE_HASH_SEED_LO :: u64(0xcbf29ce484222325)
+CACHE_HASH_SEED_HI :: u64(0x84222325cbf29ce4)
+CACHE_HASH_PRIME_1 :: u64(0x9e3779b185ebca87)
+CACHE_HASH_PRIME_2 :: u64(0xc2b2ae3d27d4eb4f)
+CACHE_HASH_OFFSET_1 :: u64(0x517cc1b727220a95)
+CACHE_HASH_OFFSET_2 :: u64(0x9e3779b97f4a7c15)
+CACHE_HASH_SHIFT_LO :: 29
+CACHE_HASH_SHIFT_HI :: 31
+CACHE_HASH_BLOCK_SHIFT_LO :: 27
+MURMUR3_MIX_1 :: u64(0xff51afd7ed558ccd)
+MURMUR3_MIX_2 :: u64(0xc4ceb9fe1a85ec53)
+MURMUR3_SHIFT :: 33
+CACHE_HEX_HALF_LEN :: 16
+CACHE_HEX_LEN :: 32
+CACHE_HEX_TOP_SHIFT :: 60
+
+cache_hash_init :: proc() -> Cache_Hash {
+	return Cache_Hash {lo = CACHE_HASH_SEED_LO, hi = CACHE_HASH_SEED_HI}
+}
+
+cache_hash_u64 :: proc(h: ^Cache_Hash, v: u64) #no_bounds_check {
+	a   := (h.lo ~ v) * CACHE_HASH_PRIME_1
+	b   := (h.hi ~ (v + CACHE_HASH_OFFSET_1)) * CACHE_HASH_PRIME_2
+	h.lo = a ~ (b >> CACHE_HASH_SHIFT_LO)
+	h.hi = b ~ (a >> CACHE_HASH_SHIFT_HI)
+}
+
+@(private = "file")
+cache_hash_block :: proc(lo, hi: u64, data: [^]u8) -> (u64, u64) {
+	first  := intrinsics.unaligned_load((^u64)(&data[0]))
+	second := intrinsics.unaligned_load((^u64)(&data[8]))
+	left   := (lo ~ first) * CACHE_HASH_PRIME_1
+	right  := (hi ~ second) * CACHE_HASH_PRIME_2
+	left   ~= right >> CACHE_HASH_BLOCK_SHIFT_LO
+	return left, right ~ (left >> CACHE_HASH_SHIFT_HI)
+}
+
+cache_hash_bytes :: proc(h: ^Cache_Hash, data: []u8) #no_bounds_check {
+	n := len(data)
+	cache_hash_u64(h, u64(n))
+	lo := h.lo
+	hi := h.hi
+	i  := 0
+
+	for n - i >= 64 {
+		block := ([^]u8)(&data[i])
+		lo, hi = cache_hash_block(lo, hi, block)
+		lo, hi = cache_hash_block(lo, hi, &block[16])
+		lo, hi = cache_hash_block(lo, hi, &block[32])
+		lo, hi = cache_hash_block(lo, hi, &block[48])
+		i     += 64
+	}
+
+	for n - i >= 16 {
+		lo, hi = cache_hash_block(lo, hi, &data[i])
+		i     += 16
+	}
+
+	for i + 8 <= n {
+		w0 := intrinsics.unaligned_load((^u64)(&data[i]))
+		lo  = (lo ~ w0) * CACHE_HASH_PRIME_1
+		hi  = (hi ~ (w0 + CACHE_HASH_OFFSET_2)) * CACHE_HASH_PRIME_2
+		i  += 8
+	}
+
+	if i < n {
+		tail  := u64(0)
+		shift := u64(0)
+
+		for i < n {
+			tail  |= u64(data[i]) << shift
+			shift += 8
+			i     += 1
+		}
+
+		lo = (lo ~ tail) * CACHE_HASH_PRIME_1
+		hi = (hi ~ (tail + CACHE_HASH_OFFSET_1)) * CACHE_HASH_PRIME_2
+	}
+	h.lo = lo ~ (hi >> CACHE_HASH_SHIFT_LO)
+	h.hi = hi ~ (lo >> CACHE_HASH_SHIFT_HI)
+}
+
+cache_hash_string :: proc(h: ^Cache_Hash, s: string) {
+	cache_hash_bytes(h, transmute([]u8) s)
+}
+
+cache_hash_hex :: proc(arena: ^memory.Arena, h_in: Cache_Hash) -> string {
+	// Final avalanche before hex formatting.
+	lo := h_in.lo
+	hi := h_in.hi
+	lo ~= lo >> MURMUR3_SHIFT
+	lo *= MURMUR3_MIX_1
+	lo ~= lo >> MURMUR3_SHIFT
+	lo *= MURMUR3_MIX_2
+	lo ~= lo >> MURMUR3_SHIFT
+	hi ~= hi >> MURMUR3_SHIFT
+	hi *= MURMUR3_MIX_1
+	hi ~= hi >> MURMUR3_SHIFT
+	hi *= MURMUR3_MIX_2
+	hi ~= hi >> MURMUR3_SHIFT
+
+	buf, ok := memory.arena_allocate_bytes_uninitialized(arena, CACHE_HEX_LEN, 1)
+	if !ok do return ""
+	digits := transmute([]u8)(string("0123456789abcdef"))
+
+	for i in 0..<CACHE_HEX_HALF_LEN {
+		buf[i] = digits[int((lo >> u64(CACHE_HEX_TOP_SHIFT - i * 4)) & 0xF)]
+	}
+
+	for i in 0..<CACHE_HEX_HALF_LEN {
+		buf[CACHE_HEX_HALF_LEN + i] = digits[int((hi >> u64(CACHE_HEX_TOP_SHIFT - i * 4)) & 0xF)]
+	}
+
+	return transmute(string)(buf[:CACHE_HEX_LEN])
+}

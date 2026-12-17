@@ -1,0 +1,37 @@
+#module build_profile
+
+// Indices refer to the input slice. Equal sizes keep their original order.
+// Buckets cover 1..63 bytes, then powers of two up to 4096 and above.
+Procedure_Summary :: struct {
+	largest:       [16]int,
+	largest_count: int,
+	size_buckets:  [8]int,
+}
+
+// Accepts compiler procedures or records with size and is_foreign fields.
+// No sort or allocation is necessary for the fixed set of largest entries.
+procedure_summary :: proc(procedures: [] $T) -> (summary: Procedure_Summary) {
+	for procedure, index in procedures {
+		if procedure.is_foreign || procedure.size <= 0 do continue
+		bucket, threshold := 0, 64
+
+		for bucket + 1 < len(summary.size_buckets) && procedure.size >= threshold {
+			bucket    += 1
+			threshold *= 2
+		}
+
+		summary.size_buckets[bucket] += 1
+		position := summary.largest_count
+
+		for position > 0 && procedures[summary.largest[position - 1]].size < procedure.size {
+			if position < len(summary.largest) do summary.largest[position] = summary.largest[position - 1]
+			position -= 1
+		}
+
+		if position >= len(summary.largest) do continue
+		summary.largest[position] = index
+		summary.largest_count     = min(len(summary.largest), summary.largest_count + 1)
+	}
+
+	return
+}

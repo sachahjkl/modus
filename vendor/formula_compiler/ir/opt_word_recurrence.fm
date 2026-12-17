@@ -1,0 +1,612 @@
+#module ir
+
+#import "../backend"
+#import "std:memory"
+
+WORD_PACK_LIMIT :: 128
+WORD_PACK_DEPTH :: 48
+WORD_PACK_IDENTITY :: u8(0xe4)
+WORD_USED_IN_EXIT :: u8(1)
+WORD_USED_AFTER_EXIT :: u8(2)
+
+Word_Pack_Kind :: enum u8 { Input, Phi, Binary, Rotate, Permute }
+
+Word_Pack :: struct {
+	kind:        Word_Pack_Kind,
+	lanes:       [4]Value_Id,
+	left, right: u32,
+	control:     u8,
+	layout:      u8,
+	value:       Value_Id,
+}
+
+Word_Pack_Edge :: struct {
+	source, destination: u32,
+	order, inverse:      u8,
+}
+
+Word_Pack_Shuffle :: struct {
+	source:  u32,
+	control: u8,
+	value:   Value_Id,
+}
+
+Word_Recurrence :: struct {
+	function: ^Ir_Function,
+	machine:  ^backend.Machine,
+	header, entry, latch, exit, work: Block_Id,
+	back:     u32,
+	count:    u32,
+	score:    i32,
+	packs:    [WORD_PACK_LIMIT + 1]Word_Pack,
+	owner:    [^]u16,
+	shape:    [^]u64,
+	live_out: [^]u8,
+	shuffles: [2 * WORD_PACK_LIMIT]Word_Pack_Shuffle,
+	shuffle_count: u32,
+}
+
+word_recurrence_operand :: proc(function: ^Ir_Function, raw: u32) -> Value_Id #expand {
+	return ir_operand(function, Value_Id(raw))
+}
+
+word_recurrence_binary :: proc(op: Ir_Op) -> (Vector_Op, bool) {
+	#partial switch op {
+	case .Add: return .Add, true
+	case .Subtract: return .Subtract, true
+	case .Bit_And: return .Bit_And, true
+	case .Bit_Or: return .Bit_Or, true
+	case .Bit_Xor: return .Bit_Xor, true
+	}
+	return .Add, false
+}
+
+word_recurrence_shape :: proc(plan: ^Word_Recurrence, value: Value_Id) -> u64 #no_bounds_check {
+	function := plan.function
+	if ir_value_type(function, value) != .Unsigned_32 do return 0
+	if function.ops[value] == .Constant do return 1
+	block := function.blocks[value]
+	if block != plan.header && block != plan.latch do return 1
+	return plan.shape[value]
+}
+
+word_recurrence_shapes :: proc(plan: ^Word_Recurrence) #no_bounds_check {
+	function := plan.function
+	header   := function.block_instructions[plan.header]
+
+	for index in u32(0)..<header.count {
+		value := header.items[index]
+		if function.ops[value] == .Nop do continue
+		if function.ops[value] != .Phi do break
+		if function.types[value] == .Unsigned_32 do plan.shape[value] = 2
+	}
+
+	body := function.block_instructions[plan.work]
+
+	for index in u32(0)..<body.count {
+		value := body.items[index]
+		if function.types[value] != .Unsigned_32 do continue
+		op := function.ops[value]
+		operation, binary := word_recurrence_binary(op)
+		if !binary && op != .Rotate do continue
+		left := word_recurrence_shape(plan, word_recurrence_operand(function, function.operand_a[value]))
+		if left == 0 do continue
+		right_value := word_recurrence_operand(function, function.operand_b[value])
+		right: u64
+		if binary {
+			if !backend.machine_vector_native(plan.machine, operation, .Unsigned_32, .Vector_128) do continue
+			right = word_recurrence_shape(plan, right_value)
+		} else {
+			if function.operand_c[value] != 32 || !ir_is_constant(function, right_value) do continue
+			right = u64(function.constants[right_value]) & 31
+		}
+		if right == 0 do continue
+		// 0 is unsupported; 1 and 2 distinguish invariant and loop-carried inputs.
+		plan.shape[value] = ((left * 0x9e3779b97f4a7c15) ~ (right * 0xbf58476d1ce4e5b9) ~ u64(op)) | (u64(1) << 63)
+	}
+}
+
+word_pack_add :: proc(plan: ^Word_Recurrence, pack: Word_Pack) -> u32 #no_bounds_check {
+	if plan.count == WORD_PACK_LIMIT do return 0
+	plan.count += 1
+	plan.packs[plan.count]        = pack
+	plan.packs[plan.count].layout = WORD_PACK_IDENTITY
+	return plan.count
+}
+
+word_pack_permute :: proc(plan: ^Word_Recurrence, source: u32, lanes: [4]Value_Id) -> u32 #no_bounds_check {
+	control := u8(0)
+
+	for lane in u32(0)..<4 {
+		input := u32(0)
+
+		for input < 4 && plan.packs[source].lanes[input] != lanes[lane] do input += 1
+
+		if input == 4 do return 0
+		control |= u8(input << (2 * lane))
+	}
+
+	if control == WORD_PACK_IDENTITY do return source
+
+	for index in u32(1)..=plan.count {
+		pack := &plan.packs[index]
+		if pack.kind == .Permute && pack.left == source && pack.control == control do return index
+	}
+
+	plan.score -= 1
+	return word_pack_add(plan, Word_Pack {kind = .Permute, left = source, .control})
+}
+
+word_pack_build :: proc(plan: ^Word_Recurrence, lanes: [4]Value_Id, depth: u32) -> u32 #no_bounds_check {
+	if depth == WORD_PACK_DEPTH do return 0
+	function := plan.function
+	shape    := word_recurrence_shape(plan, lanes[0])
+	if shape == 0 do return 0
+
+	for lane in 1..<4 {
+		if word_recurrence_shape(plan, lanes[lane]) != shape do return 0
+	}
+
+	if shape == 1 {
+		for index in u32(1)..=plan.count {
+			if plan.packs[index].kind == .Input && plan.packs[index].lanes == lanes do return index
+		}
+
+		return word_pack_add(plan, Word_Pack {kind = .Input, .lanes})
+	}
+
+	owner := u32(plan.owner[lanes[0]])
+	if owner != 0 do return word_pack_permute(plan, owner, lanes)
+
+	for lane in 1..<4 {
+		if plan.owner[lanes[lane]] != 0 do return 0
+
+		for earlier in 0..<lane {
+			if lanes[earlier] == lanes[lane] do return 0
+		}
+	}
+
+	op   := function.ops[lanes[0]]
+	pack := Word_Pack {kind = .Phi, .lanes}
+	if op != .Phi {
+		left, right: [4]Value_Id
+
+		for scalar, lane in lanes {
+			if function.ops[scalar] != op do return 0
+			left[lane]  = word_recurrence_operand(function, function.operand_a[scalar])
+			right[lane] = word_recurrence_operand(function, function.operand_b[scalar])
+		}
+
+		pack.left = word_pack_build(plan, left, depth + 1)
+		if pack.left == 0 do return 0
+		operation, binary := word_recurrence_binary(op)
+		if binary {
+			pack.kind    = .Binary
+			pack.control = u8(operation)
+			pack.right   = word_pack_build(plan, right, depth + 1)
+			if pack.right == 0 do return 0
+			plan.score += 3
+		} else {
+			pack.kind    = .Rotate
+			pack.control = u8(u64(function.constants[right[0]]) & 31)
+
+			for scalar in right {
+				if u8(u64(function.constants[scalar]) & 31) != pack.control do return 0
+			}
+
+			plan.score += 1
+		}
+	}
+
+	// Recursion can discover a group that overlaps the pending group in a different lane.
+	for scalar in lanes {
+		if plan.owner[scalar] != 0 do return 0
+	}
+
+	slot := word_pack_add(plan, pack)
+	if slot != 0 {
+		for scalar in lanes do plan.owner[scalar] = u16(slot)
+	}
+	return slot
+}
+
+word_phi_input :: proc(function: ^Ir_Function, phi: Value_Id, edge: u32) -> Value_Id #no_bounds_check {
+	return word_recurrence_operand(function, function.extra.items[function.operand_c[phi] + 1 + edge])
+}
+
+word_pack_lane :: proc(order: u8, lane: u32) -> u32 #expand {
+	return (u32(order) >> (2 * lane)) & 3
+}
+
+word_pack_compose :: proc(first, second: u8) -> u8 {
+	order := u8(0)
+
+	for lane in u32(0)..<4 do order |= u8(word_pack_lane(first, word_pack_lane(second, lane)) << (2 * lane))
+
+	return order
+}
+
+word_pack_inverse :: proc(order: u8) -> u8 {
+	inverse := u8(0)
+
+	for lane in u32(0)..<4 do inverse |= u8(lane << (2 * word_pack_lane(order, lane)))
+
+	return inverse
+}
+
+word_pack_edge :: proc(plan: ^Word_Recurrence, source, destination: u32) -> Word_Pack_Edge #no_bounds_check {
+	pack := &plan.packs[source]
+	if pack.kind == .Permute do return Word_Pack_Edge { pack.left, destination, pack.control, word_pack_inverse(pack.control) }
+	return Word_Pack_Edge {source, destination, WORD_PACK_IDENTITY, WORD_PACK_IDENTITY}
+}
+
+word_pack_choose_layouts :: proc(plan: ^Word_Recurrence) #no_bounds_check {
+	edges: [2 * WORD_PACK_LIMIT]Word_Pack_Edge = ---
+	count := 0
+
+	for index in u32(1)..=plan.count {
+		pack := &plan.packs[index]
+		if pack.kind == .Rotate || pack.kind == .Binary {
+			edges[count] = word_pack_edge(plan, pack.left, index)
+			count       += 1
+		}
+		if pack.kind == .Phi || pack.kind == .Binary {
+			edges[count] = word_pack_edge(plan, pack.right, index)
+			count       += 1
+		}
+	}
+
+	// Each incident edge votes for the order that removes its shuffle.
+	for sweep in 0..<2 {
+		for offset in u32(0)..<plan.count {
+			index := 1 + offset if sweep == 0 else plan.count - offset
+			pack  := &plan.packs[index]
+			if pack.kind == .Permute do continue
+			votes: [256]u16
+			best := pack.layout
+
+			for edge in edges[:count] {
+				if edge.source == edge.destination do continue
+				order: u8
+				if edge.source == index {
+					order = word_pack_compose(edge.order, plan.packs[edge.destination].layout)
+				} else if edge.destination == index {
+					order = word_pack_compose(edge.inverse, plan.packs[edge.source].layout)
+				} else {
+					continue
+				}
+				if word_pack_compose(edge.order, edge.inverse) != WORD_PACK_IDENTITY do continue
+				votes[order] += 1
+			}
+
+			for score, order in votes {
+				if score > votes[best] do best = u8(order)
+			}
+
+			pack.layout = best
+		}
+	}
+}
+
+word_pack_use :: proc(plan: ^Word_Recurrence, work: ^Value_List, input: u32, order: u8) -> Value_Id #no_bounds_check {
+	edge   := word_pack_edge(plan, input, 0)
+	source := &plan.packs[edge.source]
+	demand := word_pack_compose(word_pack_inverse(source.layout), word_pack_compose(edge.order, order))
+	if demand == WORD_PACK_IDENTITY do return source.value
+
+	for index in u32(0)..<plan.shuffle_count {
+		shuffle := &plan.shuffles[index]
+		if shuffle.source == edge.source && shuffle.control == demand do return shuffle.value
+	}
+
+	value := ir_emit_to_list(plan.function, work, plan.work, .Vector_Permute_Words, .Vector_128, u32(source.value), u32(NO_VALUE), u32(demand), 0)
+	plan.shuffles[plan.shuffle_count] = Word_Pack_Shuffle {edge.source, demand, value}
+	plan.shuffle_count += 1
+	return value
+}
+
+word_recurrence_check_uses :: proc(plan: ^Word_Recurrence) -> bool #no_bounds_check {
+	function := plan.function
+	storage: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &storage)
+	defer ir_operand_buffer_end(function)
+
+	for block in u32(0)..<function.block_count {
+		body := function.block_instructions[block]
+
+		for index in u32(0)..<body.count {
+			user := body.items[index]
+			if plan.owner[user] != 0 || function.ops[user] == .Nop do continue
+			if Block_Id(block) == plan.exit && function.ops[user] == .Phi do return false
+			count := ir_value_operands(function, user, operands)
+
+			for operand_index in u32(0)..<count {
+				operand := ir_operand(function, operands[operand_index])
+				if u32(operand) >= function.value_count || plan.owner[operand] == 0 do continue
+				if Block_Id(block) == plan.header || Block_Id(block) == plan.latch do return false
+				use := WORD_USED_IN_EXIT if Block_Id(block) == plan.exit else WORD_USED_AFTER_EXIT
+				plan.live_out[operand] |= use
+			}
+		}
+	}
+
+	return true
+}
+
+word_pack_entry :: proc(plan: ^Word_Recurrence, entry: ^Value_List, lanes: [4]Value_Id) -> Value_Id #no_bounds_check {
+	function := plan.function
+	first    := lanes[0]
+	uniform  := true
+
+	for lane in 1..<4 {
+		if lanes[lane] == first do continue
+		if !ir_is_constant(function, first) || !ir_is_constant(function, lanes[lane]) || u32(function.constants[first]) != u32(function.constants[lanes[lane]]) {
+			uniform = false
+			break
+		}
+	}
+
+	if uniform {
+		return ir_emit_to_list(function, entry, plan.entry, .Vector_Broadcast, .Vector_128, u32(lanes[0]), u32(NO_VALUE), u32(Ir_Type.Unsigned_32), 0)
+	}
+	list := ir_list_add(function, 4)
+
+	for scalar, lane in lanes do function.extra.items[list + 1 + u32(lane)] = u32(scalar)
+
+	return ir_emit_to_list(function, entry, plan.entry, .Vector_Pack_Words, .Vector_128, u32(NO_VALUE), u32(NO_VALUE), list, 0)
+}
+
+word_pack_extract :: proc(plan: ^Word_Recurrence, exit: ^Value_List, scalar: Value_Id) #no_bounds_check {
+	pack := &plan.packs[plan.owner[scalar]]
+	lane := u32(0)
+
+	for pack.lanes[lane] != scalar do lane += 1
+
+	physical := word_pack_lane(word_pack_inverse(pack.layout), lane)
+	value    := ir_emit_to_list(plan.function, exit, plan.exit, .Vector_Extract, .Unsigned_32, u32(pack.value), u32(NO_VALUE), physical, 0)
+	ir_replace_with(plan.function, scalar, value)
+}
+
+word_recurrence_exit :: proc(plan: ^Word_Recurrence, exit: ^Value_List, original_count: u32) #no_bounds_check {
+	function := plan.function
+	body     := function.block_instructions[plan.exit]
+	storage: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &storage)
+	defer ir_operand_buffer_end(function)
+
+	for index in u32(0)..<body.count {
+		user  := body.items[index]
+		count := ir_value_operands(function, user, operands)
+
+		for operand_index in u32(0)..<count {
+			operand := ir_operand(function, operands[operand_index])
+			if u32(operand) < original_count && plan.live_out[operand] == WORD_USED_IN_EXIT {
+				word_pack_extract(plan, exit, operand)
+			}
+		}
+
+		value_list_push(function.arena, exit, user)
+	}
+}
+
+word_recurrence_rewrite :: proc(plan: ^Word_Recurrence) #no_bounds_check {
+	function       := plan.function
+	original_count := function.value_count
+	entry: Value_List
+	header: Value_List
+	work: Value_List
+	exit: Value_List
+
+	entry_body := function.block_instructions[plan.entry]
+
+	for index in u32(0)..<entry_body.count - 1 do value_list_push(function.arena, &entry, entry_body.items[index])
+
+	body := function.block_instructions[plan.header]
+	first_operation := u32(0)
+
+	for first_operation < body.count && (function.ops[body.items[first_operation]] == .Phi || function.ops[body.items[first_operation]] == .Nop) {
+		old := body.items[first_operation]
+		if plan.owner[old] == 0 do value_list_push(function.arena, &header, old)
+		first_operation += 1
+	}
+
+	// The scalar entry values already dominate the entry edge. The next values are filled after emission.
+	for index in u32(1)..=plan.count {
+		pack := &plan.packs[index]
+		#partial switch pack.kind {
+		case .Input:
+			ordered: [4]Value_Id
+
+			for lane in u32(0)..<4 do ordered[lane] = pack.lanes[word_pack_lane(pack.layout, lane)]
+
+			pack.value = word_pack_entry(plan, &entry, ordered)
+		case .Phi:
+			initial: [4]Value_Id
+
+			for lane in u32(0)..<4 do initial[lane] = word_phi_input(function, pack.lanes[word_pack_lane(pack.layout, lane)], 1 - plan.back)
+
+			input := word_pack_entry(plan, &entry, initial)
+			list  := ir_list_add(function, 2)
+			function.extra.items[list + 2 - plan.back] = u32(input)
+			pack.value = ir_emit_to_list(function, &header, plan.header, .Phi, .Vector_128, u32(NO_VALUE), u32(NO_VALUE), list, 0)
+		}
+	}
+
+	value_list_push(function.arena, &entry, entry_body.items[entry_body.count - 1])
+
+	operations := &header if plan.work == plan.header else &work
+
+	for index in u32(1)..=plan.count {
+		pack := &plan.packs[index]
+		#partial switch pack.kind {
+		case .Binary:
+			left      := word_pack_use(plan, operations, pack.left, pack.layout)
+			right     := word_pack_use(plan, operations, pack.right, pack.layout)
+			pack.value = ir_emit_to_list(function, operations, plan.work, .Vector_Value, .Vector_128, u32(left), u32(right), u32(Ir_Type.Unsigned_32), pack.control)
+		case .Rotate:
+			input     := word_pack_use(plan, operations, pack.left, pack.layout)
+			pack.value = ir_emit_to_list(function, operations, plan.work, .Vector_Rotate_Words, .Vector_128, u32(input), u32(NO_VALUE), u32(pack.control), 0)
+		}
+	}
+
+	for index in u32(1)..=plan.count {
+		pack := &plan.packs[index]
+		if pack.kind == .Permute || pack.kind == .Input do continue
+		if pack.kind == .Phi {
+			next := word_pack_use(plan, operations, pack.right, pack.layout)
+			list := function.operand_c[pack.value]
+			function.extra.items[list + 1 + plan.back] = u32(next)
+		}
+
+		for scalar in pack.lanes {
+			if plan.live_out[scalar] & WORD_USED_AFTER_EXIT != 0 {
+				word_pack_extract(plan, &exit, scalar)
+			} else if plan.live_out[scalar] == 0 {
+				ir_nop(function, scalar)
+			}
+		}
+	}
+
+	for index in first_operation..<body.count {
+		old := body.items[index]
+		if plan.owner[old] == 0 do value_list_push(function.arena, &header, old)
+	}
+
+	word_recurrence_exit(plan, &exit, original_count)
+
+	function.block_instructions[plan.entry]  = entry
+	function.block_instructions[plan.header] = header
+	function.block_instructions[plan.exit]   = exit
+	if plan.work != plan.header {
+		work_body := function.block_instructions[plan.work]
+
+		for index in u32(0)..<work_body.count {
+			old := work_body.items[index]
+			if plan.owner[old] == 0 do value_list_push(function.arena, &work, old)
+		}
+
+		function.block_instructions[plan.work] = work
+	}
+	function.epoch += 1
+	ir_resolve_operands(function)
+}
+
+word_recurrence_try :: proc(function: ^Ir_Function, machine: ^backend.Machine, header: Block_Id, body: Value_List, entry, latch, exit, work: Block_Id, back: u32) -> bool #no_bounds_check {
+	count := int(function.value_count)
+	owner, have_owner       := memory.arena_allocate_bytes(function.arena, count * 2, 2)
+	shapes, have_shapes     := memory.arena_allocate_bytes(function.arena, count * 8, 8)
+	live_out, have_live_out := memory.arena_allocate_bytes(function.arena, count, 1)
+	if !have_owner || !have_shapes || !have_live_out do return false
+	plan := Word_Recurrence {
+		.function, .machine, .header, .entry, .latch, .exit, .work, .back,
+		owner = ([^]u16)(raw_data(owner)), shape = ([^]u64)(raw_data(shapes)), live_out = raw_data(live_out),
+	}
+	word_recurrence_shapes(&plan)
+
+	for index in u32(0)..<body.count {
+		phi := body.items[index]
+		if function.ops[phi] == .Nop do continue
+		if function.ops[phi] != .Phi do break
+		if function.types[phi] != .Unsigned_32 do continue
+		root  := word_phi_input(function, phi, back)
+		shape := word_recurrence_shape(&plan, root)
+		if shape <= 2 do continue
+		lanes := [root, NO_VALUE, NO_VALUE, NO_VALUE]
+		used  := 1
+
+		for next in index + 1..<body.count {
+			peer := body.items[next]
+			if function.ops[peer] == .Nop do continue
+			if function.ops[peer] != .Phi do break
+			if function.types[peer] != .Unsigned_32 do continue
+			value := word_phi_input(function, peer, back)
+			if word_recurrence_shape(&plan, value) != shape do continue
+			lanes[used] = value
+			used       += 1
+			if used == 4 do break
+		}
+
+		if used != 4 do continue
+		if word_pack_build(&plan, lanes, 0) == 0 do return false
+		break
+	}
+
+	if plan.count == 0 do return false
+
+	index     := u32(1)
+	phi_count := u32(0)
+
+	for index <= plan.count {
+		pack  := &plan.packs[index]
+		index += 1
+		if pack.kind != .Phi do continue
+		phi_count += 1
+		lanes: [4]Value_Id
+
+		for scalar, lane in pack.lanes do lanes[lane] = word_phi_input(function, scalar, back)
+
+		pack.right = word_pack_build(&plan, lanes, 0)
+		if pack.right == 0 do return false
+	}
+
+	// A short scalar chain can cost less than the transfers at the two boundaries.
+	if phi_count == 0 || plan.score < 8 || !word_recurrence_check_uses(&plan) do return false
+	word_pack_choose_layouts(&plan)
+	word_recurrence_rewrite(&plan)
+	return true
+}
+
+opt_word_recurrences :: proc(function: ^Ir_Function, machine: ^backend.Machine) -> bool #no_bounds_check {
+	if !machine.packed_words || function.value_count > 4096 do return false
+	changed  := false
+	attempts := 0
+
+	for block in u32(0)..<function.block_count {
+		header := Block_Id(block)
+		preds  := function.block_predecessors[header]
+		if preds.count != 2 do continue
+		body := function.block_instructions[header]
+		if body.count < 6 || body.count > 512 do continue
+
+		words := 0
+
+		for index in u32(0)..<body.count {
+			value := body.items[index]
+			if function.ops[value] == .Nop do continue
+			if function.ops[value] != .Phi do break
+			if function.types[value] == .Unsigned_32 do words += 1
+		}
+
+		if words < 4 do continue
+		terminal := ir_terminator(function, header)
+		if terminal == NO_VALUE || function.ops[terminal] != .Branch do continue
+		taken := Block_Id(function.operand_b[terminal])
+		other := Block_Id(function.operand_c[terminal])
+
+		for back in u32(0)..<2 {
+			latch := preds.items[back]
+			if latch != taken && latch != other do continue
+			work := header
+			if latch != header {
+				edge_body  := function.block_instructions[latch]
+				edge_preds := function.block_predecessors[latch]
+				if edge_preds.count != 1 || edge_preds.items[0] != header || edge_body.count > 512 do continue
+				jump := ir_terminator(function, latch)
+				if jump == NO_VALUE || function.ops[jump] != .Jump || Block_Id(function.operand_a[jump]) != header do continue
+				if edge_body.count > 1 do work = latch
+			}
+			exit  := other if latch == taken else taken
+			entry := preds.items[1 - back]
+			if entry == exit || exit == header || function.block_predecessors[exit].count != 1 do continue
+			jump := ir_terminator(function, entry)
+			if jump == NO_VALUE || function.ops[jump] != .Jump || Block_Id(function.operand_a[jump]) != header do continue
+			if word_recurrence_try(function, machine, header, body, entry, latch, exit, work, back) do changed = true
+			attempts += 1
+			break
+		}
+
+		if attempts == 4 do break
+	}
+
+	return changed
+}

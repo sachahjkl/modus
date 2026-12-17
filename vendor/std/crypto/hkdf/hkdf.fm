@@ -52,8 +52,9 @@ expand :: proc "contextless" (output: []u8, pseudorandom_key: []u8, info: []u8) 
 	previous_block: Digest
 	defer crypto.wipe_value(&previous_block)
 
-	written := 0
+	written    := 0
 	counter: u8 = 1
+
 	for written < len(output) {
 		hmac_state := hmac.init(pseudorandom_key)
 		if counter > 1 {
@@ -62,18 +63,21 @@ expand :: proc "contextless" (output: []u8, pseudorandom_key: []u8, info: []u8) 
 		if len(info) > 0 {
 			hmac.update(&hmac_state, info)
 		}
-		counter_bytes := [1]u8{counter}
+		counter_bytes := [1]u8 {counter}
 		hmac.update(&hmac_state, counter_bytes[:])
 		previous_block = hmac.final(&hmac_state)
 
 		take := len(output) - written
 		if take > DIGEST_SIZE do take = DIGEST_SIZE
-		for index in 0 ..< take {
+
+		for index in 0..<take {
 			output[written + index] = previous_block[index]
 		}
+
 		written += take
 		counter += 1
 	}
+
 	return true
 }
 
@@ -107,8 +111,9 @@ expand_384 :: proc "contextless" (output: []u8, pseudorandom_key: []u8, info: []
 	previous_block: Digest_384
 	defer crypto.wipe_value(&previous_block)
 
-	written := 0
+	written    := 0
 	counter: u8 = 1
+
 	for written < len(output) {
 		hmac_state := hmac.init_384(pseudorandom_key)
 		if counter > 1 {
@@ -117,17 +122,20 @@ expand_384 :: proc "contextless" (output: []u8, pseudorandom_key: []u8, info: []
 		if len(info) > 0 {
 			hmac.update_384(&hmac_state, info)
 		}
-		counter_bytes := [1]u8{counter}
+		counter_bytes := [1]u8 {counter}
 		hmac.update_384(&hmac_state, counter_bytes[:])
 		previous_block = hmac.final_384(&hmac_state)
 
 		take := len(output) - written
 		if take > DIGEST_384_SIZE do take = DIGEST_384_SIZE
-		for index in 0 ..< take {
+
+		for index in 0..<take {
 			output[written + index] = previous_block[index]
 		}
+
 		written += take
 		counter += 1
 	}
+
 	return true
 }
