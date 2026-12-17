@@ -50,6 +50,7 @@ Each source that the build fetches or pins and whose record gives no licence: th
 | `doomgeneric` | doomgeneric | GPL-2.0-or-later | — |
 | `flake-compat` | flake-compat | MIT | https://opencollective.com/nixos |
 | `formula` | Formula | MIT | — |
+| `formula_2` | Formula compiler for the standalone Lex CLI | MIT | — |
 | `formula_compiler` | Formula compiler sources | MIT | — |
 | `git-hooks` | git-hooks.nix | Apache-2.0 | — |
 | `lex` | Lex | MIT | — |
@@ -65,6 +66,7 @@ Each source that the build fetches or pins and whose record gives no licence: th
 | `std` | Formula standard library | MIT | — |
 | `tcc` | TinyCC | LGPL-2.1-or-later | — |
 | `trame` | Trame GUI toolkit | MIT | — |
+| `trame_vendor` | Trame DirectX and Vulkan bindings | MIT | — |
 | `zstd` | Zstandard | BSD-3-Clause OR GPL-2.0-only | — |
 
 ## Reimplemented algorithms
