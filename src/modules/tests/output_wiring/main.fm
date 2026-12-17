@@ -528,7 +528,7 @@ words_case :: proc "contextless" () {
 	// then ends its own mapping and handle, and takes a new handle of the
 	// same page, as an asker that lost its handle does.
 	_, _ = system.handle_revoke(first)
-	_ = system.memory_unmap(first_address)
+	_    = system.memory_unmap(first_address)
 	system.close(first)
 	list_page_take()
 	system.log_fact(.Info, List_Page_Checked {})

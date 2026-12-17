@@ -334,8 +334,8 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 	cold_ns := os.monotonic_nanoseconds() - t_cold
 
 	// Warm pass: ZERO compiler invocations allowed!
-	warm_hits   := 0
-	t_warm      := os.monotonic_nanoseconds()
+	warm_hits := 0
+	t_warm    := os.monotonic_nanoseconds()
 
 	for idx in 0..<len(targets) {
 		tgt        := targets[idx]

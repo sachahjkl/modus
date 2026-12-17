@@ -239,7 +239,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("cannot map PCI configuration copy")
 	}
 	is_xhci := xhci.pci_is_xhci_controller(([^]u8)(cfg_addr)[:pci.CONFIGURATION_SIZE])
-	_ = system.memory_unmap(cfg_addr)
+	_        = system.memory_unmap(cfg_addr)
 	if !is_xhci {
 		fail("PCI device is not an xHCI USB 3.0 controller")
 	}

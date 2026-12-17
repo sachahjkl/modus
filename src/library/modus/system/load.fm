@@ -932,7 +932,7 @@ module_prepare :: proc "contextless" (file: []u8, hash: [32]u8, part: Module_Par
 	// The part Code has no rebase and no import slot: the file checks it (rebase
 	// and bind refuse a location in a segment with no Write).
 	ok := part == .Code || code_ready(file, hash, view, base, imports, error, first, end)
-	_ = memory_unmap(address)
+	_   = memory_unmap(address)
 	if !ok {
 		close(memory)
 		return {}, .Argument_Refused
@@ -1120,7 +1120,7 @@ segment_copy :: proc "contextless" (file: []u8, hash: [32]u8, segment: module.Se
 		intrinsics.mem_copy_non_overlapping(&view[segment.memory_offset], &file[segment.file_offset], int(segment.file_size))
 	}
 	ok := code_ready(file, hash, view, base, imports, error, segment.memory_offset, end)
-	_ = memory_unmap(address)
+	_   = memory_unmap(address)
 	if !ok {
 		close(memory)
 		return 0, .Argument_Refused

@@ -1108,7 +1108,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		entry[1] = u32(message[1] >> 32)
 		entry[2] = u32(message[2])
 		entry[3] = 0
-		_ = system.memory_unmap(address)
+		_        = system.memory_unmap(address)
 		control := pci.read_16(place, table + 2)
 		pci.write_16(place, table + 2, control &~ (1 << 14) | 1 << 15)
 	}

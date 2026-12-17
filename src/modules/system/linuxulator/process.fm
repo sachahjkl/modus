@@ -2,7 +2,6 @@
 // Modus Linuxulator (src/md/features/linuxulator.md).
 #module linuxulator
 
-
 // Plan value: bounded processes tracked in one Linuxulator session.
 MAX_PROCESSES :: 8
 // Format property: standard Linux x86-64 signal count (1..64).

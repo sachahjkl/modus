@@ -164,8 +164,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	for _ in 0..<CYCLES {
 		copy, _ := system.give(0, memory, {.Read, .Give})
-		_, _ = system.give(other, copy, {.Read})
-		_, _ = system.handle_revoke(copy)
+		_, _     = system.give(other, copy, {.Read})
+		_, _     = system.handle_revoke(copy)
 		system.close(copy)
 	}
 

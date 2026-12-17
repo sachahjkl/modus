@@ -263,12 +263,12 @@ the_recipe_of_a_lexicon_names_each_pin :: proc(t: ^testing.T) {
 
 	// A moved pin gives another recipe; moving it back gives the first one.
 	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
-	_, _ = update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8) string("odin"), store_hash(9), old_text[:], new_text[:])
-	_ = inputs_recipe(fixture.table, fixture.state, 1, kernel, spec)
+	_, _      = update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8) string("odin"), store_hash(9), old_text[:], new_text[:])
+	_         = inputs_recipe(fixture.table, fixture.state, 1, kernel, spec)
 	moved, _ := pr.recipe_hash(spec)
 	testing.expect(t, moved != first, "a moved pin changes the recipe")
-	_, _ = update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8) string("odin"), store_hash(4), old_text[:], new_text[:])
-	_ = inputs_recipe(fixture.table, fixture.state, 1, kernel, spec)
+	_, _     = update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8) string("odin"), store_hash(4), old_text[:], new_text[:])
+	_        = inputs_recipe(fixture.table, fixture.state, 1, kernel, spec)
 	back, _ := pr.recipe_hash(spec)
 	testing.expect(t, back == first, "the recipe of the same pins has the same hash")
 

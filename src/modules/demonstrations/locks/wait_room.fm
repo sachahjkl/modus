@@ -253,7 +253,7 @@ unmap_measure :: proc "contextless" (with_waiter: bool) -> (microseconds: u64) {
 		}
 	}
 	start := system.nanoseconds()
-	_ = system.memory_unmap(address)
+	_      = system.memory_unmap(address)
 	microseconds = (system.nanoseconds() - start) / 1000
 	if with_waiter {
 		system.thread_wait(waiter)

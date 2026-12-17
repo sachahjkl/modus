@@ -101,8 +101,8 @@ image_file_checked :: proc "contextless" (name: string) -> []u8 {
 
 trust_check :: proc "contextless" () {
 	report := &trust_boot_report
-	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Boot), 0, u64(uintptr(report)), size_of(op.Boot_Report))
-	trust := &report.trust
+	_, _    = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Boot), 0, u64(uintptr(report)), size_of(op.Boot_Report))
+	trust  := &report.trust
 	// The record says what happened: a boot program that hashed the files
 	// verified the description, and a record whose files nothing hashed
 	// names no verifier (info.trust_decision, with its host tests).

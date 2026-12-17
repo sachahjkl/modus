@@ -253,7 +253,7 @@ spin :: proc "c" (parameter: rawptr) -> ! {
 processors_same :: proc "contextless" () -> (count: u64) {
 	for index in 0..<processor_count {
 		report: op.Processor_Report
-		_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), index, u64(uintptr(&report)), size_of(report))
+		_, _   = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), index, u64(uintptr(&report)), size_of(report))
 		count += report.same
 	}
 

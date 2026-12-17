@@ -678,7 +678,7 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 				return call_outcome.fail(error, system.own_operation_outcome(unit_map_st), .Refused, .Kernel_Status, 0, 0, 0, i64(unit_map_st))
 			}
 			app_out := growable_memory_append(&text_mem, &text_addr, &joined_cap, &joined_used, ([^]u8)(unit_asm_addr)[:unit_asm_size], pr.C_TEXT_BYTES_LIMIT, error)
-			_ = system.memory_unmap(unit_asm_addr)
+			_        = system.memory_unmap(unit_asm_addr)
 			system.close(unit_asm_mem)
 			if app_out != .Succeeded {
 				if text_addr != nil { _ = system.memory_unmap(text_addr) }
@@ -704,7 +704,7 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 				return blob_out, 0
 			}
 			app_out := growable_memory_append(&text_mem, &text_addr, &joined_cap, &joined_used, asm_bytes, pr.C_TEXT_BYTES_LIMIT, error)
-			_ = system.memory_unmap(asm_addr)
+			_        = system.memory_unmap(asm_addr)
 			system.close(asm_mem)
 			if app_out != .Succeeded {
 				if text_addr != nil { _ = system.memory_unmap(text_addr) }

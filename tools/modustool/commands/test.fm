@@ -202,10 +202,10 @@ discover_test_files_walk :: proc(
 			mode       := Test_Mode.Invalid
 			entry_proc := ""
 			host_assembly := false
-			read_mark  := memory.arena_mark(arena)
-			src, rok   := read_text_file(arena, full)
+			read_mark     := memory.arena_mark(arena)
+			src, rok      := read_text_file(arena, full)
 			if rok {
-				host_assembly = strings.has_prefix(src, HOST_ASSEMBLY_DIRECTIVE)
+				host_assembly       = strings.has_prefix(src, HOST_ASSEMBLY_DIRECTIVE)
 				det_mode, det_proc := detect_test_entry(src)
 				mode = det_mode
 				if len(det_proc) > 0 {
@@ -286,7 +286,7 @@ run_linked_test_step :: proc(
 	launch_problem: string,
 	result: ^Test_Case_Result,
 ) -> bool {
-	output, ran := run_capture(arena, executable, arguments)
+	output, ran     := run_capture(arena, executable, arguments)
 	result.exit_code = -1
 	if !ran {
 		append_diag(result, launch_problem)
@@ -344,29 +344,32 @@ run_asm_test :: proc(
 	absolute_source, _ := join_path(arena, root, source)
 	build_file, _      := join_path(arena, work, "build.fm")
 	start_file, _      := join_path(arena, work, "start.asm")
-	object, _          := join_path(arena, work, "test.o")
-	start_object, _    := join_path(arena, work, "start.o")
+	object, _       := join_path(arena, work, "test.o")
+	start_object, _ := join_path(arena, work, "start.o")
 	assembly_object, _ := join_path(arena, work, "assembly.o")
 	program, _         := join_path(arena, work, "run_test")
 
 	code := strings.builder_make(0, allocator)
-	_ = sb_append_str(&code, "#module build\n#import \"base:compiler\"\n#import \"std:binary/elf\"\n#run build()\n\nbuild :: proc() {\n\tworkspace := compiler.workspace_create()\n\tassert(compiler.workspace_compile(workspace, ")
-	_ = append_quoted_literal(&code, absolute_source)
-	_ = sb_append_str(&code, ").ok)\n\tassert(elf.write_object(workspace, \"test.o\", ")
-	_ = append_quoted_literal(&code, test_case.entry_proc)
-	_ = sb_append_str(&code, "))\n}\n")
+	_     = sb_append_str(&code, "#module build\n#import \"base:compiler\"\n#import \"std:binary/elf\"\n#run build()\n\nbuild :: proc() {\n\tworkspace := compiler.workspace_create()\n\tassert(compiler.workspace_compile(workspace, ")
+	_     = append_quoted_literal(&code, absolute_source)
+	_     = sb_append_str(&code, ").ok)\n\tassert(elf.write_object(workspace, \"test.o\", ")
+	_     = append_quoted_literal(&code, test_case.entry_proc)
+	_     = sb_append_str(&code, "))\n}\n")
 	start_code :: "bits 64\nsection .text\nglobal _start\nextern main\n_start:\n\txor rbp, rbp\n\tand rsp, -16\n\tcall main\n\ttest rax, rax\n\tsetne al\n\tmovzx edi, al\n\tmov eax, 231\n\tsyscall\n"
 	if !write_text_file(build_file, strings.to_string(&code)) || !write_text_file(start_file, start_code) {
 		append_diag(result, "cannot write the build sources for the assembly test")
 		return
 	}
 	command := collections.array_make(string, 0, allocator)
+
 	for argument in string.["build", build_file, "--out", work, "--threads", "1"] do _ = collections.append(&command, argument)
+
 	for flag in flags do _ = collections.append(&command, flag)
+
 	if !run_linked_test_step(arena, tc.formula_bin, collections.to_slice(&command), "cannot launch Formula", result) do return
-	if !run_linked_test_step(arena, tc.nasm_bin, {"-f", "elf64", "-o", start_object, start_file}, "cannot launch NASM", result) do return
-	if !run_linked_test_step(arena, tc.nasm_bin, {"-f", "elf64", "-o", assembly_object, assembly}, "cannot launch NASM", result) do return
-	if !run_linked_test_step(arena, tc.lld_bin, {"-static", "-e", "_start", "-o", program, start_object, object, assembly_object}, "cannot launch ld.lld", result) do return
+	if !run_linked_test_step(arena, tc.nasm_bin, { "-f", "elf64", "-o", start_object, start_file }, "cannot launch NASM", result) do return
+	if !run_linked_test_step(arena, tc.nasm_bin, { "-f", "elf64", "-o", assembly_object, assembly }, "cannot launch NASM", result) do return
+	if !run_linked_test_step(arena, tc.lld_bin, { "-static", "-e", "_start", "-o", program, start_object, object, assembly_object }, "cannot launch ld.lld", result) do return
 	result.passed = run_linked_test_step(arena, program, nil, "cannot launch the linked assembly test", result)
 }
 
@@ -377,6 +380,7 @@ prepare_host_module_collection :: proc(
 	source, root: string,
 ) -> (folder, problem: string) {
 	allocator := memory.arena_allocator(arena)
+
 	for owner in modules {
 		if owner.source != source || len(owner.imports) == 0 do continue
 		if len(folder) == 0 {
@@ -384,10 +388,11 @@ prepare_host_module_collection :: proc(
 			if error != .None do return "", "cannot create the host module collection"
 			folder = created
 		}
+
 		for name in owner.imports {
 			dependency, error := host_module_dependency(arena, modules, owner.name, name)
 			if len(error) > 0 do return folder, error
-			target := strings.concatenate({root, "/", WORK_SRC_VIEW, dependency.source[len("src"):]}, allocator) or { return folder, "cannot assemble a host module path" }
+			target := strings.concatenate({ root, "/", WORK_SRC_VIEW, dependency.source[len("src"):] }, allocator) or { return folder, "cannot assemble a host module path" }
 			link   := join_path(arena, folder, name) or { return folder, "cannot assemble a host module link path" }
 			if !os.is_dir(target) {
 				return folder, strings.concatenate({"host module source is missing: ", dependency.source}, allocator) or_else "host module source is missing"
@@ -397,15 +402,18 @@ prepare_host_module_collection :: proc(
 			}
 		}
 	}
+
 	return folder, ""
 }
 
 host_module_dependency :: proc(arena: ^memory.Arena, modules: []Module_Desc, owner, name: string) -> (dependency: Module_Desc, problem: string) {
 	if len(name) > 0 {
 		valid := true
+
 		for byte in transmute([]u8) name {
 			if !is_ident_byte(byte) do valid = false
 		}
+
 		if valid {
 			for module in modules {
 				if module.name != name do continue
@@ -415,6 +423,7 @@ host_module_dependency :: proc(arena: ^memory.Arena, modules: []Module_Desc, own
 				}
 				dependency = module
 			}
+
 			if len(dependency.name) > 0 do return dependency, ""
 		}
 	}
@@ -475,7 +484,7 @@ run_one_test_worker :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ct
 	defer { if len(host_modules) > 0 do _ = remove_all(host_modules) }
 	if tc_case.domain == .Modules {
 		folder, problem := prepare_host_module_collection(worker_arena, ctx.modules, tc_case.dir_path, ctx.root)
-		host_modules = folder
+		host_modules     = folder
 		if len(problem) > 0 {
 			res.exit_code   = -1
 			res.duration_ns = os.monotonic_nanoseconds() - t0
@@ -483,7 +492,7 @@ run_one_test_worker :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ct
 			return
 		}
 		if len(folder) > 0 {
-			collection := strings.concatenate({"host_modules=", folder}, memory.arena_allocator(worker_arena)) or {
+			collection := strings.concatenate({ "host_modules=", folder }, memory.arena_allocator(worker_arena)) or {
 				res.exit_code   = -1
 				res.duration_ns = os.monotonic_nanoseconds() - t0
 				append_diag(res, "cannot assemble the host module collection argument")
@@ -496,7 +505,7 @@ run_one_test_worker :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ct
 
 	arguments := collections.to_slice(&cmd)
 	if tc_case.host_assembly {
-		res.exit_code = -1
+		res.exit_code   = -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
 		source := read_text_file(worker_arena, tc_case.file_path) or {
 			append_diag(res, "cannot read the host assembly directive")
@@ -561,7 +570,7 @@ run_test_cases :: proc(arena: ^memory.Arena, opts: Cli_Options, cases: []Test_Ca
 		return EXIT_FAILURE
 	}
 
-	needs_view := false
+	needs_view    := false
 	needs_modules := false
 
 	for c in cases {

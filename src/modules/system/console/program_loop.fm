@@ -263,7 +263,7 @@ run_program :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("run: the memory of the module of ", lexicon, " does not map")
 	}
 	hash := blake3.hash(([^]u8)(address)[:size.integer])
-	_ = system.memory_unmap(address)
+	_     = system.memory_unmap(address)
 	digits: [disk_process.HASH_DIGITS]u8
 	disk_process.hash_write(&digits, hash)
 	// The bytes that run reads must be the bytes that the last build of

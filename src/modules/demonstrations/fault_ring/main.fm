@@ -457,7 +457,7 @@ repairs_handler :: proc "c" (_: rawptr) -> ! {
 		switch {
 		case page >= lazy_base && page < lazy_base + LAZY_PAGES * PAGE:
 			ranges := [1]op.Page_Range {{first = (page - lazy_base) / PAGE, page_count = 1}}
-			_, _ = system.memory_commit(lazy_memory, ranges[:])
+			_, _    = system.memory_commit(lazy_memory, ranges[:])
 			intrinsics.volatile_store((^u64)(uintptr(page)), SEED_PATTERN + (page - lazy_base) / PAGE)
 			if first {
 				first         = false
@@ -467,10 +467,10 @@ repairs_handler :: proc "c" (_: rawptr) -> ! {
 			}
 		case page == read_only_base:
 			ranges := [1]op.Address_Range {{address = page, page_count = 1}}
-			_, _ = system.memory_protect(ranges[:], {.Write})
+			_, _    = system.memory_protect(ranges[:], {.Write})
 		case page >= stack_base && page < stack_base + STACK_PAGES * PAGE:
 			ranges := [1]op.Page_Range {{first = (page - stack_base) / PAGE, page_count = 1}}
-			_, _ = system.memory_commit(stack_memory, ranges[:])
+			_, _    = system.memory_commit(stack_memory, ranges[:])
 			intrinsics.atomic_add(&stack_repairs, 1)
 		case:
 			_ = system.fault_answer(record, .Stop)
@@ -1036,10 +1036,10 @@ child_controls :: proc "contextless" () -> ! {
 	system.log_fact(.Info, Register_Written {published_value = value_kinds.Hexadecimal_Sixteen_Digits(intrinsics.atomic_load(&control_cells.value)), verdict = verdict(right)})
 
 	// 22. Frames that a process cannot hold: each refused, nothing changed.
-	_, _ = control(spinner.handle, 0, .Stop)
-	_, _ = control(spinner.handle, 0, .Read_Registers, &registers, size_of(registers))
-	hostile      := [4]op.Thread_Registers {registers, registers, registers, registers}
-	hostile[0].cs = 0x08 // The code selector of the kernel.
+	_, _     = control(spinner.handle, 0, .Stop)
+	_, _     = control(spinner.handle, 0, .Read_Registers, &registers, size_of(registers))
+	hostile := [4]op.Thread_Registers {registers, registers, registers, registers}
+	hostile[0].cs       = 0x08 // The code selector of the kernel.
 	hostile[1].rflags  |= 0x3000 // The I/O privilege level 3.
 	hostile[2].rflags &~= 0x200 // Interrupts off.
 	hostile[3].rip      = 0x8000_0000_0000_0000 // Not canonical.
@@ -1052,18 +1052,18 @@ child_controls :: proc "contextless" () -> ! {
 	}
 
 	after: op.Thread_Registers
-	_, _ = control(spinner.handle, 0, .Read_Registers, &after, size_of(after))
+	_, _       = control(spinner.handle, 0, .Read_Registers, &after, size_of(after))
 	unchanged := after.rip == registers.rip && after.cs == registers.cs && after.rflags == registers.rflags
-	_, _ = control(spinner.handle, 0, .Resume)
-	ran  := grows(&control_cells.count)
-	right = refused == len(hostile) && unchanged && ran
+	_, _       = control(spinner.handle, 0, .Resume)
+	ran       := grows(&control_cells.count)
+	right      = refused == len(hostile) && unchanged && ran
 	if right {
 		bits |= 0x04
 	}
 	system.log_fact(.Info, Hostile_Frame_Refused {refused_writes = refused, writes = u64(len(hostile)), run_after = value_kinds.text_field(ran ?"the thread ran after its Resume": "the thread did not run after its Resume", 40), verdict = verdict(right)})
 
 	// 23. Extended states that the processor refuses.
-	_, _ = control(spinner.handle, 0, .Stop)
+	_, _      = control(spinner.handle, 0, .Stop)
 	state, _ := system.call(.Thread_State, u64(spinner.handle))
 	layout, layout_known := enum_word.member_of_word(op.Extended_State_Layout, state[4])
 	if !layout_known {
@@ -1089,7 +1089,7 @@ child_controls :: proc "contextless" () -> ! {
 		area_refused += 1
 	}
 	_, area_written := control(spinner.handle, 0, .Write_Extended_State, &extended_state_area, size)
-	_, _ = control(spinner.handle, 0, .Resume)
+	_, _  = control(spinner.handle, 0, .Resume)
 	ran   = grows(&control_cells.count)
 	right = area_read == .Succeeded && area_refused == asked && area_written == .Succeeded && ran
 	if right {
@@ -1117,9 +1117,9 @@ child_controls :: proc "contextless" () -> ! {
 	system.sleep(system.time() + 20)
 	held, _     := system.call(.Thread_State, u64(waiter.handle))
 	did_not_run := intrinsics.atomic_load(&waiter_runs) == 0 && op.Process_State(held[0]) == .Ready && held[1] == 1
-	_, _ = control(waiter.handle, 0, .Resume)
-	ran_after := wait_for(&waiter_runs)
-	right      = woke == 1 && did_not_run && ran_after
+	_, _         = control(waiter.handle, 0, .Resume)
+	ran_after   := wait_for(&waiter_runs)
+	right        = woke == 1 && did_not_run && ran_after
 	if right {
 		bits |= 0x10
 	}

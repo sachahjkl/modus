@@ -189,7 +189,7 @@ paste_copy :: proc "contextless" (window: ^Window, event: Event, room: []u8, for
 		return 0, .Kernel_Refused
 	}
 	intrinsics.mem_copy_non_overlapping(raw_data(room), address, event.byte_count)
-	_ = system.memory_unmap(address)
+	_        = system.memory_unmap(address)
 	refused := clipboard_text_problem(room[:event.byte_count], len(room), form)
 	if refused != .None {
 		return 0, refused

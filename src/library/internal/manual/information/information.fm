@@ -586,7 +586,7 @@ process_slots :: proc "contextless" (machine: system.Handle) -> (slots: u64, pro
 process_modules :: proc "contextless" (machine: system.Handle, slot: u64, process: ^op.Process_Report, modules: ^op.Module_Report) -> (runs: bool, problem: Problem) {
 	process^ = {}
 	modules^ = {}
-	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(process)), size_of(process^))
+	_, _     = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(process)), size_of(process^))
 	if process.state == .None || process.state == .Stopped {
 		return false, {}
 	}

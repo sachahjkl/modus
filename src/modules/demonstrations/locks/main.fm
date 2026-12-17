@@ -688,7 +688,7 @@ stress :: proc "contextless" (image: []u8, processes_free: u64) {
 			}
 			switch (round + u64(index)) % 3 {
 			case 0:
-				_ = system.process_stop(churner)
+				_        = system.process_stop(churner)
 				stopped += 1
 			case 1:
 				// The other thread stops it while this one closes the handle.

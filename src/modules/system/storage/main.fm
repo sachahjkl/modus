@@ -837,8 +837,8 @@ share :: proc "c" (place: i64, read_only: i64, block_limit: i64, result: ^[]Shar
 // share_end revokes the handles of a share in each process that has them,
 // and frees it and its places.
 share_end :: proc "contextless" (item: ^Share) {
-	_, _ = system.handle_revoke(item.connection.ring_memory)
-	_, _ = system.handle_revoke(item.connection.region_memory)
+	_, _    = system.handle_revoke(item.connection.ring_memory)
+	_, _    = system.handle_revoke(item.connection.region_memory)
 	holder := item.connection.ring_memory
 
 	for &place in places {

@@ -773,7 +773,7 @@ start_edit_command :: proc "contextless" (item: ^Started, record: ring.Record, s
 	}
 	path_bytes: [root_ring.EDIT_TARGET_PATH_LIMIT]u8
 	intrinsics.mem_copy_non_overlapping(&path_bytes[0], mapped, int(path_count))
-	_ = system.memory_unmap(mapped)
+	_     = system.memory_unmap(mapped)
 	path := string(path_bytes[:int(path_count)])
 	path_refusal, path_offset := root_ring.edit_path_validate(path)
 	switch path_refusal {

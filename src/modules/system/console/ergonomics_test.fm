@@ -987,7 +987,7 @@ download_origin_checks :: proc(t: ^testing.T) {
 @(private = "file")
 Ergonomics_Integer_Result :: struct {
 	outcome: call_outcome.Call_Outcome,
-	value: i64,
+	value:   i64,
 }
 
 // A two-word C record gives the register pair of a Modus export.
@@ -996,11 +996,11 @@ ergonomics_integer_export :: proc "c" (
 	first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth: i64,
 	error: ^errors.Error_Record,
 ) -> Ergonomics_Integer_Result {
-	if error == nil do return {outcome = .Argument_Refused}
+	if error == nil do return { outcome = .Argument_Refused }
 	return {
 		outcome = .Succeeded,
-		value = first + 2 * second + 3 * third + 4 * fourth + 5 * fifth + 6 * sixth +
-			7 * seventh + 8 * eighth + 9 * ninth + 10 * tenth + 11 * eleventh + 12 * twelfth,
+		value   = first + 2 * second + 3 * third + 4 * fourth + 5 * fifth + 6 * sixth +
+		7 * seventh + 8 * eighth + 9 * ninth + 10 * tenth + 11 * eleventh + 12 * twelfth,
 	}
 }
 
@@ -1010,19 +1010,21 @@ console_calls_an_export_with_register_and_stack_arguments :: proc(t: ^testing.T)
 	defer sync.spin_lock_release(&ergonomics_test_lock)
 	ergonomics_reset_state()
 	was_development_console := development_console
-	development_console = true
+	development_console      = true
 	defer { development_console = was_development_console }
 
 	arguments: [12]Value
+
 	for &argument, index in arguments {
 		argument = {kind = .Integer, integer = i64(index + 1)}
 	}
+
 	item := Command {
-		name = "integer_export",
+		name    = "integer_export",
 		address = transmute(uintptr) ergonomics_integer_export,
-		result = .Integer,
+		result  = .Integer,
 		parameter_count = len(arguments),
-		function = {parameter_count = len(arguments), error_record = 1},
+		function        = {parameter_count = len(arguments), error_record = 1},
 	}
 	result := call_export(&item, arguments[:])
 	testing.expect(t, !failed)

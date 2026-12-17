@@ -699,7 +699,7 @@ run_chibicc_self_host :: proc "contextless" () {
 		}
 		entry_fn := (proc "c" (record_address: i64) -> i64)(rawptr(exp_addr))
 		word     := entry_fn(i64(uintptr(&call)))
-		_ = system.arena_end(&stage1_arena)
+		_         = system.arena_end(&stage1_arena)
 		_         = system.module_space_release(&space, place, &load_err)
 		diag_len := min(int(call.diagnostic_size), len(stage1_diagnostic))
 		if word != i64(C_Compile_Result.Refused) || !bytes_contains(stage1_diagnostic[:diag_len], "chibicc/broken.c:1:") {

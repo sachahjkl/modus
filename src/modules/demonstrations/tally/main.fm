@@ -175,7 +175,7 @@ bar_acted: bool // A press on the item ran its key: the next turn draws the new 
 key_run :: proc "contextless" (press: interface.Key_Press) {
 	if press.character == ' ' {
 		note := "a key of the process"
-		_, _ = add(1, &note, nil)
+		_, _  = add(1, &note, nil)
 	}
 }
 

@@ -1829,7 +1829,7 @@ isolate_from_memory_internal :: proc "contextless" (name: string, memory: system
 		return fail("the console cannot map the memory object"), 0
 	}
 	intrinsics.mem_copy_non_overlapping(copy_address, source_address, int(size))
-	_ = system.memory_unmap(source_address)
+	_     = system.memory_unmap(source_address)
 	file := ([^]u8)(copy_address)[:size]
 	copy_end :: proc "contextless" (address: rawptr, memory: system.Handle) {
 		_ = system.memory_unmap(address)

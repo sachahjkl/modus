@@ -35,7 +35,7 @@ name_grant_read :: proc "contextless" (word: u64) -> (grant: datagram.Name_Grant
 	page, mapped := system.memory_map(handle, {})
 	if mapped != .Succeeded do return {}, false
 	grant = (^datagram.Name_Grant)(page)^
-	_ = system.memory_unmap(page)
+	_     = system.memory_unmap(page)
 	if grant.port == 0 || int(grant.length) > len(grant.host) || !powerbox.host_name_valid(grant.host[:grant.length]) do return {}, false
 	if !datagram.redirects_valid(&grant.redirects, string(grant.host[:grant.length])) do return {}, false
 	return grant, true

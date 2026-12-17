@@ -110,7 +110,7 @@ nanoseconds :: proc "contextless" (cycles: u64) -> u64 {
 // present_in gives the pages of a range of this process that have a page
 // frame, as the kernel reads them in the page table.
 present_in :: proc "contextless" (address: rawptr, pages: u64) -> (count: u64) {
-	_, _ = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Mappings), 1, u64(uintptr(&half)), size_of(half))
+	_, _   = system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Mappings), 1, u64(uintptr(&half)), size_of(half))
 	start := u64(uintptr(address))
 	end   := start + pages * system.PAGE_SIZE
 

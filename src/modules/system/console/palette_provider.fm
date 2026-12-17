@@ -1087,7 +1087,7 @@ palette_table_write :: proc "contextless" (call_getters := false) {
 			// Revoke the handle already transferred into the compositor so
 			// neither the handle slot nor the memory object leaks.
 			_, _ = system.handle_revoke(new_handle)
-			_ = system.memory_unmap(new_addr)
+			_    = system.memory_unmap(new_addr)
 			system.close(new_handle)
 			return
 		}

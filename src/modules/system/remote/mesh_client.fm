@@ -908,8 +908,8 @@ mesh_client_work :: proc "contextless" (now_us: u64) -> (deadline_us: u64) {
 						if extra > 0 {
 							quic.stream_reset(connection, item.stream, u64(remote.Stream_Error.Too_Large))
 							_, _, _, _, _ = machine_wire.mesh_answer_accept(&link.session, item.session_identifier, nil)
-							item.phase   = .Ended
-							item.outcome = .Answer_Unreadable
+							item.phase    = .Ended
+							item.outcome  = .Answer_Unreadable
 							mesh_pairing_abandon(&link, item.kind, false)
 							continue
 						}
@@ -918,8 +918,8 @@ mesh_client_work :: proc "contextless" (now_us: u64) -> (deadline_us: u64) {
 						// The other machine reset the stream after the request
 						// left: it can have run.
 						_, _, _, _, _ = machine_wire.mesh_answer_accept(&link.session, item.session_identifier, nil)
-						item.phase   = .Ended
-						item.outcome = .Connection_Ended_During_The_Call
+						item.phase    = .Ended
+						item.outcome  = .Connection_Ended_During_The_Call
 						mesh_pairing_abandon(&link, item.kind, false)
 					} else if finished {
 						mesh_answer_take(&link, &item)

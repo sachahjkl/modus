@@ -920,7 +920,7 @@ give :: proc "contextless" (target: Handle, handle: Handle, rights: Rights, erro
 // object.
 memory_read :: proc "contextless" (memory: Handle, offset: u64, into: []u8, error: ^errors.Error_Record = nil) -> (copied: u64, status: call_outcome.Call_Outcome) {
 	for copied < u64(len(into)) {
-		part := min(u64(len(into)) - copied, op.MEMORY_READ_LIMIT)
+		part     := min(u64(len(into)) - copied, op.MEMORY_READ_LIMIT)
 		_, status = call_with_error(error, .Memory_Read, u64(memory), offset + copied, u64(uintptr(&into[copied])), part)
 		if status != .Succeeded {
 			return copied, status
@@ -1354,7 +1354,7 @@ thread_stopped :: proc "contextless" (thread: Thread) -> bool {
 // thread_end stops a thread if it runs, then frees its stack and its handle.
 thread_end :: proc "contextless" (thread: Thread) {
 	_, _ = call(.Thread_Stop, u64(thread.handle))
-	_ = memory_unmap(thread.stack)
+	_    = memory_unmap(thread.stack)
 	close(thread.handle)
 }
 

@@ -219,7 +219,7 @@ arena_refusal_give :: proc "contextless" (error: ^errors.Error_Record, refusal: 
 // rule of the argument.
 @(private)
 program_refusal_give :: proc "contextless" (error: ^errors.Error_Record, refusal: program_files.Refusal_Record, argument: i64, argument_bytes: u64) -> call_outcome.Call_Outcome {
-	_ = system.arena_end(&arena)
+	_       = system.arena_end(&arena)
 	record := errors.error_make(.Refused, .None, argument)
 	switch refusal.refusal {
 	case .None:

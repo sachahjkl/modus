@@ -2450,7 +2450,7 @@ notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_
 	// The compositor can announce the tile before the terminal accepts keys.
 	_ = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "start(\"notes\")") do return false
-	_ = qemu_session_wait_for(arena, sess, "[notes] #00000000:632fd6", 0, timeout_ms) or { return false }
+	_       = qemu_session_wait_for(arena, sess, "[notes] #00000000:632fd6", 0, timeout_ms) or { return false }
 	cursor := qemu_session_wait_for(arena, sess, "[notes] display: notes: the first picture of 764x816", 0, timeout_ms) or { return false }
 	if !qmp_send_key_name(arena, sess, "f3", false) do return false
 	cursor = qemu_session_wait_for(arena, sess, "[notes] Response measures on", cursor, timeout_ms) or { return false }

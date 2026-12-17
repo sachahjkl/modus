@@ -1252,7 +1252,7 @@ stall_rings_check :: proc "contextless" () {
 		head  := (^ring.Head)(address)
 		write := intrinsics.atomic_load_explicit(&head.commands.write, .Acquire)
 		read  := intrinsics.atomic_load_explicit(&head.commands.read, .Acquire)
-		_ = system.memory_unmap(address)
+		_      = system.memory_unmap(address)
 		ring_full := (write - read) >= capacity
 		wiring_core.wiring_stall_observe(&state, slot, ring_full, read, now_ms)
 	}

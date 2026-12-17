@@ -17,7 +17,7 @@ put_library :: proc(bytes: []u8) {
 	defer system.close(handle)
 	address := system.memory_map(handle) or { fail("map library input") }
 	copy(([^]u8)(address)[:len(bytes)], bytes)
-	_ = system.memory_unmap(address)
+	_     = system.memory_unmap(address)
 	args := isolated.Argument.[{integer = u64(object_cache.Cache_Object_Kind.Blob)}, {integer = u64(handle)}, {integer = u64(len(bytes))}]
 	digest: blake3.Hash
 	if call("put_memory", args[:], digest[:]) != 1 || digest != blake3.hash(bytes) do fail("library digest")

@@ -158,7 +158,7 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 		if page_kind, _, page_through := system.handle_state(page, requests_memory); page_kind == .Memory && page_through {
 			if address, mapped := system.memory_map(page, {}); mapped == .Succeeded {
 				kept^ = (^disk_process.Kept_Stop_Report)(address)^
-				_ = system.memory_unmap(address)
+				_     = system.memory_unmap(address)
 				report_received = true
 			}
 			system.close(page)
