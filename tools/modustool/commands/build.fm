@@ -92,7 +92,7 @@ ERASE_STACK :: u8.[
 
 build :: proc() {
 	w := compiler.workspace_create()
-	assert(compiler.workspace_compile(w, "boot"))
+	assert(compiler.workspace_compile(w, "boot").ok)
 	jump := BOOT_JUMP
 	erase_secret := ERASE_SECRET_BYTES
 	erase_stack := ERASE_STACK
@@ -625,7 +625,7 @@ write_kernel_object :: proc(w: compiler.Workspace, out_name: string) -> bool {
 
 build :: proc() {
 	w := compiler.workspace_create()
-	assert(compiler.workspace_compile(w, "modulus"))
+	assert(compiler.workspace_compile(w, "modulus").ok)
 	assert(write_kernel_object(w, "kernel_formula.o"))
 }
 `

@@ -335,7 +335,7 @@ run_runtime_asm_test :: proc(
 	}
 
 	b := strings.builder_make(0, memory.arena_allocator(worker_arena))
-	_  = sb_append_str(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/elf\"\n\n#run build()\n\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_compile(w, \"src\"))\n\tassert(elf.write_object(w, \"test.o\", ")
+	_  = sb_append_str(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/elf\"\n\n#run build()\n\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_compile(w, \"src\").ok)\n\tassert(elf.write_object(w, \"test.o\", ")
 	_  = append_quoted_literal(&b, tc_case.entry_proc)
 	_  = sb_append_str(&b, "))\n}\n")
 	build_fm, bfm_ok := join_path(worker_arena, work_dir, "build.fm")

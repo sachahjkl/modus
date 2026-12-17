@@ -573,7 +573,9 @@ parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records
 			if info.getter != "" {
 				mtype = ".Enum"
 				info.enum_type = ptype
-			} else if ptype == "system.Lent({.Read})" || ptype == "system.Lent({.Read, .Write})" {
+			} else if strings.has_prefix(ptype, "system.Lent({") && strings.has_suffix(ptype, "})") {
+				granted := strings.trim_space(ptype[len("system.Lent({"):len(ptype) - 2])
+				if granted != ".Read" && granted != ".Read, .Write" do return nil, nil, nil, nil, nil, "", "", false
 				mtype   = ".Handle"
 				needed := operation.Rights {.Read}
 				if strings.contains(ptype, ".Write") do needed += { .Write }
@@ -1131,9 +1133,9 @@ generate_module_build_fm :: proc(
 	}
 	_ = sb_append_str(&b, "\n#run build()\n\n")
 	_ = sb_append_str(&b, MODULE_RUNTIME_PRELUDE_FM)
-	_ = sb_append_str(&b, "\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_set_system(w, .Modus))\n\tassert(compiler.workspace_compile(w, ")
+	_ = sb_append_str(&b, "\nbuild :: proc() {\n\tw := compiler.workspace_create({system = .Modus})\n\tassert(compiler.workspace_compile(w, ")
 	_ = append_quoted_literal(&b, rel_src)
-	_ = sb_append_str(&b, "))\n\traw_image := compiler.output_image(w)\n\trodata := compiler.output_rodata_start(w)\n\tdata := compiler.output_data_start(w)\n\tplaces := compiler.output_rebases(w)\n\timage_bytes := compiler.bytes_new(len(raw_image))\n\tcopy(image_bytes, raw_image)\n\trebases_bytes := compiler.bytes_new(8 * len(places))\n\trebases := ([^]u64)(raw_data(rebases_bytes))[:len(places)]\n\tfor place, index in places do rebases[index] = u64(place)\n\tsort_u64(rebases)\n\tcursor := module_image.pages_round(u64(len(image_bytes)))\n")
+	_ = sb_append_str(&b, ").ok)\n\traw_image := compiler.output_image(w)\n\trodata := compiler.output_rodata_start(w)\n\tdata := compiler.output_data_start(w)\n\tplaces := compiler.output_rebases(w)\n\timage_bytes := compiler.bytes_new(len(raw_image))\n\tcopy(image_bytes, raw_image)\n\trebases_bytes := compiler.bytes_new(8 * len(places))\n\trebases := ([^]u64)(raw_data(rebases_bytes))[:len(places)]\n\tfor place, index in places do rebases[index] = u64(place)\n\tsort_u64(rebases)\n\tcursor := module_image.pages_round(u64(len(image_bytes)))\n")
 
 	// Emit inter-module import table & RIP-relative import slots if this module has imports.
 	if len(dep_results) > 0 {

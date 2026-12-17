@@ -30,6 +30,9 @@ Today the first two answers come from the sign of the integer result, which is a
 
 ## The chosen form
 
+The export descriptor must preserve the rights of a lent handle after formatting.
+Read the rights inside the braces independently of surrounding spaces. A lost parameter makes the caller reject a valid request before dispatch.
+
 ### Three facts, two places
 
 A call that ends gives three facts:
